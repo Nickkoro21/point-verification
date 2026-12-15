@@ -1,0 +1,16 @@
+name: Suggest an idea
+description: A feature or a change that would help your work.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like to do?
+      description: Describe the task, not only the solution.
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Context
+      description: Sensor, data, number of points, course or project, anything that helps.

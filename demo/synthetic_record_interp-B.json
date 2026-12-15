@@ -1,0 +1,88 @@
+{
+  "kind": "point-verification-record",
+  "app": "Point Verification",
+  "version": "0.1.0",
+  "synthetic": true,
+  "synthetic_note": "Written by tools/fetch_demo_data.py for testing. Not a real labelling session.",
+  "exported": "2026-12-14T12:00:00.000Z",
+  "interpreter_id": "interp-B",
+  "seed": 20261214,
+  "project": {
+    "kind": "point-verification-project",
+    "app": "Point Verification",
+    "version": "0.1.0",
+    "raster": {
+      "name": "sentinel2_l2a_lesvos_demo.tif",
+      "pixel": 10
+    },
+    "points": {
+      "name": "points_demo_utm.csv",
+      "format": "CSV",
+      "sha256": "5cada114a41381d4cb4a2b7229e22d9327606b433978b7e1449aa3ebf492a285",
+      "layer": null,
+      "idField": "pid",
+      "csv": {
+        "mode": "xy",
+        "xField": "x",
+        "yField": "y"
+      },
+      "crs": {
+        "code": "32635",
+        "def": "+proj=utm +zone=35 +datum=WGS84 +units=m +no_defs",
+        "name": "WGS 84 / UTM zone 35N",
+        "source": "set by you",
+        "units": "m"
+      },
+      "swap": false,
+      "count": 61
+    },
+    "classes": [
+      {
+        "name": "Tree cover",
+        "key": "1"
+      },
+      {
+        "name": "Shrubland",
+        "key": "2"
+      },
+      {
+        "name": "Grassland",
+        "key": "3"
+      },
+      {
+        "name": "Cropland",
+        "key": "4"
+      },
+      {
+        "name": "Built-up",
+        "key": "5"
+      },
+      {
+        "name": "Bare or sparse",
+        "key": "6"
+      },
+      {
+        "name": "Water",
+        "key": "7"
+      }
+    ],
+    "unclear": true,
+    "note": true,
+    "seed": 20261214
+  },
+  "points": {
+    "total": 61,
+    "labelled_set": 60,
+    "outside_raster": [
+      "D061"
+    ],
+    "on_nodata": [],
+    "without_coordinates": []
+  },
+  "labels": {
+    "done": 59,
+    "high": 25,
+    "medium": 16,
+    "low": 18
+  }
+}

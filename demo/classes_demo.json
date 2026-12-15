@@ -1,0 +1,32 @@
+{
+  "classes": [
+    {
+      "name": "Tree cover",
+      "key": "1"
+    },
+    {
+      "name": "Shrubland",
+      "key": "2"
+    },
+    {
+      "name": "Grassland",
+      "key": "3"
+    },
+    {
+      "name": "Cropland",
+      "key": "4"
+    },
+    {
+      "name": "Built-up",
+      "key": "5"
+    },
+    {
+      "name": "Bare or sparse",
+      "key": "6"
+    },
+    {
+      "name": "Water",
+      "key": "7"
+    }
+  ]
+}

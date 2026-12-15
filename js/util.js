@@ -1,0 +1,94 @@
+/* Point Verification: small helpers. AGPL-3.0-or-later */
+(function () {
+  'use strict';
+  const PV = (window.PV = window.PV || {});
+
+  PV.VERSION = '0.2.1';
+  PV.APP = 'Point Verification';
+  PV.REPO = 'https://github.com/Nickkoro21/point-verification';
+
+  PV.$ = (id) => document.getElementById(id);
+  PV.esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+  /* mulberry32: small seeded generator, the same sequence in every browser */
+  PV.rng = function (seed) {
+    let s = seed >>> 0;
+    return function () {
+      s = (s + 0x6d2b79f5) >>> 0;
+      let t = s;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  };
+  /* Fisher-Yates with the seeded generator; returns a new array */
+  PV.shuffle = function (arr, seed) {
+    const a = arr.slice(), r = PV.rng(seed);
+    for (let i = a.length - 1; i > 0; i--) {
+      const j = Math.floor(r() * (i + 1));
+      const t = a[i]; a[i] = a[j]; a[j] = t;
+    }
+    return a;
+  };
+  PV.newSeed = () => 10000 + Math.floor(Math.random() * 89999);
+
+  /* percentiles of a numeric array (copied into a Float64Array and sorted) */
+  PV.percentiles = function (values, ps) {
+    if (!values.length) return ps.map(() => NaN);
+    const a = Float64Array.from(values).sort();
+    return ps.map((p) => {
+      const k = (a.length - 1) * p / 100, lo = Math.floor(k), hi = Math.ceil(k);
+      return a[lo] + (a[hi] - a[lo]) * (k - lo);
+    });
+  };
+
+  PV.sha256 = async function (buf) {
+    if (!(window.crypto && crypto.subtle)) return 'unavailable';
+    const h = await crypto.subtle.digest('SHA-256', buf);
+    return Array.from(new Uint8Array(h)).map((b) => b.toString(16).padStart(2, '0')).join('');
+  };
+
+  PV.download = function (name, text, mime) {
+    const blob = new Blob([text], { type: mime || 'text/plain;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = name;
+    document.body.appendChild(a); a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+  };
+
+  PV.toast = function (msg, ms) {
+    const t = PV.$('toast'); if (!t) return;
+    t.textContent = msg; t.classList.add('on');
+    clearTimeout(PV._tt); PV._tt = setTimeout(() => t.classList.remove('on'), ms || 2200);
+  };
+
+  PV.fmt = function (v, unit) {
+    if (v == null || Number.isNaN(v)) return 'n/a';
+    const a = Math.abs(v);
+    const s = a >= 1000 ? v.toFixed(0) : a >= 100 ? v.toFixed(1) : a >= 1 ? v.toFixed(2) : v.toFixed(3);
+    return unit ? s + ' ' + unit : s;
+  };
+  PV.fmtLen = function (m, units) {
+    if (units === 'degree') return (+m.toPrecision(3)) + '°';
+    return m >= 1000 ? (m / 1000).toFixed(m >= 10000 ? 0 : 1) + ' km' : m >= 10 ? m.toFixed(0) + ' m' : m.toFixed(1) + ' m';
+  };
+  PV.magLabel = (m) => (m >= 1 ? '×' + m : '×1/' + Math.round(1 / m));
+
+  /* colour ramps (RGB stops) */
+  PV.RAMPS = {
+    magma: [[0, 0, 4], [59, 15, 112], [140, 41, 129], [222, 73, 104], [254, 159, 109], [252, 253, 191]],
+    viridis: [[68, 1, 84], [59, 82, 139], [33, 145, 140], [94, 201, 98], [253, 231, 37]],
+    terrain: [[51, 102, 153], [0, 153, 102], [153, 204, 102], [230, 220, 150], [170, 130, 90], [250, 250, 250]],
+    brbg: [[140, 81, 10], [216, 179, 101], [246, 232, 195], [199, 234, 229], [90, 180, 172], [1, 102, 94]],
+    water: [[140, 81, 10], [216, 179, 101], [246, 246, 246], [146, 197, 222], [33, 102, 172]]
+  };
+  PV.rampAt = function (stops, t) {
+    t = t < 0 ? 0 : t > 1 ? 1 : t;
+    const n = stops.length - 1, i = Math.min(Math.floor(t * n), n - 1), f = t * n - i, a = stops[i], b = stops[i + 1];
+    return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f];
+  };
+  PV.rampCss = (stops) => 'linear-gradient(90deg,' + stops.map((c) => 'rgb(' + c.join(',') + ')').join(',') + ')';
+
+  PV.readFileText = (file) => file.text();
+  PV.readFileBuf = (file) => file.arrayBuffer();
+})();

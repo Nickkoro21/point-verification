@@ -1,0 +1,150 @@
+# Point Verification
+
+Blind point labelling for map accuracy assessment, in the browser.
+
+Point Verification lets an interpreter label reference points on their own imagery: open a multiband GeoTIFF and a points file, look at the same set of views at three zoom levels for every point, choose a class and say how sure you are. The labels come out as a CSV, ready for an accuracy assessment.
+
+It is free and open-source software (AGPL-3.0-or-later), made at the Remote Sensing & GIS research group, Department of Geography, University of the Aegean.
+
+## What it does
+
+- **No upload, no installation.** Everything runs in your browser. Files are read from your disk; only the small windows of the raster around each point are read, so a 5 GB GeoTIFF opens in seconds.
+- **Any sensor.** Drone mosaics at a few centimetres, Sentinel-2, Landsat or any other multiband GeoTIFF (tiled or Cloud-Optimised GeoTIFFs work best). Zoom levels follow the pixel size: ×4, ×1 and ×1/4 by default.
+- **Views from your bands.** Tell the app which band is red, NIR, thermal, nDSM and so on; it offers true colour, false colour, short-wave false colour, thermal, height, elevation and indices (NDVI, NDRE, GNDVI, NDWI, NBR). Up to five at once.
+- **One stretch for the whole image.** Colours are stretched once, from a fixed sample of the image, so the same material looks the same at every point.
+- **Coordinate systems handled openly.** The app shows the coordinate system of the raster and of the points with where each came from, reprojects the points when they differ, and shows on a map how many points land on valid pixels. Points outside the raster or on NoData are left out and listed. When a points file does not name its coordinate system, step 3 asks: confirm the system of the raster, pick one from the open rasters, or type an EPSG code, WKT or PROJ text.
+- **Blind and reproducible.** Points come in a random order from a recorded seed. While labelling, the interpreter never sees coordinates, point ids, strata, model predictions or other interpreters' labels. "Design a sample" writes a separate points file for interpreters that leaves out the map class of the points.
+- **Label and confidence.** Choose a class, then low, medium or high confidence, and confirm. Keyboard shortcuts, back and forward to correct, autosave in the browser.
+- **Spare points for Unclear points.** "Design a sample" draws spare points (by default 10 % of each class, at least 1). A point the interpreter cannot see and labels Unclear is replaced by the next spare point of the same stratum, in the order drawn. The labels and the record say which point replaced which, and "Compare" checks it.
+- **Project file for several interpreters.** The person who sets up the assessment saves a `project.json`; every interpreter who opens it with the same raster and points sees exactly the same views, classes and order.
+
+## Run it
+
+There are three ways, and none of them uploads your files.
+
+1. **Online.** Open https://nickkoro21.github.io/point-verification/ (GitHub Pages, once the site is published). Nothing to install.
+2. **From the disk.** Download the repository (Code, Download ZIP), unzip it and open `index.html` in Chrome, Edge or Firefox. No server is needed.
+3. **With a local server**, for best results. Some browsers limit what a page opened from the disk may do (saved settings, links to the demo files). From the repository folder run
+
+   ```
+   python -m http.server 8000
+   ```
+
+   and open http://localhost:8000.
+
+## Inputs
+
+What each path of the start page needs, what you may add, and what comes out. The same table is on the start page, and every step of the app starts with a "What goes here" box that names the accepted files, what a file must contain and a demo file to try.
+
+| Path | Required | Optional | Accepted formats | You get |
+|---|---|---|---|---|
+| **Design a sample** (`sample.html`) | A classified map. | An area of interest. Expected accuracy of each class, a minimum distance between points, spare points. | Map: GeoTIFF of class codes (.tif, .tiff), or polygons with a class field as GeoJSON, zipped Shapefile or GeoPackage. | The points for interpreters (`*_sample_interpreters.csv`), the full points as CSV and GeoJSON, a sampling record (`*_sampling.json`) and a one-page sampling plan. |
+| **Label points** (`index.html`) | A raster image. A points file. At least two classes. An interpreter id (a pseudonym). | A class list file in place of typing the classes. | Raster: GeoTIFF (.tif, .tiff) or the URL of a Cloud-Optimised GeoTIFF. Points: CSV (.csv, .txt, .tsv), GeoJSON (.geojson, .json), zipped Shapefile (.zip), GeoPackage (.gpkg). Classes: JSON or CSV. | Labels (`*_labels.csv`), a project record (`*_record.json`) and a project file for other interpreters (`*_project.json`). |
+| **Continue a project as a second interpreter** (`index.html`) | The project file you were given. The same raster and the same points file. Your own interpreter id. | Nothing: bands, views, classes and order come from the project file. | Project file: `*_project.json`. Raster and points as in "Label points". | Your labels (`*_labels.csv`) and your project record (`*_record.json`). |
+| **Compare a map with the labels** (`compare.html`) | The classified map. The labels of at least one interpreter. | The project record of each interpreter. Labels of more interpreters. The sampling record from "Design a sample". | Map: GeoTIFF of class codes, or polygons as GeoJSON, zipped Shapefile or GeoPackage. Labels: `*_labels.csv`. Records: `*_record.json`, `*_sampling.json`. | A report with accuracies, confidence intervals and agreement, to print, save as PDF or HTML, and the tables as CSV. |
+
+Practical limits of the input files:
+
+- **Raster.** It needs georeferencing on a north-up grid and a coordinate system (you can set a missing one in the app). Large GeoTIFFs should be tiled inside, as a Cloud-Optimised GeoTIFF is; stripped files work but get slow above about 300 MB. The preview on the setup map needs overviews in the file unless the image is small (`gdaladdo` adds them). A raster opened by URL needs a server that allows range requests and CORS.
+- **Points.** A CSV needs a header row and two coordinate columns; they are found by name (x, y, easting, northing, lon, lat, longitude, latitude) or you choose them. A CSV with x and y can name its coordinate system in a column called `crs` (for example `EPSG:32635`, the same value in every row), as the points files of "Design a sample" do; without that column, or when it says `custom` (a map without an EPSG code), step 3 asks which system the points use: confirm the system of the raster with one click, take the system of an open raster from a list (each entry names its file), or type an EPSG code, WKT or PROJ text (the page shows the name it reads). Nothing is labelled until the system is chosen, and the project file keeps it. Rows with `backup` = 1 are spare points of a sample. By default they replace points that the interpreter labels Unclear (not visible, for example under cloud or shadow): the next spare point of the same stratum, in the order drawn, is added to the list, and the labels CSV and the record say which point it replaced. Only Unclear points are replaced, never points with a class or "Other", because replacing points where the map looks wrong would make the map look more accurate than it is. In step 3 you can also label the spare points like the other points, or leave them out. Replacing needs the `group` column of the points files of "Design a sample" (or `stratum_code`); without it they are left out unless you label them. A zipped Shapefile should include its `.prj`; without it you set the coordinate system yourself. GeoJSON counts as longitude and latitude (WGS 84) unless the file names another system. Point ids must be unique; without an id column the rows are numbered.
+- **Steps.** In every step list a step is marked Required (the next stage cannot start without it), Check (filled in automatically; review it) or Optional (can be skipped with its "Skip this step" button). Labelling has no optional step.
+
+## Design a sample
+
+`sample.html` draws the reference points on the classified map and writes down how they were drawn. Its six steps:
+
+1. **Classified map** (required): a GeoTIFF of whole-number class codes, or polygons with a class field (GeoJSON, zipped Shapefile, GeoPackage). An image with several bands of decimal values is refused.
+2. **Area of interest** (optional, can be skipped): polygons that limit where points may fall. Class areas are then measured inside them only.
+3. **Classes** (check): the classes found on the map with their areas. Correct the names and untick values that are not classes.
+4. **Design** (check): stratified random by map class (the default), simple random, or systematic on a square grid. For a stratified sample the points are shared out by the compromise (default), proportional, equal, Neyman or your own allocation. The number of points comes from the expected user's accuracy of each class and the standard error of overall accuracy you aim for (Olofsson et al. 2014, equation 13), or you type it.
+5. **Constraints** (check): a minimum distance between points, an edge buffer, and spare points to replace points that the interpreter labels Unclear: by default 10 % of the planned points of each class, at least 1 (for a simple random sample 10 % of n, from the whole map; none for a systematic sample). You can set another percentage or a fixed number.
+6. **Draw and export** (required): draw the points from a recorded seed, look at them on the map and download the files.
+
+The files:
+
+- `<map>_sample_interpreters.csv`: the file for the people who label. It holds `point_id`, `x`, `y`, `crs`, `backup`, `group` and `order`, sorted by point id. Point ids of a stratified sample are dealt out at random, so neither the file nor an id tells the class of a point. `group` is a code of random letters, one per stratum, that lets the labelling page pick a spare point of the same stratum; it tells which points share a stratum, not which class it is. The number of points in a group can still hint at its class, so keep the sampling plan, which gives the planned points of each class, away from the interpreters too. `order` is the draw order of the spare points.
+- `<map>_sample.csv` and `<map>_sample.geojson`: the full points files, which also name the map class each point was drawn from (`stratum_code`, `stratum_name`), the draw order and the group code. They are for the coordinator and for the compare page. Do not give them to interpreters: labelling is blind only if the interpreter does not know what the map says.
+- `<map>_sampling.json`: the sampling record, with the seed, the design, the class areas, the planned and drawn numbers and the SHA-256 of the map and of the points files.
+- A one-page sampling plan to print or save as PDF.
+
+The CSV files open in step 3 of the labelling page as they are (their `crs` column names the coordinate system; for a map without an EPSG code it says `custom`, and step 3 asks which system to use), and so does the GeoJSON. The same seed and the same inputs always give the same points. `tests/sampling_check.py` checks the files of a run independently; see `tests/README.md`.
+
+## How to use it
+
+The six setup steps of `index.html`:
+
+1. **Raster**: choose a GeoTIFF (or give the URL of a Cloud-Optimised GeoTIFF).
+2. **Bands**: check the role of each band.
+3. **Points**: choose a CSV (x and y, or longitude and latitude columns), GeoJSON, zipped Shapefile or GeoPackage, and the point id field.
+4. **Coordinate systems**: check that the points land on the raster. Change a coordinate system (EPSG code, WKT or PROJ text) or swap the axes if they do not.
+5. **Classes and views**: type the classes or load them from JSON or CSV, choose up to five views, the zoom levels and the stretch.
+6. **Session**: enter an interpreter id (a pseudonym), save the project file for other interpreters, and start labelling.
+
+Keys while labelling: the class key, then `L`, `M` or `H` for confidence, `Enter` to save, `Esc` to change, arrow keys to move.
+
+The export gives two files: `*_labels.csv` (point id, label, confidence, UTC timestamp, interpreter id, order, note, coordinates and the original fields) and `*_record.json` (the full project settings, the seed, and the points left out).
+
+### Classes file
+
+JSON: `{"classes": [{"name": "Tree", "key": "1"}, {"name": "Building", "key": "2"}]}` or a plain list of names. CSV: one class per line, optionally with its key in a second column.
+
+## Compare and report
+
+`compare.html` takes the finished labels and a classified map and gives a checked comparison and a printable report.
+
+1. **Classified map**: a GeoTIFF of class codes, or polygons with a class field (GeoJSON, zipped Shapefile, GeoPackage).
+2. **Reference labels**: the labels CSV of each interpreter, and the matching `*_record.json` when you have it. Add the sampling record (`*_sampling.json`) and the full points file of the sample (`*_sample.csv` or `*_sample.geojson`) when the points come from "Design a sample": the page then checks that map, points and labels belong together, point id by point id. It also compares SHA-256 fingerprints: the full points file you add must be the one named in the sampling record, and the points file each interpreter labelled (named in that interpreter's `*_record.json`) must be one of the points files of the record (the full file, the file for interpreters or the GeoJSON copy). A difference is a warning, and the report says which file each interpreter used.
+3. **Map class at the points**: the page moves the points into the coordinate system of the map and reads the pixel or polygon under each one. Points outside the map, on NoData or on no polygon are left out and listed.
+4. **Class mapping**: say which reference class each map class stands for. The page suggests matches by name, ignoring case, spaces, punctuation and accents, in any script (Latin, Greek, Cyrillic and so on). For codes 10 to 100 it can name the classes with the built-in ESA WorldCover list: by itself only when the file name or its metadata says WorldCover, otherwise when you press the button. A match that rests on a preset name is marked for you to confirm, never as "same name". You can merge, keep apart or exclude classes, and you confirm the table before the report opens.
+5. **Sampling design**: simple random or unknown (every point counts the same), or stratified random by map class (each point is weighted by the area of its map class, measured on the map or typed). A sampling record sets the design and offers its class areas; you can still change both. A systematic sample is counted with the simple random estimators, and the report says so.
+6. **Report**: overall, user's and producer's accuracy and F1 with 95 % confidence intervals, confusion matrices, estimated class areas for stratified designs (Olofsson et al. 2014), agreement between interpreters with the list of points to adjudicate, every input file with its SHA-256, the methods and the references. The first page carries the logo of the research group, and a figure page shows the map with the reference points of each interpreter, a legend, a scale bar and the data credit. While warnings in the checks are not accepted, every page carries a "Draft" watermark. Print it or save it as PDF from the browser (A4), or download it as one HTML file, with the tables as CSV. The date in the head and in the file names is the date of your computer; the exact time is given in UTC.
+
+To try it, open `demo/worldcover_2021_v200_lesvos_demo.tif` (or `demo/worldcover_demo.gpkg`) as the map and the four `demo/synthetic_*` files as labels and records. The report then carries a "synthetic" band on every page.
+
+The numbers are checked by `tests/metrics_check.py`, a separate Python recomputation that also reproduces the worked example of Olofsson et al. (2014); see `tests/README.md`.
+
+## Demo data
+
+`demo/` holds an 8 × 8 km window on Lesvos, Greece, for trying the app:
+
+| File | Source | Date |
+|---|---|---|
+| `sentinel2_l2a_lesvos_demo.tif` | Sentinel-2 L2A, 7 bands at 10 m (Element 84 Earth Search) | 20 Sep 2025 |
+| `landsat9_c2l2_lesvos_demo.tif` | Landsat 9 Collection 2 Level-2, 6 reflectance bands and surface temperature in °C at 30 m (Microsoft Planetary Computer) | 16 Sep 2025 |
+| `points_demo_*` | 61 random points in five formats (one outside the raster on purpose) | |
+| `classes_demo.json` | Example classes | |
+| `worldcover_2021_v200_lesvos_demo.tif` | ESA WorldCover 10 m v200 class codes with their colour table, kept in EPSG:4326 (Microsoft Planetary Computer): a classified map for the compare page | 2021 |
+| `worldcover_demo.gpkg` | The same map as polygons (layer `worldcover`, field `class_code`, EPSG:32635). The raster was first warped to UTM at 10 m and then turned into polygons, so a point close to a class border can get another class than on the raster (1 of the 60 demo points) | 2021 |
+| `aoi_demo.geojson` | An area of interest for "Design a sample": one polygon with a hole inside the demo window, drawn by hand, not derived from any data set | |
+| `synthetic_labels_interp-A.csv`, `synthetic_labels_interp-B.csv` | Labels of two made-up interpreters for the 60 valid demo points: **synthetic, for testing**. They were drawn from the WorldCover class and changed at random (interp-A agrees with WorldCover at 50 of the 59 points where it gave a class, about 85 %; interp-B at 43 of 57, about 75 %; the other rows are "Unclear" or have no label), so they say nothing about the map | |
+| `synthetic_record_interp-A.json`, `synthetic_record_interp-B.json` | Project records that go with the synthetic labels: **synthetic, for testing** | |
+
+Contains modified Copernicus Sentinel data (2025). Landsat data courtesy of the U.S. Geological Survey. © ESA WorldCover project / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium (CC BY 4.0). `tools/fetch_demo_data.py` downloads the windows again and rebuilds the synthetic labels.
+
+The logo in the report comes from `js/brand.js`, which holds `assets/rsgis_logo.png` and `assets/rsgis_icon.png` as text so that the report works when the page is opened from the disk. After changing either image, run `node tools/make_brand.js` to write the file again; `tests/e2e_compare.js` fails when they differ.
+
+## Privacy
+
+Your files stay on your computer: nothing is uploaded, and the report is computed in the browser. Labels are kept in your browser's local storage until you export them; clearing the browser data removes them, so export your work.
+
+The only requests to the internet are a raster you choose to open by URL and the background map in setup. Its tiles come from Esri (World Imagery, Light and Dark Gray Canvas) or OpenStreetMap, who see which area you view, never your files. Set the background to None and the page asks for no tiles at all.
+
+## Problems and ideas
+
+Use [Issues](https://github.com/Nickkoro21/point-verification/issues) to report a problem or suggest a feature. The "Report a problem" link in the app opens a form with the app version filled in. Please do not attach data you are not allowed to share.
+
+## Cite
+
+If you use Point Verification in your work, please cite it as described in `CITATION.cff` (GitHub shows it under "Cite this repository").
+
+## Libraries
+
+geotiff.js, proj4js, Papa Parse, shpjs, sql.js (MIT) and Leaflet (BSD-2-Clause); their licence files are in `vendor/licenses/`. Background maps: Powered by Esri. OpenStreetMap: © OpenStreetMap contributors (ODbL).
+
+## Licence
+
+Copyright (C) 2026 Nikolaos Koroniadis
+
+This program is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version (AGPL-3.0-or-later). It is distributed in the hope that it will be useful, but without any warranty; without even the implied warranty of merchantability or fitness for a particular purpose. See `LICENSE` for the full text.
+
+The RSGIS name and logo are not covered by this licence and may not be used to endorse or promote modified versions without permission (AGPL-3.0, section 7).

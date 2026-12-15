@@ -1,0 +1,26 @@
+/* Point Verification: styles of the sampling design page (it also loads css/app.css and css/report.css). AGPL-3.0-or-later */
+.formula{border-left:3px solid var(--aegean);background:var(--white);border-top:1px solid var(--mist);border-right:1px solid var(--mist);border-bottom:1px solid var(--mist);border-radius:var(--r);padding:10px 14px;margin:12px 0 4px;font-size:13.5px}
+.formula .eq{font-size:16px;font-weight:600;color:var(--ink);margin-bottom:4px;font-variant-numeric:tabular-nums}
+table.kv input.n{width:84px;text-align:right}
+table.kv input[type=color]{width:34px;height:24px;padding:0;border:1px solid var(--mist);border-radius:2px;background:none;cursor:pointer}
+table.kv tr.nop td{color:var(--muted)}
+table.kv input[type=checkbox]{accent-color:var(--aegean)}
+#ctab input.inp{width:min(100%,260px)}
+.legend i.sw{border-radius:2px;margin-right:5px}
+.rframe{height:1180px}
+/* the pieces this page shares in look with the compare page, kept here so that the two pages can change on their own */
+.content{max-width:980px}
+table.kv th.r,table.kv td.r{text-align:right}
+.sw{display:inline-block;width:12px;height:12px;border-radius:2px;margin-right:7px;vertical-align:-1px;border:1px solid rgba(0,0,0,.25)}
+.tag{display:inline-block;font-size:12px;padding:1px 8px;border-radius:10px;background:var(--haze);border:1px solid var(--mist);color:var(--slate)}
+.tag.pass{background:var(--passbg);border-color:#9fd3b9;color:var(--pass)}
+.tag.warn{background:var(--warnbg);border-color:#f0c87a;color:var(--warn)}
+.confirmrow{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:16px;padding:12px 14px;background:var(--white);border:1px solid var(--mist);border-left:3px solid var(--aegean);border-radius:var(--r)}
+.sopt{display:flex;gap:12px;align-items:flex-start;padding:12px 16px;margin-bottom:8px;background:var(--white);border:1px solid var(--mist);border-radius:var(--r);cursor:pointer}
+.sopt:hover{border-color:var(--aegean)}
+.sopt.sel{border-color:var(--aegean);box-shadow:inset 3px 0 0 var(--aegean)}
+.sopt input{margin-top:4px;accent-color:var(--aegean)}
+.sopt b{display:block;color:var(--ink);margin-bottom:2px}
+.sopt .muted{display:block;max-width:74ch}
+.rbar{display:flex;gap:10px;flex-wrap:wrap;margin:0 0 12px}
+.rframe{width:100%;min-height:640px;border:1px solid var(--mist);border-radius:var(--r);background:#dfe5ea}

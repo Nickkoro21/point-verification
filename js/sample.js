@@ -1,0 +1,1208 @@
+/* Point Verification: sampling design page. State, steps and checks for designing a sample of points on a classified map. AGPL-3.0-or-later */
+(function () {
+  'use strict';
+  const PV = window.PV, $ = PV.$, esc = PV.esc, MC = PV.mapclass, SP = PV.sampling, GPAGE = 'sample';
+
+  const STEPS = ['Classified map', 'Area of interest', 'Classes', 'Design', 'Constraints', 'Draw and export'];
+  const STATUS = ['required', 'optional', 'check', 'check', 'check', 'required'];   // the design has defaults: the points can be drawn without opening it
+  const DESIGNS = { 'stratified-random': 'Stratified random', 'simple-random': 'Simple random', systematic: 'Systematic' };
+  const ALLOCS = { compromise: 'Compromise', proportional: 'Proportional', equal: 'Equal', neyman: 'Neyman', custom: 'Custom' };
+  const COLOURS = ['#2872fa', '#e8833a', '#2e9d6b', '#c4425a', '#8a63d2', '#b79a20', '#3aa6b9', '#7a5c44', '#d264b6', '#6f8f2f', '#5b6b7f', '#d9a441'];
+  const REFS = [
+    'Olofsson, P., Foody, G.M., Herold, M., Stehman, S.V., Woodcock, C.E., Wulder, M.A. (2014). Good practices for estimating area and assessing accuracy of land change. <i>Remote Sensing of Environment</i> 148:42-57. doi:10.1016/j.rse.2014.02.015',
+    'Stehman, S.V. (2009). Sampling designs for accuracy assessment of land cover. <i>International Journal of Remote Sensing</i> 30(20):5243-5272. doi:10.1080/01431160903131000',
+    'Cochran, W.G. (1977). <i>Sampling Techniques</i>, 3rd edition. Wiley, New York.'
+  ];
+  const DEFAULT_U = 0.85, DEFAULT_SE = 0.01, VECTOR_DRAW_MAX = 400000, PROBE = 500;
+  const SPARE_PCT = 10, SPARE_MIN = 1;   // default spare points: 10 % of the planned points of each class (of n for a simple random sample), at least 1
+
+  const S = {
+    step: 0, visited: new Set([0]),
+    map: null, mapCrs: null, mapErr: '', mapBusy: false,
+    aoi: null, aoiErr: '', aoiBusy: false,
+    grid: null, mask: null, rowArea: null, vec: null, areas: null, areaState: 'idle', areaMsg: '',
+    classes: [], preset: false,
+    design: { type: 'stratified-random', alloc: 'compromise', targetSe: DEFAULT_SE, nUser: null, mUser: null, custom: {} },
+    cons: { minDist: 0, edge: 0, backups: 0, spareMode: 'percent', sparePct: SPARE_PCT },   // spareMode 'percent' (sparePct, at least SPARE_MIN) or 'number' (backups)
+    seed: PV.newSeed(), carry: [],
+    draw: { state: 'idle' }, out: null
+  };
+  PV.smpState = S;
+  let token = 0, drawToken = 0;
+
+  /* ---------------------------------------------- small helpers ---------------------------------------------- */
+  const num = (v) => parseFloat(String(v).replace(',', '.'));
+  const numLike = (a) => a.every((c) => /^-?\d+(\.\d+)?$/.test(c));
+  const sortCodes = (list) => (numLike(list) ? list.slice().sort((a, b) => a - b) : list.slice().sort());
+  const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many || one + 's');
+  const crsLong = (c) => (c.code ? 'EPSG:' + c.code + ' ' + c.name : c.name || 'Custom system');
+  const crsShort = (c) => (c.code ? 'EPSG:' + c.code : 'custom');
+  const sizeText = (b) => (b == null ? '' : b >= 1e9 ? (b / 1e9).toFixed(2) + ' GB' : b >= 1e6 ? (b / 1e6).toFixed(1) + ' MB' : b >= 1e3 ? (b / 1e3).toFixed(1) + ' kB' : b + ' B');
+  const ha = (m2) => { const v = m2 / 1e4; return v.toLocaleString('en-US', { maximumFractionDigits: v >= 100 ? 0 : v >= 1 ? 1 : 3 }); };
+  const pct = (v, d) => (100 * v).toFixed(d == null ? 2 : d) + ' %';
+  const int = (v) => Math.round(v).toLocaleString('en-US');
+  const metres = (v) => (+(+v).toFixed(3)) + ' m';
+  const sig = (v, d) => (Number.isFinite(v) ? (+v.toPrecision(d || 4)).toString() : 'n/a');
+  const toHex = (c) => {
+    if (!c) return null;
+    if (/^#[0-9a-f]{6}$/i.test(c)) return c.toLowerCase();
+    const m = /rgb\((\d+),\s*(\d+),\s*(\d+)\)/.exec(c);
+    return m ? '#' + [m[1], m[2], m[3]].map((v) => (+v).toString(16).padStart(2, '0')).join('') : null;
+  };
+  const stem = () => (S.map ? S.map.name.replace(/\.[^.]+$/, '') : 'map');
+  const crsOk = () => !!(S.mapCrs && S.mapCrs.def && !S.mapCrs.missingDef);
+  const isDeg = () => !!(S.mapCrs && S.mapCrs.units === 'degree');
+  const mapBbox = () => (S.map.kind === 'raster' ? S.map.R.bbox : S.map.bbox);
+  function toMeter() {
+    if (isDeg()) return 1;
+    try { const p = proj4.Proj(S.mapCrs.def); return p.to_meter || 1; } catch (e) { return 1; }
+  }
+  /* true when the file itself points to ESA WorldCover: its name or its GDAL metadata */
+  function declaresWorldCover() {
+    const M = S.map; if (!M) return false;
+    let text = M.name || '';
+    if (M.kind === 'raster') { try { const md = M.R.img.getGDALMetadata(); if (md) text += ' ' + Object.keys(md).map((k) => md[k]).join(' '); } catch (e) { /* no metadata */ } }
+    else text += ' ' + (M.layer || '');
+    return /world[\s_-]?cover/i.test(text);
+  }
+  /* a licence or source note that the map file carries in its GDAL metadata */
+  function mapLicence() {
+    const M = S.map; if (!M || M.kind !== 'raster') return '';
+    try { const md = M.R.img.getGDALMetadata() || {}; return [md.SOURCE, md.LICENCE || md.LICENSE].filter(Boolean).join('. '); } catch (e) { return ''; }
+  }
+
+  /* ---------------------------------------------- derived ---------------------------------------------- */
+  const included = () => S.classes.filter((c) => c.include && c.area > 0);
+  /* everything the design step shows and the draw uses */
+  function plan() {
+    const C = included(); if (!C.length) return null;
+    const D = S.design, tot = C.reduce((a, c) => a + c.area, 0), W = C.map((c) => c.area / tot), U = C.map((c) => c.U);
+    const strat = D.type === 'stratified-random';
+    const size = strat ? SP.sampleSize(W, U, D.targetSe) : SP.sampleSizeSimple(W, U, D.targetSe);
+    let n = D.nUser != null ? D.nUser : size.n, nh = null, m = null, minPer = 0;
+    if (strat) {
+      if (D.alloc === 'custom') { nh = C.map((c) => Math.max(0, Math.round(+D.custom[c.code] || 0))); n = nh.reduce((a, b) => a + b, 0); }
+      else {
+        const a = SP.allocate({ type: D.alloc, n, W, U, m: D.alloc === 'compromise' ? (D.mUser != null ? D.mUser : SP.defaultM(n, C.length)) : null });
+        nh = a.n; minPer = a.minPer; if (D.alloc === 'compromise') m = a.minPer;
+      }
+    }
+    const p = W.reduce((a, w, i) => a + w * U[i], 0);
+    const seExp = strat ? SP.expectedSe(W, U, nh) : (n > 0 ? Math.sqrt(p * (1 - p) / n) : NaN);
+    const spacing = D.type === 'systematic' && n > 0 ? Math.sqrt(tot / n) : null;
+    return { C, tot, W, U, size, n, nh, m, minPer, seExp, strat, p, spacing, type: D.type, alloc: strat ? D.alloc : null };
+  }
+  /* spare points for a group of n planned points: a percentage (at least SPARE_MIN), or a fixed number as in 0.2.0 */
+  function spareOne(n, cons) {
+    const c = cons || S.cons;
+    if (c.spareMode === 'number') return Math.max(0, Math.round(c.backups) || 0);
+    return n > 0 && c.sparePct > 0 ? Math.max(SPARE_MIN, Math.ceil(c.sparePct * n / 100 - 1e-9)) : 0;
+  }
+  /* the spare points planned: per class for a stratified sample, one group (the whole map) for a simple random
+     sample, none for a systematic sample (they would break the grid) */
+  function sparePlan(P, cons) {
+    if (!P || P.type === 'systematic') return { per: null, total: 0 };
+    if (P.strat) { const per = P.nh.map((n) => spareOne(n, cons)); return { per, total: per.reduce((a, b) => a + b, 0) }; }
+    return { per: null, total: spareOne(P.n, cons) };
+  }
+  /* the spare rule in words, for the checks, the steps and the sampling plan */
+  function spareText(P, cons) {
+    const c = cons || S.cons, sp = sparePlan(P, c);
+    if (!P || P.type === 'systematic') return 'none';
+    if (!sp.total) return 'none';
+    const rule = c.spareMode === 'number' ? (P.strat ? c.backups + ' per class' : c.backups + ' in total') : (+c.sparePct.toFixed(2)) + ' % of the planned points' + (P.strat ? ' of each class' : '') + ', at least ' + SPARE_MIN;
+    return rule + (c.spareMode === 'number' ? '' : ' (' + sp.total + ' in total)');
+  }
+  /* for a raster: how many d x d blocks of the map hold each class. A class in many small patches can take about
+     one point in every third block, however small its area is. */
+  let blockCache = { key: '', val: null };
+  function blocks(d) {
+    const g = S.grid;
+    if (!g || !(d > 0) || !S.map || S.map.kind !== 'raster') return null;
+    const key = d + '|' + token + '|' + g.w + '|' + (S.mask ? 1 : 0);
+    if (blockCache.key === key) return blockCache.val;
+    const R = S.map.R, Mt = SP.metric({ degree: isDeg(), toMeter: toMeter(), latMaxAbs: 0 }), yc = (R.bbox[1] + R.bbox[3]) / 2;
+    const bx = Math.max(1, d / (Math.abs(R.res[0]) * g.fx * Mt.mx(yc))), by = Math.max(1, d / (Math.abs(R.res[1]) * g.fy * Mt.my(yc)));
+    const nbx = Math.ceil(g.w / bx), nby = Math.ceil(g.h / by), nb = nbx * nby, K = g.codes.length;
+    let val = null;
+    if (nb * K <= 6e7) {
+      const seen = new Uint8Array(nb * K), count = new Array(K).fill(0);
+      for (let r = 0; r < g.h; r++) {
+        const b0 = Math.floor(r / by) * nbx;
+        for (let c = 0, p = r * g.w; c < g.w; c++, p++) {
+          const k = g.idx[p]; if (k === g.NONE || (S.mask && !(S.mask[p] & 1))) continue;
+          const q = k * nb + b0 + Math.floor(c / bx);
+          if (!seen[q]) { seen[q] = 1; count[k]++; }
+        }
+      }
+      val = {}; g.codes.forEach((c, k) => { val[c] = count[k]; });
+    }
+    blockCache = { key, val };
+    return val;
+  }
+  /* per class: how many points are asked for and how many are likely to fit at the minimum distance */
+  function feasibility(P) {
+    const d = S.cons.minDist;
+    if (!P) return [];
+    const sp = sparePlan(P);
+    if (!P.strat) {
+      const want = P.n + sp.total, pk = SP.packing(P.tot, d);
+      return [{ name: 'the map', code: '', want, area: P.tot, typical: pk.typical, upper: pk.upper, cells: null }];
+    }
+    const bl = blocks(d);
+    return P.C.map((c, i) => { const pk = SP.packing(c.area, d), typ = bl && bl[c.code] != null ? Math.max(pk.typical, Math.round(0.35 * bl[c.code])) : pk.typical; return { name: c.name, code: c.code, want: P.nh[i] + sp.per[i], area: c.area, typical: typ, upper: pk.upper, cells: c.pixels != null && S.grid && S.grid.exact ? c.pixels : null }; });
+  }
+  const tight = (f) => f.want > f.typical || (f.cells != null && f.want > f.cells);
+  /* a distance at which every class should reach its number, rounded down to something readable */
+  function easierDistance(P) {
+    const d0 = S.cons.minDist, keep = S.cons.minDist;
+    if (!(d0 > 0) || feasibility(P).some((f) => f.cells != null && f.want > f.cells)) return null;   // a class with too few pixels: no distance helps
+    let found = null;
+    try {
+      for (let k = 1, d = d0; k <= 10 && !found; k++) {
+        d = +(d * 0.75).toPrecision(2); S.cons.minDist = d;
+        if (!feasibility(P).some(tight)) found = d;
+      }
+    } finally { S.cons.minDist = keep; }
+    const px = pixelMetres();
+    return found != null && (px == null || found >= px) ? found : null;   // a distance below the pixel size means nothing on a raster
+  }
+  /* a projected coordinate system on a map whose numbers can only be longitude and latitude: the usual sign of a wrong choice in step 1 */
+  function looksLikeDegrees() {
+    const M = S.map; if (!M || !S.mapCrs || S.mapCrs.missingDef || isDeg()) return false;
+    const b = M.kind === 'raster' ? M.R.bbox : M.bbox; if (!b || !b.every(Number.isFinite)) return false;
+    const inRange = b[0] >= -180 && b[2] <= 180 && b[1] >= -90 && b[3] <= 90;
+    return inRange && (M.kind !== 'raster' || (Math.abs(M.R.res[0]) < 1 && Math.abs(M.R.res[1]) < 1));
+  }
+  /* the largest number of points the page draws; above it the browser would run out of memory or time */
+  const N_MAX = 1000000;
+  /* the pixel size of a raster map in metres (north-south for a grid in degrees) */
+  function pixelMetres() {
+    const R = S.map && S.map.kind === 'raster' ? S.map.R : null; if (!R) return null;
+    return isDeg() ? Math.abs(R.res[1]) * SP.metric({ degree: true, latMaxAbs: 0 }).my((R.bbox[1] + R.bbox[3]) / 2) : R.px * toMeter();
+  }
+  const fitLimit = (f) => Math.max(0, Math.min(f.want, f.typical, f.cells != null ? f.cells : Infinity));
+
+  function invalidateDraw() { drawToken++; S.draw = { state: 'idle' }; S.out = null; }
+  function invalidateAreas() { token++; S.grid = null; S.mask = null; S.vec = null; S.areas = null; S.areaState = 'idle'; S.areaMsg = ''; invalidateDraw(); }
+  function userChange() { S.carry = []; invalidateDraw(); }
+
+  /* ---------------------------------------------- loading ---------------------------------------------- */
+  async function openMap(file, opts) {
+    S.mapErr = ''; S.mapBusy = true; rerender();
+    try {
+      const isTif = /\.tiff?$/i.test(file.name);
+      const M = isTif ? await MC.openRaster(file) : await MC.openVector(file, opts);
+      M.file = file;
+      S.map = M; S.mapCrs = M.crs || null;
+      S.classes = []; S.preset = false; S.design.custom = {}; S.design.nUser = null; S.design.mUser = null; S.carry = [];
+      invalidateAreas();
+    } catch (e) { S.map = null; S.mapCrs = null; S.mapErr = e.message || String(e); invalidateAreas(); }
+    S.mapBusy = false; rerender();
+    measure();
+  }
+  async function openAoi(file) {
+    S.aoiErr = ''; S.aoiBusy = true; rerender();
+    try {
+      if (/\.tiff?$/i.test(file.name)) throw new Error('The area of interest has to be polygons (GeoJSON, zipped Shapefile or GeoPackage), not a raster.');
+      const V = await MC.openVector(file);
+      S.aoi = { name: V.name, size: V.size, sha256: V.sha256, format: V.format, feats: V.feats, nPolys: V.feats.reduce((a, f) => a + f.polys.length, 0), crs: V.crs || null, assumed: !V.crs };
+      PV.guide.setSkipped(GPAGE, 1, false);
+    } catch (e) { S.aoi = null; S.aoiErr = e.message || String(e); }
+    S.aoiBusy = false; S.carry = []; invalidateAreas(); rerender();
+    measure();
+  }
+  function removeAoi() { S.aoi = null; S.aoiErr = ''; S.carry = []; invalidateAreas(); rerender(); measure(); }
+  const aoiCrs = () => (S.aoi ? S.aoi.crs || (S.mapCrs ? Object.assign({}, S.mapCrs, { source: 'assumed: same as the map' }) : null) : null);
+  /* the polygons of the area of interest in the coordinate system of the map */
+  function aoiPolys() {
+    const c = aoiCrs(); if (!S.aoi || !c || c.missingDef || !crsOk()) return null;
+    const tr = PV.crs.transformer(c, S.mapCrs), out = [];
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const f of S.aoi.feats) for (const rings of f.polys) {
+      out.push(rings.map((r) => {
+        const a = new Float64Array(r.length);
+        for (let i = 0; i < r.length; i += 2) { const t = tr(r[i], r[i + 1]); a[i] = t[0]; a[i + 1] = t[1]; if (t[0] < x0) x0 = t[0]; if (t[0] > x1) x1 = t[0]; if (t[1] < y0) y0 = t[1]; if (t[1] > y1) y1 = t[1]; }
+        return a;
+      }));
+    }
+    if (![x0, y0, x1, y1].every(Number.isFinite)) throw new Error('The area of interest cannot be placed on the map with these coordinate systems.');
+    return { polys: out, bbox: [x0, y0, x1, y1] };
+  }
+
+  /* feature lookup for polygon maps: the class at a place is the class of the first feature found there, as in compare.html */
+  function prepVector(V, crs) {
+    const codes = sortCodes(Array.from(new Set(V.feats.map((f) => f.attrs[V.classField]).filter((v) => v != null && v !== '').map(String))));
+    const ci = new Map(codes.map((c, i) => [c, i]));
+    let tx = null;
+    if (crs.units === 'degree') {
+      const lon = (V.bbox[0] + V.bbox[2]) / 2, lat = (V.bbox[1] + V.bbox[3]) / 2;
+      const t = proj4(crs.def, '+proj=laea +lat_0=' + lat.toFixed(6) + ' +lon_0=' + lon.toFixed(6) + ' +x_0=0 +y_0=0 +datum=WGS84 +units=m +no_defs');
+      tx = (x, y) => t.forward([x, y]);
+    }
+    const parts = [], N = 64, b = V.bbox, cw = (b[2] - b[0]) / N || 1, chh = (b[3] - b[1]) / N || 1, cells = Array.from({ length: N * N }, () => []);
+    const clamp = (v) => (v < 0 ? 0 : v >= N ? N - 1 : v);
+    V.feats.forEach((f, fi) => {
+      const v = f.attrs[V.classField], k = v == null || v === '' ? -1 : ci.get(String(v));
+      for (const rings of f.polys) {
+        const r = rings[0]; let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+        for (let i = 0; i < r.length; i += 2) { if (r[i] < x0) x0 = r[i]; if (r[i] > x1) x1 = r[i]; if (r[i + 1] < y0) y0 = r[i + 1]; if (r[i + 1] > y1) y1 = r[i + 1]; }
+        let a = MC.ringArea(r, tx); for (let h = 1; h < rings.length; h++) a -= MC.ringArea(rings[h], tx);
+        if (a > 0) parts.push({ rings, bbox: [x0, y0, x1, y1], w: a, fi, ci: k });
+      }
+      const fb = f.bbox;
+      for (let j = clamp(Math.floor((fb[1] - b[1]) / chh)); j <= clamp(Math.floor((fb[3] - b[1]) / chh)); j++)
+        for (let i = clamp(Math.floor((fb[0] - b[0]) / cw)); i <= clamp(Math.floor((fb[2] - b[0]) / cw)); i++) cells[j * N + i].push(fi);
+    });
+    function classAt(x, y) {
+      if (!(x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3])) return null;
+      const list = cells[clamp(Math.floor((y - b[1]) / chh)) * N + clamp(Math.floor((x - b[0]) / cw))];
+      for (const fi of list) {
+        const f = V.feats[fi], fb = f.bbox;
+        if (x < fb[0] || x > fb[2] || y < fb[1] || y > fb[3]) continue;
+        if (MC.inPolys(f.polys, x, y)) { const v = f.attrs[V.classField]; return { fi, ci: v == null || v === '' ? -1 : ci.get(String(v)) }; }
+      }
+      return null;
+    }
+    return { codes, parts, classAt };
+  }
+
+  /* class areas, restricted to the area of interest when there is one */
+  async function measure() {
+    const M = S.map;
+    if (!M || !crsOk() || (M.kind === 'vector' && !M.classField) || (M.kind === 'raster' && M.R.rotated)) { renderChecks(); return; }
+    const my = ++token;
+    S.areaState = 'running'; S.areaMsg = ''; rerender();
+    try {
+      const A = aoiPolys();
+      if (S.aoi && !A) throw new Error('Set the coordinate system of the area of interest in step 2.');
+      const byCode = {}, pixels = {};
+      let how, approximate, source;
+      if (M.kind === 'raster') {
+        const R = M.R, g = await MC.classGrid(M, (f) => { const e = $('aprog'); if (e && my === token) e.style.width = (f * 100) + '%'; });
+        if (my !== token) return;
+        if (!g) { S.areaState = 'toolarge'; rerender(); return; }
+        const rowArea = MC.rowAreaFn(R, S.mapCrs, g.factor);
+        const mask = A ? SP.polygonMask(A.polys, { x0: R.origin[0], y0: R.origin[1], dx: R.res[0] * g.fx, dy: R.res[1] * g.fy, w: g.w, h: g.h }) : null;
+        const area = new Float64Array(g.codes.length), cnt = new Float64Array(g.codes.length);
+        for (let r = 0; r < g.h; r++) {
+          const a = rowArea(r);
+          for (let c = 0, p = r * g.w; c < g.w; c++, p++) { const k = g.idx[p]; if (k === g.NONE || (mask && !(mask[p] & 1))) continue; area[k] += a; cnt[k]++; }
+        }
+        g.codes.forEach((c, k) => { if (cnt[k] > 0) { byCode[c] = area[k]; pixels[c] = cnt[k]; } });
+        S.grid = g; S.mask = mask; S.rowArea = rowArea;
+        approximate = !g.exact;
+        source = (g.exact ? 'pixel count at full resolution' : 'pixel count at ' + g.level + ', approximate') + (A ? ', inside the area of interest' : '');
+        how = 'Pixels counted at ' + (g.exact ? 'full resolution' : g.level + ' (' + g.w + ' × ' + g.h + ' px), an approximation') +
+          (isDeg() ? '; each row weighted by its pixel area on a sphere of radius ' + MC.AUTHALIC_RADIUS_M + ' m, because the grid is in degrees' : '; pixel area ' + PV.fmt(Math.abs(R.res[0] * R.res[1])) + ' m²') +
+          (A ? '; only pixels whose centre is inside the area of interest' : '') + '.';
+      } else {
+        const vec = prepVector(M, S.mapCrs);
+        S.vec = vec;
+        if (!A) {
+          const VA = MC.vectorAreas(M, S.mapCrs);
+          Object.assign(byCode, VA.byCode); how = VA.how; approximate = false; source = 'polygon areas';
+        } else {
+          /* polygons against polygons: counted on a grid of test places over the area of interest */
+          const mb = M.bbox, b = [Math.max(mb[0], A.bbox[0]), Math.max(mb[1], A.bbox[1]), Math.min(mb[2], A.bbox[2]), Math.min(mb[3], A.bbox[3])];
+          if (b[2] > b[0] && b[3] > b[1]) {
+            const dx = (b[2] - b[0]) / PROBE, dy = (b[3] - b[1]) / PROBE, Mt = SP.metric({ degree: isDeg(), toMeter: toMeter(), latMaxAbs: 0 });
+            const mask = SP.polygonMask(A.polys, { x0: b[0], y0: b[1], dx, dy, w: PROBE, h: PROBE });
+            for (let r = 0; r < PROBE; r++) {
+              const y = b[1] + (r + 0.5) * dy, a = dx * Mt.mx(y) * dy * Mt.my(y);
+              for (let c = 0; c < PROBE; c++) {
+                if (!(mask[r * PROBE + c] & 1)) continue;
+                const hit = vec.classAt(b[0] + (c + 0.5) * dx, y);
+                if (hit && hit.ci >= 0) byCode[vec.codes[hit.ci]] = (byCode[vec.codes[hit.ci]] || 0) + a;
+              }
+              if (r % 50 === 0) { await new Promise((res) => setTimeout(res, 0)); if (my !== token) return; }
+            }
+          }
+          approximate = true; source = 'polygon areas inside the area of interest, counted on a grid of ' + PROBE + ' × ' + PROBE + ' test places, approximate';
+          how = 'Polygon areas inside the area of interest, counted on a grid of ' + PROBE + ' × ' + PROBE + ' test places over the area of interest: an approximation.';
+        }
+      }
+      if (my !== token) return;
+      S.areas = { byCode, pixels, how, approximate, source, aoi: A };
+      mergeClasses();
+      S.areaState = 'done';
+    } catch (e) { if (my !== token) return; S.areaState = 'error'; S.areaMsg = e.message || String(e); }
+    rerender();
+  }
+  /* the class table: codes found now, with what the user set before kept by code */
+  function mergeClasses() {
+    const old = new Map(S.classes.map((c) => [c.code, c])), M = S.map;
+    const codes = sortCodes(Object.keys(S.areas.byCode));
+    const allWc = codes.length >= 2 && codes.every((c) => MC.WORLDCOVER[c]);
+    if (allWc && declaresWorldCover() && !S.classes.length) S.preset = true;
+    const total = codes.reduce((a, c) => a + S.areas.byCode[c], 0);
+    S.classes = codes.map((code, i) => {
+      const o = old.get(code), wc = S.preset && MC.WORLDCOVER[code];
+      const fileCol = M.kind === 'raster' && M.hasPalette ? toHex(M.palette[code]) : null;
+      return {
+        code, name: o ? o.name : wc ? wc[0] : code, nameSrc: o ? o.nameSrc : wc ? 'preset' : '',
+        colour: o ? o.colour : fileCol || (wc ? wc[1] : COLOURS[i % COLOURS.length]),
+        area: S.areas.byCode[code], pixels: S.areas.pixels[code] != null ? S.areas.pixels[code] : null, shareAll: total > 0 ? S.areas.byCode[code] / total : 0,
+        include: o ? o.include : true, U: o ? o.U : DEFAULT_U
+      };
+    });
+  }
+  function applyPreset() {
+    for (const c of S.classes) if (MC.WORLDCOVER[c.code]) { c.name = MC.WORLDCOVER[c.code][0]; c.nameSrc = 'preset'; if (!(S.map.kind === 'raster' && S.map.hasPalette)) c.colour = MC.WORLDCOVER[c.code][1]; }
+    S.preset = true; invalidateDraw();
+  }
+
+  /* ---------------------------------------------- drawing the points ---------------------------------------------- */
+  async function runDraw() {
+    const P = plan(), M = S.map;
+    if (!P || !crsOk() || S.areaState !== 'done' || !(P.n > 0)) return;
+    const my = ++drawToken, t0 = performance.now();
+    S.out = null; S.draw = { state: 'running', msg: 'Preparing' }; rerender();
+    const prog = async (text, f) => {
+      if (my !== drawToken) throw new Error('@cancelled');
+      S.draw.msg = text; const e = $('dprog'), t = $('dmsg'); if (e) e.style.width = (100 * f) + '%'; if (t) t.textContent = text;
+      await new Promise((r) => setTimeout(r, 0));
+    };
+    try {
+      const deg = isDeg(), bbox = mapBbox(), A = S.areas.aoi, cons = Object.assign({}, S.cons);
+      const Mt = SP.metric({ degree: deg, toMeter: toMeter(), latMaxAbs: Math.max(Math.abs(bbox[1]), Math.abs(bbox[3])) });
+      const inhib = SP.inhibitor(P.type === 'systematic' ? 0 : cons.minDist, Mt, bbox[0], bbox[1]);
+      const rng = PV.rng(S.seed), buf = cons.edge, sp = sparePlan(P, cons);
+      const accept = (x, y) => {
+        if (buf > 0) {
+          const kx = Mt.mx(y), ky = Mt.my(y);
+          if ((x - bbox[0]) * kx < buf || (bbox[2] - x) * kx < buf || (y - bbox[1]) * ky < buf || (bbox[3] - y) * ky < buf) return false;
+          if (A && SP.edgeDistance(A.polys, x, y, kx, ky) < buf) return false;
+        }
+        return !A || SP.inPolys(A.polys, x, y);
+      };
+      const C = P.C, codeIx = new Map(C.map((c, i) => [c.code, i]));
+      const stats = C.map(() => ({ proposed: 0, read: 0, rejClass: 0, rejDistance: 0, rejArea: 0, rejDuplicate: 0, exhausted: false }));
+      const all = { proposed: 0, read: 0, rejClass: 0, rejDistance: 0, rejArea: 0, rejDuplicate: 0 };
+      const addStats = (to, st) => { for (const k of ['proposed', 'read', 'rejClass', 'rejDistance', 'rejArea', 'rejDuplicate']) to[k] += st[k] || 0; if (st.exhausted) to.exhausted = true; };
+      const main = C.map(() => []), spare = C.map(() => []), seq = [];
+      let sampler, classIx;                                   // classIx: index in the sampler's class list -> index in C
+      const R = M.kind === 'raster' ? M.R : null;
+      const readClass = async (col, row) => { const v = (await PV.raster.readPixel(R, col, row))[0]; return PV.raster.isND(R, v) ? null : String(v); };
+      if (R) {
+        const g = S.grid;
+        classIx = g.codes.map((c) => (codeIx.has(c) ? codeIx.get(c) : -1));
+        if (P.type !== 'systematic') sampler = SP.gridSampler({ grid: g, W: R.W, H: R.H, origin: R.origin, res: R.res, include: classIx.map((i) => i >= 0), mask: S.mask, rowWeight: S.rowArea, accept, readClass, rng, inhib });
+      } else {
+        classIx = S.vec.codes.map((c) => (codeIx.has(c) ? codeIx.get(c) : -1));
+        const parts = S.vec.parts.map((p) => (p.ci >= 0 && classIx[p.ci] >= 0 ? p : Object.assign({}, p, { ci: -1 })));
+        if (P.type !== 'systematic') sampler = SP.vectorSampler({ parts, classAt: S.vec.classAt, degree: deg, accept, rng, inhib });
+      }
+      const samplerIx = (i) => classIx.indexOf(i);
+      const take = (st, into, isSpare) => { for (const p of st.pts) { const i = classIx[p.ci]; p.backup = isSpare ? 1 : 0; into[i].push(p); seq.push(p); } };
+      let nodes = null;
+      if (P.type === 'stratified-random') {
+        /* the smallest classes first: with a minimum distance, the points of a large class would otherwise take their room */
+        const order = C.map((c, i) => i).sort((a, b) => C[a].area - C[b].area || a - b);
+        let done = 0; const totalWant = P.n + sp.total;
+        for (const i of order) {
+          const st = await sampler.draw(samplerIx(i), P.nh[i], (f) => prog('Drawing ' + C[i].name, (done + f * P.nh[i]) / totalWant));
+          take(st, main, false); addStats(stats[i], st); addStats(all, st); done += P.nh[i];
+        }
+        if (sp.total > 0) for (const i of order) {
+          const want = sp.per[i];
+          const st = await sampler.draw(samplerIx(i), want, (f) => prog('Spare points for ' + C[i].name, (done + f * want) / totalWant));
+          take(st, spare, true); addStats(stats[i], st); addStats(all, st); done += want;
+        }
+      } else if (P.type === 'simple-random') {
+        const tw = P.n + sp.total;
+        const st = await sampler.draw(-1, P.n, (f) => prog('Drawing points', f * P.n / tw));
+        take(st, main, false); addStats(all, st);
+        if (sp.total > 0) { const s2 = await sampler.draw(-1, sp.total, (f) => prog('Spare points', (P.n + f * sp.total) / tw)); take(s2, spare, true); addStats(all, s2); }
+      } else {
+        const ab = A ? [Math.max(bbox[0], A.bbox[0]), Math.max(bbox[1], A.bbox[1]), Math.min(bbox[2], A.bbox[2]), Math.min(bbox[3], A.bbox[3])] : bbox;
+        nodes = ab[2] > ab[0] && ab[3] > ab[1] ? SP.systematicNodes({ bbox: ab, spacing: P.spacing, M: Mt, rng }) : [];
+        const g = S.grid;
+        for (let k = 0; k < nodes.length; k++) {
+          let [x, y] = nodes[k], i = -1;
+          if (k % 200 === 0) await prog('Checking the grid nodes', k / nodes.length);
+          if (R) {
+            const col = Math.floor((x - R.origin[0]) / R.res[0]), row = Math.floor((y - R.origin[1]) / R.res[1]);
+            if (!(col >= 0 && row >= 0 && col < R.W && row < R.H)) continue;
+            x = R.origin[0] + (col + 0.5) * R.res[0]; y = R.origin[1] + (row + 0.5) * R.res[1];
+            if (!accept(x, y)) { all.rejArea++; continue; }
+            all.proposed++;
+            if (g.exact) { const q = g.idx[row * g.w + col]; i = q === g.NONE ? -1 : classIx[q]; }
+            else { all.read++; const code = await readClass(col, row); i = code != null && codeIx.has(code) ? codeIx.get(code) : -1; }
+          } else {
+            if (!accept(x, y)) { all.rejArea++; continue; }
+            all.proposed++;
+            const hit = S.vec.classAt(x, y); i = hit && hit.ci >= 0 ? classIx[hit.ci] : -1;
+          }
+          if (i < 0) { all.rejClass++; continue; }
+          const p = { x, y, backup: 0 }; main[i].push(p); seq.push(p);
+        }
+      }
+      if (my !== drawToken) return;
+
+      /* the list as it is written: by class for a stratified sample, in the order drawn otherwise; spare points last */
+      const to84 = PV.crs.transformer(S.mapCrs, PV.crs.fromEpsg(4326));
+      const nMain = main.reduce((a, l) => a + l.length, 0), nSpare = spare.reduce((a, l) => a + l.length, 0);
+      const wd = Math.max(3, String(Math.max(nMain, nSpare)).length);
+      C.forEach((c, i) => { main[i].forEach((p, k) => { p.ci = i; p.order = k + 1; }); spare[i].forEach((p, k) => { p.ci = i; p.order = main[i].length + k + 1; }); });
+      /* without strata the whole map is one group: the order is the order of drawing over the whole map */
+      if (!P.strat) { let k = 0; seq.filter((p) => !p.backup).forEach((p) => { p.order = ++k; }); seq.filter((p) => p.backup).forEach((p) => { p.order = ++k; }); }
+      const gcodes = SP.groupCodes(P.strat ? C.length : 1, S.seed);
+      const mainList = P.strat ? [].concat.apply([], main) : seq.filter((p) => !p.backup);
+      const spareList = P.strat ? [].concat.apply([], spare) : seq.filter((p) => p.backup);
+      const pts = [];
+      const push = (p, id) => {
+        const ll = to84(p.x, p.y);
+        pts.push({ id, x: p.x, y: p.y, code: C[p.ci].code, name: C[p.ci].name, ci: p.ci, backup: p.backup, order: p.order, group: gcodes[P.strat ? p.ci : 0], lon: ll[0], lat: ll[1] });
+      };
+      /* point ids. In a stratified sample the list is written class by class, so numbers that follow the list would
+         give the class away (P001 to P010 all "Tree cover"). The numbers are therefore dealt out in a random order
+         fixed by the seed; the interpreters' file, sorted by id, then says nothing about the class of a point. */
+      const numbers = (n, salt) => { const a = Array.from({ length: n }, (_, k) => k + 1); return P.strat ? PV.shuffle(a, (S.seed + salt) >>> 0) : a; };
+      const nMainIds = numbers(mainList.length, 104729), nSpareIds = numbers(spareList.length, 1299709);
+      mainList.forEach((p, k) => push(p, 'P' + String(nMainIds[k]).padStart(wd, '0')));
+      spareList.forEach((p, k) => push(p, 'B' + String(nSpareIds[k]).padStart(wd, '0')));
+
+      const short = [];
+      if (P.strat) C.forEach((c, i) => {
+        const want = P.nh[i] + sp.per[i], got = main[i].length + spare[i].length;
+        if (got < want) short.push({ code: c.code, name: c.name, want, got, exhausted: !!stats[i].exhausted });
+      });
+      else if (P.type === 'simple-random' && nMain + nSpare < P.n + sp.total) short.push({ code: '', name: 'the map', want: P.n + sp.total, got: nMain + nSpare, exhausted: false });
+      S.draw = {
+        state: 'done', P, cons, sp, seed: S.seed, pts, nMain, nSpare, perClass: C.map((c, i) => ({ code: c.code, main: main[i].length, spare: spare[i].length, stats: stats[i] })),
+        all, short, choice: short.length ? null : 'none', nodes: nodes ? nodes.length : null, ms: performance.now() - t0, created: new Date().toISOString(),
+        exact: R ? S.grid.exact : true, level: R ? S.grid.level : 'polygons'
+      };
+      await buildOut();
+    } catch (e) {
+      if (my !== drawToken || e.message === '@cancelled') return;
+      console.error(e);
+      S.draw = { state: 'error', msg: e.message || String(e) };
+    }
+    rerender();
+  }
+  const shortSentence = (s, d) => 'Only ' + s.got + ' of ' + s.want + ' points fit in ' + s.name + (d > 0 ? ' at ' + metres(d) + ' apart' : ': it has no more pixels') + '.';
+
+  /* notes of the record: plain sentences about approximations and about what was reduced */
+  function notes() {
+    const D = S.draw, P = D.P, out = S.carry.slice(), M = S.map;
+    if (M.kind === 'raster') {
+      out.push('Every point sits on the centre of a map pixel, and no pixel is used twice.');
+      if (isDeg()) out.push('The map grid is in degrees, so pixels were chosen with a chance proportional to their ground area, and distances were measured on the WGS 84 ellipsoid.');
+      if (!D.exact) {
+        out.push('The map is too large to read whole. Class areas were counted, and places were proposed, on ' + D.level + ' of the file; the class of every proposed place was then read at full resolution.');
+        if (D.all.read > 0) out.push(int(D.all.rejClass) + ' of ' + int(D.all.read) + ' places read at full resolution (' + pct(D.all.rejClass / D.all.read, 1) + ') were dropped because the class there differed from the overview or was NoData.');
+        out.push('Pixels of a class that the overview shows as another class could not be proposed, so the sample is close to, but not exactly, uniform within each class.');
+        out.push('This matters most for a class made of patches smaller than one overview cell (' + S.grid.fx + ' × ' + S.grid.fy + ' pixels): the overview can miss most of it, so its area in this record can be wrong by half or more, and only the patches that the overview shows can receive points. When such a class matters, build the overviews with nearest-neighbour resampling, or sample a smaller map that is read at full resolution.');
+      }
+    } else {
+      out.push('Points are random places inside the polygons of each class, every place of a class with the same chance whatever the shape or size of its polygon; where polygons overlap, the first polygon in the file gives the class.');
+      if (S.areas.aoi) out.push('Class areas inside the area of interest are approximate (counted on a grid of ' + PROBE + ' × ' + PROBE + ' test places). The points themselves were tested against the exact polygons.');
+    }
+    const ex = S.classes.filter((c) => !c.include);
+    if (ex.length) out.push('Left out of the sample by the user: ' + ex.map((c) => (c.name === c.code ? c.code : c.code + ' ' + c.name)).join(', ') + '. Shares and numbers of points refer to the other classes only.');
+    if (S.areas.aoi) out.push('Points were drawn only inside the area of interest (' + S.aoi.name + '); the class areas are those inside it.');
+    if (D.cons.edge > 0) out.push('No point lies within ' + metres(D.cons.edge) + ' of the edge of the map extent' + (S.areas.aoi ? ' or of the area of interest' : '') + '. The class areas still include that strip.');
+    if (P.type === 'systematic') {
+      out.push('Systematic sample: a square grid with a random start and a spacing of ' + metres(+P.spacing.toFixed(2)) + ' (square root of the area divided by n). ' + int(D.nMain) + ' of its ' + int(D.nodes) + ' nodes fall on a class of the sample; the number asked for was ' + int(P.n) + '.');
+      if (D.cons.minDist > 0 || (D.cons.spareMode === 'number' && D.cons.backups > 0)) out.push('The minimum distance and the spare points do not apply to a systematic sample: the grid sets the distance, and spare points would break it.');
+    }
+    if (!P.strat) out.push('The classes are not strata in this design: n_planned is empty, and stratum_code is the map class at each point.');
+    if (P.type === 'simple-random' && D.sp.total > 0) out.push(D.sp.total + ' spare points were drawn after the main points, from the whole map' + (D.cons.spareMode === 'number' ? '' : ' (' + (+D.cons.sparePct.toFixed(2)) + ' % of n, at least ' + SPARE_MIN + ')') + '.');
+    if (P.strat && P.alloc === 'compromise') out.push('Compromise allocation: at least ' + P.m + ' points in every class, the rest in proportion to class area among the larger classes.');
+    if (P.strat && (P.alloc === 'proportional' || P.alloc === 'neyman') && P.minPer > 0) out.push('Every class received at least ' + P.minPer + ' points so that its variance can be estimated.');
+    if (S.design.nUser != null && P.alloc !== 'custom') out.push('The sample size was set by the user to ' + P.n + '; the formula gives ' + P.size.n + '.');
+    for (const s of D.short) out.push(shortSentence(s, D.cons.minDist) + (D.choice === 'fewer' ? ' The user chose to take fewer points there and keep the other classes as planned.' : ''));
+    if (M.sha256 == null) out.push('The map file is larger than ' + Math.round(MC.HASH_MAX_BYTES / 1048576) + ' MB, so its SHA-256 was not computed.');
+    return out;
+  }
+  async function buildOut() {
+    const D = S.draw, P = D.P, M = S.map, name = stem(), crsLabel = crsShort(S.mapCrs), dec = isDeg() ? 8 : 3;
+    const csv = SP.toCsv(D.pts, crsLabel, dec), geojson = SP.toGeojson(D.pts, crsLabel, dec, name + '_sample');
+    const enc = new TextEncoder(), csvName = name + '_sample.csv', gjName = name + '_sample.geojson', intName = name + '_sample_interpreters.csv';
+    const intCsv = SP.toInterpreterCsv(D.pts, crsLabel, dec);
+    const rec = {
+      kind: 'point-verification-sampling', version: 1, app: PV.APP, app_version: PV.VERSION, created_utc: D.created, seed: D.seed,
+      map: { name: M.name, size: M.size, sha256: M.sha256 == null ? null : M.sha256, type: M.kind, crs: { epsg: S.mapCrs.code ? +S.mapCrs.code : null, text: S.mapCrs.def || null, source: S.mapCrs.source || '' },
+        class_field: M.kind === 'vector' ? M.classField : null, pixel_size: M.kind === 'raster' ? [Math.abs(M.R.res[0]), Math.abs(M.R.res[1])] : null },
+      aoi: S.areas.aoi ? { name: S.aoi.name, sha256: S.aoi.sha256, crs: (() => { const c = aoiCrs(); return { epsg: c.code ? +c.code : null, text: c.def || null, source: c.source || '' }; })() } : null,
+      design: { type: P.type, allocation: P.alloc, n_total: D.nMain, target_se_oa: S.design.nUser == null && P.alloc !== 'custom' ? S.design.targetSe : null,
+        min_distance_m: P.type === 'systematic' ? 0 : D.cons.minDist, edge_buffer_m: D.cons.edge,
+        backups_per_class: P.type === 'systematic' ? 0 : D.cons.spareMode === 'number' ? D.cons.backups : P.strat ? null : D.sp.total,
+        spare_rule: P.type === 'systematic' ? { mode: 'none', percent: null, min_per_class: null, number: null }
+          : D.cons.spareMode === 'number' ? { mode: 'number', percent: null, min_per_class: null, number: D.cons.backups } : { mode: 'percent', percent: D.cons.sparePct, min_per_class: SPARE_MIN, number: null },
+        n_spare_planned: D.sp.total,
+        n_planned_total: P.n, n_formula: P.size.n, min_per_class: P.strat ? P.minPer : null, expected_se_oa: Number.isFinite(P.seExp) ? P.seExp : null, spacing_m: P.spacing },
+      area_source: S.areas.source,
+      strata: P.C.map((c, i) => ({ code: c.code, name: c.name, area_m2: c.area, share: P.W[i], expected_ua: c.U, n_planned: P.strat ? P.nh[i] : null, n_drawn: D.perClass[i].main, n_spare_planned: P.strat ? D.sp.per[i] : null, n_backup: D.perClass[i].spare })),
+      excluded: S.classes.filter((c) => !c.include).map((c) => ({ code: c.code, name: c.name, area_m2: c.area })),
+      points_file: { name: csvName, sha256: await PV.sha256(enc.encode(csv)), rows: D.pts.length },
+      points_geojson: { name: gjName, sha256: await PV.sha256(enc.encode(geojson)), rows: D.pts.length },
+      points_interpreters: { name: intName, sha256: await PV.sha256(enc.encode(intCsv)), rows: D.pts.length },
+      notes: notes()
+    };
+    S.out = { name, csvName, gjName, intName, intCsv, jsonName: name + '_sampling.json', csv, geojson, rec, json: JSON.stringify(rec, null, 2) + '\n', html: planHtml(rec) };
+  }
+  /* what the user decides when a class did not reach its number */
+  /* the new values that the two "draw again" choices would use, so that the buttons can name them before the click.
+     dist: a lower minimum distance, never 0 and never below the pixel size of a raster; null when no lower distance
+     can be proposed. scale: the share of the planned numbers; null when a class received no point at all (fewer
+     points elsewhere would not help it) or when the share would round to nothing. */
+  function shortFix(D) {
+    const ratio = Math.min.apply(null, D.short.map((s) => s.got / s.want)), d0 = D.cons.minDist, px = pixelMetres();
+    let dist = null;
+    if (d0 > 0) {
+      let nd = ratio > 0 ? +(d0 * Math.sqrt(ratio) * 0.9).toPrecision(2) : null;
+      if (nd == null || !(nd > 0)) nd = easierDistance(D.P);                 // the estimate of step 5
+      if (nd != null && px != null && nd < px) nd = +px.toPrecision(3) < d0 ? +px.toPrecision(3) : null;
+      if (nd != null && nd > 0 && nd < d0) dist = nd;
+    }
+    return { dist, scale: ratio >= 0.01 && ratio < 1 ? ratio : null };
+  }
+  async function resolveShort(how) {
+    const D = S.draw, P = D.P; if (D.state !== 'done' || !D.short.length) return;
+    const list = D.short.map((s) => shortSentence(s, D.cons.minDist)).join(' '), fix = shortFix(D);
+    if (how === 'fewer') { D.choice = 'fewer'; await buildOut(); rerender(); return; }
+    if (how === 'distance') {
+      const nd = fix.dist; if (nd == null) return;
+      S.carry.push(list + ' The minimum distance was lowered from ' + metres(D.cons.minDist) + ' to ' + metres(nd) + ' and the points were drawn again.');
+      S.cons.minDist = nd;
+    } else {
+      const f = fix.scale; if (f == null) return;
+      S.carry.push(list + ' All classes were scaled down to ' + pct(f, 0) + ' of their planned number and the points were drawn again.');
+      if (P.strat) { S.design.alloc = 'custom'; S.design.custom = {}; P.C.forEach((c, i) => { S.design.custom[c.code] = Math.max(1, Math.floor(P.nh[i] * f)); }); if (S.cons.spareMode === 'number') S.cons.backups = Math.floor(S.cons.backups * f); }
+      else S.design.nUser = Math.max(1, Math.floor(P.n * f));
+    }
+    invalidateDraw(); await runDraw();
+  }
+
+  /* ---------------------------------------------- the printable plan ---------------------------------------------- */
+  const PLAN_CSS = [
+    ':root{--ink:#192a3d;--slate:#3A4F66;--muted:#5f7186;--rule:#cfd8df;--mist:#e1e8ed;--haze:#f2f5f7;--aegean:#2872fa}',
+    '@page{size:A4;margin:14mm 15mm}*{box-sizing:border-box}',
+    'html{background:#fff;-webkit-print-color-adjust:exact;print-color-adjust:exact}',
+    'body{margin:0;color:var(--slate);font:8.3pt/1.3 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}',
+    'h1{font-size:17pt;font-weight:700;color:var(--ink);margin:0;line-height:1.15;overflow-wrap:anywhere}h1.long{font-size:11.5pt}',
+    'h2{font-size:9.6pt;font-weight:650;color:var(--ink);margin:2.2mm 0 .8mm;padding-bottom:.5mm;border-bottom:1pt solid var(--ink)}',
+    'p{margin:0 0 1.2mm}a{color:inherit;text-decoration:none}.muted{color:var(--muted)}p.cut{margin:.6mm 0 0;font-size:7.4pt}',
+    '.head{display:flex;gap:6mm;align-items:center;margin-bottom:2mm}.head img{height:11mm}.head .t{flex:1}.head .d{text-align:right;white-space:nowrap;font-size:8pt;color:var(--ink);font-weight:600}',
+    '.kind{font-size:8pt;font-weight:700;letter-spacing:.06em;color:var(--muted)}',
+    'table{border-collapse:collapse;width:100%;margin:.4mm 0 .8mm;font-size:7.8pt}',
+    'th,td{padding:.45mm 1.6mm;text-align:left;vertical-align:top;border-bottom:.4pt solid var(--rule);overflow-wrap:anywhere}',
+    'thead th{background:var(--mist);color:var(--ink);font-weight:650;font-size:7.6pt;border-bottom:.8pt solid var(--ink)}',
+    'td.r,th.r{text-align:right;font-variant-numeric:tabular-nums}table.kv td:first-child{width:27%;color:var(--muted)}',
+    'tr.tot td{border-top:.8pt solid var(--ink);color:var(--ink);font-weight:600}',
+    '.sw{display:inline-block;width:7pt;height:7pt;border-radius:1.5pt;margin-right:3pt;vertical-align:-1pt;border:.4pt solid rgba(0,0,0,.25)}',
+    '.f{border-left:2.5pt solid var(--aegean);background:var(--haze);padding:1.3mm 3mm;margin:.8mm 0 1mm;color:var(--ink)}.f .eq{font-size:9.5pt;font-weight:600}',
+    '.sha{font:5.6pt/1.3 ui-monospace,Consolas,"Courier New",monospace;overflow-wrap:anywhere;width:45%}table.files td:first-child{width:31%}',
+    'ul{margin:0;padding-left:4mm}li{margin-bottom:.5mm}ol{margin:0;padding-left:4.5mm}.cols{display:grid;grid-template-columns:1fr 1fr;gap:0 6mm}',
+    '.foot{margin-top:2.2mm;padding-top:1mm;border-top:.4pt solid var(--rule);font-size:7.4pt;color:var(--muted)}',
+    '@media screen{html{background:#dfe5ea}body{padding:10px 0 30px}.sheet{background:#fff;width:210mm;min-height:297mm;margin:14px auto;padding:14mm 15mm;box-shadow:0 1px 6px rgba(25,42,61,.25)}}'
+  ].join('\n');
+  function formulaHtml(P, D) {
+    const se = S.design.targetSe;
+    if (P.alloc === 'custom') return '<div class="f"><div class="eq">n = ' + int(P.n) + ', typed per class by the user</div>The formula of Olofsson et al. (2014, eq. 13) gives ' + int(P.size.n) + ' for a standard error of ' + sig(se) + '.</div>';
+    const strat = P.strat;
+    const eq = strat
+      ? 'n = (Σ W<sub>i</sub> S<sub>i</sub> / S(Ô))² = (' + P.size.sumWS.toFixed(4) + ' / ' + sig(se) + ')² = ' + P.size.raw.toFixed(1) + ', rounded up to ' + int(P.size.n)
+      : 'n = p (1 − p) / S(Ô)² = ' + P.size.p.toFixed(4) + ' × ' + (1 - P.size.p).toFixed(4) + ' / ' + sig(se) + '² = ' + P.size.raw.toFixed(1) + ', rounded up to ' + int(P.size.n);
+    const what = strat
+      ? 'Olofsson et al. (2014), eq. 13. W<sub>i</sub> is the area share of class i, S<sub>i</sub> = √(U<sub>i</sub> (1 − U<sub>i</sub>)) with U<sub>i</sub> its expected user\'s accuracy, and S(Ô) = ' + sig(se) + ' is the target standard error of overall accuracy.'
+      : 'Sample size for a proportion (Cochran 1977). p = Σ W<sub>i</sub> U<sub>i</sub> is the expected overall accuracy and S(Ô) = ' + sig(se) + ' its target standard error.';
+    const used = S.design.nUser != null ? ' The user set n = ' + int(P.n) + ' instead.' : '';
+    return '<div class="f"><div class="eq">' + eq + '</div>' + what + used + (Number.isFinite(P.seExp) ? ' With the numbers below the expected standard error of overall accuracy is ' + P.seExp.toFixed(4) + '.' : '') + '</div>';
+  }
+  /* a long file name in the plan keeps its start and its end (the suffix that tells the files apart); the full names stay in
+     the "Classified map" row, in the sampling record and in the files themselves */
+  const PLAN_TITLE_MAX = 64, PLAN_FILE_MAX = 60;
+  const cutName = (n, max) => (n.length <= max ? n : n.slice(0, max - 31).replace(/[\s_.-]+$/, '') + '…' + n.slice(-30));
+  function planHtml(rec) {
+    const D = S.draw, P = D.P, M = S.map, lic = mapLicence();
+    let cut = false;
+    const fname = (n) => { const t = cutName(n, PLAN_FILE_MAX); if (t !== n) cut = true; return '<td title="' + esc(n) + '">' + esc(t) + '</td>'; };
+    const d = new Date(rec.created_utc), date = d.toISOString().slice(0, 10) + ' ' + d.toISOString().slice(11, 16) + ' UTC';
+    const design = DESIGNS[P.type] + (P.strat ? ' by map class, ' + ALLOCS[P.alloc].toLowerCase() + ' allocation' : P.type === 'systematic' ? ', square grid with a random start' : '');
+    const cls = new Map(S.classes.map((c) => [c.code, c]));
+    let h = '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Sampling plan: ' + esc(M.name) + '</title><style>' + PLAN_CSS + '</style></head><body><div class="sheet">' +
+      '<div class="head"><img src="assets/rsgis_logo.png" alt="Remote Sensing and GIS research group, University of the Aegean"><div class="t"><div class="kind">Sampling plan</div><h1' + (M.name.length > 26 ? ' class="long"' : '') + (M.name.length > PLAN_TITLE_MAX ? ' title="' + esc(M.name) + '"' : '') + '>' + esc(cutName(M.name, PLAN_TITLE_MAX)) + '</h1></div><div class="d">' + date + '</div></div>' +
+      '<table class="kv"><tbody>' +
+      '<tr><td>Classified map</td><td>' + esc(M.name) + ', ' + (M.kind === 'raster' ? 'raster ' + M.R.W + ' × ' + M.R.H + ' px, pixel ' + esc(MC.pixelText(M.R.px, S.mapCrs)) : 'polygons, class field "' + esc(M.classField) + '"') + ', ' + esc(crsLong(S.mapCrs)) + '</td></tr>' +
+      (lic ? '<tr><td>Map source and licence</td><td>' + esc(lic) + '</td></tr>' : '') +
+      '<tr><td>Area of interest</td><td>' + (rec.aoi ? esc(rec.aoi.name) : 'none: the whole map') + '</td></tr>' +
+      '<tr><td>Design</td><td><b>' + esc(design) + '</b>, ' + int(D.nMain) + ' points' + (D.nSpare ? ' and ' + int(D.nSpare) + ' spare points' : '') + '</td></tr>' +
+      '<tr><td>Constraints</td><td>Minimum distance ' + (rec.design.min_distance_m > 0 ? metres(rec.design.min_distance_m) : 'none') + '; edge buffer ' + (rec.design.edge_buffer_m > 0 ? metres(rec.design.edge_buffer_m) : 'none') + '; NoData never sampled; spare points ' + esc(spareText(P, D.cons)) + (D.sp.total > 0 ? ', for Unclear points only' : '') + '</td></tr>' +
+      '<tr><td>Seed</td><td>' + rec.seed + ' <span class="muted">(the same seed and inputs give the same points)</span></td></tr>' +
+      '<tr><td>Class areas</td><td>' + esc(rec.area_source) + '</td></tr></tbody></table>' +
+      '<h2>Sample size</h2>' + formulaHtml(P, D) +
+      '<h2>Points per class</h2><table><thead><tr><th>Class</th><th class="r">Area (ha)</th><th class="r">Share W</th><th class="r">Expected U</th><th class="r">Planned</th><th class="r">Drawn</th><th class="r">Spare</th></tr></thead><tbody>' +
+      rec.strata.map((s) => '<tr><td><i class="sw" style="background:' + esc(cls.get(s.code).colour) + '"></i>' + esc(s.name === s.code ? s.code : s.code + ' ' + s.name) + '</td><td class="r">' + ha(s.area_m2) + '</td><td class="r">' + pct(s.share) + '</td><td class="r">' + s.expected_ua.toFixed(2) + '</td><td class="r">' + (s.n_planned == null ? '' : int(s.n_planned)) + '</td><td class="r">' + int(s.n_drawn) + '</td><td class="r">' + int(s.n_backup) + '</td></tr>').join('') +
+      '<tr class="tot"><td>Total</td><td class="r">' + ha(P.tot) + '</td><td class="r">100.00 %</td><td class="r"></td><td class="r">' + int(P.n) + '</td><td class="r">' + int(D.nMain) + '</td><td class="r">' + int(D.nSpare) + '</td></tr></tbody></table>' +
+      '<h2>Files</h2><table class="files"><tbody>' +
+      '<tr>' + fname(rec.points_file.name) + '<td>' + int(rec.points_file.rows) + ' points, x and y in ' + esc(crsLong(S.mapCrs)) + '</td><td class="sha">' + esc(rec.points_file.sha256) + '</td></tr>' +
+      '<tr>' + fname(rec.points_geojson.name) + '<td>the same points in longitude and latitude (WGS 84)</td><td class="sha">' + esc(rec.points_geojson.sha256) + '</td></tr>' +
+      '<tr>' + fname(rec.points_interpreters.name) + '<td>for interpreters: ids and coordinates, no map class</td><td class="sha">' + esc(rec.points_interpreters.sha256) + '</td></tr>' +
+      '<tr>' + fname(M.name) + '<td>the map, ' + sizeText(M.size) + '</td><td class="sha">' + esc(rec.map.sha256 || 'not computed') + '</td></tr>' +
+      (rec.aoi ? '<tr>' + fname(rec.aoi.name) + '<td>the area of interest</td><td class="sha">' + esc(rec.aoi.sha256) + '</td></tr>' : '') + '</tbody></table>' +
+      (cut ? '<p class="muted cut">Long file names are shortened in this table (…). The sampling record holds them in full.</p>' : '') +
+      '<h2>Notes</h2><ul>' + rec.notes.map((n) => '<li>' + esc(n) + '</li>').join('') + '</ul>' +
+      '<h2>References</h2><ol>' + REFS.slice(0, P.strat ? 2 : 3).map((r) => '<li>' + r + '</li>').join('') + '</ol>' +
+      '<div class="foot">Made with ' + esc(PV.APP) + ' ' + esc(PV.VERSION) + ', free software (AGPL-3.0-or-later), ' + esc(PV.REPO) + '. Remote Sensing and GIS research group, Department of Geography, University of the Aegean. The map stayed on the computer of the user; this plan was built in the browser.</div>' +
+      '</div></body></html>';
+    return h;
+  }
+
+  /* ---------------------------------------------- checks ---------------------------------------------- */
+  function checks() {
+    const C = [], add = (g, st, t, d) => C.push({ g, st, t, d: d || '' });
+    const M = S.map;
+    if (!M) add('Map', S.mapErr ? 'fail' : 'pend', S.mapErr ? 'Map not readable' : 'Open a classified map', S.mapErr);
+    else if (M.kind === 'raster') {
+      const R = M.R;
+      add('Map', 'pass', 'GeoTIFF readable', R.W + ' × ' + R.H + ' px, ' + R.dtype + (R.nb > 1 ? ', ' + R.nb + ' bands' : ''));
+      if (R.nb > 1) add('Map', 'warn', 'More than one band', 'Band 1 is read as the class code.');
+      if (R.isFloat && R.nb > 1) add('Map', 'fail', 'This looks like an image, not a classified map', R.nb + ' bands of decimal values. Open a map with one band of whole-number class codes.');
+      else add('Map', R.isFloat ? 'warn' : 'pass', R.isFloat ? 'Decimal values, not class codes' : 'Whole-number class codes', R.isFloat ? 'A classified map normally stores whole numbers. Each distinct value is treated as a class.' : '');
+      if (R.rotated) add('Map', 'fail', 'Rotated grid', 'Rotated or sheared rasters are not supported. Warp it to a north-up grid first.');
+      add('Map', R.nodata != null ? 'pass' : 'warn', R.nodata != null ? 'NoData ' + R.nodata : 'No NoData value declared', R.nodata != null ? 'No point is placed on it.' : 'Every value counts as a class, also 0. Leave it out in step 3 if it is not a class.');
+    } else {
+      add('Map', 'pass', M.format + ' readable', M.feats.length + ' polygons' + (M.layer ? ', layer ' + M.layer : '') + (M.skipped ? ', ' + M.skipped + ' features without polygons ignored' : ''));
+      add('Map', M.classField ? 'pass' : 'fail', M.classField ? 'Class field "' + M.classField + '"' : 'Choose the class field', M.classField ? '' : 'The field that holds the class of each polygon (step 1).');
+    }
+    if (M) {
+      if (!S.mapCrs) add('Map', 'fail', 'No coordinate system', 'Set it in step 1 (EPSG code, WKT or PROJ).');
+      else if (S.mapCrs.missingDef) add('Map', 'fail', 'EPSG:' + S.mapCrs.code + ' not built in', 'Paste its WKT or PROJ text in step 1.');
+      else {
+        add('Map', 'pass', crsLong(S.mapCrs), S.mapCrs.source);
+        if (looksLikeDegrees()) add('Map', 'warn', 'The coordinates look like degrees', 'The coordinate system is projected (' + crsShort(S.mapCrs) + '), but the map extent lies between -180 and 180 across and between -90 and 90 up, ' + (M.kind === 'raster' ? 'with pixels smaller than one map unit' : 'as longitude and latitude do') + '. Areas and distances would then be wrong by many orders of magnitude. If the file is in longitude and latitude, set EPSG:4326 (or its own geographic system) in step 1.');
+        if (!isDeg() && toMeter() !== 1) add('Map', 'warn', 'Map units are not metres', 'One map unit is ' + sig(toMeter(), 6) + ' m. Distances are converted; class areas are in square map units, which does not change their shares.');
+      }
+      if (M.sha256 == null) add('Map', 'warn', 'SHA-256 not computed', 'The file is larger than ' + Math.round(MC.HASH_MAX_BYTES / 1048576) + ' MB. The sampling record says so.');
+    }
+
+    if (PV.guide.isSkipped(GPAGE, 1)) PV.guide.ledger(GPAGE).forEach((c) => add(c.g, c.st, c.t, c.d));
+    else if (S.aoiErr) add('Area of interest', 'fail', 'Area of interest not readable', S.aoiErr + ' Open another file, or skip this step.');
+    else if (S.aoi) {
+      const c = aoiCrs();
+      add('Area of interest', 'pass', S.aoi.format + ' readable', plural(S.aoi.nPolys, 'polygon') + ' in ' + S.aoi.name);
+      if (!c) add('Area of interest', 'fail', 'No coordinate system', 'Set the coordinate system of the map first.');
+      else if (c.missingDef) add('Area of interest', 'fail', 'EPSG:' + c.code + ' not built in', 'Paste its WKT or PROJ text in step 2.');
+      else if (S.aoi.assumed && !S.aoi.crs) add('Area of interest', 'warn', 'Coordinate system assumed', 'The file does not name one, so the system of the map is used. Set it in step 2 if that is wrong.');
+      else add('Area of interest', 'pass', crsLong(c), c.source + (S.mapCrs && !PV.crs.same(c, S.mapCrs) ? '. Reprojected to the map system.' : ''));
+    } else add('Area of interest', 'pass', 'No area of interest', 'Points may fall anywhere on the map. This step is optional.');
+
+    const inc = included();
+    if (S.areaState === 'running') add('Classes', 'pend', 'Measuring the class areas', '');
+    else if (S.areaState === 'error') add('Classes', 'fail', 'Class areas could not be measured', S.areaMsg);
+    else if (S.areaState === 'toolarge') add('Classes', 'fail', 'The map is too large to read and has no overviews', 'Add internal overviews (gdaladdo -r mode, or save as a Cloud-Optimised GeoTIFF) and open it again. They let the page count the classes on a smaller copy.');
+    else if (S.areaState === 'done') {
+      add('Classes', S.areas.approximate ? 'warn' : 'pass', 'Class areas measured', S.areas.how);
+      if (S.grid && !S.grid.exact && M.kind === 'raster') add('Classes', 'warn', 'Small patches may be missed', 'One cell of ' + S.grid.level + ' covers ' + S.grid.fx + ' × ' + S.grid.fy + ' pixels. A class made of patches smaller than that can lose half of its area or more here, and only the patches the overview shows can receive points. If such a class matters, build the overviews with nearest-neighbour resampling (gdaladdo -r nearest) or use a smaller map.');
+      if (!S.classes.length) add('Classes', 'fail', S.aoi ? 'The area of interest does not overlap the map' : 'No class found on the map', S.aoi ? 'Most likely a wrong coordinate system for one of the two files.' : '');
+      else {
+        const ex = S.classes.filter((c) => !c.include);
+        add('Classes', inc.length ? (ex.length ? 'warn' : 'pass') : 'fail', inc.length ? plural(inc.length, 'class', 'classes') + ' in the sample' : 'No class left in the sample', ex.length ? 'Left out by you: ' + ex.map((c) => c.code + (c.name !== c.code ? ' ' + c.name : '')).join(', ') + '.' : '');
+        if (S.classes.some((c) => c.nameSrc === 'preset')) add('Classes', 'warn', 'Names from the ESA WorldCover preset', (declaresWorldCover() ? 'The file points to ESA WorldCover' : 'You asked for the preset') + '. Check the names in step 3.');
+        const frac = M.kind === 'raster' ? S.classes.find((c) => Number.isFinite(+c.code) && !Number.isInteger(+c.code)) : null;
+        if (frac || (M.kind === 'raster' && S.classes.length > 256)) add('Classes', 'fail', 'This looks like an image, not a classified map', (frac ? 'The raster holds decimal values such as ' + frac.code + '. ' : 'The raster holds ' + S.classes.length + ' different values. ') + 'Open a map of whole-number class codes.');
+        else if (S.classes.length > 60) add('Classes', 'warn', S.classes.length + ' different values', 'This is many for a classified map. Check that the file holds class codes.');
+      }
+    } else if (M) add('Classes', 'pend', 'Class areas not measured yet', 'They are measured as soon as the map has a coordinate system' + (M.kind === 'vector' ? ' and a class field.' : '.'));
+
+    const P = S.areaState === 'done' ? plan() : null;
+    if (P) {
+      const D = S.design;
+      if (!(D.targetSe > 0 && D.targetSe < 0.5)) add('Design', 'fail', 'Target standard error out of range', 'Use a value between 0 and 0.5, for example 0.01.');
+      else if (!(P.n > 0)) add('Design', 'fail', 'No points asked for', 'Set the number of points in step 4.');
+      else if (P.n > N_MAX) add('Design', 'fail', 'Too many points', int(P.n) + ' points were asked for; this page draws at most ' + int(N_MAX) + '. Set a smaller number in step 4.');
+      else {
+        add('Design', 'pass', DESIGNS[P.type] + (P.strat ? ', ' + ALLOCS[P.alloc].toLowerCase() + ' allocation' : '') + ', n = ' + int(P.n), P.type === 'systematic' ? 'Grid spacing ' + metres(+P.spacing.toFixed(1)) + '. The number of points drawn depends on where the grid falls.' : 'The formula gives ' + int(P.size.n) + ' for a standard error of ' + sig(D.targetSe) + '.');
+        const npx = S.grid && S.grid.exact && S.map.kind === 'raster' ? P.C.reduce((a, c) => a + (c.pixels || 0), 0) : null;
+        if (npx != null && P.n > npx) add('Design', 'fail', 'More points than pixels', int(P.n) + ' points were asked for, but the classes of the sample have ' + int(npx) + ' pixels and no pixel is used twice. Set a smaller number in step 4.');
+        else if (npx != null && P.n > 0.2 * npx) add('Design', 'warn', 'The sample is a large part of the map', int(P.n) + ' points on ' + int(npx) + ' pixels (' + pct(P.n / npx, 0) + '). Check the number of points in step 4.');
+        if (D.nUser != null && P.alloc !== 'custom' && P.n < P.size.n) add('Design', 'warn', 'Fewer points than the formula gives', 'Expected standard error of overall accuracy ' + (Number.isFinite(P.seExp) ? P.seExp.toFixed(4) : 'n/a') + ', target ' + sig(D.targetSe) + '.');
+        if (P.strat) {
+          const zero = P.C.filter((c, i) => P.nh[i] < 2);
+          if (zero.length) add('Design', 'warn', 'Fewer than 2 points in a class', zero.map((c) => c.name).join(', ') + '. The variance of a class cannot be estimated from one point.');
+          else { const few = P.C.filter((c, i) => P.nh[i] < 20); if (few.length) add('Design', 'warn', 'Fewer than 20 points in ' + plural(few.length, 'class', 'classes'), few.map((c) => c.name).join(', ') + '. Their accuracies will have wide intervals. The compromise allocation gives small classes more points.'); }
+          if (P.C.length < 2) add('Design', 'warn', 'Only one class', 'A stratified sample with one class is a simple random sample.');
+        }
+      }
+      const cons = S.cons, F = feasibility(P), bad = F.filter(tight);
+      if (P.type === 'systematic') add('Constraints', 'pass', 'Edge buffer ' + (cons.edge > 0 ? metres(cons.edge) : 'none'), 'Minimum distance and spare points do not apply to a systematic sample.');
+      else {
+        add('Constraints', 'pass', 'Minimum distance ' + (cons.minDist > 0 ? metres(cons.minDist) : 'none') + ', edge buffer ' + (cons.edge > 0 ? metres(cons.edge) : 'none'), 'Spare points: ' + spareText(P) + '. NoData is never sampled.');
+        if (bad.length) add('Constraints', 'warn', 'Some points may not fit', bad.map((f) => (f.cells != null && f.want > f.cells ? f.name + ' has ' + int(f.cells) + ' pixels for ' + f.want + ' points' : 'about ' + Math.min(f.want, f.typical) + ' of ' + f.want + ' fit in ' + f.name + ' at ' + metres(cons.minDist) + ' apart')).join('; ') + '. Step 5 offers the choices.');
+      }
+      const D2 = S.draw;
+      if (D2.state === 'running') add('Draw', 'pend', 'Drawing the points', D2.msg || '');
+      else if (D2.state === 'error') add('Draw', 'fail', 'The points could not be drawn', D2.msg);
+      else if (D2.state === 'done') {
+        add('Draw', D2.pts.length ? 'pass' : 'fail', int(D2.nMain) + ' points drawn' + (D2.nSpare ? ' and ' + int(D2.nSpare) + ' spare' : ''), 'Seed ' + D2.seed + ', ' + (D2.ms / 1000).toFixed(1) + ' s.');
+        if (D2.short.length) add('Draw', D2.choice ? 'warn' : 'fail', D2.choice ? 'Fewer points than planned in ' + plural(D2.short.length, 'class', 'classes') : 'Choose what to do about the points that did not fit', D2.short.map((s) => shortSentence(s, D2.cons.minDist)).join(' ') + (D2.choice ? ' You chose to take fewer there. The record says so.' : ''));
+        if (!D2.exact && D2.all.read > 0) add('Draw', 'warn', 'Proposed on ' + D2.level, pct(D2.all.rejClass / D2.all.read, 1) + ' of the places read at full resolution had another class and were dropped.');
+      } else add('Draw', 'pend', 'Points not drawn yet', 'Open step 6 and press Draw the points.');
+    }
+    return C;
+  }
+  const blocking = () => checks().filter((c) => c.g !== 'Draw' && (c.st === 'fail' || c.st === 'pend'));
+  const exportReady = () => S.draw.state === 'done' && !!S.out && S.draw.pts.length > 0 && !!S.draw.choice;
+  function renderChecks() {
+    let g = '';
+    $('checkList').innerHTML = checks().map((c) => {
+      const head = c.g !== g ? '<div class="ckgroup">' + c.g + '</div>' : ''; g = c.g;
+      const ic = { pass: '✓', warn: '!', fail: '✕', pend: '·' }[c.st];
+      return head + '<div class="ck ' + c.st + '"><span class="ic" aria-label="' + c.st + '">' + ic + '</span><div class="t"><b>' + esc(c.t) + '</b>' + (c.d ? '<div class="d">' + esc(c.d) + '</div>' : '') + '</div></div>';
+    }).join('');
+  }
+
+  /* ---------------------------------------------- the map ---------------------------------------------- */
+  let MV = null;
+  const layers = { outline: null, overlay: null, aoi: null, points: null, key: {}, bounds: null, pbounds: null, msg: '' };
+  function mapView() {
+    if (MV || !PV.mapview.ok()) return MV;
+    MV = PV.mapview.create();
+    const q = (k) => MV.el.querySelector('[data-mv="' + k + '"]');
+    q('show').parentNode.lastChild.textContent = ' My map';
+    q('fitr').textContent = 'Zoom to the map';
+    q('show').onchange = () => { if (layers.overlay) { if (q('show').checked) layers.overlay.addTo(MV.map); else MV.map.removeLayer(layers.overlay); } syncBar(); };
+    q('op').oninput = () => setOpacity(+q('op').value / 100);
+    q('fitr').onclick = () => fitTo(layers.bounds);
+    q('fitp').onclick = () => fitTo(layers.pbounds);
+    q('op').value = 70;
+    MV.el.insertAdjacentHTML('beforeend', '<div class="muted" id="mapmsg"></div>');
+    return MV;
+  }
+  function syncBar() {
+    if (!MV) return;
+    const q = (k) => MV.el.querySelector('[data-mv="' + k + '"]');
+    q('show').disabled = !layers.overlay; q('op').disabled = !layers.overlay || !q('show').checked;
+    q('fitr').disabled = !layers.bounds; q('fitp').disabled = !layers.pbounds;
+    const m = MV.el.querySelector('#mapmsg'); if (m) m.textContent = layers.msg;
+  }
+  function setOpacity(v) {
+    const o = layers.overlay; if (!o) return;
+    if (o.setOpacity) o.setOpacity(v); else o.setStyle({ fillOpacity: v, opacity: Math.min(1, v + 0.1) });
+  }
+  function fitTo(b) {
+    if (!MV || !b || !b.isValid()) return;
+    const s = MV.map.getSize(); if (!MV.el.isConnected || !s.x || !s.y) return;
+    MV.map.fitBounds(b, { padding: [18, 18], animate: false });
+  }
+  const drop = (k) => { if (layers[k]) { MV.map.removeLayer(layers[k]); layers[k] = null; } };
+  /* the class picture of a raster for the map: the colours of the classes, on a copy small enough to warp */
+  async function rasterOverlay(my) {
+    const R = S.map.R, g = S.grid, step = Math.max(1, Math.ceil(Math.sqrt(g.w * g.h / 1.4e6))), sw = Math.floor(g.w / step), sh = Math.floor(g.h / step);
+    if (!sw || !sh) return null;
+    const rgb = S.classes.reduce((m, c) => { const hx = toHex(c.colour) || '#888888'; m[c.code] = [parseInt(hx.slice(1, 3), 16), parseInt(hx.slice(3, 5), 16), parseInt(hx.slice(5, 7), 16)]; return m; }, {});
+    const lut = g.codes.map((c) => rgb[c] || null);
+    const bands = [new Int16Array(sw * sh), new Int16Array(sw * sh), new Int16Array(sw * sh)];
+    const off = Math.floor(step / 2);
+    for (let r = 0; r < sh; r++) for (let c = 0; c < sw; c++) {
+      const k = g.idx[(r * step + off) * g.w + c * step + off], col = k === g.NONE ? null : lut[k], o = r * sw + c;
+      if (!col || (S.mask && !(S.mask[(r * step + off) * g.w + c * step + off] & 1))) { bands[0][o] = bands[1][o] = bands[2][o] = -1; continue; }
+      bands[0][o] = col[0]; bands[1][o] = col[1]; bands[2][o] = col[2];
+    }
+    bands.width = sw; bands.height = sh;
+    const img = { getWidth: () => sw, getHeight: () => sh, readRasters: async () => bands };
+    const proxy = { isFile: true, img, ovr: [], nb: 3, nodata: -1, W: sw * step * g.fx, H: sh * step * g.fy, origin: R.origin, res: R.res, bbox: R.bbox };
+    const p = await PV.mapview.buildPreview(proxy, S.mapCrs, { roles: ['Red', 'Green', 'Blue'], stretch: { band: [[0, 255], [0, 255], [0, 255]] } });
+    if (my !== token || !p) return null;
+    return window.L.imageOverlay(p.url, p.bounds, { opacity: 0.7, pane: 'pvraster', className: 'pvmap-ovl', interactive: false });
+  }
+  function ringsLatLng(polys, tr) {
+    return polys.map((rings) => rings.map((r) => { const a = []; for (let i = 0; i < r.length; i += 2) { const t = tr(r[i], r[i + 1]); if (Number.isFinite(t[0]) && Number.isFinite(t[1])) a.push([Math.max(-85, Math.min(85, t[1])), t[0]]); } return a; }));
+  }
+  /* bring the map layers in line with the state; cheap when nothing changed */
+  async function updateMap() {
+    if (!mapView()) return;
+    const L = window.L, M = S.map, K = layers.key, my = token;
+    const geoKey = M && crsOk() ? M.name + '|' + M.size + '|' + S.mapCrs.def + '|' + (M.classField || '') : '';
+    if (geoKey !== K.geo) {
+      K.geo = geoKey; K.ovl = ''; drop('outline'); drop('overlay'); layers.bounds = null; layers.msg = '';
+      if (geoKey) {
+        try {
+          const ring = M.kind === 'raster' ? PV.mapview.footprint(M.R, S.mapCrs) : (() => { const b = M.bbox, tr = PV.crs.transformer(S.mapCrs, PV.crs.fromEpsg(4326)); return [[b[0], b[3]], [b[2], b[3]], [b[2], b[1]], [b[0], b[1]]].map((p) => { const t = tr(p[0], p[1]); return [t[1], t[0]]; }); })();
+          layers.outline = L.featureGroup([L.polygon(ring, { color: '#fff', weight: 3.5, fill: false, interactive: false }), L.polygon(ring, { color: '#192a3d', weight: 1.5, dashArray: '6 4', fill: false, interactive: false })]).addTo(MV.map);
+          layers.bounds = layers.outline.getBounds(); fitTo(layers.bounds);
+        } catch (e) { layers.msg = e.message; }
+      }
+    }
+    const ovlKey = geoKey && S.areaState === 'done' ? geoKey + '|' + (S.aoi ? S.aoi.sha256 : '') + '|' + S.classes.map((c) => c.code + c.colour).join(',') : '';
+    if (ovlKey !== K.ovl) {
+      K.ovl = ovlKey; drop('overlay');
+      if (ovlKey) {
+        try {
+          if (M.kind === 'raster') {
+            const o = await rasterOverlay(my);
+            if (my !== token || K.ovl !== ovlKey) return;
+            layers.overlay = o; layers.msg = 'Your map in its class colours, from ' + S.grid.level + ', reprojected in your browser.';
+          } else {
+            const nv = M.feats.reduce((a, f) => a + f.polys.reduce((b, rings) => b + rings[0].length / 2, 0), 0);
+            if (nv <= VECTOR_DRAW_MAX) {
+              const tr = PV.crs.transformer(S.mapCrs, PV.crs.fromEpsg(4326)), col = new Map(S.classes.map((c) => [c.code, c.colour])), grp = [];
+              for (const f of M.feats) { const v = f.attrs[M.classField], c = v == null ? null : col.get(String(v)); if (!c) continue; grp.push(L.polygon(ringsLatLng(f.polys, tr), { stroke: false, fillColor: c, fillOpacity: 0.7, interactive: false })); }
+              layers.overlay = L.featureGroup(grp); layers.msg = 'Your polygons in their class colours.';
+            } else layers.msg = 'Only the extent of your map is shown: it has too many vertices to draw here.';
+          }
+          const q = (k) => MV.el.querySelector('[data-mv="' + k + '"]');
+          if (layers.overlay) { if (q('show').checked) layers.overlay.addTo(MV.map); setOpacity(+q('op').value / 100); }
+        } catch (e) { console.warn('map preview', e); layers.msg = 'The picture of your map could not be made; the outline is still correct.'; }
+      }
+    }
+    const A = S.areaState === 'done' && S.areas.aoi ? S.areas.aoi : null, aoiKey = A ? S.aoi.sha256 + '|' + geoKey + '|' + (aoiCrs().def || '') : '';
+    if (aoiKey !== K.aoi) {
+      K.aoi = aoiKey; drop('aoi');
+      if (A) { const tr = PV.crs.transformer(S.mapCrs, PV.crs.fromEpsg(4326)); layers.aoi = L.polygon(ringsLatLng(A.polys, tr), { color: '#2872fa', weight: 2.5, fill: false, interactive: false }).addTo(MV.map); }
+    }
+    const D = S.draw, ptsKey = D.state === 'done' ? D.created + '|' + D.pts.length + '|' + S.classes.map((c) => c.colour).join(',') : '';
+    if (ptsKey !== K.pts) {
+      K.pts = ptsKey; drop('points'); layers.pbounds = null;
+      if (ptsKey && D.pts.length) {
+        const grp = [], ll = [], tips = D.pts.length <= 5000, col = D.P.C.map((c) => c.colour);
+        for (const p of D.pts) {
+          const m = L.circleMarker([p.lat, p.lon], p.backup ? { radius: 4.5, color: col[p.ci], weight: 2, fillColor: '#fff', fillOpacity: 1 } : { radius: 4.5, color: '#192a3d', weight: 1, fillColor: col[p.ci], fillOpacity: 1 });
+          if (tips) m.bindTooltip(esc(p.id) + ' ' + esc(p.name) + (p.backup ? ' (spare)' : ''), { direction: 'top', offset: [0, -4] });
+          grp.push(m); ll.push([p.lat, p.lon]);
+        }
+        layers.points = L.featureGroup(grp).addTo(MV.map); layers.pbounds = L.latLngBounds(ll).pad(0.05);
+      }
+    }
+    syncBar();
+  }
+  function mountMap() {
+    const host = $('maphost'); if (!host) return;
+    if (!mapView()) { host.innerHTML = '<div class="note">The map cannot be shown here (the map library did not load). Everything else works.</div>'; return; }
+    host.appendChild(MV.el); MV.attached();
+    updateMap().then(() => { if (MV.el.isConnected && layers.bounds && layers.key.fit !== layers.key.geo) { layers.key.fit = layers.key.geo; fitTo(layers.bounds); } });
+  }
+  const mapStatus = () => ({ ready: !!MV, outline: !!layers.outline, overlay: !!layers.overlay, aoi: !!layers.aoi, points: layers.points ? layers.points.getLayers().length : 0, msg: layers.msg, base: MV ? MV.status() : null });
+
+  /* ---------------------------------------------- rendering ---------------------------------------------- */
+  function renderStep() {
+    S.visited.add(S.step);
+    $('stepList').innerHTML = STEPS.map((n, i) => {
+      const sk = PV.guide.isSkipped(GPAGE, i);
+      return '<li><button class="' + (i === S.step ? 'cur ' : '') + (S.visited.has(i) && i !== S.step ? 'done' : '') + (sk ? ' skipped' : '') + '" data-step="' + i + '">' + PV.guide.stepLabel(n, STATUS[i], { skipped: sk }) + '</button></li>';
+    }).join('');
+    $('stepLegend').innerHTML = PV.guide.legend();
+    $('stepList').querySelectorAll('[data-step]').forEach((b) => (b.onclick = () => { S.step = +b.dataset.step; renderStep(); window.scrollTo(0, 0); }));
+    if (MV && MV.el.parentNode) MV.el.parentNode.removeChild(MV.el);
+    const body = BODY[S.step]();
+    const cut = body.indexOf('</p>') + 4;
+    $('stepBody').innerHTML = body.slice(0, cut) + PV.guide.box(Object.assign({ page: GPAGE, step: S.step, name: STEPS[S.step], status: STATUS[S.step] }, GUIDE[S.step])) + body.slice(cut) +
+      '<div class="foot">' + (S.step > 0 ? '<button class="btn" id="bk">Back</button>' : '') + (S.step < STEPS.length - 1 ? '<button class="btn pri" id="fw">Continue</button>' : '') + '</div>';
+    if ($('bk')) $('bk').onclick = () => { S.step--; renderStep(); window.scrollTo(0, 0); };
+    if ($('fw')) $('fw').onclick = () => { S.step++; renderStep(); window.scrollTo(0, 0); };
+    WIRE[S.step]();
+    mountMap();
+    renderChecks();
+  }
+  const rerender = () => { const y = window.scrollY; renderStep(); window.scrollTo(0, y); };
+  function crsRow(c, id) {
+    const head = !c ? '<div class="crsrow"><b>not set</b> <span class="src assumed">unknown</span><button class="btn sm" data-chg="' + id + '">Set</button></div>'
+      : '<div class="crsrow"><b>' + esc(c.code ? PV.crs.label(c) : c.name) + '</b> ' + (c.code ? esc(c.name) : '') + ' <span class="src' + (/set by you|assumed/.test(c.source) ? ' assumed' : '') + '">' + esc(c.source) + '</span><button class="btn sm" data-chg="' + id + '">Change</button></div>';
+    return head + '<div class="edit hidden" id="ed-' + id + '"><div class="muted">EPSG code, WKT or PROJ text. The text of a .prj file works too.</div>' +
+      '<div class="row" style="margin-top:6px"><input class="inp" style="flex:1" id="in-' + id + '" placeholder="EPSG:32635"><button class="btn sm" id="ap-' + id + '">Apply</button></div><div class="err" id="er-' + id + '"></div></div>';
+  }
+  function wireCrs(id, set) {
+    const b = document.querySelector('[data-chg="' + id + '"]'); if (!b) return;
+    b.onclick = () => $('ed-' + id).classList.toggle('hidden');
+    $('ap-' + id).onclick = () => { try { set(PV.crs.parseUser($('in-' + id).value)); } catch (e) { $('er-' + id).textContent = e.message; } };
+  }
+  function dropZone(zoneId, inputId, onFiles) {
+    const z = $(zoneId), inp = $(inputId); if (!z || !inp) return;
+    inp.onchange = () => inp.files.length && onFiles(Array.from(inp.files));
+    z.ondragover = (e) => { e.preventDefault(); z.classList.add('over'); };
+    z.ondragleave = () => z.classList.remove('over');
+    z.ondrop = (e) => { e.preventDefault(); z.classList.remove('over'); if (e.dataTransfer.files.length) onFiles(Array.from(e.dataTransfer.files)); };
+  }
+  const sw = (c) => '<i class="sw" style="background:' + esc(c) + '"></i>';
+  const mapHost = (legend) => '<div class="map" style="margin-top:16px"><div id="maphost"></div>' + (legend || '') + '</div>';
+  const classLegend = (spare) => (S.classes.length ? '<div class="legend">' + S.classes.filter((c) => c.include).map((c) => '<span>' + sw(c.colour) + esc(c.name) + '</span>').join('') +
+    (S.aoi ? '<span><i class="sw" style="background:none;border:2px solid #2872fa"></i>Area of interest</span>' : '') + (spare ? '<span><i class="sw" style="background:#fff;border:2px solid #5f7186;border-radius:50%"></i>Spare point</span>' : '') + '</div>' : '');
+  const areaBusy = () => (S.areaState === 'running' ? '<div class="note">Measuring the class areas…<div class="prog"><i id="aprog"></i></div></div>' : S.areaState === 'error' ? '<div class="err">' + esc(S.areaMsg) + '</div>'
+    : S.areaState === 'toolarge' ? '<div class="note fail">The map is too large to read whole and has no overviews. Add internal overviews (gdaladdo -r mode) and open it again.</div>' : '');
+  const needMap = () => '<div class="note">Open the classified map in step 1 first.</div>';
+
+  const GUIDE = [
+    { purpose: 'The map whose accuracy you want to assess. The points are drawn on it.',
+      accepts: ['GeoTIFF of class codes (.tif, .tiff)', 'GeoJSON polygons (.geojson, .json)', 'zipped Shapefile (.zip)', 'GeoPackage (.gpkg)'],
+      needs: ['A raster: one band of whole-number class codes. A colour table in the file is used for the class colours.', 'Polygons: one field that holds the class of each polygon.'],
+      tryWith: [{ file: 'worldcover_2021_v200_lesvos_demo.tif', note: 'ESA WorldCover 2021, CC BY 4.0' }, { file: 'worldcover_demo.gpkg', note: 'the same ESA WorldCover map as polygons, CC BY 4.0' }],
+      limits: ['The file stays on your computer. Only background map tiles come from the network.', 'A raster above 40 million pixels needs internal overviews (gdaladdo -r mode): the classes are then counted on an overview, and each point is checked at full resolution.', 'A zipped Shapefile should hold the .shp, .dbf and .prj.'] },
+    { purpose: 'Polygons that limit where points may fall, for example a study area inside a larger map.',
+      accepts: ['GeoJSON (.geojson, .json)', 'zipped Shapefile (.zip)', 'GeoPackage (.gpkg)'],
+      needs: 'One or more polygons. Together they are the area of interest; attributes are not used.',
+      tryWith: [{ file: 'aoi_demo.geojson', note: 'a part of the demo map' }],
+      limits: ['Class areas and shares are then measured inside the area only.', 'It may be in another coordinate system than the map: it is reprojected.'] },
+    { purpose: 'The classes found on the map, with their areas. The shares decide how many points each class gets.',
+      todo: ['Check the names and correct them if needed.', 'Untick a value that is not a class of the map, for example a NoData-like code or clouds. It gets no points and does not count in the shares.'],
+      limits: ['Areas are counted like in Compare: pixels of the raster (weighted by latitude when the grid is in degrees), or polygon areas.'] },
+    { purpose: 'How the points are chosen and how many.',
+      todo: ['Choose the design. Stratified random by map class is the usual choice for accuracy assessment (Olofsson et al. 2014).', 'Set the expected accuracy of each class and the standard error you aim for; the page computes the number of points. You can type your own number.'],
+      limits: ['Simple random and systematic samples give rare classes very few points.'] },
+    { purpose: 'Practical limits on where points may fall. The defaults are fine for most maps.',
+      todo: ['A minimum distance keeps points apart; use it when points close together would not be independent.', 'An edge buffer keeps points away from the edge of the map.', 'Spare points replace points that the interpreter labels Unclear. By default there are 10 % of the planned points of each class, at least 1; you can set a percentage or a fixed number instead.'],
+      limits: ['NoData is never sampled.', 'A large minimum distance can make a small class run out of room: the table shows how many points should fit.'] },
+    { purpose: 'Draw the points and save them with the record of how they were made.',
+      todo: 'Press Draw the points, look at them on the map, then download the files.',
+      gives: ['<map>_sample_interpreters.csv: the file for the people who label. It holds point ids and coordinates, never the map class, and opens as it is in step 3 of "Set up a labelling project". Its group column, a code made of random letters, tells the labelling page which spare points may replace a point.', '<map>_sample.csv and <map>_sample.geojson: the full points files, with the map class of every point (stratum_code, stratum_name). They are for you and for Compare; do not hand them to interpreters.', '<map>_sampling.json: the sampling record. Compare reads it, so keep it with the full points file.', 'A one-page sampling plan to print or save as PDF.'],
+      limits: ['The same seed and the same inputs always give the same points.'] }
+  ];
+
+  const BODY = [
+    /* 1 map */
+    () => {
+      const M = S.map;
+      let h = '<h2>Classified map</h2><p class="sub muted">The map you want to assess: a GeoTIFF whose pixel values are class codes, or polygons with a class field. It stays on your computer.</p>' +
+        '<div class="drop" id="mdrop"><label class="btn pri" for="mfile">Choose the map</label><input type="file" id="mfile" accept=".tif,.tiff,.geojson,.json,.zip,.gpkg" hidden>' +
+        '<span class="muted">or drop the file here</span>' + (M ? '<span class="fn">' + esc(M.name) + '</span>' : '') + '</div>';
+      if (S.mapBusy) h += '<div class="note">Reading the map…</div>';
+      if (S.mapErr) h += '<div class="err">' + esc(S.mapErr) + '</div>';
+      if (!M) return h;
+      h += '<table class="kv"><tbody>';
+      if (M.kind === 'raster') {
+        const R = M.R;
+        h += '<tr><td class="k">Kind</td><td>Raster, ' + R.W + ' × ' + R.H + ' px, ' + esc(R.dtype) + ', ' + esc(R.compression) + (R.tiled ? ', tiled ' + R.tileW + ' × ' + R.tileH : '') + '</td></tr>' +
+          '<tr><td class="k">Pixel size</td><td class="num">' + esc(MC.pixelText(R.px, S.mapCrs)) + '</td></tr>' +
+          '<tr><td class="k">NoData</td><td>' + (R.nodata != null ? R.nodata : 'not declared') + '</td></tr>' +
+          '<tr><td class="k">Overviews</td><td>' + (R.ovr.length ? plural(R.ovr.length, 'level') : 'none') + '</td></tr>' +
+          '<tr><td class="k">Colour table</td><td>' + (M.hasPalette ? 'yes, used for the class colours' : 'none') + '</td></tr>';
+      } else {
+        h += '<tr><td class="k">Kind</td><td>Polygons, ' + esc(M.format) + ', ' + M.feats.length + ' features</td></tr>';
+        if (M.layerNames && M.layerNames.length > 1) h += '<tr><td class="k">Layer</td><td><select class="inp" id="mlayer">' + M.layerNames.map((l) => '<option' + (l === M.layer ? ' selected' : '') + '>' + esc(l) + '</option>').join('') + '</select></td></tr>';
+        else if (M.layer) h += '<tr><td class="k">Layer</td><td>' + esc(M.layer) + '</td></tr>';
+        h += '<tr><td class="k">Class field</td><td><select class="inp" id="mfield"><option value="">choose…</option>' + M.fields.map((f) => '<option' + (f === M.classField ? ' selected' : '') + '>' + esc(f) + '</option>').join('') + '</select> <span class="muted">the field that holds the class of each polygon</span></td></tr>';
+      }
+      const lic = mapLicence();
+      h += '<tr><td class="k">File</td><td>' + esc(M.name) + ', ' + sizeText(M.size) + '</td></tr>' + (lic ? '<tr><td class="k">Source and licence</td><td>' + esc(lic) + ' <span class="muted">(from the file)</span></td></tr>' : '') +
+        '<tr><td class="k">Coordinate system</td><td>' + crsRow(S.mapCrs, 'm1') + '</td></tr></tbody></table>' + areaBusy() + mapHost(classLegend());
+      return h;
+    },
+    /* 2 area of interest */
+    () => {
+      const A = S.aoi, sk = PV.guide.isSkipped(GPAGE, 1);
+      let h = '<h2>Area of interest</h2><p class="sub muted">Optional. Polygons that limit where points may fall. Without them the whole map is sampled.</p>';
+      if (!S.map) return h + needMap();
+      h += '<div class="drop" id="adrop"><label class="btn pri" for="afile">Choose the polygons</label><input type="file" id="afile" accept=".geojson,.json,.zip,.gpkg" hidden>' +
+        '<span class="muted">or drop the file here</span>' + (A ? '<span class="fn">' + esc(A.name) + '</span><button class="btn sm" id="arem">Remove</button>' : '') + '</div>';
+      if (S.aoiBusy) h += '<div class="note">Reading the polygons…</div>';
+      if (S.aoiErr) h += '<div class="err">' + esc(S.aoiErr) + '</div>';
+      if (sk && !A) h += '<div class="note">Skipped: points may fall anywhere on the map.</div>';
+      if (A) {
+        h += '<table class="kv"><tbody><tr><td class="k">Kind</td><td>' + esc(A.format) + ', ' + plural(A.nPolys, 'polygon') + '</td></tr><tr><td class="k">File</td><td>' + esc(A.name) + ', ' + sizeText(A.size) + '</td></tr>' +
+          '<tr><td class="k">Coordinate system</td><td>' + crsRow(aoiCrs(), 'a1') + '</td></tr>';
+        if (S.areaState === 'done' && S.areas.aoi) { const t = S.classes.reduce((a, c) => a + c.area, 0); h += '<tr><td class="k">Map area inside</td><td class="num">' + ha(t) + ' ha in ' + plural(S.classes.length, 'class', 'classes') + '</td></tr>'; }
+        h += '</tbody></table>';
+      }
+      return h + areaBusy() + mapHost(classLegend());
+    },
+    /* 3 classes */
+    () => {
+      let h = '<h2>Classes</h2><p class="sub muted">The values found on the map' + (S.aoi ? ', inside the area of interest' : '') + '. Check the names, and untick anything that is not a class.</p>';
+      if (!S.map) return h + needMap();
+      if (S.areaState !== 'done') return h + (areaBusy() || '<div class="note">The classes appear here once the map has a coordinate system' + (S.map.kind === 'vector' ? ' and a class field' : '') + ' (step 1).</div>');
+      if (!S.classes.length) return h + '<div class="note fail">' + (S.aoi ? 'The area of interest does not overlap the map.' : 'No class was found on the map.') + '</div>';
+      const inc = included(), tot = inc.reduce((a, c) => a + c.area, 0), canPreset = S.classes.every((c) => MC.WORLDCOVER[c.code]) && S.classes.some((c) => c.nameSrc !== 'preset');
+      h += '<table class="kv" id="ctab"><thead><tr><th>In the sample</th><th>Code</th><th>Name</th><th>Colour</th><th class="r">Area (ha)</th><th class="r">Share</th></tr></thead><tbody>' +
+        S.classes.map((c, i) => '<tr' + (c.include ? '' : ' class="nop"') + '><td><input type="checkbox" data-inc="' + i + '"' + (c.include ? ' checked' : '') + ' aria-label="Include ' + esc(c.name) + '"></td><td class="num">' + esc(c.code) + '</td>' +
+          '<td><input class="inp" data-name="' + i + '" value="' + esc(c.name) + '" aria-label="Name of class ' + esc(c.code) + '">' + (c.nameSrc === 'preset' ? ' <span class="src assumed">preset</span>' : '') + '</td>' +
+          '<td><input type="color" data-col="' + i + '" value="' + esc(toHex(c.colour) || '#888888') + '" aria-label="Colour of ' + esc(c.name) + '"></td>' +
+          '<td class="r num">' + ha(c.area) + '</td><td class="r num">' + (c.include && tot > 0 ? pct(c.area / tot) : '<span class="muted">left out</span>') + '</td></tr>').join('') +
+        '<tr><td></td><td></td><td><b>Total in the sample</b></td><td></td><td class="r num"><b>' + ha(tot) + '</b></td><td class="r num"><b>' + (inc.length ? '100.00 %' : '') + '</b></td></tr></tbody></table>' +
+        '<p class="muted" style="margin-top:8px">' + esc(S.areas.how) + '</p>' +
+        (canPreset ? '<div class="row"><button class="btn sm" id="preset">Use the ESA WorldCover names</button><span class="muted">The codes on this map are all ESA WorldCover codes.</span></div>' : '');
+      return h + mapHost(classLegend());
+    },
+    /* 4 design */
+    () => {
+      let h = '<h2>Design</h2><p class="sub muted">How the points are chosen, and how many. The numbers update as you type.</p>';
+      const P = S.areaState === 'done' ? plan() : null;
+      if (!P) return h + (S.map ? areaBusy() || '<div class="note">Finish steps 1 and 3 first: the design needs the class areas.</div>' : needMap());
+      const D = S.design, opt = (k, t, d) => '<label class="sopt' + (D.type === k ? ' sel' : '') + '"><input type="radio" name="dtype" value="' + k + '"' + (D.type === k ? ' checked' : '') + '><span><b>' + t + '</b><span class="muted">' + d + '</span></span></label>';
+      h += opt('stratified-random', 'Stratified random, by map class', 'Each map class gets its own random points. Rare classes get enough points for a useful estimate. Recommended (Olofsson et al. 2014).') +
+        opt('simple-random', 'Simple random', 'Every place on the map has the same chance. Simple to analyse; rare classes get few points.') +
+        opt('systematic', 'Systematic', 'A square grid of points with a random start. Even coverage of the map; rare classes get few points.');
+      if (P.strat) {
+        h += '<h3 style="margin-top:18px">Allocation</h3><div class="row" style="margin-top:6px"><select class="inp" id="alloc">' + Object.keys(ALLOCS).map((k) => '<option value="' + k + '"' + (D.alloc === k ? ' selected' : '') + '>' + ALLOCS[k] + '</option>').join('') + '</select>' +
+          (D.alloc === 'compromise' ? '<label class="row">at least <input class="inp n" id="mper" type="number" min="1" step="1" value="' + P.m + '"> points per class</label>' + (D.mUser != null ? '<button class="btn sm" id="mauto">Use the default</button>' : '') : '') + '</div><p class="muted" style="margin-top:6px">' +
+          { compromise: 'Every class gets at least that many points; the rest goes to the larger classes in proportion to their area. This is the kind of allocation Olofsson et al. (2014) recommend. The default is 50, or less when the sample is small.',
+            proportional: 'Points in proportion to class area (at least 2 per class). Best for overall accuracy; rare classes get very few points.',
+            equal: 'The same number of points in every class. Best for user\'s accuracy of each class; overall accuracy is less precise.',
+            neyman: 'Points in proportion to W × S, area share times the standard deviation expected in the class (at least 2 per class). The most precise overall accuracy for a given n.',
+            custom: 'Type the number of points of each class in the table below.' }[D.alloc] + '</p>';
+      }
+      h += '<h3 style="margin-top:18px">Sample size</h3><div class="row" style="margin-top:6px"><label class="row">Target standard error of overall accuracy <input class="inp n" id="tse" type="number" min="0.001" max="0.2" step="0.001" value="' + D.targetSe + '"></label>' +
+        '<label class="row">Number of points n <input class="inp n" id="ntot" type="number" min="1" step="1" value="' + P.n + '"' + (P.alloc === 'custom' ? ' disabled' : '') + '></label>' + (D.nUser != null && P.alloc !== 'custom' ? '<button class="btn sm" id="nauto">Use the formula (' + int(P.size.n) + ')</button>' : '') + '</div>' +
+        '<div class="formula">' + formulaHtml(P).replace(/^<div class="f">|<\/div>$/g, '') + '</div>';
+      h += '<table class="kv" id="dtab"><thead><tr><th>Class</th><th class="r">Share W</th><th class="r">Expected accuracy U</th><th class="r">S = √(U(1−U))</th>' + (P.strat ? '<th class="r">Points n</th>' : '<th class="r">Points expected</th>') + '</tr></thead><tbody>' +
+        P.C.map((c, i) => '<tr><td>' + sw(c.colour) + esc(c.name) + '</td><td class="r num">' + pct(P.W[i]) + '</td><td class="r"><input class="inp n" type="number" min="0.01" max="0.99" step="0.01" data-u="' + esc(c.code) + '" value="' + c.U + '" aria-label="Expected accuracy of ' + esc(c.name) + '"></td><td class="r num">' + SP.sdOf(c.U).toFixed(3) + '</td><td class="r num">' +
+          (P.strat ? (P.alloc === 'custom' ? '<input class="inp n" type="number" min="0" step="1" data-cn="' + esc(c.code) + '" value="' + P.nh[i] + '" aria-label="Points in ' + esc(c.name) + '">' : '<b>' + int(P.nh[i]) + '</b>') : '<span class="muted">about ' + (P.n * P.W[i] < 10 ? (P.n * P.W[i]).toFixed(1) : int(P.n * P.W[i])) + '</span>') + '</td></tr>').join('') +
+        '<tr><td><b>Total</b></td><td class="r num">100.00 %</td><td></td><td></td><td class="r num"><b id="ntotal">' + int(P.n) + '</b></td></tr></tbody></table>' +
+        '<p class="muted" style="margin-top:8px">Expected accuracy: your best guess of the user\'s accuracy of each class, from an earlier assessment or a similar map. 0.85 is a common starting value; a lower value asks for more points.' +
+        (P.type === 'systematic' ? ' Grid spacing: ' + metres(+P.spacing.toFixed(1)) + ', the square root of the area divided by n.' : '') + '</p>';
+      return h;
+    },
+    /* 5 constraints */
+    () => {
+      let h = '<h2>Constraints</h2><p class="sub muted">Limits on where points may fall. Leave the defaults unless you have a reason.</p>';
+      const P = S.areaState === 'done' ? plan() : null;
+      if (!P) return h + (S.map ? areaBusy() || '<div class="note">Finish steps 1, 3 and 4 first.</div>' : needMap());
+      const c = S.cons, sys = P.type === 'systematic', R = S.map.kind === 'raster' ? S.map.R : null;
+      const pxm = pixelMetres();
+      h += '<table class="kv"><tbody>' +
+        '<tr><td class="k">Minimum distance between points</td><td><div class="row"><input class="inp n" id="cmin" type="number" min="0" step="any" value="' + c.minDist + '"' + (sys ? ' disabled' : '') + '> m' +
+        (pxm >= 0.01 && !sys ? '<button class="btn sm" id="cpx">Use the pixel size (' + metres(+pxm.toPrecision(3)) + ')</button>' : '') + '</div><div class="muted">' + (sys ? 'Not used: the grid of a systematic sample sets the distance (' + metres(+P.spacing.toFixed(1)) + ').' : '0 means no limit. Spare points keep the distance too.') + '</div></td></tr>' +
+        '<tr><td class="k">Edge buffer</td><td><div class="row"><input class="inp n" id="cedge" type="number" min="0" step="any" value="' + c.edge + '"> m</div><div class="muted">No point closer than this to the edge of the map extent' + (S.aoi ? ' or of the area of interest' : '') + '. 0 means no buffer.</div></td></tr>' +
+        '<tr><td class="k">Spare points</td><td>' + (sys ? '<div class="row"><input class="inp n" id="cpct" type="number" value="' + c.sparePct + '" disabled> %</div><div class="muted">Not used with a systematic sample: spare points would break the grid.</div>'
+          : '<label class="row" style="margin-bottom:6px"><input type="radio" name="cspm" value="percent"' + (c.spareMode !== 'number' ? ' checked' : '') + '><input class="inp n" id="cpct" type="number" min="0" max="100" step="any" value="' + c.sparePct + '"> % of the planned points' + (P.strat ? ' of each class' : '') + ', at least ' + SPARE_MIN + '</label>' +
+            '<label class="row"><input type="radio" name="cspm" value="number"' + (c.spareMode === 'number' ? ' checked' : '') + '><input class="inp n" id="cbak" type="number" min="0" step="1" value="' + c.backups + '"> ' + (P.strat ? 'per class' : 'in total') + '</label>' +
+            '<div class="muted" id="cspnote" style="margin-top:6px">' + (sparePlan(P).total ? esc(sparePlan(P).total + ' spare points' + (P.strat ? ': ' + P.C.map((cl, i) => cl.name + ' ' + sparePlan(P).per[i]).join(', ') : ', from the whole map') + '.') + ' ' : 'No spare points. ') +
+            'They are drawn after the main points and marked backup = 1. The labelling page uses them to replace points that the interpreter labels Unclear (not visible, for example under cloud or shadow, or with missing data): the next spare point of the same ' + (P.strat ? 'class' : 'sample') + ', in the order drawn. Other labels never call for a spare point, because replacing points where the map looks wrong would make the map look more accurate than it is.</div>') + '</td></tr>' +
+        '<tr><td class="k">NoData</td><td>Never sampled.' + (R && R.nodata == null ? ' <span class="muted">This file declares no NoData value: untick such a code in step 3.</span>' : '') + '</td></tr></tbody></table>';
+      if (!sys) {
+        const F = feasibility(P), bad = F.filter(tight);
+        h += '<h3 style="margin-top:18px">Will the points fit?</h3><table class="kv" id="ftab"><thead><tr><th>' + (P.strat ? 'Class' : 'Where') + '</th><th class="r">Area (ha)</th><th class="r">Points asked</th><th class="r">Should fit, about</th><th></th></tr></thead><tbody>' +
+          F.map((f) => { const lim = Math.min(f.typical, f.cells != null ? f.cells : Infinity); return '<tr><td>' + esc(f.name) + '</td><td class="r num">' + ha(f.area) + '</td><td class="r num">' + int(f.want) + '</td><td class="r num">' + (Number.isFinite(lim) ? int(lim) : 'no limit') + '</td><td>' + (tight(f) ? '<span class="tag warn">may not fit</span>' : '<span class="tag pass">fits</span>') + '</td></tr>'; }).join('') + '</tbody></table>' +
+          '<p class="muted" style="margin-top:8px">' + (c.minDist > 0 ? 'Points placed at random ' + metres(c.minDist) + ' apart fill about 0.70 × area / distance² places before no room is left (the densest possible packing holds 1.15 × area / distance²). A class in many small patches can hold more: on a raster the estimate is then one point for every three blocks of that size that hold the class. It is an estimate; the draw in step 6 gives the real number.' : 'Without a minimum distance a class can take as many points as it has pixels.') + '</p>';
+        if (bad.length) {
+          const nd = c.minDist > 0 ? easierDistance(P) : null, sf = Math.min.apply(null, F.map((x) => fitLimit(x) / x.want).concat([1]));
+          h += '<div class="note warn">' + bad.map((f) => (f.cells != null && f.want > f.cells && !(f.want > f.typical) ? 'Only ' + int(f.cells) + ' of ' + f.want + ' points fit in ' + esc(f.name) + ': it has no more pixels.' : 'About ' + Math.min(f.want, f.typical) + ' of ' + f.want + ' points are expected to fit in ' + esc(f.name) + ' at ' + metres(c.minDist) + ' apart.')).join(' ') +
+            ' This is an estimate: you can leave it and see what the draw gives. Or choose now:<div class="row" style="margin-top:8px">' + (P.strat ? '<button class="btn sm" id="ffew">Take fewer in ' + (bad.length === 1 ? 'that class' : 'those classes') + ' only</button>' : '') + (nd ? '<button class="btn sm" id="fdist">Lower the distance to ' + metres(nd) + '</button>' : '') + (sf > 0 ? '<button class="btn sm" id="fscale">Scale all classes down to ' + pct(sf, 0) + '</button>' : '') + '</div></div>';
+        }
+      }
+      return h;
+    },
+    /* 6 draw and export */
+    () => {
+      let h = '<h2>Draw and export</h2><p class="sub muted">Draw the points, check them on the map and save the files.</p>';
+      const P = S.areaState === 'done' ? plan() : null;
+      if (!P) return h + (S.map ? areaBusy() || '<div class="note">Finish the earlier steps first.</div>' : needMap());
+      const B = blocking(), D = S.draw;
+      h += '<div class="confirmrow"><label class="row">Seed <input class="inp n" id="seed" type="number" min="0" step="1" value="' + S.seed + '" style="width:110px"></label><button class="btn sm" id="newseed">New seed</button>' +
+        '<button class="btn pri" id="draw"' + (B.length || D.state === 'running' ? ' disabled' : '') + '>' + (D.state === 'done' ? 'Draw again' : 'Draw the points') + '</button>' +
+        '<span class="muted">' + esc(DESIGNS[P.type]) + ', ' + int(P.n) + ' points' + (sparePlan(P).total > 0 ? ' and ' + sparePlan(P).total + ' spare' : '') + '. The seed fixes the random numbers: write it down, or keep the record.</span></div>';
+      if (B.length) h += '<div class="note warn">Not ready yet: ' + esc(B.map((c) => c.t).join('; ')) + '.</div>';
+      if (D.state === 'running') h += '<div class="note"><span id="dmsg">' + esc(D.msg || 'Drawing') + '</span>…<div class="prog"><i id="dprog"></i></div></div>';
+      if (D.state === 'error') h += '<div class="note fail">' + esc(D.msg) + '</div>';
+      if (D.state === 'done') {
+        const P2 = D.P;
+        if (D.short.length) {
+          h += '<div class="note ' + (D.choice ? '' : 'warn') + '" id="shortbox">' + D.short.map((s) => esc(shortSentence(s, D.cons.minDist))).join(' ');
+          if (!D.choice) {
+            const fix = shortFix(D), none = D.short.some((s) => s.got === 0);
+            h += ' Choose what to do:<div class="row" style="margin-top:8px"><button class="btn sm pri" id="sfew">Take fewer in ' + (D.short.length === 1 ? 'that class' : 'those classes') + ' only</button>' +
+              (fix.dist != null ? '<button class="btn sm" id="sdist">Lower the distance to ' + metres(fix.dist) + ' and draw again</button>' : '') +
+              (fix.scale != null ? '<button class="btn sm" id="sscale">Scale all classes down to ' + pct(fix.scale, 0) + ' and draw again</button>' : '') + '</div>' +
+              (none ? '<div class="muted" style="margin-top:6px">A class received no point at all, so taking fewer points everywhere would not help it. ' + (fix.dist != null ? 'A lower distance may.' : 'Set a lower minimum distance or a smaller edge buffer in step 5, or leave the class out in step 3.') + '</div>' : '');
+          }
+          else h += ' You chose to take fewer there; the record says so.';
+          h += '</div>';
+        }
+        h += '<table class="kv" id="rtab"><thead><tr><th>Class</th><th class="r">Planned</th><th class="r">Drawn</th><th class="r">Spare</th></tr></thead><tbody>' +
+          P2.C.map((c, i) => '<tr><td>' + sw(c.colour) + esc(c.name) + '</td><td class="r num">' + (P2.strat ? int(P2.nh[i]) : '') + '</td><td class="r num">' + int(D.perClass[i].main) + '</td><td class="r num">' + int(D.perClass[i].spare) + '</td></tr>').join('') +
+          '<tr><td><b>Total</b></td><td class="r num"><b>' + int(P2.n) + '</b></td><td class="r num"><b>' + int(D.nMain) + '</b></td><td class="r num"><b>' + int(D.nSpare) + '</b></td></tr></tbody></table>';
+      }
+      h += mapHost(classLegend(D.state === 'done' && D.nSpare > 0));
+      if (D.state === 'done' && S.out) {
+        const ok = exportReady();
+        h += '<h3 style="margin-top:20px">Files</h3><div class="rbar" style="margin-top:8px"><button class="btn pri" id="dint"' + (ok ? '' : ' disabled') + '>Points for interpreters (CSV)</button><button class="btn pri" id="dcsv"' + (ok ? '' : ' disabled') + '>Full points (CSV)</button><button class="btn pri" id="dgj"' + (ok ? '' : ' disabled') + '>Full points (GeoJSON)</button><button class="btn pri" id="djson"' + (ok ? '' : ' disabled') + '>Sampling record (JSON)</button><button class="btn" id="dprint"' + (ok ? '' : ' disabled') + '>Print the sampling plan</button></div>' +
+          '<p class="muted" id="fnote"><b>' + esc(S.out.intName) + '</b> is the file for the people who label: point ids and coordinates in the order of the ids, without the map class. Its group column (random letters, one code per stratum) only tells which spare points may replace a point. The size of a group can hint at its class, so keep the sampling plan and the sampling record away from the interpreters too. Open it in step 3 of <a href="index.html">Set up a labelling project</a>; ' + (S.mapCrs.code ? 'it needs no settings there, because its crs column names the coordinate system (' + esc(crsShort(S.mapCrs)) + ').' : 'the map has a coordinate system without an EPSG code, so set the system of the points there by hand, or use the GeoJSON.') + '</p>' +
+          '<p class="muted">' + esc(S.out.csvName) + ' and ' + esc(S.out.gjName) + ' are the full points files. They name the map class of every point (stratum_code, stratum_name), so keep them away from interpreters: labelling is blind only if the interpreter does not know what the map says. Keep them, with ' + esc(S.out.jsonName) + ', for <a href="compare.html">Compare</a>.</p>' +
+          (ok ? '<iframe id="pframe" class="rframe" title="Sampling plan preview"></iframe>' : '');
+      }
+      return h;
+    }
+  ];
+
+  const intIn = (id, min) => { const v = Math.round(num($(id).value)); return Number.isFinite(v) && v >= min ? v : null; };
+  const WIRE = [
+    () => {
+      dropZone('mdrop', 'mfile', (f) => openMap(f[0]));
+      wireCrs('m1', (c) => { S.mapCrs = c; S.carry = []; invalidateAreas(); rerender(); measure(); });
+      if ($('mfield')) $('mfield').onchange = (e) => { S.map.classField = e.target.value; S.classes = []; S.preset = false; S.carry = []; invalidateAreas(); rerender(); measure(); };
+      if ($('mlayer')) $('mlayer').onchange = (e) => openMap(S.map.file, { layer: e.target.value });
+    },
+    () => {
+      dropZone('adrop', 'afile', (f) => openAoi(f[0]));
+      if ($('arem')) $('arem').onclick = removeAoi;
+      wireCrs('a1', (c) => { S.aoi.crs = c; S.aoi.assumed = false; S.carry = []; invalidateAreas(); rerender(); measure(); });
+    },
+    () => {
+      document.querySelectorAll('[data-inc]').forEach((e) => (e.onchange = () => { S.classes[+e.dataset.inc].include = e.checked; userChange(); rerender(); }));
+      document.querySelectorAll('[data-name]').forEach((e) => (e.onchange = () => { const c = S.classes[+e.dataset.name]; c.name = e.value.trim() || c.code; c.nameSrc = 'user'; invalidateDraw(); rerender(); }));
+      document.querySelectorAll('[data-col]').forEach((e) => (e.onchange = () => { S.classes[+e.dataset.col].colour = e.value; if (S.draw.state === 'done' && S.out) buildOut(); rerender(); }));
+      if ($('preset')) $('preset').onclick = () => { applyPreset(); rerender(); };
+    },
+    () => {
+      const D = S.design;
+      document.querySelectorAll('input[name="dtype"]').forEach((e) => (e.onchange = () => { D.type = e.value; D.nUser = null; userChange(); rerender(); }));
+      if ($('alloc')) $('alloc').onchange = (e) => {
+        if (e.target.value === 'custom') { const P = plan(); D.custom = {}; P.C.forEach((c, i) => { D.custom[c.code] = P.nh[i]; }); }
+        D.alloc = e.target.value; userChange(); rerender();
+      };
+      if ($('mper')) $('mper').onchange = () => { D.mUser = intIn('mper', 1); userChange(); rerender(); };
+      if ($('mauto')) $('mauto').onclick = () => { D.mUser = null; userChange(); rerender(); };
+      if ($('tse')) $('tse').onchange = () => { const v = num($('tse').value); if (v > 0 && v < 0.5) D.targetSe = v; userChange(); rerender(); };
+      if ($('ntot')) $('ntot').onchange = () => { D.nUser = intIn('ntot', 1); userChange(); rerender(); };
+      if ($('nauto')) $('nauto').onclick = () => { D.nUser = null; userChange(); rerender(); };
+      document.querySelectorAll('[data-u]').forEach((e) => (e.onchange = () => { const v = num(e.value), c = S.classes.find((x) => x.code === e.dataset.u); if (v > 0 && v < 1) c.U = v; userChange(); rerender(); }));
+      document.querySelectorAll('[data-cn]').forEach((e) => (e.onchange = () => { const v = Math.round(num(e.value)); D.custom[e.dataset.cn] = Number.isFinite(v) && v >= 0 ? v : 0; userChange(); rerender(); }));
+    },
+    () => {
+      const c = S.cons, pos = (id) => { const v = num($(id).value); return Number.isFinite(v) && v >= 0 ? v : 0; };
+      if ($('cmin')) $('cmin').onchange = () => { c.minDist = pos('cmin'); userChange(); rerender(); };
+      if ($('cedge')) $('cedge').onchange = () => { c.edge = pos('cedge'); userChange(); rerender(); };
+      if ($('cbak')) $('cbak').onchange = () => { c.backups = Math.round(pos('cbak')); c.spareMode = 'number'; userChange(); rerender(); };
+      if ($('cpct') && !$('cpct').disabled) $('cpct').onchange = () => { c.sparePct = Math.min(100, pos('cpct')); c.spareMode = 'percent'; userChange(); rerender(); };
+      document.querySelectorAll('input[name="cspm"]').forEach((e) => (e.onchange = () => { c.spareMode = e.value === 'number' ? 'number' : 'percent'; userChange(); rerender(); }));
+      if ($('cpx')) $('cpx').onclick = () => { const m = /\(([\d.]+) m\)/.exec($('cpx').textContent); c.minDist = m ? +m[1] : c.minDist; userChange(); rerender(); };
+      if ($('fdist')) $('fdist').onclick = () => { const P = plan(), nd = easierDistance(P); S.carry = ['The minimum distance was lowered from ' + metres(c.minDist) + ' to ' + metres(nd) + ' so that every class can reach its number of points.']; c.minDist = nd; invalidateDraw(); rerender(); };
+      if ($('ffew')) $('ffew').onclick = () => {
+        const P = plan(), F = feasibility(P), cut = [];
+        S.design.custom = {};
+        /* the largest number of main points that fits together with its spare points */
+        const fitMain = (lim) => { let n = lim; while (n > 1 && n + spareOne(n) > lim) n--; return Math.max(1, n); };
+        P.C.forEach((cl, i) => { const f = F[i], n = tight(f) ? fitMain(fitLimit(f)) : P.nh[i]; if (n < P.nh[i]) cut.push(cl.name + ' from ' + P.nh[i] + ' to ' + n); S.design.custom[cl.code] = n; });
+        S.design.alloc = 'custom';
+        S.carry = ['Fewer points were planned in the classes that could not hold their number at ' + metres(c.minDist) + ' apart (' + cut.join('; ') + '); the other classes keep the number of the ' + ALLOCS[P.alloc].toLowerCase() + ' allocation.'];
+        invalidateDraw(); rerender();
+      };
+      if ($('fscale')) $('fscale').onclick = () => {
+        const P = plan(), F = feasibility(P), f = Math.min.apply(null, F.map((x) => fitLimit(x) / x.want).concat([1]));
+        S.carry = ['All classes were scaled down to ' + pct(f, 0) + ' of their planned number so that the points fit at ' + metres(c.minDist) + ' apart.'];
+        if (P.strat) { S.design.alloc = 'custom'; S.design.custom = {}; P.C.forEach((cl, i) => { S.design.custom[cl.code] = Math.max(1, Math.floor(P.nh[i] * f)); }); if (c.spareMode === 'number') c.backups = Math.floor(c.backups * f); }
+        else S.design.nUser = Math.max(1, Math.floor(P.n * f));
+        invalidateDraw(); rerender();
+      };
+    },
+    () => {
+      if ($('seed')) $('seed').onchange = () => { const v = intIn('seed', 0); if (v != null) S.seed = v >>> 0; invalidateDraw(); rerender(); };
+      if ($('newseed')) $('newseed').onclick = () => { S.seed = PV.newSeed(); invalidateDraw(); rerender(); };
+      if ($('draw')) $('draw').onclick = () => runDraw();
+      if ($('sfew')) $('sfew').onclick = () => resolveShort('fewer');
+      if ($('sdist')) $('sdist').onclick = () => resolveShort('distance');
+      if ($('sscale')) $('sscale').onclick = () => resolveShort('scale');
+      const o = S.out;
+      if ($('dcsv')) $('dcsv').onclick = () => PV.download(o.csvName, o.csv, 'text/csv;charset=utf-8');
+      if ($('dint')) $('dint').onclick = () => PV.download(o.intName, o.intCsv, 'text/csv;charset=utf-8');
+      if ($('dgj')) $('dgj').onclick = () => PV.download(o.gjName, o.geojson, 'application/geo+json;charset=utf-8');
+      if ($('djson')) $('djson').onclick = () => PV.download(o.jsonName, o.json, 'application/json;charset=utf-8');
+      if ($('pframe')) $('pframe').srcdoc = o.html;
+      if ($('dprint')) $('dprint').onclick = () => { const w = $('pframe').contentWindow; w.focus(); w.print(); };
+    }
+  ];
+
+  /* ---------------------------------------------- start ---------------------------------------------- */
+  PV.guide.onSkip((page, step, on) => {
+    if (page !== GPAGE) return;
+    if (on && S.aoi) { removeAoi(); return; }
+    rerender();
+  });
+  $('vtag').textContent = PV.VERSION;
+  $('src').href = PV.REPO; $('issue').href = PV.REPO + '/issues/new';
+  renderStep();
+
+  PV._smp = { S, sparePlan, openMap, openAoi, removeAoi, measure, runDraw, resolveShort, plan, feasibility, checks, blocking, exportReady, mapStatus, goStep: (i) => { S.step = i; renderStep(); } };
+})();

@@ -1,0 +1,34 @@
+name: Report a problem
+description: Something did not work as expected.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: "Thank you for the report. Please do not attach data you are not allowed to share; a description of the file (format, size, bands, coordinate system) is usually enough."
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: App version
+      description: Shown at the bottom of the page, for example v0.1.0.
+  - type: dropdown
+    id: step
+    attributes:
+      label: Where did it happen?
+      options: [Raster, Bands, Points, Coordinate systems, Classes and views, Session, Labelling, Export, Other]
+  - type: textarea
+    id: data
+    attributes:
+      label: About your data
+      description: Raster format, size, number of bands, data type, tiled or not, coordinate system; points format and coordinate system.
+  - type: input
+    id: browser
+    attributes:
+      label: Browser and operating system
+      placeholder: Edge 131 on Windows 11

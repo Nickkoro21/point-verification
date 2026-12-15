@@ -1,0 +1,22 @@
+/* Point Verification: styles of the compare page (the report itself carries its own styles, in js/report.js). AGPL-3.0-or-later */
+.content{max-width:980px}
+table.kv th.r,table.kv td.r{text-align:right}
+table.kv code{font-size:13px}
+.sw{display:inline-block;width:12px;height:12px;border-radius:2px;margin-right:7px;vertical-align:-1px;border:1px solid rgba(0,0,0,.25)}
+.maptab td{vertical-align:top}
+.maptab tr.nop td{color:var(--muted)}
+.maptab select.inp{min-width:190px}
+.tag{display:inline-block;font-size:12px;padding:1px 8px;border-radius:10px;background:var(--haze);border:1px solid var(--mist);color:var(--slate)}
+.tag.pass{background:var(--passbg);border-color:#9fd3b9;color:var(--pass)}
+.tag.warn{background:var(--warnbg);border-color:#f0c87a;color:var(--warn)}
+.tag.fail{background:var(--failbg);border-color:#f0b4af;color:var(--fail)}
+.confirmrow{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:16px;padding:12px 14px;background:var(--white);border:1px solid var(--mist);border-left:3px solid var(--aegean);border-radius:var(--r)}
+.dopt{display:flex;gap:12px;align-items:flex-start;padding:14px 16px;margin-bottom:10px;background:var(--white);border:1px solid var(--mist);border-radius:var(--r);cursor:pointer}
+.dopt:hover{border-color:var(--aegean)}
+.dopt.sel{border-color:var(--aegean);box-shadow:inset 3px 0 0 var(--aegean)}
+.dopt input{margin-top:4px}
+.dopt b{display:block;color:var(--ink);margin-bottom:2px}
+.dopt .muted{display:block;max-width:70ch}
+ul.open{margin:6px 0 0;padding-left:18px}
+.rbar{display:flex;gap:10px;flex-wrap:wrap;margin:0 0 12px}
+.rframe{width:100%;height:calc(100vh - 150px);min-height:640px;border:1px solid var(--mist);border-radius:var(--r);background:#dfe5ea}

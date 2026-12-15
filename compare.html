@@ -1,0 +1,59 @@
+<!doctype html>
+<!-- Point Verification: compare a classified map with reference labels and build the report. AGPL-3.0-or-later
+     Copyright (C) 2026 the authors. Third-party libraries in vendor/ keep their own licences (vendor/licenses/). -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Point Verification: compare a map with reference labels</title>
+<meta name="description" content="Compare a classified map with the reference labels of one or more interpreters and get a checked, printable accuracy assessment report. Runs in the browser; files are never uploaded.">
+<link rel="icon" href="assets/rsgis_icon.png">
+<link rel="stylesheet" href="css/app.css">
+<link rel="stylesheet" href="css/report.css">
+</head>
+<body>
+<header class="app">
+  <img class="icon" src="assets/rsgis_icon.png" alt="">
+  <a class="wm" id="brand" href="index.html" title="Back to the start page" style="text-decoration:none"><b>Point Verification</b><span>compare and report</span></a>
+  <a href="https://rsgis.aegean.gr/" target="_blank" rel="noopener" class="grpl" style="margin-left:auto"><img class="grp" src="assets/rsgis_logo.png" alt="Remote Sensing and GIS research group, Department of Geography, University of the Aegean"></a>
+</header>
+<noscript><div class="note fail" style="margin:20px">Point Verification needs JavaScript.</div></noscript>
+
+<main>
+<section class="screen on" id="s-setup">
+  <div class="setup">
+    <nav class="steps" aria-label="Steps"><ol id="stepList"></ol><div id="stepLegend"></div></nav>
+    <div class="content" id="stepBody"></div>
+    <aside class="checks" aria-label="Checks" aria-live="polite">
+      <h3>Checks</h3>
+      <div class="muted">Updated as you go. The report stays locked while a check is marked ✕ or ·.</div>
+      <div id="checkList"></div>
+    </aside>
+  </div>
+</section>
+</main>
+
+<footer class="app">
+  <span>Point Verification <span id="vtag"></span></span>
+  <a href="https://rsgis.aegean.gr/" target="_blank" rel="noopener">Remote Sensing &amp; GIS research group, University of the Aegean</a>
+  <span>Free software, <a href="LICENSE" target="_blank">AGPL-3.0</a></span>
+  <span class="sp"><a id="src" href="#" target="_blank" rel="noopener">Source code and how to cite</a></span>
+  <a id="issue" href="#" target="_blank" rel="noopener">Report a problem</a>
+</footer>
+<div class="toast" id="toast" role="status"></div>
+
+<script src="vendor/geotiff-2.1.3.min.js"></script>
+<script src="vendor/proj4-2.23.0.min.js"></script>
+<script src="vendor/papaparse-5.7.2.min.js"></script>
+<script src="vendor/shp-6.2.0.min.js"></script>
+<script src="js/util.js"></script>
+<script src="js/guide.js"></script>
+<script src="js/brand.js"></script>
+<script src="js/crs.js"></script>
+<script src="js/raster.js"></script>
+<script src="js/accuracy.js"></script>
+<script src="js/mapclass.js"></script>
+<script src="js/report.js"></script>
+<script src="js/compare.js"></script>
+</body>
+</html>

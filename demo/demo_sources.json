@@ -1,0 +1,99 @@
+{
+  "window_epsg": 32635,
+  "window_bounds": [
+    455070.0,
+    4330210.0,
+    463070.0,
+    4338210.0
+  ],
+  "sentinel2": {
+    "file": "sentinel2_l2a_lesvos_demo.tif",
+    "bytes": 17573259,
+    "SOURCE": "Sentinel-2 L2A, Element 84 Earth Search (AWS open data)",
+    "ITEM": "S2A_35SMD_20250920_0_L2A",
+    "DATETIME": "2025-09-20T09:09:46.660000Z",
+    "CLOUD_COVER": "0.333705",
+    "UNITS": "surface reflectance (scale and offset applied)",
+    "LICENCE": "Contains modified Copernicus Sentinel data, free, full and open"
+  },
+  "landsat9": {
+    "file": "landsat9_c2l2_lesvos_demo.tif",
+    "bytes": 1944619,
+    "SOURCE": "Landsat 9 Collection 2 Level-2, Microsoft Planetary Computer",
+    "ITEM": "LC09_L2SP_181033_20250916_02_T1",
+    "DATETIME": "2025-09-16T08:52:35.579595Z",
+    "CLOUD_COVER": "0.04",
+    "UNITS": "surface reflectance; Thermal = surface temperature in degrees Celsius",
+    "LICENCE": "Landsat data courtesy of the U.S. Geological Survey (public domain)"
+  },
+  "worldcover": {
+    "file": "worldcover_2021_v200_lesvos_demo.tif",
+    "bytes": 81770,
+    "SOURCE": "ESA WorldCover 10 m 2021 v200, Microsoft Planetary Computer",
+    "ITEM": "ESA_WorldCover_10m_2021_v200_N39E024",
+    "DATETIME": "2021",
+    "UNITS": "class code (10 to 100)",
+    "LICENCE": "\u00a9 ESA WorldCover project / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium (CC BY 4.0)",
+    "polygons": {
+      "file": "worldcover_demo.gpkg",
+      "bytes": 2064384,
+      "layer": "worldcover",
+      "field": "class_code",
+      "epsg": 32635,
+      "features": 3736,
+      "how": "warped to 10 m UTM with nearest neighbour, then polygonized (4-connected)"
+    }
+  },
+  "synthetic_labels": {
+    "interp-A": {
+      "file": "synthetic_labels_interp-A.csv",
+      "record": "synthetic_record_interp-A.json",
+      "points": 60,
+      "with_class": 59,
+      "agree_with_worldcover": 50,
+      "unclear": 1,
+      "unlabelled": 0,
+      "note": "SYNTHETIC, for testing only"
+    },
+    "interp-B": {
+      "file": "synthetic_labels_interp-B.csv",
+      "record": "synthetic_record_interp-B.json",
+      "points": 60,
+      "with_class": 57,
+      "agree_with_worldcover": 43,
+      "unclear": 2,
+      "unlabelled": 1,
+      "note": "SYNTHETIC, for testing only"
+    }
+  },
+  "area_of_interest": {
+    "file": "aoi_demo.geojson",
+    "bytes": 525,
+    "epsg": 4326,
+    "how": "drawn by hand for the demo of sample.html: one polygon with a hole inside the demo window; not derived from any data set"
+  },
+  "points": {
+    "files": {
+      "points_demo_utm.csv": 1847,
+      "points_demo_latlon.csv": 1843,
+      "points_demo_wgs84.geojson": 8631,
+      "points_demo_utm.gpkg": 98304,
+      "points_demo_utm_shp.zip": 13154
+    },
+    "points": 61,
+    "id_field": "pid",
+    "epsg": {
+      "points_demo_utm.csv": 32635,
+      "points_demo_utm.gpkg": 32635,
+      "points_demo_utm_shp.zip": 32635,
+      "points_demo_latlon.csv": 4326,
+      "points_demo_wgs84.geojson": 4326
+    },
+    "how": "60 points drawn at random inside the demo window for testing, plus D061 placed outside the raster on purpose; the same points in five formats. Not reference data and not taken from any data set."
+  },
+  "classes": {
+    "file": "classes_demo.json",
+    "bytes": 451,
+    "how": "seven example class names, written for the demo after the main ESA WorldCover classes"
+  }
+}
