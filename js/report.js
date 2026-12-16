@@ -195,7 +195,8 @@
        different pixels for the same project are named in the notes */
     const srcs = inp.labels.map((L) => (L.record && L.record.obj.project && L.record.obj.project.raster ? L.record.obj.project.raster : null));
     srcs.forEach((r) => { if (r && r.source && r.source.credit && !credits.some((c) => creditKey(c.text) === creditKey(r.source.credit))) credits.push({ what: r.name, text: r.source.credit }); });
-    const shas = srcs.map((r) => (r && r.content_sha256) || '').filter(Boolean);
+    srcs.forEach((r) => { const s = r && r.composite && r.composite.satellite; if (s && s.credit && !credits.some((c) => creditKey(c.text) === creditKey(s.credit))) credits.push({ what: r.name, text: s.credit }); });   // satellite bands added to an image (js/composite.js)
+    const shas = srcs.map((r) => (r && (r.content_sha256 || (r.composite && r.composite.satellite_sha256))) || '').filter(Boolean);
     if (new Set(shas).size > 1) note('provenance', 'The interpreters did not all see the same image: the checksums of the pixels in their records differ.');
 
     if (inp.overlaps) note('provenance', inp.overlaps + (inp.overlaps === 1 ? ' point lies' : ' points lie') + ' on overlapping polygons; the first polygon found gives the class.');
@@ -375,6 +376,7 @@
   const crsShort = (c) => (c.code ? 'EPSG:' + c.code : c.name && c.name !== 'Custom system' ? c.name : 'a custom system');
   /* the raster of a record in one line; an image found with "Find imagery" names its collection, scene, date, provider and grid */
   function imageryText(r) {
+    if (r.composite && r.composite.satellite) return compositeText(r);
     const s = r.source;
     if (!s || s.kind !== 'stac') return r.name;
     const d = s.datetime ? new Date(s.datetime).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }) : '';
@@ -382,6 +384,16 @@
     const coarse = (s.bands || []).filter((b) => b.native_pixel > s.grid.pixel * (1 + 1e-9));
     return [s.title || s.collection, 'item ' + s.item, d, s.provider].filter(Boolean).join(', ') + '; ' + (s.bands || []).length + ' bands at ' + px(s.grid.pixel) +
       (coarse.length ? ', ' + px(coarse[0].native_pixel) + ' bands by ' + (s.resampling === 'bilinear' ? 'bilinear' : 'nearest') : '') + (r.content_sha256 ? '; pixel checksum ' + String(r.content_sha256).slice(0, 12) : '');
+  }
+  /* the user's image with bands of a satellite image added on its grid (js/composite.js) */
+  function compositeText(r) {
+    const c = r.composite, s = c.satellite, g = c.target_grid || {}, deg = g.crs && g.crs.units === 'degree';
+    const px = (v, d) => (d ? +(v * 3600).toPrecision(3) + '″' : v < 1 ? +(v * 100).toPrecision(2) + ' cm' : +(+v).toPrecision(6) + ' m');
+    const d = s.datetime ? new Date(s.datetime).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }) : '';
+    const sp = Array.from(new Set((s.bands || []).map((b) => b.native_pixel))).map((v) => px(v, String(s.crs) === 'EPSG:4326')).join(' and ');
+    return ((c.base && c.base.name) || r.name) + ' with ' + (s.bands || []).length + ' bands of ' + [s.title || s.collection, 'item ' + s.item, d, s.provider].filter(Boolean).join(', ') + ' added: ' +
+      (s.bands || []).map((b) => String(b.name).replace(/^RedEdge(\d)$/, 'Red edge $1').replace(/^SWIR(\d)$/, 'SWIR $1')).join(', ') + ' (' + sp + ' pixels), resampled by ' + c.resampling + ' onto the ' + px(Math.abs((g.pixel || [r.pixel])[0]), deg) + ' pixels of the image' +
+      (c.satellite_sha256 ? '; satellite checksum ' + String(c.satellite_sha256).slice(0, 12) : '');
   }
   const crsText = (c) => (c ? esc(c.code ? PV.crs.label(c) + ' ' + c.name : c.name || 'Custom system') + ' <span class="src">' + esc(c.source) + '</span>' : NA);
   const sha = (s) => (s ? '<span class="sha">' + esc(s) + '</span>' : NA);
@@ -888,5 +900,5 @@
     return text;
   }
 
-  PV.report = { UNCLEAR, KEEP, EXCLUDE, POINTS_FILES, KEEP_SUFFIX, TOP_CONFUSED, SHEET, REFS, FIG, GROUP, DRAFT_WORD, INCOMPLETE_WORD, build, html, fitted, measureFigure, tablesCsv, tableRows, disagreementsCsv, unfinished };
+  PV.report = { UNCLEAR, KEEP, EXCLUDE, POINTS_FILES, KEEP_SUFFIX, TOP_CONFUSED, SHEET, REFS, FIG, GROUP, DRAFT_WORD, INCOMPLETE_WORD, build, html, fitted, measureFigure, tablesCsv, tableRows, disagreementsCsv, unfinished, imageryText };
 })();

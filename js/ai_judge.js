@@ -37,6 +37,7 @@
 
   /* decisions and second looks are kept in this browser, per set of label files, so a reload loses nothing */
   function sync() {
+    checkLater();                                          // a raster opened before the project record of step 2: check it now
     const k = interpreters().length >= 2 ? 'pv1:adj:' + interpreters().map((L) => L.sha256.slice(0, 12)).sort().join('-') : '';
     if (k === J.key) return;
     J.key = k; J.decisions = {}; J.second = {}; J.stats = blank(); J.imgs = {}; J.P = null; J.run = null;
@@ -60,7 +61,8 @@
     if (x) { J.project = x.pr; J.projFrom = x.from; }
     return J.project;
   }
-  const ready = () => !!(project() && J.R && !J.fileErr);
+  /* ready once this raster has been checked against this project (verify()), in whichever order the two came */
+  const ready = () => !!(project() && J.R && !J.fileErr && J.okR === J.R && J.okPr === project());
   function classList() {
     const pr = project();
     const names = pr ? pr.classes.map((c) => c.name.trim()) : (CS().refClasses || []).filter((c) => norm(c) !== norm(UNCLEAR));
@@ -85,10 +87,41 @@
       } catch (e) { J.fileErr = f.name + ': ' + ((e && e.message) || e).replace(/\.$/, '') + '.'; }
       J.loading = false;
     }
-    const pr = project();
-    if (!J.fileErr && pr && J.R && J.R.fingerprint !== pr.raster.fingerprint) J.fileErr = 'This is not the raster of the project. ' + (fromCatalogue() ? 'Press Load the project image.' : 'Open ' + pr.raster.name + '.');
+    await verify();
     render(); changed();
     if (ready()) buildImages();
+  }
+  /* the raster against the project, in whichever order they came: after files are opened here, and again when the
+     project arrives later (a project record added in step 2 after the raster was opened; sync() calls checkLater) */
+  const unchecked = () => { const pr = project(); return !!(pr && J.R && !J.fileErr && !J.verifying && (J.okR !== J.R || J.okPr !== pr)); };
+  async function verify() {
+    const pr = project();
+    if (!pr || !J.R || J.fileErr || J.verifying) return;
+    J.verifying = true;
+    try {
+      if (pr.raster.composite && PV.composite && J.R.fingerprint !== pr.raster.fingerprint) await addBands(pr);   // satellite bands added to the user's image (js/composite.js)
+      if (!J.fileErr && J.R && J.R.fingerprint !== pr.raster.fingerprint) J.fileErr = 'This is not the raster of the project. ' + (fromCatalogue() ? 'Press Load the project image.' : 'Open ' + pr.raster.name + '.');
+      /* a GeoTIFF copy of a catalogue image ("Save a copy as GeoTIFF", js/tiffwrite.js): the same pixels make it the project image */
+      else if (!J.fileErr && J.R && !J.R.virtual && fromCatalogue() && pr.raster.content_sha256 && PV.tiffwrite) {
+        J.loading = true; J.loadMsg = 'Checking the pixels against the project image…'; render();
+        if (!(await PV.tiffwrite.isCopyOf(J.R, pr.raster))) J.fileErr = 'This GeoTIFF is not a copy of the project image (its pixels differ). Press Load the project image, or open the right copy.';
+      }
+      if (J.fileErr && fromCatalogue() && J.R && !J.R.virtual && !(J.R.contentSha && J.R.contentSha === pr.raster.content_sha256)) J.R = null;   // keeps "Load the project image" in view
+      if (!J.fileErr && J.R) { J.okR = J.R; J.okPr = pr; J.imgs = {}; J.P = null; }
+    } finally { J.verifying = false; J.loading = false; J.loadMsg = ''; }
+  }
+  function checkLater() {
+    if (!unchecked()) return;
+    verify().then(() => { render(); changed(); if (ready()) buildImages(); }, (e) => console.error(e));
+  }
+  /* the user's image of a project that added satellite bands to it (js/composite.js): the bands are read again on its grid */
+  async function addBands(pr) {
+    const c = pr.raster.composite;
+    if (!PV.composite.isBase(J.R, c)) { J.fileErr = 'This is not the raster of the project. Open ' + c.base.name + '.'; return; }
+    J.loading = true; J.loadMsg = 'Adding the satellite bands of the project…'; render();
+    try { J.R = await PV.composite.rebuild(J.R, c, { again: 'open the raster again', onProgress: (m) => { J.loadMsg = m; const el = $('rsLoadMsg'); if (el) el.textContent = m; } }); J.imgs = {}; J.P = null; }
+    catch (e) { J.fileErr = String((e && e.userMsg) || (e && e.message) || e); J.R = null; }
+    J.loading = false; J.loadMsg = '';
   }
   /* a project image from "Find free satellite imagery" has no file: it is read again from the catalogue (js/vraster.js) */
   const fromCatalogue = () => { const pr = project(); return !!(pr && pr.raster && pr.raster.source); };
@@ -102,7 +135,7 @@
     try {
       const R = await PV.vraster.build(pr.raster.source, { onProgress: prog });
       if (pr.raster.content_sha256 && R.contentSha !== pr.raster.content_sha256) J.fileErr = 'The image read from the catalogue is not the project image (its pixels changed). Ask the coordinator for a GeoTIFF copy.';
-      else { J.R = R; J.imgs = {}; J.P = null; }
+      else { J.R = R; J.imgs = {}; J.P = null; J.okR = R; J.okPr = pr; }
     } catch (e) {
       J.fileErr = 'The project image could not be loaded: ' + String((e && e.userMsg) || (e && e.message) || e).replace(/\.$/, '') + '. Check your connection, or ask the coordinator for a GeoTIFF copy.';
       if (PV.vraster._opened) PV.vraster._opened.clear();
@@ -135,7 +168,7 @@
     if (!q) return (J.imgs[p.id] = { size, out: true });
     q.vals = await PV.raster.readPixel(J.R, q.col, q.row);
     const g = await PV.aiGrid.build({ R: v.R, q, views: v.views, mags: v.mags, chipPx: v.chipPx, roles: v.roles, stretch: v.stretch, isND: v.isND, units: v.units, size });
-    return (J.imgs[p.id] = { size, b64: g.b64, w: g.w, h: g.h, vals: PV.aiGrid.valuesText(v.roles, q.vals, v.isND), nodata: PV.raster.pixelIsNoData(J.R, q.vals) });
+    return (J.imgs[p.id] = { size, b64: g.b64, w: g.w, h: g.h, vals: PV.aiGrid.valuesText(v.roles, q.vals, v.isND, v.R), nodata: PV.raster.pixelIsNoData(J.R, q.vals) });
   }
   async function buildImages() {
     if (J.imgBusy || !ready()) return;
@@ -387,7 +420,8 @@
     h += '<div class="rsset"><label class="row"><b>Your id</b><input class="inp" id="rsAdj" autocomplete="off" spellcheck="false" placeholder="a pseudonym, never a name" value="' + esc(J.adj) + '"></label>' +
       (fromCatalogue() && !J.R
         ? '<div class="drop" id="rsDrop"><button class="btn" id="rsLoadImg"' + (J.loading ? ' disabled' : '') + '>Load the project image</button><input type="file" id="rsFiles" accept=".json,.tif,.tiff" multiple hidden>' +
-          '<span class="muted">read again from the free catalogue, to see each point as the interpreters did (optional)</span></div>'
+          '<span class="muted">read again from the free catalogue, to see each point as the interpreters did (optional)</span>' +
+          (PV.tiffwrite ? '<label class="lnk" for="rsFiles" id="rsCopy">or open a GeoTIFF copy</label>' : '') + '</div>'
         : '<div class="drop" id="rsDrop"><label class="btn" for="rsFiles">' + (J.R ? 'Change the raster' : 'Open the raster') + '</label><input type="file" id="rsFiles" accept=".json,.tif,.tiff" multiple hidden>' +
           (J.R ? '<span class="fn">' + esc(J.R.name) + '</span>' : '<span class="muted">to see each point as the interpreters did (optional)</span>') + '</div>') +
       (J.R && !pr ? '<div class="note warn">Add a project record in step 2, or drop the project file here, to draw the points.</div>' : '') +

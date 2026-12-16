@@ -1,8 +1,9 @@
-// Point Verification: checks of the fixes made for 0.3.0 (mocked Anthropic API, no key, no cost). AGPL-3.0-or-later
+// Point Verification: checks of the fixes made for 0.3.0 and 0.4.0 (mocked Anthropic API, no key, no cost). AGPL-3.0-or-later
 // Usage: node tests/e2e_release.js      (after tests/e2e_ai.js, whose label files and records it reuses)
 // The assistant counts a broken or stopped answer against the cap and the tab; the assistant has its own trace; a project
 // whose image came from "find free satellite imagery" can load it in Resolve disagreements; Continue of step 1 is a plain
-// button until a raster is open; a point whose retry does not fit under the cap is not sent again in the same run.
+// button until a raster is open, and while Find imagery is open (also with a raster, 0.4.0); a point whose retry does not fit under the cap is not sent again in the same run, in
+// the AI interpreter and in the AI second look of Resolve disagreements.
 const puppeteer = require('puppeteer-core');
 const fs = require('fs');
 const path = require('path');
@@ -91,7 +92,7 @@ async function deferredRun() {
 
   /* ---------- 1. the assistant: broken and stopped answers are billed, so they count ---------- */
   let p = await open('sample.html');
-  check(await E(p, 'PV.VERSION') === '0.3.0', 'PV.VERSION is 0.3.0');
+  check(await E(p, 'PV.VERSION') === '0.4.0', 'PV.VERSION is 0.4.0');
   await connect(p);
   const ask = async (mode, stopIt) => {
     await E(p, 'window.__streamMode = ' + JSON.stringify(mode));
@@ -131,7 +132,12 @@ async function deferredRun() {
   await p.screenshot({ path: OUT + '/step1_find_open.png' });
   await (await p.$('#rfile')).uploadFile(RAS); await W(p, 'PV.state.R'); await sleep(300);
   await p.click('[data-step="0"]'); await sleep(200);
-  check(await E(p, 'document.getElementById("fw").className') === 'btn pri', 'with a raster open, Continue is primary again');
+  if (!(await E(p, '!!document.getElementById("stacPanel")'))) { await p.click('#stacOpen'); await sleep(300); }
+  const pri2 = await E(p, '[...document.querySelectorAll("#stepBody .btn.pri")].map((b) => b.innerText)');
+  check(await E(p, '!!document.getElementById("stacPanel")') && pri2.length === 1 && pri2[0] === 'Find images', 'with a raster and Find imagery open, Find images is the only primary button (' + pri2.join(', ') + ')');
+  await p.screenshot({ path: OUT + '/step1_raster_find_open.png' });
+  await p.click('#stacClose'); await sleep(300);
+  check(await E(p, 'document.getElementById("fw").className') === 'btn pri', 'with a raster open and Find imagery closed, Continue is primary again');
   await p.close();
 
   /* ---------- 3. Resolve disagreements for a project whose image came from Find imagery ---------- */
@@ -172,6 +178,52 @@ async function deferredRun() {
   await sleep(1500);
   check(/Second look at \d+ disagreements/.test(await E(p, 'document.getElementById("aiBody").innerText')) && await E(p, '!!document.getElementById("ajStart")'), 'the AI card then offers Start');
   await p.screenshot({ path: OUT + '/resolve_catalogue_loaded.png' });
+
+  /* ---------- 4. the AI second look (js/ai_judge.js): a point whose retry does not fit under the cap is set aside ---------- */
+  /* PV.ai.messages is replaced in the page, so no request leaves it. The first point sent stops at max_tokens whenever it
+     is sent with 3000 tokens and answers with 6000; every other point answers at once. The worst cost of a request is
+     max_tokens / 1e5 dollars: a first try reserves $0.03, a retry $0.06. With a cap of $0.08 the retry of the first point
+     ($0.03 spent + $0.03 reserved + $0.03 more) does not fit, while every other point ($0.0001 each) does. */
+  await E(p, `(() => {
+    const names = PV.aiJudge._test.params().names; let first = null;
+    window.__judge = [];
+    PV.ai.worstCost = (id, inTok, maxTok) => maxTok / 1e5;
+    PV.ai.setSettings({ cap: 0.08 });
+    PV.ai.messages = async (body) => {
+      const key = JSON.stringify(body.messages[0].content);
+      if (first == null) first = key;
+      const cut = key === first && body.max_tokens < 6000;
+      window.__judge.push((key === first ? 'A' : 'x') + ':' + body.max_tokens);
+      await new Promise((r) => setTimeout(r, 5));
+      return { ok: true, usd: cut ? 0.03 : 0.0001, tokens: { input: 1, output: 1, thinking: 0, cache_read: 0, cache_write: 0 }, stop: cut ? 'max_tokens' : 'end_turn', retries: 0,
+        json: { content: [{ type: 'text', text: cut ? '{"label":"' : JSON.stringify({ label: names[0], confidence: 'high', reason: 'test' }) }] } };
+    };
+  })()`);
+  await sleep(300);
+  await E(p, 'document.getElementById("ajStart").click()');
+  await W(p, '["capped", "done", "paused"].includes(PV.aiJudge.state().phase)', 30000).catch(() => {});
+  await sleep(300);
+  const judgeState = () => E(p, `(() => {
+    const J = PV.aiJudge._test.J, run = J.run || {}, d = PV.aiJudge._test.split().dis;
+    return { phase: run.phase, msg: run.msg || '', sent: window.__judge.slice(), deferred: [...(run.deferred || [])], looks: Object.keys(J.second).length,
+      missing: d.filter((q) => !J.second[q.id] && !(J.imgs[q.id] && J.imgs[q.id].out)).map((q) => q.id), second: J.second,
+      card: document.getElementById('aiBody').innerText, raise: (document.getElementById('ajRaise') || {}).className || '', resume: (document.getElementById('ajResume') || {}).className || '' };
+  })()`);
+  const j1 = await judgeState();
+  const others = j1.sent.filter((s) => s[0] === 'x');
+  check(j1.phase === 'capped' && j1.sent[0] === 'A:3000' && j1.sent.filter((s) => s[0] === 'A').length === 1 && others.length === j1.looks && others.length > 0 && others.every((s) => s === 'x:3000'),
+    'second look: the point whose retry does not fit under the cap is not sent again in the same run, the other ' + others.length + ' points are (' + j1.sent.slice(0, 4).join(',') + (j1.sent.length > 4 ? ',…' : '') + ')');
+  check(j1.deferred.length === 1 && JSON.stringify(j1.missing) === JSON.stringify(j1.deferred) && !j1.second[j1.deferred[0]],
+    'second look: that point is set aside without a second look, and it is the only point left (' + j1.deferred.join(',') + ')');
+  check(new RegExp('^The next point could pass your cap of \\$0\\.08\\. Raise the cap or stop here; ' + j1.looks + ' second looks? saved\\.$').test(j1.msg) && /Stopped at your cap/.test(j1.card) && j1.raise === 'btn pri' && j1.resume === 'btn',
+    'second look: the run ends as capped: "' + j1.msg + '", with Raise the cap as the one primary button and Resume plain');
+  await p.screenshot({ path: OUT + '/resolve_second_look_capped.png' });
+  await E(p, 'PV.ai.setSettings({ cap: 1 })'); await sleep(300);
+  await E(p, 'document.getElementById("ajResume").click()');
+  await W(p, 'PV.aiJudge.state().phase === "done"', 30000).catch(() => {});
+  const j2 = await judgeState(), names = await E(p, 'PV.aiJudge._test.params().names');
+  check(j2.phase === 'done' && j2.sent.slice(j1.sent.length).join(',') === 'A:3000,A:6000' && !j2.deferred.length && !j2.missing.length && j2.second[j1.deferred[0]] && j2.second[j1.deferred[0]].label === names[0],
+    'second look: Resume with a higher cap clears the point set aside and tries it again, and its retry now fits (' + j2.sent.slice(j1.sent.length).join(',') + ')');
   await p.close();
 
   check(!errs.length, 'no page errors' + (errs.length ? ': ' + errs.join(' || ') : ''));

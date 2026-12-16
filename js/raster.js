@@ -15,11 +15,23 @@
     if (!keys) return null;
     const proj = keys.ProjectedCSTypeGeoKey, geog = keys.GeographicTypeGeoKey;
     if (proj && proj !== 32767) return PV.crs.fromEpsg(proj, 'from the file') || { code: String(proj), def: null, name: 'EPSG:' + proj, source: 'from the file', units: 'm', missingDef: true };
+    /* a known EPSG code first; the ESRI string (ArcGIS writes one also for EPSG:4326) only when there is none */
+    if (keys.GTModelTypeGeoKey === 2 && geog && geog !== 32767) { const c = PV.crs.fromEpsg(geog, 'from the file'); if (c) return c; }
     const cit = [keys.GTCitationGeoKey, keys.PCSCitationGeoKey, keys.GeogCitationGeoKey].filter(Boolean).join('|');
     const m = /ESRI PE String = (.*)$/s.exec(cit);
     if (m) { try { return PV.crs.fromText(m[1].split('|')[0], 'from the file (ESRI string)'); } catch (e) { /* fall through */ } }
-    if (keys.GTModelTypeGeoKey === 2 && geog && geog !== 32767) return PV.crs.fromEpsg(geog, 'from the file');
     return null;
+  }
+
+  /* the corner of the first pixel, as GDAL gives it. A file marked PixelIsPoint (GTRasterTypeGeoKey 2: Landsat
+     Collection 2, the Copernicus DEM) ties the centre of that pixel, so the corner is half a pixel up and to the left;
+     geotiff.js getOrigin() returns the tie point as stored. */
+  const isPoint = (img) => { try { const k = img.getGeoKeys && img.getGeoKeys(); return !!(k && k.GTRasterTypeGeoKey === 2); } catch (e) { return false; } };
+  function originOf(img) {
+    const o = img.getOrigin();
+    if (!isPoint(img)) return o;
+    const r = img.getResolution();
+    return [o[0] - 0.5 * r[0], o[1] - 0.5 * r[1], o[2]];
   }
 
   /* NoData as people write it: the shortest number that gives the same value in the file's own precision,
@@ -41,6 +53,7 @@
      takes the value of the nearest tile of an earlier pass; if even the first pass does not finish, null. */
   const COARSE_MAX_READS = 12000, COARSE_PARALLEL = 16;
   function canCoarse(R) {
+    if (R && R.coarse) return R.coarse.can();                // satellite bands added to a file (js/composite.js): asks that file
     const fd = R && R.img && R.img.fileDirectory;
     if (!fd || !R.isFile || !R.blob || !R.tiled || fd.Compression !== 1 || !fd.TileOffsets || !fd.TileOffsets.length) return false;
     const bits = fd.BitsPerSample || [8];
@@ -48,6 +61,7 @@
   }
   function coarseLevel(R, bands, opts) {
     opts = opts || {};
+    if (R.coarse) return R.coarse.level(bands, opts);         // js/composite.js
     R._coarse = R._coarse || {};
     const key = bands.join(',');
     if (!R._coarse[key]) R._coarse[key] = readCoarse(R, bands, opts).catch((e) => { delete R._coarse[key]; throw e; });
@@ -137,8 +151,8 @@
       ovr.push({ img: o, factor: W / o.getWidth() });
     }
     ovr.sort((a, b) => a.factor - b.factor);
-    let origin, res, rotated = false;
-    try { origin = img.getOrigin(); res = img.getResolution(); } catch (e) { throw new Error('This TIFF has no georeferencing (no tie point and pixel scale).'); }
+    let origin, res, tie, rotated = false;
+    try { tie = img.getOrigin(); origin = originOf(img); res = img.getResolution(); } catch (e) { throw new Error('This TIFF has no georeferencing (no tie point and pixel scale).'); }
     if (fd.ModelTransformation && (fd.ModelTransformation[1] || fd.ModelTransformation[4])) rotated = true;
     const names = [];
     for (let b = 0; b < nb; b++) {
@@ -161,7 +175,9 @@
     R.nodataText = nodataText(nodata, dtype);
     R.blob = isFile ? source : null;                       // for the coarse preview (one pixel per tile)
     R.fill = nodata != null ? nodata : (R.isFloat ? NaN : 0);
-    R.fingerprint = [R.W, R.H, R.nb, R.dtype, origin[0].toFixed(4), origin[1].toFixed(4), R.px.toPrecision(8)].join('|');
+    /* the tie point as stored in the file, so a PixelIsPoint file keeps the fingerprint it had before 0.4.0 */
+    R.fingerprint = [R.W, R.H, R.nb, R.dtype, tie[0].toFixed(4), tie[1].toFixed(4), R.px.toPrecision(8)].join('|');
+    R.pixelIsPoint = isPoint(img);
     return R;
   }
 
@@ -255,5 +271,5 @@
     map: 'gdaladdo --config TIFF_USE_OVR NO -r mode map.tif'
   };
 
-  PV.raster = { open, toPixel, readPixel, pixelIsNoData, readChip, sampleImage, isND, nodataText, canCoarse, coarseLevel, OVR_CMD };
+  PV.raster = { open, toPixel, readPixel, pixelIsNoData, readChip, sampleImage, isND, nodataText, canCoarse, coarseLevel, originOf, isPoint, OVR_CMD };
 })();

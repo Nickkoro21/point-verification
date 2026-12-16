@@ -492,6 +492,10 @@ async function handle(req) {
       t1 = Date.now(); await useImage(p);
       const L = await E(p, '(() => { const R = PV.state.R; return R && {name: R.name, W: R.W, H: R.H, nb: R.nb, hrefs: R.source.bands.map((b) => b.href)}; })()');
       check(!!L && L.nb === 4 && L.W >= 100 && L.W <= 108 && L.H >= 100 && L.H <= 108 && L.hrefs.every((h) => /blob\.core\.windows\.net/.test(h) && !h.includes('?')), 'Landsat opens with signed reads, plain addresses kept: ' + (L ? L.name + ' in ' + ((Date.now() - t1) / 1000).toFixed(1) + ' s' : await msg(p)));
+      /* Landsat C2 files are PixelIsPoint: the grid must follow the corner GDAL and the catalogue give (proj:transform), not the tie point */
+      const G = await E(p, '(() => { const R = PV.state.R, f = PV.stacState.item && PV.stacState.item.f, a = f && f.assets.red, t = (a && a["proj:transform"]) || (f && f.properties["proj:transform"]); return R && t ? {o: R.origin, t, flag: R.source.pixel_is_point} : null; })()');
+      check(!!G && G.flag === 'as-gdal' && Math.abs(((G.o[0] - G.t[2]) / 30) - Math.round((G.o[0] - G.t[2]) / 30)) < 1e-6 && Math.abs(((G.t[5] - G.o[1]) / 30) - Math.round((G.t[5] - G.o[1]) / 30)) < 1e-6,
+        'Landsat (PixelIsPoint) on the grid of the catalogue and GDAL: origin ' + (G && G.o.join(', ')) + ', proj:transform ' + (G && G.t.slice(0, 6).join(', ')));
     }
     await p.close();
     /* the same from http://localhost: one band */

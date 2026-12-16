@@ -50,6 +50,7 @@
   function area() {
     const S = U.ctx.S;
     if (U.areaMode === 'points') { const p = pointsLL(S); return p.list ? { box: pointsBox(S, p.list) } : { why: p.why }; }
+    if (U.areaMode === 'image') { const b = PV.composite && PV.composite.imageBox(S); return b && b.box ? { box: b.box } : { why: (b && b.why) || 'Open your image in step 1 first, or draw the area.' }; }   // the footprint of the open image (js/composite.js)
     if (U.areaMode === 'view') {
       if (!U.mv) return { why: 'The map is not available. Choose Draw on the map.' };
       const b = U.mv.map.getBounds();
@@ -72,8 +73,8 @@
   /* a project (file or saved) whose image came from a catalogue: one card with one button */
   function top(S) {
     const blk = projSource(S), pr = projRaster(S);
-    if (!blk) return '';
-    if (S.R && S.R.fingerprint === pr.fingerprint) return '';
+    if (!blk) return PV.composite ? PV.composite.top(S) : '';           // a project that adds satellite bands to the user's image (js/composite.js)
+    if (S.R && S.R.fingerprint === pr.fingerprint && (S.R.virtual || !wrongCopy(S.R, pr))) return '';   // a GeoTIFF with other pixels keeps the card (js/tiffwrite.js)
     const L = U.load, d = blk.datetime ? fmtDate(blk.datetime.slice(0, 10)) : '';
     const size = PV.stac.sizeText(blk.area_lonlat);
     return '<div class="stacload" id="stacLoad"><div class="stacload-t"><b>This project uses a satellite image</b><span class="muted">' +
@@ -88,9 +89,23 @@
   }
   /* the entry line under "or URL", and the panel when it is open */
   function entry(S) {
-    if (S.role !== 'coord') return '';
+    if (S.role !== 'coord') return saveLine(S);
     return '<div class="or stac-or"><span class="muted">or</span><button type="button" class="lnk" id="stacOpen" aria-expanded="' + U.open + '" aria-controls="stacPanel">find free satellite imagery</button></div>' +
-      (U.open ? '<section class="stac" id="stacPanel" aria-label="Find imagery"></section>' : '');
+      (U.open ? '<section class="stac" id="stacPanel" aria-label="Find imagery"></section>' : saveLine(S));
+  }
+  /* ---------------- a GeoTIFF copy of the image (js/tiffwrite.js) ---------------- */
+  /* the line "Save a copy as GeoTIFF" under the Raster step, once a satellite image is in use */
+  const saveLine = (S) => (PV.tiffwrite && S.R && S.R.virtual && !S.R.composite && PV.tiffwrite.canSave(S.R) ? '<div class="or stac-or stac-save">' + PV.tiffwrite.linkHtml(true) + '</div>' : '');
+  const wrongCopy = (R, pr) => !!(pr && pr.content_sha256 && R.contentSha && R.contentSha !== pr.content_sha256);
+  /* a GeoTIFF opened for a project whose image came from a catalogue: when its grid matches, compare the pixels.
+     The same pixels make it the project image (its source stays in the project); other pixels give "Not the project image".
+     Called by js/app.js before the raster is taken. */
+  async function checkCopy(S, R) {
+    const pr = projRaster(S);
+    if (!PV.tiffwrite || !R || R.virtual || !pr || !pr.source || !pr.content_sha256 || R.fingerprint !== pr.fingerprint) return;
+    const st = $('rstat'); if (st) st.textContent = 'Checking the pixels against the project image…';
+    if (await PV.tiffwrite.isCopyOf(R, pr)) { R.copyOf = pr.source; R.source = pr.source; }
+    else if (!R.contentSha) R.contentSha = 'unreadable';
   }
 
   /* ---------------- the panel ---------------- */
@@ -106,9 +121,11 @@
   function stage1() {
     const S = U.ctx.S, pts = pointsLL(S), s = src();
     if (U.areaMode === 'points' && !pts.list) U.areaMode = 'draw';
+    const img = !!(PV.composite && PV.composite.canAdd(S));          // "Around my image": the footprint of the open image (js/composite.js)
+    if (U.areaMode === 'image' && !img) U.areaMode = 'draw';
     const radio = (v, t, dis) => '<label class="tog"><input type="radio" name="stacArea" value="' + v + '"' + (U.areaMode === v ? ' checked' : '') + (dis ? ' disabled' : '') + '> ' + t + '</label>';
     return '<div class="stac-r"><span class="stac-l">Area</span><div class="stac-v"><div class="row stac-radios" role="radiogroup" aria-label="Area">' +
-      radio('draw', 'Draw on the map') + radio('points', 'Around my points', !pts.list) + radio('view', 'This map view') + '</div>' +
+      (img ? radio('image', 'Around my image') : '') + radio('draw', 'Draw on the map') + radio('points', 'Around my points', !pts.list) + radio('view', 'This map view') + '</div>' +
       (!pts.list ? '<div class="muted">Around my points: ' + esc(pts.why) + '</div>' : '') + '</div></div>' +
       '<div class="stac-map" id="stacMap"></div>' +
       '<div class="row stac-mapbar">' + (U.areaMode === 'draw' ? '<button type="button" class="btn sm" id="stacDraw">' + (U.drawing ? 'Drawing…' : U.box ? 'Draw again' : 'Draw area') + '</button>' : '') +
@@ -162,7 +179,8 @@
         '<label class="tog"><input type="checkbox" data-b="' + i + '"' + (U.sel.has(i) ? ' checked' : '') + '> ' + esc(b.name.replace(/^RedEdge(\d)$/, 'Red edge $1').replace(/^SWIR(\d)$/, 'SWIR $1')) + '</label>').join('') +
         '</div><span class="muted">' + esc(PV.vraster.fmtPx(px, crs)) + '</span></div>').join('') +
       (s.bands.length > 1 ? '<div class="row stac-quick"><button type="button" class="lnk" id="stacRec">Recommended</button>' + (s.bands.some((b) => b.tc) ? '<span class="muted">·</span><button type="button" class="lnk" id="stacTc">Only true colour</button>' : '') + '</div>' : '') + '</div></div>';
-    if (mixed) {
+    if (cmpOn()) h += PV.composite.optionsHtml(U);                    // an image is open: how the bands are fitted to it (js/composite.js)
+    else if (mixed) {
       h += '<details class="stac-more" id="stacOpts"' + (U.optsOpen ? ' open' : '') + '><summary>More options <span class="muted">pixel size, how ' + esc(PV.vraster.fmtPx(pxs[pxs.length - 1], crs)) + ' bands are filled in</span></summary><div class="stac-more-b">' +
         '<div class="row"><label class="muted" for="stacPx">Pixel size</label><select class="inp" id="stacPx">' + pxs.map((px) => '<option value="' + px + '"' + ((U.pixel || pxs[0]) === px ? ' selected' : '') + '>' + esc(PV.vraster.fmtPx(px, crs)) + '</option>').join('') + '</select></div>' +
         '<div class="row"><label class="tog"><input type="radio" name="stacRs" value="nearest"' + (U.resampling !== 'bilinear' ? ' checked' : '') + '> Keep their pixels (nearest)</label>' +
@@ -170,13 +188,15 @@
         '<div class="muted">Nearest shows each coarser pixel as it is, with no new values. Bilinear blends the four nearest pixels. Finer bands on a coarser pixel size take the mean.</div></div></details>';
     }
     h += '<div class="muted" id="stacEst">' + esc(estText()) + '</div>' + msgBox();
-    h += U.busy ? progHtml('stacU', U.prog) : '<div class="foot"><button class="btn pri" id="stacUse">Use this image</button></div>';
+    h += U.busy ? progHtml('stacU', U.prog) : '<div class="foot">' + (cmpOn() ? '<button class="btn pri" id="stacAdd">Add these bands to my image</button><button class="btn" id="stacUse">Use this image</button>' : '<button class="btn pri" id="stacUse">Use this image</button>') + '</div>';
     return h;
   }
+  const cmpOn = () => !!(PV.composite && U.ctx && PV.composite.canAdd(U.ctx.S));   // a raster from a file is open: its bands can take these (js/composite.js)
   function selBands() { const s = src(); return s.bands.filter((b, i) => U.sel.has(i)); }
   /* the size line under the bands; null when it does not fit (then the message says what to do) */
   function estimateNow() { return U.item && U.sel.size ? PV.vraster.estimate(src(), U.item, selBands(), U.res.area, U.pixel) : null; }
   function estText() {
+    if (cmpOn()) return PV.composite.estText(U);
     if (!U.sel.size) return 'Choose at least one band.';
     const e = estimateNow(); if (!e) return '';
     if (!e.fits || e.small) return '';
@@ -184,6 +204,14 @@
     return 'About ' + mb(e.dl) + ' to download, ' + mb(e.mem * 1.33) + ' in memory. ' + e.W + ' × ' + e.H + ' pixels at ' + e.pixelText + '.';
   }
   function checkEstimate() {
+    if (cmpOn()) {                                                  // the limits of adding the bands; "Use this image" checks its own when pressed
+      const m = PV.composite.problem(U), add = $('stacAdd'), u = $('stacUse');
+      if (!U.busy) setMsg(m);
+      if (add) add.disabled = !U.sel.size || !!m;
+      if (u) u.disabled = !U.sel.size;
+      const el = $('stacEst'); if (el) el.textContent = estText();
+      return;
+    }
     const e = estimateNow(), use = $('stacUse');
     let m = '';
     if (!U.sel.size) m = '';
@@ -266,7 +294,7 @@
     if (!append) {
       const f = roughFit(a.box);
       if (!f.fits) { setMsg(f.big); return; }
-      if (f.small) { setMsg(PV.vraster.tooSmallText); return; }
+      if (f.small && U.areaMode !== 'image') { setMsg(PV.vraster.tooSmallText); return; }   // bands added to an image take its pixels: a small image is fine
     }
     U.busy = true; setMsg('');
     if (!append) { const b = $('stacFind'); if (b) { b.disabled = true; b.textContent = 'Searching…'; } }
@@ -289,7 +317,10 @@
   function pick(it) {
     U.item = it; U.stage = 3; U.msg = '';
     const s = src();
-    if (!U.sel || U.selFor !== s.id) { U.sel = new Set(s.bands.map((b, i) => (b.rec ? i : -1)).filter((i) => i >= 0)); U.selFor = s.id; U.pixel = null; }
+    if (!U.sel || U.selFor !== s.id) {
+      U.sel = new Set(s.bands.map((b, i) => (b.rec ? i : -1)).filter((i) => i >= 0)); U.selFor = s.id; U.pixel = null;
+      if (cmpOn()) U.sel = PV.composite.lacking(U.ctx.S, s) || U.sel;   // an image is open: the bands it lacks (js/composite.js)
+    }
     paint();
   }
   async function use() {
@@ -372,6 +403,7 @@
       const det = $('stacOpts'); if (det) det.ontoggle = () => { U.optsOpen = det.open; };
       on('stacUse', 'onclick', use);
       on('stacUCancel', 'onclick', () => { if (U.abort) U.abort.abort(); });
+      if (cmpOn()) PV.composite.wirePanel(host, U);                  // "Add these bands to my image" and its options (js/composite.js)
       checkEstimate();
     }
   }
@@ -380,11 +412,17 @@
   /* after every render of the Raster step */
   function wire(ctx) {
     U.ctx = ctx;
+    if (PV.tiffwrite) PV.tiffwrite.current = () => ctx.S.R;      // the raster "Save a copy as GeoTIFF" saves
     const b = $('stacOpen');
-    if (b) b.onclick = () => { U.open = !U.open; if (!U.open) stopDrawing(); ctx.rerender(); if (U.open) { const p = $('stacPanel'); if (p) p.scrollIntoView({ block: 'nearest' }); } };
+    if (b) b.onclick = () => {
+      U.open = !U.open; if (!U.open) stopDrawing();
+      if (U.open && U.stage === 1 && U.areaMode === 'draw' && !U.box && PV.composite && PV.composite.canAdd(ctx.S)) U.areaMode = 'image';   // an image is open: around it
+      ctx.rerender(); if (U.open) { const p = $('stacPanel'); if (p) p.scrollIntoView({ block: 'nearest' }); }
+    };
     if ($('stacPanel')) paint();
     const g = $('stacLoadGo'); if (g) g.onclick = loadProject;
     const c = $('stacLCancel'); if (c) c.onclick = () => { if (U.load.abort) U.load.abort.abort(); };
+    if (PV.composite) PV.composite.wire(ctx);                       // the card of a project that adds satellite bands (js/composite.js)
   }
 
   /* ---------------- checks ledger (Raster group) ---------------- */
@@ -392,16 +430,22 @@
     const out = [], R = S.R, pr = projRaster(S);
     if (R && R.virtual && R.source) {
       const s = R.source, d = s.datetime ? fmtDate(s.datetime.slice(0, 10)) : '';
-      out.push({ st: 'pass', t: 'Satellite image from ' + s.provider.replace(/ \(.*\)$/, ''), d: [s.platform, d, s.cloud_cover != null ? 'clouds ' + Math.round(s.cloud_cover) + ' %' : ''].filter(Boolean).join(', ') + '. Held in memory: labelling needs no internet.' });
+      out.push({ st: 'pass', t: 'Satellite image from ' + s.provider.replace(/ \(.*\)$/, ''), d: [s.platform, d, s.cloud_cover != null ? 'clouds ' + Math.round(s.cloud_cover) + ' %' : ''].filter(Boolean).join(', ') + '. Held in memory: labelling needs no internet.',
+        a: PV.tiffwrite && PV.tiffwrite.canSave(R) ? '<div class="d">' + PV.tiffwrite.linkHtml(false) + '</div>' : '' });   // shown by js/app.js after the line
       const px = PV.vraster.fmtPx(R.px, S.rasterCrs || R.crs);
       const coarse = s.bands.filter((b) => b.native_pixel > R.px * (1 + 1e-9)), fine = s.bands.filter((b) => b.native_pixel < R.px * (1 - 1e-9));
       out.push({ st: 'pass', t: R.nb + (R.nb === 1 ? ' band' : ' bands') + ' at ' + px,
         d: [coarse.length ? 'Bands of ' + PV.vraster.fmtPx(coarse[0].native_pixel, R.crs) + (s.resampling === 'bilinear' ? ' are smoothed (bilinear).' : ' keep their pixels (nearest).') : '', fine.length ? 'Finer bands take the mean of their pixels.' : ''].filter(Boolean).join(' ') });
     }
+    if (R && !R.virtual && R.copyOf) out.push({ st: 'pass', t: 'Copy of the project image', d: 'This GeoTIFF has the same pixels as the satellite image of the project.' });
     if (R && pr && pr.content_sha256 && R.fingerprint === pr.fingerprint && R.contentSha && R.contentSha !== pr.content_sha256)
-      out.push({ st: 'fail', t: 'Not the project image', d: 'The image differs from the one the project was set up with (the provider changed the file). Ask the coordinator.' });
+      out.push({ st: 'fail', t: 'Not the project image', d: R.virtual ? 'The image differs from the one the project was set up with (the provider changed the file). Ask the coordinator.'
+        : 'This GeoTIFF has other pixels than the image of the project. Press Load it above, or open the right copy.' });
+    if (PV.composite) PV.composite.checks(S).forEach((c) => out.push(c));   // satellite bands added to the user's image (js/composite.js)
     return out;
   }
 
-  PV.stacpanel = { top, entry, wire, checks, _U: U, _paint: paint };
+  /* the panel is open: its own action is the primary button of step 1, so js/app.js makes Continue plain */
+  const isOpen = () => !!(U.open && U.ctx && U.ctx.S.role === 'coord');
+  PV.stacpanel = { top, entry, wire, checks, checkCopy, isOpen, _U: U, _paint: paint };
 })();

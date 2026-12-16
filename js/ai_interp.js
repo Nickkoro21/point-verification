@@ -217,7 +217,7 @@
     const v = P.v, q = H().point(ctx, id);
     const grid = await PV.aiGrid.build({ R: v.R, q, views: v.views, mags: v.mags, chipPx: v.chipPx, roles: v.roles, stretch: v.stretch, isND: v.isND, units: v.units, size: P.size });
     if (!run || run.phase === 'idle') return;
-    const vals = PV.aiGrid.valuesText(v.roles, q.vals, v.isND), sha = await PV.aiGrid.sha256b64(grid.b64);
+    const vals = PV.aiGrid.valuesText(v.roles, q.vals, v.isND, v.R), sha = await PV.aiGrid.sha256b64(grid.b64);
     let maxTok = MAX_TOKENS, tries = 0;
     for (;;) {
       tries++;

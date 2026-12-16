@@ -35,7 +35,9 @@
     catch (e) { if (e && e.name === 'AbortError') throw e; throw fail('Band ' + name + ' could not be read. Try again; the bands already read are kept.', 'band'); }
     stop(signal);
     if (img.fileDirectory.Compression === 50000) throw fail('This image uses a compression the page cannot read yet (ZSTD). Pick another image.', 'zstd');
-    const o = { img, origin: img.getOrigin(), res: img.getResolution(), w: img.getWidth(), h: img.getHeight(), nodata: img.getGDALNoData() };
+    /* origin: the corner as GDAL places it (a PixelIsPoint file, as Landsat C2 and the Copernicus DEM, half a pixel up
+       and left of its tie point); tie: the tie point as stored, which projects made before 0.4.0 used */
+    const o = { img, origin: PV.raster.originOf(img), tie: img.getOrigin(), res: img.getResolution(), w: img.getWidth(), h: img.getHeight(), nodata: img.getGDALNoData() };
     opened.set(key, o);
     return o;
   }
@@ -119,6 +121,7 @@
       kind: 'stac', api: src.api, provider: src.provider, collection: src.collection, title: src.title, item: f.id,
       datetime: it.datetime || null, platform: it.platform || src.short, cloud_cover: it.cloud, signing: src.signing,
       grid: { crs: 'EPSG:' + crs.code, origin: [x0, yt], pixel: p, width: W, height: H },
+      pixel_is_point: 'as-gdal',                 // PixelIsPoint files placed as GDAL places them; a block without it (0.3.0) keeps their tie point
       area_lonlat: area.map((v) => +v.toFixed(6)),
       resampling: mixed ? (o.resampling === 'bilinear' ? 'bilinear' : 'nearest') : 'none', downsampling: finer ? 'average' : 'none',
       bands, licence: src.licence, credit: src.credit((it.datetime || p0.datetime || '').slice(0, 4))
@@ -246,7 +249,7 @@
     let arrays;
     try {
       arrays = await pool(blk.bands, async (b) => {
-        const kk = [b.href, b.index || 0, b.nodata, JSON.stringify(g), blk.resampling, blk.downsampling].join('|');
+        const kk = [b.href, b.index || 0, b.nodata, JSON.stringify(g), blk.resampling, blk.downsampling, blk.pixel_is_point || ''].join('|');
         if (kept.has(kk)) { done++; return kept.get(kk); }
         stop(o.signal);
         const h = await openBand(b.href, b.name, blk.signing, o.signal);
@@ -254,13 +257,14 @@
         const r = Math.abs(h.res[0]), ry = Math.abs(h.res[1]);
         if (b.native_pixel && Math.abs(r - b.native_pixel) > 1e-6 * r) throw fail('The image differs from the one the project was set up with (the provider changed the file). Ask the coordinator.', 'changed');
         const nd = b.nodata != null ? b.nodata : h.nodata;
+        const ho = blk.pixel_is_point === 'as-gdal' ? h.origin : h.tie;   // the same pixels as when the block was made
         let mode, map, win;
         if (r < p * (1 - 1e-9)) {                     // finer than the grid: mean of k x k
-          const k = Math.round(p / r), a0 = Math.round((x0 - h.origin[0]) / r), b0 = Math.round((h.origin[1] - yt) / ry);
+          const k = Math.round(p / r), a0 = Math.round((x0 - ho[0]) / r), b0 = Math.round((ho[1] - yt) / ry);
           mode = 'average'; map = { k, a0, b0 }; win = [a0, b0, a0 + W * k, b0 + H * k];
         } else {
           mode = r > p * (1 + 1e-9) ? (blk.resampling === 'bilinear' ? 'bilinear' : 'nearest') : 'nearest';
-          map = { u0: (x0 + 0.5 * p - h.origin[0]) / r - 0.5, du: p / r, v0: (h.origin[1] - (yt - 0.5 * p)) / ry - 0.5, dv: p / ry };
+          map = { u0: (x0 + 0.5 * p - ho[0]) / r - 0.5, du: p / r, v0: (ho[1] - (yt - 0.5 * p)) / ry - 0.5, dv: p / ry };
           const uL = map.u0, uR = map.u0 + (W - 1) * map.du, vT = map.v0, vB = map.v0 + (H - 1) * map.dv;
           win = [Math.floor(uL) - 1, Math.floor(vT) - 1, Math.ceil(uR) + 2, Math.ceil(vB) + 2];
         }

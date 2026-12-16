@@ -65,7 +65,7 @@
 
   /* ---------------- checks ledger ---------------- */
   function checks() {
-    const C = [], add = (g, st, t, d) => C.push({ g, st, t, d: d || '' });
+    const C = [], add = (g, st, t, d, a) => C.push({ g, st, t, d: d || '', a: a || '' });   // a: trusted HTML after the line (js/stacpanel.js)
     const R = S.R;
     if (S.role === 'interp') {
       if (!S.project) add('Project', 'pend', 'Open the project file', '');
@@ -82,8 +82,8 @@
       add('Raster', 'pass', 'Pixel size ' + PV.fmt(R.px) + (S.rasterCrs && S.rasterCrs.units === 'degree' ? '°' : ' m'), 'Zoom levels follow it.');
       add('Raster', R.nodata != null ? 'pass' : 'warn', R.nodata != null ? 'NoData ' + PV.raster.nodataText(R.nodata, R.dtype) : 'No NoData value declared', R.nodata != null ? '' : (R.isFloat ? 'Only NaN counts as NoData.' : 'Every value counts as data, also 0.'));
       add('Raster', R.ovr.length ? 'pass' : 'warn', R.ovr.length ? R.ovr.length + ' overview level' + (R.ovr.length > 1 ? 's' : '') : 'No overviews', R.ovr.length ? '' : 'The stretch comes from a fixed sample of tiles; the context view reads more data.');
-      if (S.project && R.fingerprint !== S.project.raster.fingerprint) add('Raster', 'fail', 'Not the project raster', 'Size, bands or position differ from the raster in the project file.');
-      if (PV.stacpanel) PV.stacpanel.checks(S).forEach((c) => add('Raster', c.st, c.t, c.d));   // an image found with "Find imagery" (js/stacpanel.js)
+      if (S.project && R.fingerprint !== S.project.raster.fingerprint && !(PV.composite && PV.composite.isBaseOf(R, S.project.raster))) add('Raster', 'fail', 'Not the project raster', 'Size, bands or position differ from the raster in the project file.');   // the user's image of a composite: js/composite.js says what to do
+      if (PV.stacpanel) PV.stacpanel.checks(S).forEach((c) => add('Raster', c.st, c.t, c.d, c.a));   // an image found with "Find imagery" (js/stacpanel.js)
     }
     if (R) {
       const roles = S.roles.filter((r) => r !== 'Other' && r !== 'Ignore');
@@ -148,7 +148,7 @@
     else if (S.importLab) add('Session', 'pass', S.importLab.rows.length + ' labels to add from ' + S.importLab.name, 'Added when labelling starts.');
     /* continuing a saved project as coordinator: the files should be the ones it was labelled on (an interpreter has the project checks above) */
     if (S.resume && !S.project) {
-      if (S.R && S.R.fingerprint !== S.resume.project.raster.fingerprint) add('Saved project', 'warn', 'Not the raster of the saved project', 'Its saved labels will not show. Open ' + S.resume.project.raster.name + ' to continue it.');
+      if (S.R && S.R.fingerprint !== S.resume.project.raster.fingerprint && !(PV.composite && PV.composite.isBaseOf(S.R, S.resume.project.raster))) add('Saved project', 'warn', 'Not the raster of the saved project', 'Its saved labels will not show. Open ' + S.resume.project.raster.name + ' to continue it.');
       if (S.P && S.P.sha256 !== S.resume.project.points.sha256) add('Saved project', 'warn', 'Not the points file of the saved project', 'Its saved labels will not show. Open ' + S.resume.project.points.name + ' to continue it.');
     }
     PV.guide.ledger(GPAGE).forEach((c) => add(c.g, c.st, c.t, c.d));
@@ -160,7 +160,7 @@
     $('checkList').innerHTML = checks().map((c) => {
       const head = c.g !== g ? '<div class="ckgroup">' + c.g + '</div>' : ''; g = c.g;
       const ic = { pass: '✓', warn: '!', fail: '✕', pend: '·' }[c.st];
-      return head + '<div class="ck ' + c.st + '"><span class="ic" aria-label="' + c.st + '">' + ic + '</span><div class="t"><b>' + esc(c.t) + '</b>' + (c.d ? '<div class="d">' + esc(c.d) + '</div>' : '') + '</div></div>';
+      return head + '<div class="ck ' + c.st + '"><span class="ic" aria-label="' + c.st + '">' + ic + '</span><div class="t"><b>' + esc(c.t) + '</b>' + (c.d ? '<div class="d">' + esc(c.d) + '</div>' : '') + c.a + '</div></div>';
     }).join('');
     const sb = $('startBtn'); if (sb) sb.disabled = blocking();
   }
@@ -176,8 +176,11 @@
     }).join('');
     if ($('stepLegend')) $('stepLegend').innerHTML = PV.guide.legend();
     $('stepList').querySelectorAll('[data-step]').forEach((b) => (b.onclick = () => { S.step = +b.dataset.step; renderStep(); }));
+    /* a redraw while the user types (for example when the stretch finishes) must not take the field away from them */
+    const ae = document.activeElement, keepFocus = ae && ae.id && $('stepBody').contains(ae) && /^(INPUT|TEXTAREA)$/.test(ae.tagName) ?
+      { id: ae.id, s: ae.selectionStart, e: ae.selectionEnd } : null;
     $('stepBody').innerHTML = resumeBar() + BODY[S.step]() + '<div class="foot">' + (S.step > 0 ? '<button class="btn" id="bk">Back</button>' : '') +
-      (S.step < 5 ? '<button class="btn' + (S.step === 0 && !S.R ? '' : ' pri') + '" id="fw">Continue</button>' : '<button class="btn pri" id="startBtn">Start labelling</button>') + '</div>';   // without a raster, the step's own action is the only primary one
+      (S.step < 5 ? '<button class="btn' + (S.step === 0 && (!S.R || (PV.stacpanel && (PV.stacpanel.top(S) || PV.stacpanel.isOpen()))) ? '' : ' pri') + '" id="fw">Continue</button>' : '<button class="btn pri" id="startBtn">Start labelling</button>') + '</div>';   // without a raster, the step's own action is the only primary one
     if ($('bk')) $('bk').onclick = () => { S.step--; renderStep(); };
     if ($('fw')) $('fw').onclick = () => { S.step++; renderStep(); };
     if ($('startBtn')) $('startBtn').onclick = () => { if (!blocking()) go('label'); };
@@ -187,6 +190,7 @@
     (WIRE[S.step] || (() => {}))();
     if ($('rsmOpen')) $('rsmOpen').onclick = openRemembered;
     if (locked(S.step)) $('stepBody').querySelectorAll('input:not(.free),select:not(.free),textarea,button.lockable').forEach((x) => (x.disabled = true));
+    if (keepFocus) { const f = $(keepFocus.id); if (f && !f.disabled && $('stepBody').contains(f)) { f.focus(); try { f.setSelectionRange(keepFocus.s, keepFocus.e); } catch (err) { /* type without a caret */ } } }
     renderChecks();
   }
   const rerender = () => renderStep();
@@ -323,7 +327,7 @@
       let h = '<h2>Raster</h2><p class="sub muted">A GeoTIFF on your computer, or a Cloud-Optimised GeoTIFF on the web. Only small windows around the points are read; nothing is uploaded.</p>';
       h += PV.stacpanel ? PV.stacpanel.top(S) : '';                       // a project whose image came from "Find imagery": one Load button
       h += '<div class="drop" id="rdrop"><svg width="30" height="30" viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="#3A4F66" stroke-width="1.6" d="M4 5h16v14H4zM4 15l5-5 4 4 3-3 4 4"/></svg>' +
-        '<div>' + (R ? '<div class="fn">' + esc(R.name) + '</div><div class="muted">' + (R.virtual ? 'from ' + esc(R.source.provider) + ', held in this tab; the project file loads it again' : R.isFile ? (R.size / 1e6).toFixed(1) + ' MB, read from disk, not uploaded' : 'read from the web with range requests') + '</div>' : '<div class="fn">Drop a GeoTIFF here</div><div class="muted">.tif or .tiff, any size</div>') + '</div>' +
+        '<div>' + (R ? '<div class="fn">' + esc(R.name) + '</div><div class="muted">' + (R.composite ? esc(R.where) : R.virtual ? 'from ' + esc(R.source.provider) + ', held in this tab; the project file loads it again' : R.isFile ? (R.size / 1e6).toFixed(1) + ' MB, read from disk, not uploaded' : 'read from the web with range requests') + '</div>' : '<div class="fn">Drop a GeoTIFF here</div><div class="muted">.tif or .tiff, any size</div>') + '</div>' +
         '<label class="btn" style="margin-left:auto">Choose file<input type="file" id="rfile" accept=".tif,.tiff,image/tiff" hidden></label></div>' +
         '<div class="or"><span class="muted">or URL</span><input class="inp" style="flex:1" id="rurl" placeholder="https://…/image.tif (server must allow range requests and CORS)"><button class="btn sm" id="rurlgo">Open</button></div>' +
         (PV.stacpanel ? PV.stacpanel.entry(S) : '') +
@@ -569,6 +573,7 @@
     S.rasterErr = ''; $('rstat') && ($('rstat').textContent = 'Opening…');
     try {
       const R = src && src.virtual ? src : await PV.raster.open(src);   // a satellite image already read into memory (js/vraster.js)
+      if (!R.virtual && PV.stacpanel && PV.stacpanel.checkCopy) await PV.stacpanel.checkCopy(S, R);   // a GeoTIFF copy of it (js/tiffwrite.js)
       /* the settings come from the project file (interpreter), or from the saved project being continued when this is its raster */
       const pr = S.role === 'interp' && S.project ? S.project : S.resume && R.fingerprint === S.resume.project.raster.fingerprint ? S.resume.project : null;
       S.R = R; S.rasterUrl = typeof src === 'string' ? src : null; S.samples = null; S.thumb = null; S.stretch = pr ? pr.stretch : null; S.stretchKey = pr ? stretchKeyFor(pr) : '';
@@ -783,7 +788,7 @@
     const P = S.P;
     return {
       kind: 'point-verification-project', app: PV.APP, version: PV.VERSION, created: new Date().toISOString(),
-      raster: Object.assign({ name: S.R.name, fingerprint: S.R.fingerprint, crs: S.rasterCrs, pixel: S.R.px }, S.R.source ? { content_sha256: S.R.contentSha, source: S.R.source } : {}),
+      raster: Object.assign({ name: S.R.name, fingerprint: S.R.fingerprint, crs: S.rasterCrs, pixel: S.R.px }, S.R.source ? { content_sha256: S.R.contentSha, source: S.R.source } : {}, S.R.composite ? { composite: S.R.composite } : {}),   // satellite bands added to the user's image (js/composite.js)
       points: { name: P.name, format: P.format, sha256: P.sha256, layer: P.layer || null, idField: P.idField, csv: P.csv || null, crs: S.pointsCrs, swap: S.swap, count: S.built.pts.length, spares: spareIds().size ? SPARE_PROJECT[spareMode()] : null },
       roles: S.roles, views: S.views, mags: S.mags, chipPx: S.chipPx, lo: S.lo, hi: S.hi, stretch: S.stretch,
       classes: S.classes, unclear: S.unclear, note: S.note, seed: S.seed

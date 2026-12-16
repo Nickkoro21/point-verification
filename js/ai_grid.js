@@ -77,10 +77,14 @@
   }
 
   /* the values at the point, as the "At the point" line shows them to a person */
-  function valuesText(roles, vals, isND) {
+  /* R (optional): satellite bands added to an image (js/composite.js) are stored as the provider's digital numbers;
+     their scale and offset turn them into reflectance, the scale of the image's own bands */
+  function valuesText(roles, vals, isND, R) {
     const num = (x) => { const a = Math.abs(x); return a >= 1000 ? x.toFixed(1) : String(+x.toPrecision(5)); };
+    const c = R && R.composite, nb = c ? c.base.bands : roles.length, sat = c ? c.satellite.bands || [] : [];
+    const val = (b) => { const s = b >= nb ? sat[b - nb] : null, x = vals[b]; return s && s.scale != null ? x * s.scale + (s.offset || 0) : x; };
     return roles.map((r, b) => [r, b]).filter(([r]) => r !== 'Ignore')
-      .map(([r, b]) => (r === 'Other' ? 'Band ' + (b + 1) : r) + ' ' + (isND(vals[b]) ? 'NoData' : num(vals[b]))).join(', ');
+      .map(([r, b]) => (r === 'Other' ? 'Band ' + (b + 1) : r) + ' ' + (isND(vals[b]) ? 'NoData' : num(val(b)))).join(', ');
   }
 
   async function sha256b64(b64) {
