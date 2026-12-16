@@ -15,7 +15,10 @@
     seed: PV.newSeed(), interp: '',
     project: null, projectErr: '',
     order: [], labels: {}, I: 0, storeKey: '', pend: null,
-    mainIds: [], mainSet: new Set(), pools: new Map(), repl: { log: [] }
+    mainIds: [], mainSet: new Set(), pools: new Map(), repl: { log: [] },
+    zoom: [], zoomPid: null, zooms: {},                 // zoom levels of the point on screen, and zoom changes per point
+    resume: null, handles: { raster: null, points: null }, rasterUrl: null,
+    importLab: null, importErr: '', importMsg: '', importErrWho: '', importFiles: null, importAdded: 0
   };
   PV.state = S; // for debugging in the console
 
@@ -70,16 +73,17 @@
     }
     if (!R) add('Raster', S.rasterErr ? 'fail' : 'pend', S.rasterErr ? 'Raster not readable' : 'Open a raster', S.rasterErr);
     else {
-      add('Raster', 'pass', 'GeoTIFF readable', R.W + ' × ' + R.H + ' px, ' + R.nb + ' bands, ' + R.dtype + (R.size ? ', ' + (R.size / 1e9).toFixed(2) + ' GB' : ''));
-      add('Raster', R.tiled ? 'pass' : (R.size > 3e8 ? 'warn' : 'pass'), R.tiled ? 'Tiled ' + R.tileW + ' × ' + R.tileH : 'Stripped (not tiled)', R.tiled ? 'Only the windows around each point are read.' : 'Works, but large stripped files are slow. Tiled or COG is better.');
+      add('Raster', 'pass', R.virtual ? 'Image ready' : 'GeoTIFF readable', R.W + ' × ' + R.H + ' px, ' + R.nb + ' bands, ' + R.dtype + (R.size ? ', ' + (R.size / 1e9).toFixed(2) + ' GB' : ''));
+      if (!R.virtual) add('Raster', R.tiled ? 'pass' : (R.size > 3e8 ? 'warn' : 'pass'), R.tiled ? 'Tiled ' + R.tileW + ' × ' + R.tileH : 'Stripped (not tiled)', R.tiled ? 'Only the windows around each point are read.' : 'Works, but large stripped files are slow. Tiled or COG is better.');
       if (R.rotated) add('Raster', 'fail', 'Rotated grid', 'Rotated or sheared rasters are not supported. Warp it to a north-up grid first.');
       if (!S.rasterCrs) add('Raster', 'fail', 'No coordinate system', 'Set it in step 1 (EPSG code, WKT or PROJ).');
       else if (S.rasterCrs.missingDef) add('Raster', 'fail', 'EPSG:' + S.rasterCrs.code + ' not built in', 'Paste its WKT or PROJ text in step 1.');
       else add('Raster', S.rasterCrs.units === 'degree' ? 'warn' : 'pass', PV.crs.label(S.rasterCrs) + ' ' + S.rasterCrs.name, S.rasterCrs.source + (S.rasterCrs.units === 'degree' ? '. Geographic: sizes in metres are approximate.' : ''));
       add('Raster', 'pass', 'Pixel size ' + PV.fmt(R.px) + (S.rasterCrs && S.rasterCrs.units === 'degree' ? '°' : ' m'), 'Zoom levels follow it.');
-      add('Raster', R.nodata != null ? 'pass' : 'warn', R.nodata != null ? 'NoData ' + R.nodata : 'No NoData value declared', R.nodata != null ? '' : (R.isFloat ? 'Only NaN counts as NoData.' : 'Every value counts as data, also 0.'));
+      add('Raster', R.nodata != null ? 'pass' : 'warn', R.nodata != null ? 'NoData ' + PV.raster.nodataText(R.nodata, R.dtype) : 'No NoData value declared', R.nodata != null ? '' : (R.isFloat ? 'Only NaN counts as NoData.' : 'Every value counts as data, also 0.'));
       add('Raster', R.ovr.length ? 'pass' : 'warn', R.ovr.length ? R.ovr.length + ' overview level' + (R.ovr.length > 1 ? 's' : '') : 'No overviews', R.ovr.length ? '' : 'The stretch comes from a fixed sample of tiles; the context view reads more data.');
       if (S.project && R.fingerprint !== S.project.raster.fingerprint) add('Raster', 'fail', 'Not the project raster', 'Size, bands or position differ from the raster in the project file.');
+      if (PV.stacpanel) PV.stacpanel.checks(S).forEach((c) => add('Raster', c.st, c.t, c.d));   // an image found with "Find imagery" (js/stacpanel.js)
     }
     if (R) {
       const roles = S.roles.filter((r) => r !== 'Other' && r !== 'Ignore');
@@ -140,6 +144,13 @@
     if (!id) add('Session', S.visited.has(5) ? 'fail' : 'pend', 'Interpreter id missing', 'A pseudonym such as interp-01, not a name.');
     else add('Session', /@|\s/.test(id) ? 'warn' : 'pass', 'Interpreter id "' + id + '"', /@|\s/.test(id) ? 'Looks like a name or e-mail. A pseudonym keeps the export anonymous.' : '');
     add('Session', 'pass', 'Seed ' + S.seed, 'The same seed gives the same order.');
+    if (S.importLab && importClash()) add('Session', 'fail', 'The loaded labels are of "' + S.importLab.who + '"', 'Type ' + S.importLab.who + ' as interpreter id, or remove the loaded labels in step 6.');
+    else if (S.importLab) add('Session', 'pass', S.importLab.rows.length + ' labels to add from ' + S.importLab.name, 'Added when labelling starts.');
+    /* continuing a saved project as coordinator: the files should be the ones it was labelled on (an interpreter has the project checks above) */
+    if (S.resume && !S.project) {
+      if (S.R && S.R.fingerprint !== S.resume.project.raster.fingerprint) add('Saved project', 'warn', 'Not the raster of the saved project', 'Its saved labels will not show. Open ' + S.resume.project.raster.name + ' to continue it.');
+      if (S.P && S.P.sha256 !== S.resume.project.points.sha256) add('Saved project', 'warn', 'Not the points file of the saved project', 'Its saved labels will not show. Open ' + S.resume.project.points.name + ' to continue it.');
+    }
     PV.guide.ledger(GPAGE).forEach((c) => add(c.g, c.st, c.t, c.d));
     return C;
   }
@@ -165,8 +176,8 @@
     }).join('');
     if ($('stepLegend')) $('stepLegend').innerHTML = PV.guide.legend();
     $('stepList').querySelectorAll('[data-step]').forEach((b) => (b.onclick = () => { S.step = +b.dataset.step; renderStep(); }));
-    $('stepBody').innerHTML = BODY[S.step]() + '<div class="foot">' + (S.step > 0 ? '<button class="btn" id="bk">Back</button>' : '') +
-      (S.step < 5 ? '<button class="btn pri" id="fw">Continue</button>' : '<button class="btn pri" id="startBtn">Start labelling</button>') + '</div>';
+    $('stepBody').innerHTML = resumeBar() + BODY[S.step]() + '<div class="foot">' + (S.step > 0 ? '<button class="btn" id="bk">Back</button>' : '') +
+      (S.step < 5 ? '<button class="btn' + (S.step === 0 && !S.R ? '' : ' pri') + '" id="fw">Continue</button>' : '<button class="btn pri" id="startBtn">Start labelling</button>') + '</div>';   // without a raster, the step's own action is the only primary one
     if ($('bk')) $('bk').onclick = () => { S.step--; renderStep(); };
     if ($('fw')) $('fw').onclick = () => { S.step++; renderStep(); };
     if ($('startBtn')) $('startBtn').onclick = () => { if (!blocking()) go('label'); };
@@ -174,6 +185,7 @@
     const lead = $('stepBody').querySelector('h2 + p.sub') || $('stepBody').querySelector('h2');
     if (lead) lead.insertAdjacentHTML('afterend', PV.guide.box(Object.assign({ page: GPAGE, step: S.step, name: STEPS[S.step] }, G[S.step])));
     (WIRE[S.step] || (() => {}))();
+    if ($('rsmOpen')) $('rsmOpen').onclick = openRemembered;
     if (locked(S.step)) $('stepBody').querySelectorAll('input:not(.free),select:not(.free),textarea,button.lockable').forEach((x) => (x.disabled = true));
     renderChecks();
   }
@@ -188,10 +200,10 @@
     return [
       { status: 'required',
         purpose: interp ? 'The image you label on. It must be the same raster the project was set up with.' : 'The image the interpreters look at. Every view and zoom level is cut from it.',
-        accepts: ['GeoTIFF (.tif, .tiff) from your computer, any size', 'or the URL of a Cloud-Optimised GeoTIFF'],
+        accepts: ['GeoTIFF (.tif, .tiff) from your computer, any size', 'or the URL of a Cloud-Optimised GeoTIFF'].concat(interp ? [] : ['or a free satellite image found here (Sentinel-2, Landsat)']),
         needs: ['georeferencing on a north-up grid (rotated or sheared grids are not supported)', 'a coordinate system; if the file has none you can set it here (EPSG code, WKT or PROJ text)', 'bands the app can show: red, green and blue, or one thermal, nDSM or DEM band'],
         tryWith: [{ file: 'sentinel2_l2a_lesvos_demo.tif', note: '7 bands, 10 m' }, { file: 'landsat9_c2l2_lesvos_demo.tif', note: '7 bands, 30 m' }],
-        limits: ['Large files should be tiled inside (a Cloud-Optimised GeoTIFF is). Stripped files work but get slow above about 300 MB.', 'The preview on the map of step 4 needs overviews in the file, unless the image is small (about 2 million pixels). Add them with gdaladdo.', 'A URL works only if the server allows range requests and CORS.', 'Band names in the file let the app suggest the band roles in step 2.'] },
+        limits: ['Large files should be tiled inside (a Cloud-Optimised GeoTIFF is). Stripped files work but get slow above about 300 MB.', 'The preview on the map of step 4 needs overviews inside the file, unless the image is small (about 2 million pixels); a tiled, uncompressed file without them gets a coarse preview. See "Prepare your files" on the start page.', 'A URL works only if the server allows range requests and CORS.', 'A satellite image found here is one scene, read once into the page: an area up to about 28 × 28 km with 10 Sentinel-2 bands, larger with fewer bands or Landsat.','Band names in the file let the app suggest the band roles in step 2.'] },
       { status: 'check',
         purpose: interp ? 'What each band is. This comes from the project file and is locked.' : 'What each band is, so the app can offer the right views.',
         todo: interp ? 'Nothing to change. Look at it if you want to know which band feeds which view.' : ['The roles are suggested from the band names in the file. Correct any that is wrong.', 'Each role can be used once. Give "Other" to bands you only want as values, "Ignore" to bands you do not want at all.'],
@@ -217,7 +229,7 @@
         purpose: interp ? 'Your interpreter id. Then you can start.' : 'Who is labelling, the random order of the points, and the project file for other interpreters.',
         todo: interp ? 'Type your interpreter id: a pseudonym such as interp-02, never a name.' : ['Type an interpreter id: a pseudonym such as interp-01, never a name.', 'If others will label the same points, save the project file and give it to them with the same raster and points files.'],
         gives: interp ? 'After labelling: *_labels.csv and *_record.json.' : ['*_project.json, if you save it: bands, views, classes, stretch and seed for every interpreter', 'after labelling: *_labels.csv and *_record.json'],
-        limits: ['Start stays locked while a check on the right is marked ✕ or ·.', 'Labels are kept in this browser until you export them.'] }
+        limits: ['Start stays locked while a check on the right is marked ✕ or ·.', 'Labels are kept in this browser until you export them. On a shared computer, each interpreter should use their own browser profile.','To go on from another computer, load here the *_labels.csv you exported (with its *_record.json, which checks the points file).'] }
     ];
   }
   PV.guide.onSkip((page) => { if (page === GPAGE && $('s-setup').classList.contains('on')) renderStep(); });
@@ -281,13 +293,27 @@
     const apply = (v) => { try { set(PV.crs.parseUser(v)); invalidateCheck(); rerender(); } catch (e) { const er = $('er-' + id); if (er) er.textContent = e.message; else alert(e.message); } };
     const ap = $('ap-' + id); if (ap) ap.onclick = () => apply($('in-' + id).value);
   }
-  function dropZone(zoneId, inputId, onFile) {
+  /* onFile(file, handle): handle is a FileSystemFileHandle when the browser gives one (Chromium: the file picker of
+     the File System Access API, or a dropped file), so a saved project can open the same file again later; else null */
+  function dropZone(zoneId, inputId, onFile, kind) {
     const z = $(zoneId), inp = $(inputId);
     if (!z || !inp) return;
-    inp.onchange = () => inp.files[0] && onFile(inp.files[0]);
+    inp.onchange = () => inp.files[0] && onFile(inp.files[0], null);
+    const lab = inp.closest('label');
+    if (FSA && kind && lab) lab.addEventListener('click', async (e) => {
+      if (e.target === inp || fsaOff) return;                // the plain file input, used when the picker is not available
+      e.preventDefault();
+      try { const [h] = await window.showOpenFilePicker({ types: PICK[kind], multiple: false }); onFile(await h.getFile(), h); }
+      catch (err) { if (!(err && err.name === 'AbortError')) { console.warn('file picker', err); fsaOff = true; inp.click(); } }   // from now on the plain file input
+    });
     z.ondragover = (e) => { e.preventDefault(); z.classList.add('over'); };
     z.ondragleave = () => z.classList.remove('over');
-    z.ondrop = (e) => { e.preventDefault(); z.classList.remove('over'); const f = e.dataTransfer.files[0]; if (f) onFile(f); };
+    z.ondrop = (e) => {
+      e.preventDefault(); z.classList.remove('over');
+      const it = e.dataTransfer.items && e.dataTransfer.items[0], f = e.dataTransfer.files[0];
+      const hp = it && it.getAsFileSystemHandle ? it.getAsFileSystemHandle().catch(() => null) : Promise.resolve(null);
+      if (f) hp.then((h) => onFile(f, h && h.kind === 'file' ? h : null));
+    };
   }
 
   const BODY = [
@@ -295,16 +321,18 @@
     () => {
       const R = S.R;
       let h = '<h2>Raster</h2><p class="sub muted">A GeoTIFF on your computer, or a Cloud-Optimised GeoTIFF on the web. Only small windows around the points are read; nothing is uploaded.</p>';
+      h += PV.stacpanel ? PV.stacpanel.top(S) : '';                       // a project whose image came from "Find imagery": one Load button
       h += '<div class="drop" id="rdrop"><svg width="30" height="30" viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="#3A4F66" stroke-width="1.6" d="M4 5h16v14H4zM4 15l5-5 4 4 3-3 4 4"/></svg>' +
-        '<div>' + (R ? '<div class="fn">' + esc(R.name) + '</div><div class="muted">' + (R.isFile ? (R.size / 1e6).toFixed(1) + ' MB, read from disk, not uploaded' : 'read from the web with range requests') + '</div>' : '<div class="fn">Drop a GeoTIFF here</div><div class="muted">.tif or .tiff, any size</div>') + '</div>' +
+        '<div>' + (R ? '<div class="fn">' + esc(R.name) + '</div><div class="muted">' + (R.virtual ? 'from ' + esc(R.source.provider) + ', held in this tab; the project file loads it again' : R.isFile ? (R.size / 1e6).toFixed(1) + ' MB, read from disk, not uploaded' : 'read from the web with range requests') + '</div>' : '<div class="fn">Drop a GeoTIFF here</div><div class="muted">.tif or .tiff, any size</div>') + '</div>' +
         '<label class="btn" style="margin-left:auto">Choose file<input type="file" id="rfile" accept=".tif,.tiff,image/tiff" hidden></label></div>' +
         '<div class="or"><span class="muted">or URL</span><input class="inp" style="flex:1" id="rurl" placeholder="https://…/image.tif (server must allow range requests and CORS)"><button class="btn sm" id="rurlgo">Open</button></div>' +
+        (PV.stacpanel ? PV.stacpanel.entry(S) : '') +
         '<div id="rstat" class="muted" style="margin-top:6px"></div>' + (S.rasterErr ? '<div class="note fail">' + esc(S.rasterErr) + '</div>' : '');
       if (R) {
         h += '<table class="kv num"><tr><td class="k">Size</td><td>' + R.W + ' × ' + R.H + ' pixels, ' + R.nb + ' bands, ' + R.dtype + '</td></tr>' +
           '<tr><td class="k">Layout</td><td>' + (R.tiled ? 'Tiled ' + R.tileW + ' × ' + R.tileH : 'Stripped') + ', ' + R.compression + ', ' + (R.ovr.length ? R.ovr.length + ' overviews (' + R.ovr.map((o) => '1/' + Math.round(o.factor)).join(', ') + ')' : 'no overviews') + '</td></tr>' +
           '<tr><td class="k">Pixel size</td><td>' + PV.fmt(R.px) + ' × ' + PV.fmt(R.py) + '</td></tr>' +
-          '<tr><td class="k">NoData</td><td>' + (R.nodata != null ? R.nodata : 'not declared') + '</td></tr>' +
+          '<tr><td class="k">NoData</td><td>' + PV.raster.nodataText(R.nodata, R.dtype) + '</td></tr>' +
           '<tr><td class="k">Coordinate system</td><td>' + crsRow(S.rasterCrs, 'r', S.role === 'coord') + '</td></tr></table>';
       }
       return h;
@@ -360,7 +388,7 @@
         '<div class="arrow">' + (PV.crs.same(S.pointsCrs, S.rasterCrs) ? 'same system' : 'reprojected<br>with proj4') + '</div>' +
         '<div class="crscard"><div class="muted">Raster</div>' + crsRow(S.rasterCrs, 'r4', false) + '<div class="muted" style="margin-top:6px">Change it in step 1.</div></div></div>';
       if (!S.crsConfirmed) h += '<div class="note warn">Choose the points coordinate system in step 3 first.</div>';
-      h += '<div class="mapwrap"><div class="map" id="map">' + (useLeaflet() ? '' : mapSvg()) + '<div class="legend"><span><i style="background:#2872fa"></i>on valid pixels</span><span><i style="background:#b3261e"></i>left out</span>' + (useLeaflet() ? '<span><i class="outl"></i>raster extent</span>' : '<span><i style="background:#e1e8ed;border-radius:2px"></i>raster extent</span>') + '</div></div><div class="counts">';
+      h += '<div class="mapwrap"><div class="map" id="map">' + (useLeaflet() ? '' : mapSvg()) + '<div class="legend"><span><i style="background:#2872fa"></i>on valid pixels</span><span><i style="background:#b3261e"></i>left out</span>' + (useLeaflet() ? '' : '<span><i style="background:#e1e8ed;border-radius:2px"></i>raster extent</span>') + '</div></div><div class="counts">';
       if (K.state === 'running') h += '<div class="count"><div class="muted">' + esc(K.msg || 'Checking…') + '</div><div class="prog"><i style="width:' + Math.round(100 * (K.p || 0)) + '%"></i></div></div>';
       if (K.state === 'done') {
         const list = (a) => (a.length && a.length <= 12 ? ': ' + a.map(esc).join(', ') : '');
@@ -381,7 +409,7 @@
         '<button class="btn sm lockable" id="cadd">Add class</button><div class="err" id="cerr"></div>' +
         '<label class="tog" style="margin-top:12px"><input type="checkbox" id="cunc"' + (S.unclear ? ' checked' : '') + '> Offer “Unclear” (key ' + unclearKey() + ')</label>' +
         '<label class="tog"><input type="checkbox" id="cnote"' + (S.note ? ' checked' : '') + '> Optional note per point</label>' +
-        '<div class="muted">Confidence is always asked: low, medium, high.</div></div><div>';
+        '<div class="muted">Confidence (low, medium, high) is asked for every class, not for Unclear. The list is kept in key order.</div></div><div>';
       if (!S.R) h += '<div class="note">Open a raster to choose views.</div>';
       else {
         const av = PV.views.available(S.roles).map((v) => v.k);
@@ -407,18 +435,22 @@
         '<tr><td class="k">Random order seed</td><td><span class="num"><b>' + S.seed + '</b></span> ' + (S.role === 'coord' ? '<button class="btn sm" id="reseed">New seed</button> <span class="muted">saved in the project file</span>' : '<span class="muted">from the project file</span>') + '</td></tr>' +
         '<tr><td class="k">Points to label</td><td class="num">' + (K.state === 'done' ? labelSet().length + (labelSet().length < K.inside.length ? ' <span class="muted">(' + (K.inside.length - labelSet().length) + (spareMode() === 'replace' ? ' spare points kept to replace unclear points)' : ' spare points left out)') + '</span>' : '') : 'checked in step 4') + '</td></tr>' +
         '<tr><td class="k">Stretch</td><td>' + (S.stretchState === 'running' ? '<span class="muted">' + esc(S.stretchMsg) + '</span><div class="prog"><i id="sprog" style="width:0"></i></div>' : S.stretch && S.stretchKey === stretchKey() ? esc(S.stretch.how) : S.role === 'interp' && S.stretch ? 'from the project file' : '<button class="btn sm" id="sgo">Compute now</button>') + '</td></tr>' +
-        '<tr><td class="k">Hidden while labelling</td><td>Coordinates, point ids, all other fields, model predictions, other interpreters’ labels</td></tr></table>';
+        '<tr><td class="k">Hidden while labelling</td><td>Coordinates, point ids, all other fields, model predictions, other interpreters’ labels</td></tr>' +
+        '<tr><td class="k">Labels from another computer</td><td><label class="btn sm">Load labels file<input type="file" id="limp" accept=".csv,.txt,.json" multiple hidden></label> <span class="muted">optional: a *_labels.csv you exported, to go on where you left off</span>' +
+        '<div id="limpbox">' + importLine() + '</div></td></tr></table>' + (PV.aiUi ? PV.aiUi.sessionLink() : '');
+      if (S.resume && S.resume.ready && S.resume.n) h += '<div class="note">Everything is restored. ' + S.resume.n + (S.resume.n === 1 ? ' label is' : ' labels are') + ' waiting: press Start labelling to go on.</div>';
       if (S.role === 'coord') h += '<div class="foot"><button class="btn" id="psave">Save project file</button><span class="muted">Give it to the interpreters, with the same raster and points files.</span></div>';
-      if (blocking()) h += '<p class="muted" style="margin-top:14px;color:var(--fail)">Start stays locked until the checks on the right marked ✕ or · are resolved.</p>';
+      if (blocking()) h += '<p class="muted" id="lockmsg" style="margin-top:14px;color:var(--fail)">Start stays locked until the checks on the right marked ✕ or · are resolved.</p>';
       return h;
     }
   ];
 
   const WIRE = [
     () => {
-      dropZone('rdrop', 'rfile', (f) => openRaster(f));
-      $('rurlgo').onclick = () => { const u = $('rurl').value.trim(); if (u) openRaster(u); };
+      dropZone('rdrop', 'rfile', (f, h) => { S.handles.raster = h; openRaster(f); }, 'raster');
+      $('rurlgo').onclick = () => { const u = $('rurl').value.trim(); if (u) { S.handles.raster = null; openRaster(u); } };
       wireCrs('r', (c) => { S.rasterCrs = c; });
+      if (PV.stacpanel) PV.stacpanel.wire({ S, open: (R) => { S.handles.raster = null; return openRaster(R); }, rerender });
     },
     () => {
       document.querySelectorAll('.role').forEach((s) => (s.onchange = () => {
@@ -429,7 +461,7 @@
       }));
     },
     () => {
-      dropZone('pdrop', 'pfile', (f) => openPoints(f));
+      dropZone('pdrop', 'pfile', (f, h) => { S.handles.points = h; openPoints(f); }, 'points');
       const P = S.P; if (!P) return;
       if ($('player')) $('player').onchange = (e) => openPoints(P.file, { layer: e.target.value });
       if ($('pmode')) $('pmode').onchange = (e) => {
@@ -454,15 +486,21 @@
     },
     () => {
       const cl = () => { renderChecks(); };
-      document.querySelectorAll('[data-ck]').forEach((k) => (k.oninput = () => { S.classes[+k.dataset.ck].key = k.value; cl(); }));
+      document.querySelectorAll('[data-ck]').forEach((k) => {
+        k.oninput = () => { S.classes[+k.dataset.ck].key = k.value; cl(); };
+        k.onchange = () => { if (sortClasses()) rerender(); };          // a new key moves the class to its place in key order
+      });
       document.querySelectorAll('[data-cn]').forEach((k) => (k.oninput = () => { S.classes[+k.dataset.cn].name = k.value; cl(); }));
-      document.querySelectorAll('[data-cx]').forEach((k) => (k.onclick = () => { S.classes.splice(+k.dataset.cx, 1); rerender(); }));
-      $('cadd').onclick = () => { S.classes.push({ name: '', key: nextKey() }); rerender(); const last = document.querySelector('[data-cn="' + (S.classes.length - 1) + '"]'); if (last) last.focus(); };
+      document.querySelectorAll('[data-cx]').forEach((k) => (k.onclick = () => { S.classes.splice(+k.dataset.cx, 1); sortClasses(); rerender(); }));
+      $('cadd').onclick = () => {
+        const c = { name: '', key: nextKey() }; S.classes.push(c); sortClasses(); rerender();
+        const el = document.querySelector('[data-cn="' + S.classes.indexOf(c) + '"]'); if (el) el.focus();
+      };
       $('cunc').onchange = (e) => { S.unclear = e.target.checked; rerender(); };
       $('cnote').onchange = (e) => { S.note = e.target.checked; };
       $('cfile').onchange = async (e) => {
         const f = e.target.files[0]; if (!f) return;
-        try { S.classes = parseClasses(await f.text(), f.name); rerender(); } catch (err) { $('cerr').textContent = err.message; }
+        try { S.classes = parseClasses(await f.text(), f.name); sortClasses(); rerender(); } catch (err) { $('cerr').textContent = err.message; }
       };
       document.querySelectorAll('[data-v]').forEach((c) => (c.onchange = () => {
         S.viewsTouched = true;
@@ -476,10 +514,17 @@
       if ($('slo')) { $('slo').onchange = pc; $('shi').onchange = pc; }
     },
     () => {
-      $('iid').oninput = (e) => { S.interp = e.target.value; renderChecks(); };
+      $('iid').oninput = async (e) => {
+        S.interp = e.target.value;
+        /* the id the labels file asked for is now typed: read the same files again, so the message is never stale */
+        if (S.importErrWho && S.interp.trim() === S.importErrWho && S.importFiles) await importLabels(S.importFiles);
+        refreshImport(); renderChecks(); if ($('lockmsg')) $('lockmsg').hidden = !blocking();   // no stale "locked" line once the id is typed
+      };
       if ($('reseed')) $('reseed').onclick = () => { S.seed = PV.newSeed(); rerender(); };
       if ($('sgo')) $('sgo').onclick = () => computeStretch();
       if ($('psave')) $('psave').onclick = saveProject;
+      $('limp').onchange = async (e) => { await importLabels(Array.from(e.target.files || [])); e.target.value = ''; rerender(); };
+      refreshImport();
       if (S.R && S.role === 'coord' && !(S.stretch && S.stretchKey === stretchKey()) && S.stretchState !== 'running') computeStretch();
     }
   ];
@@ -488,6 +533,16 @@
   function unclearKey() { const used = S.classes.map((c) => c.key); return used.includes('9') ? '0' : '9'; }
   const KEYS = '12345678abcdefgijknopqrstuvwxy', MAX_CLASSES = KEYS.length;
   function nextKey() { const used = new Set(S.classes.map((c) => c.key)); for (const k of KEYS) if (!used.has(k) && k !== '9') return k; return ''; }
+  /* the class list in key order (1 to 9, 0, then letters; classes without a key last), as on the keyboard and in the
+     labelling buttons. Returns true when the order changed. The order no longer matters for the labels saved in this
+     browser (see storeKeyOf), so sorting is safe. */
+  const KEY_ORDER = '1234567890abcdefghijklmnopqrstuvwxyz';
+  function sortClasses() {
+    const rank = (c) => { const i = KEY_ORDER.indexOf(String(c.key || '').trim().toLowerCase()); return i < 0 ? 99 : i; };
+    const before = S.classes.slice();
+    S.classes = S.classes.map((c, i) => [c, i]).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map((x) => x[0]);
+    return S.classes.some((c, i) => c !== before[i]);
+  }
   function parseClasses(text, name) {
     let list = [];
     if (/\.json$/i.test(name)) {
@@ -513,11 +568,13 @@
   async function openRaster(src) {
     S.rasterErr = ''; $('rstat') && ($('rstat').textContent = 'Opening…');
     try {
-      const R = await PV.raster.open(src);
-      S.R = R; S.samples = null; S.thumb = null; S.stretch = S.role === 'interp' && S.project ? S.project.stretch : null; S.stretchKey = S.role === 'interp' && S.project ? stretchKeyFor(S.project) : '';
-      if (S.role === 'interp' && S.project) {
-        S.rasterCrs = S.project.raster.crs;
-        S.roles = S.project.roles.slice(0, R.nb);
+      const R = src && src.virtual ? src : await PV.raster.open(src);   // a satellite image already read into memory (js/vraster.js)
+      /* the settings come from the project file (interpreter), or from the saved project being continued when this is its raster */
+      const pr = S.role === 'interp' && S.project ? S.project : S.resume && R.fingerprint === S.resume.project.raster.fingerprint ? S.resume.project : null;
+      S.R = R; S.rasterUrl = typeof src === 'string' ? src : null; S.samples = null; S.thumb = null; S.stretch = pr ? pr.stretch : null; S.stretchKey = pr ? stretchKeyFor(pr) : '';
+      if (pr) {
+        S.rasterCrs = pr.raster.crs;
+        S.roles = pr.roles.slice(0, R.nb);
       } else {
         S.rasterCrs = R.crs;
         S.roles = R.names.map((n) => PV.views.suggestRole(n) || 'Other');
@@ -526,6 +583,7 @@
         if (!S.viewsTouched) S.views = PV.views.defaults(S.roles);
       }
       invalidateCheck();
+      resumeAdvance();
     } catch (e) {
       if (!(e && e.notTiff)) console.error(e);
       S.R = null; S.rasterErr = (e && e.message) || String(e);
@@ -548,8 +606,10 @@
     try {
       const P = await PV.points.parse(file, opts);
       S.P = P;
-      if (S.role === 'interp' && S.project) {
-        const pp = S.project.points;
+      /* as for the raster: from the project file, or from the saved project being continued when this is its points file */
+      const rp = !(S.role === 'interp' && S.project) && S.resume && P.sha256 === S.resume.project.points.sha256 ? S.resume.project.points : null;
+      if ((S.role === 'interp' && S.project) || rp) {
+        const pp = rp || S.project.points;
         if (pp.idField != null) P.idField = pp.idField;
         if (pp.csv && P.csv) P.csv = Object.assign({}, pp.csv);
         if (pp.layer && P.layer !== pp.layer && P.layerNames && P.layerNames.includes(pp.layer)) return openPoints(file, { layer: pp.layer });
@@ -558,7 +618,9 @@
       else if (P.format === 'CSV') { S.pointsCrs = null; csvCrs(); }
       else { S.pointsCrs = S.rasterCrs ? Object.assign({}, S.rasterCrs, { source: CRS_SUGGESTED }) : null; S.crsConfirmed = false; }
       S.built = PV.points.build(P);
+      if (S.importLab && S.importLab.sha !== P.sha256) { S.importLab = null; S.importMsg = ''; }   // labels read for another points file
       invalidateCheck();
+      resumeAdvance();
     } catch (e) {
       console.error(e);
       S.P = null; S.built = null; S.pointsErr = (e && e.message) || String(e);
@@ -568,7 +630,8 @@
 
   /* ---------------- points on the raster ---------------- */
   let checkToken = 0;
-  function invalidateCheck() { checkToken++; S.check = { state: 'idle' }; }
+  /* the labelling session built on the old check goes with it, so #done (Back and Forward) can never show the labels of other files */
+  function invalidateCheck() { checkToken++; S.check = { state: 'idle' }; S.order = []; S.storeKey = ''; }
   async function runCheck() {
     const R = S.R, P = S.built;
     if (!R || !P || !S.pointsCrs || !S.rasterCrs || !S.crsConfirmed || S.pointsCrs.missingDef || S.rasterCrs.missingDef) return;
@@ -616,7 +679,7 @@
       console.error(e);
       if (token === checkToken) S.check = { state: 'error', msg: 'Could not place the points: ' + ((e && e.message) || e) };
     }
-    if (token === checkToken) { if (S.step === 3) rerender(); else renderChecks(); }
+    if (token === checkToken) { if (S.step === 3 || S.step === 5) rerender(); else renderChecks(); }   // Session shows the points count and the lock line too (a continued project lands there while the check runs)
   }
   function updateCheckProgress() {
     const bar = document.querySelector('.counts .prog i'), m = document.querySelector('.counts .count .muted');
@@ -720,7 +783,7 @@
     const P = S.P;
     return {
       kind: 'point-verification-project', app: PV.APP, version: PV.VERSION, created: new Date().toISOString(),
-      raster: { name: S.R.name, fingerprint: S.R.fingerprint, crs: S.rasterCrs, pixel: S.R.px },
+      raster: Object.assign({ name: S.R.name, fingerprint: S.R.fingerprint, crs: S.rasterCrs, pixel: S.R.px }, S.R.source ? { content_sha256: S.R.contentSha, source: S.R.source } : {}),
       points: { name: P.name, format: P.format, sha256: P.sha256, layer: P.layer || null, idField: P.idField, csv: P.csv || null, crs: S.pointsCrs, swap: S.swap, count: S.built.pts.length, spares: spareIds().size ? SPARE_PROJECT[spareMode()] : null },
       roles: S.roles, views: S.views, mags: S.mags, chipPx: S.chipPx, lo: S.lo, hi: S.hi, stretch: S.stretch,
       classes: S.classes, unclear: S.unclear, note: S.note, seed: S.seed
@@ -740,7 +803,7 @@
     S.project = pr; S.role = 'interp';
     S.roles = pr.roles.slice(); S.views = pr.views.slice(); S.mags = pr.mags.slice(); S.chipPx = pr.chipPx || 160;
     S.lo = pr.lo; S.hi = pr.hi; S.stretch = pr.stretch; S.stretchKey = stretchKeyFor(pr); S.stretchState = 'done';
-    S.classes = pr.classes.map((c) => ({ name: c.name, key: c.key })); S.unclear = pr.unclear; S.note = pr.note; S.seed = pr.seed;
+    S.classes = pr.classes.map((c) => (c.guide ? { name: c.name, key: c.key, guide: String(c.guide) } : { name: c.name, key: c.key })); S.unclear = pr.unclear; S.note = pr.note; S.seed = pr.seed;   // guide: the class description an AI interpreter reads (js/ai_ui.js)
     S.rasterCrs = pr.raster.crs; S.pointsCrs = pr.points.crs; S.swap = pr.points.swap; S.crsConfirmed = !!pr.points.crs;
     /* a project file of 0.1 has no such value: it labelled every point */
     S.spares = pr.points.spares === 'left out' ? 'out' : pr.points.spares === 'replace unclear' ? 'replace' : 'label';
@@ -758,18 +821,95 @@
     S.mainSet = new Set(ids);
     S.byId = new Map(S.check.inside.map((q) => [q.id, q]));          // every point on valid pixels, spare points included
     S.pools = sparePools();
-    const keySrc = S.R.fingerprint + '|' + S.P.sha256 + '|' + S.seed + '|' + S.classes.map((c) => c.name).join(',');
-    S.storeKey = 'pv1:' + (await PV.sha256(new TextEncoder().encode(keySrc))).slice(0, 16) + ':' + S.interp.trim();
-    try { S.labels = JSON.parse(localStorage.getItem(S.storeKey) || '{}'); } catch (e) { S.labels = {}; }
+    S.storeKey = await storeKeyOf(S.classes.map((c) => c.name.trim()).sort());
+    S.labels = readJson(S.storeKey, {}) || {};
     S.repl = { log: [] };
-    if (spareMode() === 'replace') { try { const r = JSON.parse(localStorage.getItem(S.storeKey + ':repl') || 'null'); if (r && Array.isArray(r.log)) S.repl = r; } catch (e) { /* none saved */ } }
+    if (spareMode() === 'replace') { const r = readJson(S.storeKey + ':repl', null); if (r && Array.isArray(r.log)) S.repl = r; }
+    const moved = await migrateOldLabels();
+    S.zooms = readJson(S.storeKey + ':zoom', {}) || {};
+    const imp = mergeImport();
+    S.zoomPid = null;
     reconcile();
     rebuildOrder();
     const first = S.order.findIndex((id) => !S.labels[id]);
     S.I = first < 0 ? 0 : first;
     cache.clear();
+    S.projSnap = projectObject();
+    /* labels not exported yet: a new entry counts every label already here (saved by an earlier version, or under the
+       same key) except the ones just read from an exported labels file; an existing entry adds the labels moved in */
+    const ie = readIndex()[S.storeKey];
+    touchIndex({ since_export: ie ? (ie.since_export || 0) + moved : Math.max(0, labelledCount() - S.importAdded) });
+    if (S.handles.raster || S.handles.points) saveHandles(S.storeKey, { raster: S.handles.raster, points: S.handles.points });
+    S.resume = null;
     buildRail();
     showPoint();
+    if (imp) PV.toast(imp, 5000);
+  }
+  /* ---------------- labels saved in this browser ----------------
+     pv1:<key>:<interpreter>        the labels {point_id: {label, confidence, note, ts, order}}
+     pv1:<key>:<interpreter>:repl   the log of spare points that replaced unclear points
+     pv1:<key>:<interpreter>:zoom   zoom changes per point {point_id: count}
+     pv1:projects                   one entry per saved project, for the start page: files, interpreter, counts, and
+                                    the project settings, so the project can be continued (see renderStart)
+     <key> is a hash of the raster, the points file, the seed and the class names. Until 0.2.1 the class names were
+     joined in the order of the list, so changing the order seemed to lose the labels; now they are sorted first, and
+     labels saved under the old key are found and moved (migrateOldLabels). */
+  const readJson = (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
+  async function storeKeyOf(names) {
+    const src = S.R.fingerprint + '|' + S.P.sha256 + '|' + S.seed + '|' + names.join(',');
+    return 'pv1:' + (await PV.sha256(new TextEncoder().encode(src))).slice(0, 16) + ':' + S.interp.trim();
+  }
+  /* labels saved by 0.2.1 or earlier for this raster, points, seed and interpreter, under a class order that may
+     differ from today's: the key of the order on screen is tried first, then (up to 8 classes) every order. Only
+     keys that exist and are not a project of the new kind are searched for, so nothing is hashed without need. */
+  async function migrateOldLabels() {
+    const me = S.interp.trim(), idx = readIndex(), want = new Set();
+    const seen = (idx[S.storeKey] && Array.isArray(idx[S.storeKey].old_checked)) ? idx[S.storeKey].old_checked : [];   // searched before: not this project
+    S.oldChecked = seen.slice();
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i), m = /^pv1:[0-9a-f]{16}:(.*)$/.exec(k || '');
+      if (m && m[1] === me && k !== S.storeKey && !idx[k] && !seen.includes(k)) want.add(k);
+    }
+    if (!want.size) return 0;
+    let n = 0;                                                // labels moved in, for the count of labels not exported yet
+    const names = S.classes.map((c) => c.name);
+    const found = [], tryKeys = async (lists) => { for (const k of await Promise.all(lists.map(storeKeyOf))) if (want.has(k) && !found.includes(k)) found.push(k); };
+    await tryKeys([names]);
+    if (!found.length && names.length <= 8) {
+      const all = permutations(names);
+      for (let i = 0; i < all.length && !found.length; i += 720) await tryKeys(all.slice(i, i + 720));
+    }
+    for (const k of found) {
+      const old = readJson(k, {}) || {};
+      for (const id of Object.keys(old)) if (!S.labels[id] || (old[id].ts || '') > (S.labels[id].ts || '')) { S.labels[id] = old[id]; n++; }
+      const r = readJson(k + ':repl', null);
+      if (r && Array.isArray(r.log) && !S.repl.log.length && spareMode() === 'replace') S.repl = r;
+      if (persist(true)) { persistRepl(); try { localStorage.removeItem(k); localStorage.removeItem(k + ':repl'); } catch (e) { /* kept */ } }
+    }
+    want.forEach((k) => { if (!found.includes(k)) S.oldChecked.push(k); });
+    return n;
+  }
+  function permutations(a) {
+    const out = [], c = a.map(() => 0), x = a.slice();
+    out.push(x.slice());
+    for (let i = 1; i < x.length;) {
+      if (c[i] < i) { const j = i % 2 ? c[i] : 0; const t = x[j]; x[j] = x[i]; x[i] = t; out.push(x.slice()); c[i]++; i = 1; }
+      else { c[i] = 0; i++; }
+    }
+    return out;
+  }
+  /* the index of saved projects */
+  const IDX = 'pv1:projects';
+  function readIndex() { const o = readJson(IDX, {}); return o && typeof o === 'object' && !Array.isArray(o) ? o : {}; }
+  function writeIndex(o) { try { localStorage.setItem(IDX, JSON.stringify(o)); } catch (e) { /* storage full: the labels are what counts */ } }
+  const labelledCount = () => S.order.filter((id) => S.labels[id]).length;
+  function touchIndex(extra) {
+    if (!S.storeKey) return;
+    const o = readIndex(), e = o[S.storeKey] || { since_export: 0 };
+    Object.assign(e, { role: S.role, interp: S.interp.trim(), points: S.P.name, raster: S.R.name, raster_url: S.rasterUrl || null,
+      n: labelledCount(), total: S.order.length, updated: new Date().toISOString(), project: S.projSnap || projectObject() }, S.oldChecked && S.oldChecked.length ? { old_checked: S.oldChecked } : {}, extra || {});
+    o[S.storeKey] = e; writeIndex(o);
+    return e;
   }
   /* ---------------- spare points that replace unclear points ----------------
      Only a point labelled Unclear is replaced, never a point with a class or "Other": replacing the points where the
@@ -861,6 +1001,10 @@
     $('lcls').querySelectorAll('.cb').forEach((b) => (b.onclick = () => pickClass(b.dataset.l)));
     $('lnotewrap').classList.toggle('hidden', !S.note);
     $('lint').textContent = S.interp.trim();
+    /* the class guide, when the project has one: the same descriptions an AI interpreter reads */
+    const og = $('lguide'), G = S.classes.filter((c) => c.guide && c.guide.trim());
+    if (og) og.remove();
+    if (G.length) $('lcls').insertAdjacentHTML('afterend', '<details class="cguide" id="lguide"><summary>Class guide</summary><dl>' + G.map((c) => '<dt>' + esc(c.name) + '</dt><dd>' + esc(c.guide) + '</dd>').join('') + '</dl></details>');
   }
   /* choose rows = views (zoom levels across) or rows = zoom levels (views across), whichever gives larger chips */
   function matrixLayout(nv) {
@@ -873,61 +1017,108 @@
   }
   let rsz = null;
   window.addEventListener('resize', () => { clearTimeout(rsz); rsz = setTimeout(() => { if ($('s-label').classList.contains('on') && S.order.length) showPoint(); }, 250); });
-  async function loadPoint(i) {
-    const id = S.order[i];                                   // by point id: the list grows when a spare point comes in
-    if (cache.has(id)) return cache.get(id);
+  /* one chip of a point at one zoom level; kept for the last few points and levels */
+  function loadChip(id, m) {
+    const key = id + '|' + m;
+    if (cache.has(key)) return cache.get(key);
     const q = S.byId.get(id);
-    const pr = Promise.all(S.mags.map((m) => PV.raster.readChip(S.R, q.col, q.row, m, S.chipPx)));
-    cache.set(id, pr);
-    pr.catch(() => cache.delete(id));
-    if (cache.size > 6) cache.delete(cache.keys().next().value);
+    const pr = PV.raster.readChip(S.R, q.col, q.row, m, S.chipPx);
+    cache.set(key, pr);
+    pr.catch(() => cache.delete(key));
+    if (cache.size > 30) cache.delete(cache.keys().next().value);
     return pr;
+  }
+  const loadPoint = (i, mags) => Promise.all((mags || S.mags).map((m) => loadChip(S.order[i], m)));   // by point id: the list grows when a spare point comes in
+  /* ---------------- zoom on the chips ----------------
+     Every point opens at the zoom levels of the project, the same for every interpreter. The interpreter can change
+     each level with − and + (or the mouse wheel on a chip, also with Ctrl) in steps of two, from ×8 to ×1/8; the
+     number of changes per point goes into the record (zoom.per_point), so the record says where the views differed. */
+  const ZSTEPS = [0.125, 0.25, 0.5, 1, 2, 4, 8];
+  const zoomed = () => S.zoom.some((m, j) => m !== S.mags[j]);
+  function zoomHead(j, byView) {
+    const m = S.zoom[j], units = S.rasterCrs.units, k = ZSTEPS.indexOf(m), chg = m !== S.mags[j];
+    const btn = (d, t, lab, off) => '<button class="zb" data-zj="' + j + '" data-zd="' + d + '" aria-label="' + lab + '"' + (off ? ' disabled' : '') + '>' + t + '</button>';
+    const txt = byView ? '<span class="zt' + (chg ? ' chg' : '') + '">' + PV.magLabel(m) + ', ' + PV.fmtLen((S.chipPx / m) * S.R.px, units) + '</span>'
+      : '<span class="zt' + (chg ? ' chg' : '') + '"><b>' + PV.magLabel(m) + '</b><span class="muted num">' + PV.fmtLen((S.chipPx / m) * S.R.px, units) + ' across</span></span>';
+    return btn(-1, '−', 'Zoom out', k === 0) + txt + btn(1, '+', 'Zoom in', k === ZSTEPS.length - 1);
+  }
+  function drawHeads() {
+    const byView = !!document.querySelector('#rows .colh');
+    document.querySelectorAll('#rows [data-zh]').forEach((el) => (el.innerHTML = zoomHead(+el.dataset.zh, byView)));
+    const c = $('zcorner'); if (c) c.innerHTML = zoomed() ? '<button class="btn sm" id="zreset" title="Back to the zoom levels of the project">Reset zoom</button>' : '';
+  }
+  function drawChip(cv, chip) {
+    PV.views.render(cv, chip, PV.views.byKey(cv.dataset.v), S.roles, S.stretch, isND);
+    const box = cv.parentElement, ld = box.querySelector('.ld'), old = box.querySelector('svg');
+    if (ld) ld.remove(); if (old) old.remove();
+    box.insertAdjacentHTML('beforeend', crossSvg((100 * chip.cx) / chip.n, (100 * chip.cy) / chip.n));
+  }
+  function zoomTo(j, m) {
+    if (!S.zoom.length || m === S.zoom[j]) return;
+    const id = S.order[S.I];
+    S.zoom[j] = m;
+    S.zooms[id] = (S.zooms[id] || 0) + 1;
+    try { localStorage.setItem(S.storeKey + ':zoom', JSON.stringify(S.zooms)); } catch (e) { /* the record is written from memory */ }
+    drawLevel(j);
+  }
+  function zoomBy(j, dir) {
+    const k = ZSTEPS.indexOf(S.zoom[j]), n = Math.max(0, Math.min(ZSTEPS.length - 1, (k < 0 ? 3 : k) + dir));
+    zoomTo(j, ZSTEPS[n]);
+  }
+  async function drawLevel(j) {
+    const tok = showToken, id = S.order[S.I], m = S.zoom[j];
+    drawHeads();
+    const cvs = Array.from(document.querySelectorAll('#rows canvas[data-j="' + j + '"]'));
+    cvs.forEach((cv) => { cv.setAttribute('aria-label', PV.views.byKey(cv.dataset.v).name + ', ' + PV.magLabel(m)); if (!cv.parentElement.querySelector('.ld')) cv.parentElement.insertAdjacentHTML('beforeend', '<div class="ld">Loading…</div>'); });
+    try {
+      const chip = await loadChip(id, m);
+      if (tok !== showToken || S.zoom[j] !== m) return;
+      cvs.forEach((cv) => drawChip(cv, chip));
+    } catch (e) {
+      console.error(e);
+      cvs.forEach((cv) => { const l = cv.parentElement.querySelector('.ld'); if (l) l.textContent = 'Read error'; });
+    }
   }
   async function showPoint() {
     const tok = ++showToken, i = S.I, id = S.order[i], q = S.byId.get(id);
+    if (S.zoomPid !== id) { S.zoom = S.mags.slice(); S.zoomPid = id; }      // a new point opens at the project's zoom levels
     const n = S.order.filter((k) => S.labels[k]).length;
     $('lpos').textContent = 'Point ' + (i + 1) + ' of ' + S.order.length;
     $('ldone').textContent = n + ' labelled';
     $('lprog').style.width = (100 * n / S.order.length) + '%';
+    drawExport();
     const d = S.labels[id];
-    S.pend = d ? { l: d.label, c: d.confidence } : null;
+    S.pend = d ? { l: d.label, c: d.confidence || '' } : null;
     markSel(); closeConfirm();
     $('lnote').value = d ? d.note || '' : '';
     $('lstatus').className = 'status ' + (d ? 'done' : 'pend');
-    $('lstatus').textContent = d ? 'Saved: ' + d.label + ', ' + d.confidence + ' confidence' : 'Label pending';
+    $('lstatus').textContent = d ? 'Saved: ' + d.label + (d.confidence ? ', ' + d.confidence + ' confidence' : '') : 'Label pending';
     const V = S.views.map(PV.views.byKey);
     const L = matrixLayout(V.length);
-    const units = S.rasterCrs.units;
     const viewLab = (v) => '<div class="mlab"><b>' + esc(v.name) + '</b><span class="num" data-val="' + v.k + '"></span>' + (v.ramp ? '<div class="ramp" style="background:' + PV.rampCss(v.ramp) + '"></div><span class="muted num">' + esc(PV.views.rangeText(v, S.roles, S.stretch)) + '</span>' : '') + '</div>';
-    const zoomLab = (m) => '<div class="mlab zl"><b>' + PV.magLabel(m) + '</b><span class="muted num">' + PV.fmtLen((S.chipPx / m) * S.R.px, units) + ' across</span></div>';
-    const chipEl = (v, j) => '<div class="chip"><canvas data-v="' + v.k + '" data-j="' + j + '" aria-label="' + esc(v.name) + ', ' + PV.magLabel(S.mags[j]) + '"></canvas><div class="ld">Loading…</div></div>';
+    const chipEl = (v, j) => '<div class="chip"><canvas data-v="' + v.k + '" data-j="' + j + '" aria-label="' + esc(v.name) + ', ' + PV.magLabel(S.zoom[j]) + '"></canvas><div class="ld">Loading…</div></div>';
     let g = '';
     if (L.byView) {
-      g += '<div></div>' + S.mags.map((m) => '<div class="colh">' + PV.magLabel(m) + ', ' + PV.fmtLen((S.chipPx / m) * S.R.px, units) + '</div>').join('');
-      V.forEach((v) => { g += viewLab(v) + S.mags.map((m, j) => chipEl(v, j)).join(''); });
+      g += '<div class="zcorner" id="zcorner"></div>' + S.zoom.map((m, j) => '<div class="colh zh" data-zh="' + j + '"></div>').join('');
+      V.forEach((v) => { g += viewLab(v) + S.zoom.map((m, j) => chipEl(v, j)).join(''); });
     } else {
-      g += '<div></div>' + V.map(viewLab).join('');
-      S.mags.forEach((m, j) => { g += zoomLab(m) + V.map((v) => chipEl(v, j)).join(''); });
+      g += '<div class="zcorner" id="zcorner"></div>' + V.map(viewLab).join('');
+      S.zoom.forEach((m, j) => { g += '<div class="mlab zl zh" data-zh="' + j + '"></div>' + V.map((v) => chipEl(v, j)).join(''); });
     }
     const grid = $('rows');
     grid.style.setProperty('--cs', L.cs + 'px');
     grid.style.gridTemplateColumns = L.labW + 'px repeat(' + (L.byView ? S.mags.length : V.length) + ', ' + L.cs + 'px)';
     grid.innerHTML = g;
+    drawHeads();
     $('vals').style.maxWidth = (L.labW + (L.byView ? S.mags.length : V.length) * (L.cs + 6)) + 'px';
     const vals = q.vals;
     const shown = S.roles.map((r, b) => [r, b]).filter(([r]) => r !== 'Ignore');
     $('vals').innerHTML = '<span class="muted">At the point</span>' + shown.map(([r, b]) => '<span>' + esc(r === 'Other' ? 'Band ' + (b + 1) : r) + ' <b>' + (isND(vals[b]) ? 'NoData' : PV.fmt(vals[b])) + '</b></span>').join('');
     V.forEach((v) => { const el = document.querySelector('[data-val="' + v.k + '"]'); if (el) el.textContent = PV.views.valueText(v, vals, S.roles, isND); });
     try {
-      const chips = await loadPoint(i);
+      const mags = S.zoom.slice(), chips = await loadPoint(i, mags);
       if (tok !== showToken) return;
-      document.querySelectorAll('#rows canvas').forEach((cv) => {
-        const chip = chips[+cv.dataset.j], v = PV.views.byKey(cv.dataset.v);
-        PV.views.render(cv, chip, v, S.roles, S.stretch, isND);
-        const box = cv.parentElement; box.querySelector('.ld').remove();
-        const x = (100 * chip.cx) / chip.n, y = (100 * chip.cy) / chip.n;
-        box.insertAdjacentHTML('beforeend', crossSvg(x, y));
-      });
+      document.querySelectorAll('#rows canvas').forEach((cv) => { const j = +cv.dataset.j; if (S.zoom[j] === mags[j]) drawChip(cv, chips[j]); });
     } catch (e) {
       console.error(e);
       document.querySelectorAll('#rows .ld').forEach((l) => (l.textContent = 'Read error'));
@@ -940,27 +1131,35 @@
       '<circle cx="' + x + '" cy="' + y + '" r="3.2" stroke="#000" stroke-width="3" vector-effect="non-scaling-stroke"/><circle cx="' + x + '" cy="' + y + '" r="3.2" stroke="#00e5ff" stroke-width="1.4" vector-effect="non-scaling-stroke"/>' +
       arm('#000', 3) + arm('#00e5ff', 1.4) + '</g></svg>';
   }
+  /* "Unclear" asks for no confidence: there is no class to be sure of. Its labels carry an empty confidence. */
   function markSel() {
+    const unc = !!(S.pend && isUnclearLabel(S.pend.l));
     document.querySelectorAll('#lcls .cb').forEach((b) => b.classList.toggle('sel', !!(S.pend && b.dataset.l === S.pend.l)));
-    $('lconf').classList.toggle('dis', !S.pend);
-    document.querySelectorAll('#lconf .cb').forEach((b) => b.classList.toggle('sel', !!(S.pend && b.dataset.c === S.pend.c)));
+    $('lconf').classList.toggle('dis', !S.pend || unc);
+    document.querySelectorAll('#lconf .cb').forEach((b) => b.classList.toggle('sel', !!(S.pend && !unc && b.dataset.c === S.pend.c)));
   }
-  function pickClass(l) { S.pend = { l, c: null }; markSel(); closeConfirm(); }
+  function pickClass(l) {
+    S.pend = { l, c: null }; markSel(); closeConfirm();
+    if (isUnclearLabel(l)) { S.pend.c = ''; openConfirm(); }
+  }
   function pickConf(c) {
-    if (!S.pend) return;
-    S.pend.c = c; markSel();
-    $('cfl').textContent = S.pend.l; $('cfc').textContent = c;
+    if (!S.pend || isUnclearLabel(S.pend.l)) return;
+    S.pend.c = c; markSel(); openConfirm();
+  }
+  function openConfirm() {
+    $('cfl').textContent = S.pend.l; $('cfc').textContent = S.pend.c || '';
+    if ($('cfcw')) $('cfcw').classList.toggle('hidden', !S.pend.c);
     $('lconfirm').classList.add('on'); $('cfy').focus();
   }
   function closeConfirm() { $('lconfirm').classList.remove('on'); }
-  function persist() {
+  function persist(quiet) {
     try { localStorage.setItem(S.storeKey, JSON.stringify(S.labels)); return true; }
-    catch (e) { PV.toast('Could not save in this browser: export your labels now.', 5000); return false; }
+    catch (e) { if (!quiet) PV.toast('Could not save in this browser: export your labels now.', 5000); return false; }
   }
   function saveLabel() {
-    if (!S.pend || !S.pend.c) return;
+    if (!S.pend || (!S.pend.c && !isUnclearLabel(S.pend.l))) return;
     const id = S.order[S.I];
-    S.labels[id] = { label: S.pend.l, confidence: S.pend.c, note: S.note ? $('lnote').value.slice(0, 500) : '', ts: new Date().toISOString(), order: S.I + 1 };
+    S.labels[id] = { label: S.pend.l, confidence: isUnclearLabel(S.pend.l) ? '' : S.pend.c, note: S.note ? $('lnote').value.slice(0, 500) : '', ts: new Date().toISOString(), order: S.I + 1 };
     if (persist()) { $('lsaved').textContent = 'Saved in this browser'; setTimeout(() => ($('lsaved').textContent = ''), 1500); }
     const ev = reconcile();
     if (ev.length) { rebuildOrder(); S.I = Math.max(0, S.order.indexOf(id)); }
@@ -972,7 +1171,20 @@
     if (added) PV.toast(added === 1 ? 'A spare point was added at the end of the list in place of an unclear point.' : added + ' spare points were added at the end of the list in place of unclear points.', 4000);
     else if (none) PV.toast('No spare point is left for this point, so it stays Unclear.', 4000);
     else if (gone) PV.toast('The spare point that replaced this point is no longer needed and left the list.', 4000);
+    const ie = readIndex()[S.storeKey];
+    touchIndex({ since_export: ((ie && ie.since_export) || 0) + 1 });
     showPoint();
+  }
+  /* the reminder to export, in the bar above the chips: labels saved since the last export of the CSV */
+  function drawExport() {
+    const el = $('lexp'); if (!el) return;
+    const ie = readIndex()[S.storeKey], k = Math.min((ie && ie.since_export) || 0, labelledCount());
+    el.textContent = k ? k + (k === 1 ? ' label' : ' labels') + ' not exported yet' : labelledCount() ? 'All labels exported' : '';
+    el.classList.toggle('warn', k > 0);
+  }
+  function markExported() {
+    if (!S.storeKey) return;
+    touchIndex({ since_export: 0, exported_utc: new Date().toISOString() });
   }
   function wireLabelling() {
     document.querySelectorAll('#lconf .cb').forEach((b) => (b.onclick = () => pickConf(b.dataset.c)));
@@ -983,18 +1195,40 @@
     $('lnote').addEventListener('change', () => {
       const id = S.order[S.I]; if (S.labels[id]) { S.labels[id].note = $('lnote').value.slice(0, 500); persist(); }
     });
+    /* zoom: − and + of a level, Reset zoom, and Ctrl + wheel on a chip (which would otherwise zoom the whole page and
+       leave the chips as they are); the plain wheel too while the page fits the window */
+    $('rows').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-zj]');
+      if (b) { zoomBy(+b.dataset.zj, +b.dataset.zd); return; }
+      if (e.target.closest('#zreset')) { S.mags.forEach((m, j) => zoomTo(j, m)); }
+    });
+    let wAcc = 0, wAt = 0;
+    $('rows').addEventListener('wheel', (e) => {
+      const cv = e.target.closest('.chip') && e.target.closest('.chip').querySelector('canvas');
+      if (!cv) return;
+      /* the plain wheel scrolls a page taller than the window (a laptop screen), so that a scroll over a chip is never
+         taken as a zoom the interpreter chose; Ctrl + wheel always zooms the chip */
+      if (!e.ctrlKey && document.documentElement.scrollHeight > window.innerHeight + 1) return;
+      e.preventDefault();
+      const now = Date.now(); if (now - wAt > 300) wAcc = 0; wAt = now;
+      wAcc += e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1);
+      if (Math.abs(wAcc) < 60) return;
+      const dir = wAcc < 0 ? 1 : -1; wAcc = 0;
+      zoomBy(+cv.dataset.j, dir);
+    }, { passive: false });
     document.addEventListener('keydown', (e) => {
       if (!$('s-label').classList.contains('on')) return;
       if (e.target.tagName === 'TEXTAREA' || e.target.tagName === 'INPUT') { if (e.key === 'Escape') e.target.blur(); return; }
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const k = e.key.toLowerCase();
+      const c = classList().find((x) => x.key.toLowerCase() === k);
       if ($('lconfirm').classList.contains('on')) {
         if (e.key === 'Enter') { e.preventDefault(); saveLabel(); }
         else if (e.key === 'Escape') { $('cfn').click(); }
         else if (k === 'l' || k === 'm' || k === 'h') pickConf({ l: 'low', m: 'medium', h: 'high' }[k]);
+        else if (c) { e.preventDefault(); pickClass(c.name); }      // another class key changes the choice, as a click on its button does
         return;
       }
-      const c = classList().find((x) => x.key.toLowerCase() === k);
       if (c) { e.preventDefault(); pickClass(c.name); }
       else if (k === 'l') pickConf('low'); else if (k === 'm') pickConf('medium'); else if (k === 'h') pickConf('high');
       else if (e.key === 'ArrowRight') $('lnext').click(); else if (e.key === 'ArrowLeft') $('lprev').click();
@@ -1031,12 +1265,21 @@
         spare_points_left_out: mode === 'out' || mode === 'replace' ? S.built.pts.map((p) => p.id).filter((id) => sp.has(id) && !usedSp.has(id)) : [],
         spare_points_used: mode === 'replace' ? S.order.filter((id) => usedSp.has(id)) : [] },
       labels: { done: L.length, high: L.filter((d) => d.confidence === 'high').length, medium: L.filter((d) => d.confidence === 'medium').length, low: L.filter((d) => d.confidence === 'low').length,
-        not_used: Object.keys(S.labels).filter((id) => !inList.has(id) && sp.has(id) && S.repl.log.some((e) => e.replaced_by === id)).length },
+        not_used: Object.keys(S.labels).filter((id) => !inList.has(id) && sp.has(id) && S.repl.log.some((e) => e.replaced_by === id)).length,
+        unclear: L.filter((d) => isUnclearLabel(d.label)).length },
+      zoom: zoomRecord(),
       replacements: replacementList(),
       spares_exhausted: S.repl.log.filter((e) => e.event === 'no spare left').map((e) => ({ point_id: e.point_id, group: e.group, at_utc: e.at_utc })),
       unclear_without_spare: unclearWithoutSpare(),
       cite: PV.APP + ' ' + PV.VERSION + ', Remote Sensing & GIS research group, University of the Aegean. ' + PV.REPO
     }, null, 2);
+  }
+  /* zoom in the record: the levels every point opened at, the steps allowed, and the points where the interpreter
+     changed a level (number of changes per point) */
+  function zoomRecord() {
+    const per = {};
+    Object.keys(S.zooms || {}).filter((id) => S.zooms[id] > 0).sort().forEach((id) => (per[id] = S.zooms[id]));
+    return { default_levels: S.mags.slice(), steps: ZSTEPS.slice(), changes: Object.values(per).reduce((a, b) => a + b, 0), points_zoomed: Object.keys(per).length, per_point: per };
   }
   function renderDone() {
     if (!S.order.length) { $('dn').textContent = '0'; return; }
@@ -1049,10 +1292,263 @@
   function baseName() { return (S.P ? S.P.name.replace(/\.[^.]+$/, '') : 'points') + '_' + (S.interp.trim() || 'interp'); }
 
   /* ---------------- start screen ---------------- */
+  /* the projects saved in this browser, newest first: the index entries, labels saved by 0.2.1 or earlier (no details
+     kept, so they can only be deleted here), and the project file saved last when nothing else is there */
+  function savedProjects() {
+    const idx = readIndex(), out = [], keys = [];
+    try { for (let i = 0; i < localStorage.length; i++) keys.push(localStorage.key(i)); } catch (e) { return out; }
+    const lastTs = (o) => Object.keys(o).reduce((m, id) => (o[id] && o[id].ts > m ? o[id].ts : m), '');
+    for (const k of keys) {
+      const m = /^pv1:[0-9a-f]{16}:(.*)$/.exec(k || '');
+      if (!m || idx[k]) continue;
+      if (/:(repl|zoom)$/.test(k)) continue;                  // parts of a project, deleted with it
+      const o = readJson(k, {}) || {};
+      out.push({ key: k, old: true, interp: m[1], n: Object.keys(o).length, total: null, updated: lastTs(o) });
+    }
+    for (const k of Object.keys(idx)) {
+      const e = idx[k]; if (!e || !e.project || e.project.kind !== 'point-verification-project') continue;
+      out.push(Object.assign({ key: k }, e));
+    }
+    if (!out.length) {
+      const last = readJson('pv1:lastProject', null);
+      if (last && last.kind === 'point-verification-project' && last.points && last.raster) out.push({ key: 'pv1:lastProject', file: true, role: 'coord', interp: '', points: last.points.name, raster: last.raster.name, n: 0, total: null, updated: last.created || '', project: last });
+    }
+    return out.sort((a, b) => (b.updated || '').localeCompare(a.updated || ''));
+  }
+  const when = (iso) => { const d = new Date(iso); return iso && !isNaN(d) ? d.toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : ''; };
+  const countText = (e) => (e.total ? e.n + ' of ' + e.total + ' labelled' : e.n ? e.n + (e.n === 1 ? ' label' : ' labels') : 'no labels yet');
+  /* start page: one calm card for the newest project, and the full list behind "Saved in this browser" */
   function renderStart() {
-    let last = null; try { last = JSON.parse(localStorage.getItem('pv1:lastProject') || 'null'); } catch (e) { last = null; }
-    $('resume').innerHTML = last ? '<button class="btn" id="resumeBtn">Continue the last project</button> <span class="muted">' + esc(last.points.name) + ' on ' + esc(last.raster.name) + '. Open the same two files again; labels saved in this browser come back.</span>' : '';
-    if ($('resumeBtn')) $('resumeBtn').onclick = () => { applyProject(last); S.step = 0; S.visited = new Set([0]); go('setup'); };
+    const box = $('resume'); if (!box) return;
+    const list = savedProjects(), top = list.find((e) => !e.old);
+    const paths = document.querySelector('#s-start .paths');
+    if (paths && box.nextElementSibling !== paths && list.length) paths.parentNode.insertBefore(box, paths);   // above the four paths, where a returning user looks first
+    if (!list.length) { box.innerHTML = ''; return; }
+    let h = '';
+    if (top) {
+      const pc = top.total ? Math.round((100 * top.n) / top.total) : 0;
+      h += '<div class="rcard"><div class="rinfo"><div class="muted">Continue where you left off</div>' +
+        '<b class="rfiles">' + esc(top.points) + ' <span class="muted">on</span> ' + esc(top.raster) + '</b>' +
+        '<div class="muted">' + [top.interp ? esc(top.interp) : '', when(top.updated), esc(countText(top))].filter(Boolean).join(' · ') + '</div>' +
+        (top.total ? '<div class="pbar rprog"><i style="width:' + pc + '%"></i></div>' : '') + '</div>' +
+        '<button class="btn pri" data-resume="' + esc(top.key) + '">' + (top.interp ? 'Continue as ' + esc(top.interp) : 'Continue') + '</button></div>';   // whose labels they are, on the button itself (a shared computer)
+    }
+    h += '<details class="savedlist" id="savedList"><summary>Saved in this browser (' + list.length + ')</summary>' +
+      '<p class="muted">Labels stay in this browser until you delete them. Export your labels before you delete a project: continue it, then Finish and export.</p><ul class="slist">' +
+      list.map((e) => '<li data-key="' + esc(e.key) + '"><div class="sinfo"><b>' + (e.old ? 'Labels of ' + esc(e.interp || 'an interpreter') : esc(e.points) + ' <span class="muted">on</span> ' + esc(e.raster)) + '</b>' +
+        '<span class="muted">' + [e.old ? '' : esc(e.interp), esc(countText(e)), e.updated ? 'last change ' + when(e.updated) : ''].filter(Boolean).join(' · ') +
+        (e.old ? '. Saved by an earlier version: open the same files and settings to see them.' : '') + '</span></div>' +
+        '<div class="sact">' + (e.old ? '' : '<button class="btn sm" data-resume="' + esc(e.key) + '">Continue</button>') + '<button class="btn sm" data-del="' + esc(e.key) + '">Delete</button></div></li>').join('') +
+      '</ul><div class="sall"><button class="btn sm" id="delAll">Delete all</button></div></details>';
+    const wasOpen = $('savedList') && $('savedList').open;
+    box.innerHTML = h;
+    if (wasOpen) $('savedList').open = true;
+    box.querySelectorAll('[data-resume]').forEach((b) => (b.onclick = () => { const e = list.find((x) => x.key === b.dataset.resume); if (e) resumeProject(e); }));
+    box.querySelectorAll('[data-del]').forEach((b) => (b.onclick = () => askDelete(b.closest('li'), list.find((x) => x.key === b.dataset.del))));
+    $('delAll').onclick = () => askDelete($('delAll').parentElement, null, list.length);
+  }
+  /* deleting asks once, in place, and says what is lost */
+  function askDelete(host, e, n) {
+    if (!host || host.querySelector('.sconf')) return;
+    const what = e ? (e.n ? 'the ' + (e.n === 1 ? 'label' : e.n + ' labels') + (e.interp ? ' of ' + e.interp : '') : 'this saved project') : 'all ' + n + ' saved projects and their labels' + (savedKeys().some((k) => /^pv1:ai:/.test(k)) ? ', with the labels of the AI interpreter' : '');
+    host.insertAdjacentHTML('beforeend', '<div class="sconf" role="alert"><span>Delete ' + esc(what) + ' from this browser? This cannot be undone. Export your labels first if you still need them.</span>' +
+      '<button class="btn sm danger" data-yes>Delete</button><button class="btn sm" data-no>Keep</button></div>');
+    const c = host.querySelector('.sconf');
+    c.querySelector('[data-no]').onclick = () => c.remove();
+    c.querySelector('[data-yes]').onclick = () => { if (e) deleteSaved(e.key); else deleteAllSaved(); renderStart(); PV.toast(e ? 'Deleted.' : 'All saved projects deleted.'); };
+    c.querySelector('[data-yes]').focus();
+  }
+  function deleteSaved(key) {
+    try {
+      if (key === 'pv1:lastProject') localStorage.removeItem(key);
+      else { [key, key + ':repl', key + ':zoom'].forEach((k) => localStorage.removeItem(k)); const o = readIndex(); delete o[key]; writeIndex(o); }
+    } catch (err) { /* storage blocked */ }
+    dropHandles(key);
+  }
+  /* every saved project and label of this page, the AI interpreter's included; the page preferences (background map,
+     closed guidance boxes, AI settings) stay, and so do the decisions of Resolve disagreements, which belong to compare.html */
+  function savedKeys() {
+    const keys = [];
+    try { for (let i = 0; i < localStorage.length; i++) keys.push(localStorage.key(i)); } catch (err) { return []; }
+    return keys.filter((k) => /^pv1:/.test(k) && !/^pv1:(guide:|basemap$|aiset$|aiOut$|adj:|aitrace:judge:)/.test(k));
+  }
+  function deleteAllSaved() {
+    savedKeys().forEach((k) => { try { localStorage.removeItem(k); } catch (err) { /* blocked */ } });
+    dropHandles(null);
+  }
+
+  /* ---------------- continuing a saved project ----------------
+     Everything but the two files comes back: the settings from the saved project (locked for an interpreter, as with
+     a project file), the interpreter id, and the labels once the same raster and points are open. On Chromium the
+     files themselves can be opened again from the handles kept when they were chosen (the browser asks first). */
+  function resumeProject(e) {
+    applyProject(e.project);
+    if (e.role !== 'interp') { S.role = 'coord'; S.project = null; S.viewsTouched = true; }
+    S.interp = e.interp || ''; S.handles = { raster: null, points: null }; S.importLab = null; S.importErr = ''; S.importMsg = ''; S.importErrWho = ''; S.importFiles = null;
+    S.resume = { key: e.key, n: e.n || 0, total: e.total || 0, project: e.project, url: e.raster_url || null, handles: null, msg: '', ready: false };
+    S.step = 0; S.visited = new Set([0]);
+    go('setup');
+    if (e.raster_url) openRaster(e.raster_url);
+    if (!e.file) loadHandles(e.key).then((h) => {
+      if (h && (h.raster || h.points) && S.resume && S.resume.key === e.key && !S.resume.ready) { S.resume.handles = h; if ($('s-setup').classList.contains('on')) rerender(); }
+    });
+  }
+  const fileOk = (k) => (k === 'raster' ? !!(S.R && S.resume && S.R.fingerprint === S.resume.project.raster.fingerprint) : !!(S.P && S.resume && S.P.sha256 === S.resume.project.points.sha256));
+  /* after a file opens: once both are the project's files, check the points and go to Session */
+  function resumeAdvance() {
+    const r = S.resume; if (!r || r.ready) return;
+    if (fileOk('raster') && fileOk('points')) { r.ready = true; S.step = 5; S.visited.add(2); S.visited.add(3); S.visited.add(4); runCheck(); }
+    else if (fileOk('raster') && !S.P && S.step === 0) S.step = 2;
+  }
+  function resumeBar() {
+    const r = S.resume; if (!r || r.ready) return '';
+    const pr = r.project, n = r.n;
+    const line = (k, name, where) => '<li class="' + (fileOk(k) ? 'ok' : '') + '"><span class="ic" aria-hidden="true">' + (fileOk(k) ? '✓' : '·') + '</span>' + (k === 'raster' ? 'Raster ' : 'Points ') + '<b>' + esc(name) + '</b> <span class="muted">' + (fileOk(k) ? 'open' : where) + '</span></li>';
+    return '<div class="resumebar" id="resumeBar"><b>Continue the saved project.</b> Open these two files again; everything else is restored.' + (n ? ' ' + n + (n === 1 ? ' label is' : ' labels are') + ' waiting.' : '') +
+      '<ul>' + line('raster', pr.raster.name, r.url ? 'opening from its URL' : 'in step 1') + line('points', pr.points.name, 'in step 3') + '</ul>' +
+      (r.handles ? '<div class="row"><button class="btn sm" id="rsmOpen">Open the remembered files</button><span class="muted">The browser asks once to read them.</span></div>' : '') +
+      (r.msg ? '<div class="err">' + esc(r.msg) + '</div>' : '') + '</div>';
+  }
+  async function openRemembered() {
+    const r = S.resume; if (!r || !r.handles) return;
+    r.msg = '';
+    for (const k of ['raster', 'points']) {
+      const hd = r.handles[k]; if (!hd || fileOk(k)) continue;
+      try {
+        let p = hd.queryPermission ? await hd.queryPermission({ mode: 'read' }) : 'granted';
+        if (p !== 'granted' && hd.requestPermission) p = await hd.requestPermission({ mode: 'read' });
+        if (p !== 'granted') { r.msg = 'The browser did not allow reading ' + hd.name + '. Open it with Choose file, or press the button again.'; break; }
+        const f = await hd.getFile();
+        if (k === 'raster') { S.handles.raster = hd; await openRaster(f); } else { S.handles.points = hd; await openPoints(f); }
+      } catch (err) {
+        r.msg = (err && err.name === 'NotFoundError' ? hd.name + ' is no longer where it was.' : 'Could not open ' + hd.name + ' again.') + ' Open it with Choose file.';
+        break;
+      }
+    }
+    if ($('s-setup').classList.contains('on')) rerender();
+  }
+
+  /* ---------------- files remembered by the browser (File System Access API, Chromium) ---------------- */
+  const FSA = typeof window.showOpenFilePicker === 'function';
+  let fsaOff = false;                                       // set when the picker failed once on this page
+  const PICK = {
+    raster: [{ description: 'GeoTIFF', accept: { 'image/tiff': ['.tif', '.tiff'] } }],
+    points: [{ description: 'Points', accept: { 'text/csv': ['.csv', '.txt', '.tsv'], 'application/geo+json': ['.geojson', '.json'], 'application/zip': ['.zip'], 'application/geopackage+sqlite3': ['.gpkg'] } }]
+  };
+  function idbRun(mode, fn) {
+    if (!window.indexedDB) return Promise.resolve(null);
+    return new Promise((res, rej) => {
+      const o = indexedDB.open('pv1-files', 1);
+      o.onupgradeneeded = () => o.result.createObjectStore('handles');
+      o.onerror = () => rej(o.error);
+      o.onsuccess = () => {
+        const db = o.result, t = db.transaction('handles', mode);
+        let q = null, out = null;
+        try { q = fn(t.objectStore('handles')); } catch (e) { db.close(); rej(e); return; }      // e.g. a handle that cannot be stored
+        if (q) q.onsuccess = () => { out = q.result; };
+        t.oncomplete = () => { db.close(); res(out); };
+        t.onerror = t.onabort = () => { db.close(); rej(t.error); };
+      };
+    }).catch(() => null);
+  }
+  const saveHandles = (key, h) => idbRun('readwrite', (st) => st.put(h, key));
+  const loadHandles = (key) => idbRun('readonly', (st) => st.get(key));
+  const dropHandles = (key) => idbRun('readwrite', (st) => (key ? st.delete(key) : st.clear()));
+
+  /* ---------------- labels from another computer ----------------
+     A labels CSV exported here (with its record, if you have it) is read in step 6 and added when labelling starts.
+     It must be the same interpreter and the same points file: every point id with the same coordinates, and the
+     SHA-256 of the points file when the record comes with it. */
+  /* the labels read here belong to one interpreter: they are added only under that id */
+  const importClash = () => !!(S.importLab && S.importLab.who && S.interp.trim() !== S.importLab.who);
+  function importLine() {
+    if (S.importErr) return '<div class="err" id="limperr">' + esc(S.importErr) + '</div>';
+    if (!S.importLab) return '';
+    const x = ' <button class="btn sm" id="limpx">Remove</button>';
+    if (importClash()) return '<div class="err" id="limperr">These labels are of "' + esc(S.importLab.who) + '". Type ' + esc(S.importLab.who) + ' as interpreter id to add them, or remove them.' + x + '</div>';
+    return '<div class="muted" id="limpok" style="margin-top:4px;color:var(--pass)">' + esc(S.importMsg) + x + '</div>';
+  }
+  function refreshImport() {
+    const b = $('limpbox'); if (!b) return;
+    b.innerHTML = importLine();
+    if ($('limpx')) $('limpx').onclick = () => { S.importLab = null; S.importMsg = ''; S.importErr = ''; S.importErrWho = ''; S.importFiles = null; rerender(); };
+  }
+  async function importLabels(files) {
+    S.importErr = ''; S.importMsg = ''; S.importLab = null; S.importErrWho = ''; S.importFiles = files;
+    try {
+      const csvF = files.find((f) => /\.(csv|txt)$/i.test(f.name)), recF = files.find((f) => /\.json$/i.test(f.name));
+      if (!csvF) throw new Error(recF ? 'Add the labels file (*_labels.csv) too: the record alone holds no labels.' : 'Choose a labels file (*_labels.csv).');
+      if (!S.P || !S.built) throw new Error('Open the points file in step 3 first.');
+      if (S.classes.length < 2) throw new Error('Set the classes in step 5 first.');
+      const res = Papa.parse(await csvF.text(), { header: true, skipEmptyLines: 'greedy', dynamicTyping: false }), f = res.meta.fields || [];
+      if (!f.includes('point_id') || !f.includes('label')) throw new Error(csvF.name + ' is not a labels file of Point Verification: it has no point_id and label columns.');
+      const rows = res.data.filter((r) => String(r.label || '').trim());
+      if (!rows.length) throw new Error(csvF.name + ' holds no labels.');
+      const ids = Array.from(new Set(res.data.map((r) => String(r.interpreter_id || '').trim()).filter(Boolean)));
+      if (ids.length > 1) throw new Error(csvF.name + ' holds the labels of more than one interpreter.');
+      const who = ids[0] || '', me = S.interp.trim();
+      if (who && me && who !== me) { S.importErrWho = who; throw new Error('These labels are of "' + who + '", and the interpreter id here is "' + me + '". Type ' + who + ' as interpreter id to add them.'); }
+      let rec = null;
+      if (recF) {
+        try { rec = JSON.parse(await recF.text()); } catch (e) { throw new Error(recF.name + ' is not a record of Point Verification.'); }
+        if (!rec || rec.kind !== 'point-verification-record' || !rec.project || !rec.project.points) throw new Error(recF.name + ' is not a record of Point Verification.');
+        if (rec.project.points.sha256 !== S.P.sha256) throw new Error('The record says these labels were made on another points file (' + rec.project.points.name + '). Open that file in step 3.');
+        if (who && rec.interpreter_id !== who) throw new Error('The record and the labels file are of different interpreters.');
+      }
+      const byId = new Map(S.built.pts.map((p) => [p.id, p])), near = (a, b) => Math.abs(a - b) <= 1e-6 * Math.max(1, Math.abs(a));
+      const missing = rows.filter((r) => !byId.has(String(r.point_id)));
+      const ids3 = (a) => ' (' + a.slice(0, 3).map((r) => r.point_id).join(', ') + (a.length > 3 ? '…' : '') + ')';
+      if (missing.length) throw new Error((missing.length === 1 ? '1 labelled point is' : missing.length + ' labelled points are') + ' not in ' + S.P.name + ids3(missing) + '. Open the points file you labelled.');
+      const moved = rows.filter((r) => f.includes('x') && f.includes('y') && !(near(parseFloat(r.x), byId.get(String(r.point_id)).x) && near(parseFloat(r.y), byId.get(String(r.point_id)).y)));
+      if (moved.length) throw new Error((moved.length === 1 ? '1 point has' : moved.length + ' points have') + ' other coordinates in ' + S.P.name + ids3(moved) + '. Open the points file you labelled.');
+      const names = new Set(classList().map((c) => c.name)), bad = Array.from(new Set(rows.map((r) => String(r.label).trim()).filter((l) => !names.has(l))));
+      if (bad.length) throw new Error('Labels that are not classes of this project: ' + bad.slice(0, 4).join(', ') + '. The classes must be the ones you labelled with.');
+      if (!me && who) S.interp = who;
+      /* a coordinator without a project file gets a new random order on this computer; the record gives back the old one */
+      const reseed = rec && S.role === 'coord' && Number.isFinite(+rec.seed) && +rec.seed !== S.seed;
+      if (reseed) S.seed = +rec.seed;
+      const lab = rows.map((r) => ({ id: String(r.point_id), label: String(r.label).trim(), confidence: String(r.confidence || '').trim().toLowerCase(), note: String(r.note || ''), ts: String(r.timestamp_utc || ''), order: r.order === '' || r.order == null ? '' : +r.order || '' }));
+      /* the replacements by spare points: from the record when it is there, else from the replaces column */
+      let log = [];
+      if (rec && Array.isArray(rec.replacements)) {
+        rec.replacements.forEach((x) => { log.push({ event: 'replaced', point_id: x.point_id, replaced_by: x.replaced_by, group: x.group, at_utc: x.at_utc }); if (x.withdrawn_utc) log.push({ event: 'withdrawn', point_id: x.point_id, replaced_by: x.replaced_by, group: x.group, at_utc: x.withdrawn_utc }); });
+        (rec.spares_exhausted || []).forEach((x) => log.push({ event: 'no spare left', point_id: x.point_id, group: x.group, at_utc: x.at_utc }));
+        log = log.map((x, i) => [x, i]).sort((a, b) => String(a[0].at_utc).localeCompare(String(b[0].at_utc)) || a[1] - b[1]).map((x) => x[0]);
+      } else if (f.includes('replaces')) {
+        rows.filter((r) => String(r.replaces || '').trim() && !/^(0|false|no)$/i.test(String(r.used == null ? '' : r.used).trim()))
+          .sort((a, b) => String(a.timestamp_utc).localeCompare(String(b.timestamp_utc)))
+          .forEach((r) => log.push({ event: 'replaced', point_id: String(r.replaces).trim(), replaced_by: String(r.point_id), group: '', at_utc: String(r.timestamp_utc || '') }));
+      }
+      /* the zoom changes made on the other computer, per point, so the record keeps them */
+      const zp = rec && rec.zoom && rec.zoom.per_point && typeof rec.zoom.per_point === 'object' ? rec.zoom.per_point : {}, zoom = {};
+      Object.keys(zp).forEach((id) => { const n = Math.round(+zp[id]); if (n > 0) zoom[id] = n; });
+      S.importLab = { name: csvF.name, sha: S.P.sha256, who: who || S.interp.trim(), rows: lab, log, zoom };
+      S.importMsg = lab.length + (lab.length === 1 ? ' label' : ' labels') + ' from ' + csvF.name + (rec ? ' (points file checked with the record)' : '') + (lab.length === 1 ? ' is' : ' are') + ' added when you start labelling.' + (reseed ? ' The seed of the record is used, so the order is the same as before.' : '');
+    } catch (e) { S.importErr = (e && e.message) || String(e); }
+  }
+  /* add the labels read in step 6: a label kept here that is newer wins. Never under another interpreter id (the
+     checks block Start then; this is the second lock). The zoom changes of the other computer are kept per point as the
+     larger of the two counts: the record exported there already holds the changes made before it, so loading the same
+     record twice, or a record that went on from this browser, counts nothing twice. */
+  function mergeImport() {
+    S.importAdded = 0;
+    const I = S.importLab; if (!I || I.sha !== S.P.sha256 || importClash()) return '';
+    let added = 0, kept = 0;
+    Object.keys(I.zoom || {}).forEach((id) => { if (I.zoom[id] > (S.zooms[id] || 0)) S.zooms[id] = I.zoom[id]; });
+    if (Object.keys(I.zoom || {}).length) { try { localStorage.setItem(S.storeKey + ':zoom', JSON.stringify(S.zooms)); } catch (e) { /* the record is written from memory */ } }
+    for (const r of I.rows) {
+      const cur = S.labels[r.id];
+      if (cur && (cur.ts || '') >= r.ts) { kept++; continue; }
+      S.labels[r.id] = { label: r.label, confidence: isUnclearLabel(r.label) ? '' : r.confidence, note: r.note, ts: r.ts || new Date().toISOString(), order: r.order };
+      added++;
+    }
+    if (spareMode() === 'replace' && I.log.length && !S.repl.log.length) {
+      S.repl = { log: I.log.map((e) => Object.assign({}, e, { group: e.group || groupOf(e.point_id) })) };
+      persistRepl();
+    }
+    persist();
+    S.importLab = null; S.importMsg = ''; S.importFiles = null; S.importAdded = added;
+    return added + (added === 1 ? ' label' : ' labels') + ' added from ' + I.name + (kept ? '; ' + kept + ' newer ' + (kept === 1 ? 'label' : 'labels') + ' in this browser kept' : '') + '.';
   }
 
   /* ---------------- boot ---------------- */
@@ -1063,18 +1559,78 @@
     if ($('aboutSrc')) { $('aboutSrc').href = PV.REPO; $('aboutBug').href = $('issue').href; $('aboutIdea').href = PV.REPO + '/issues/new?template=feature_request.yml'; }
     $('brand').onclick = () => go('start');
     document.querySelectorAll('[data-go]').forEach((b) => (b.onclick = () => go(b.dataset.go)));
-    $('pathCoord').onclick = () => { S.role = 'coord'; S.project = null; S.spares = null; S.step = 0; go('setup'); };
+    $('pathCoord').onclick = () => { S.role = 'coord'; S.project = null; S.spares = null; S.resume = null; S.step = 0; go('setup'); };
     $('projFile').onchange = async (e) => {
       const f = e.target.files[0]; if (!f) return;
-      try { applyProject(JSON.parse(await f.text())); S.step = 0; S.visited = new Set([0]); go('setup'); }
+      try { applyProject(JSON.parse(await f.text())); S.resume = null; S.step = 0; S.visited = new Set([0]); go('setup'); }
       catch (err) { $('projErr').textContent = err.message; }
     };
-    $('dlcsv').onclick = () => PV.download(baseName() + '_labels.csv', labelsCsv(), 'text/csv;charset=utf-8');
+    $('dlcsv').onclick = () => { PV.download(baseName() + '_labels.csv', labelsCsv(), 'text/csv;charset=utf-8'); markExported(); };
+    /* leaving the labelling screen with labels that were never exported: a short reminder (they stay in this browser) */
+    const remind = () => { const ie = S.storeKey && readIndex()[S.storeKey]; if ($('s-label').classList.contains('on') && ie && ie.since_export > 0) PV.toast('Your labels stay in this browser. Export them at the end of each sitting.', 4500); };
+    document.querySelectorAll('#s-label [data-go="setup"]').forEach((b) => b.addEventListener('click', remind, true));
+    $('brand').addEventListener('click', remind, true);
     $('dljson').onclick = () => PV.download(baseName() + '_record.json', recordJson(), 'application/json');
     wireLabelling();
     window.addEventListener('beforeunload', (e) => { if ($('s-label').classList.contains('on')) { e.preventDefault(); e.returnValue = ''; } });
     renderStart();
+    /* Back and Forward move between screens and steps (js/guide.js); labelling only when nothing blocks it, and the
+       export screen only for the labelling session of the files open now */
+    PV.guide.history({ go, allow: (s) => (s === 'label' ? !blocking() : s === 'done' ? !!(S.storeKey && S.R && S.P && S.order.length) : true) });
   }
-  PV._test = { S, spareIds, spareMode, canReplace, activeRepl, unclearWithoutSpare, showPoint, labelSet, openRaster, openPoints, applyProject, runCheck, computeStretch, parseClasses, labelsCsv, recordJson, projectObject };
+  /* ---------------- hooks for the AI interpreter (js/ai_interp.js) ----------------
+     An AI interpreter labels as one more interpreter, with its own id, through the same labels, spare points and export
+     code as a person. Its session fields live in a context object; withSession swaps them into S synchronously, so the
+     labelling on screen is never touched. Its labels are saved under pv1:ai:<hash>:<id> (not a project of the start page). */
+  const AI_FIELDS = ['interp', 'order', 'labels', 'I', 'storeKey', 'pend', 'mainIds', 'mainSet', 'pools', 'repl', 'zooms', 'zoomPid', 'byId', 'projSnap', 'oldChecked'];
+  function withSession(ctx, fn) {
+    const mine = {};
+    AI_FIELDS.forEach((k) => { mine[k] = S[k]; S[k] = ctx[k]; });
+    try { return fn(); } finally { AI_FIELDS.forEach((k) => { ctx[k] = S[k]; S[k] = mine[k]; }); }
+  }
+  PV._ai = {
+    /* what still blocks an AI interpreter: the checks of the ledger, without the Session group (it brings its own id)
+       and without the stretch and the point check, which the AI run starts itself */
+    blockers: () => checks().filter((c) => (c.st === 'fail' || c.st === 'pend') && c.g !== 'Session' && c.g !== 'Saved project' &&
+      !/^(Stretch not computed yet|Computing the stretch|Points not yet checked on the raster|Checking points on the raster)/.test(c.t)),
+    stepOf: (g) => ({ Project: 0, Raster: 0, Bands: 1, Points: 2, Classes: 4, Views: 4 }[g] || 0),
+    goStep: (i) => { S.step = i; go('setup'); },
+    prepare: async () => {
+      if (S.check.state === 'idle' && S.pointsCrs && S.crsConfirmed && S.rasterCrs) await runCheck();
+      if (!(S.stretch && (S.role === 'interp' || S.stretchKey === stretchKey()))) await computeStretch();
+      return S.check.state === 'done' && !!S.stretch;
+    },
+    session: async (id) => {
+      const k = await storeKeyOf(S.classes.map((c) => c.name.trim()).sort()), ids = labelSet().map((q) => q.id);
+      const ctx = { interp: id, I: 0, pend: null, zooms: {}, zoomPid: null, oldChecked: [], storeKey: 'pv1:ai:' + k.slice(4, 20) + ':' + id,
+        mainIds: PV.shuffle(ids, S.seed), mainSet: new Set(ids), byId: new Map(S.check.inside.map((q) => [q.id, q])), pools: sparePools() };
+      withSession(ctx, () => {
+        S.labels = readJson(S.storeKey, {}) || {};
+        const r = spareMode() === 'replace' ? readJson(S.storeKey + ':repl', null) : null;
+        S.repl = r && Array.isArray(r.log) ? r : { log: [] };
+        reconcile(); rebuildOrder(); S.projSnap = projectObject();
+      });
+      return ctx;
+    },
+    /* one label of the AI interpreter: saved, then spare points brought in line, as saveLabel does for a person */
+    setLabel: (ctx, id, d) => withSession(ctx, () => {
+      S.labels[id] = { label: d.label, confidence: isUnclearLabel(d.label) ? '' : d.confidence, note: S.note ? String(d.note || '').slice(0, 500) : '', ts: new Date().toISOString(), order: S.order.indexOf(id) + 1 };
+      persist(true);
+      const ev = reconcile(); if (ev.length) rebuildOrder();
+      return ev;
+    }),
+    replacements: (ctx) => withSession(ctx, () => Array.from(activeRepl())),
+    point: (ctx, id) => ctx.byId.get(id),
+    view: () => ({ R: S.R, roles: S.roles.slice(), views: S.views.slice(), mags: S.mags.slice(), chipPx: S.chipPx, stretch: S.stretch, lo: S.lo, hi: S.hi,
+      classes: S.classes.map((c) => ({ name: c.name.trim(), key: c.key.trim(), guide: (c.guide || '').trim() })), unclear: S.unclear, units: S.rasterCrs ? S.rasterCrs.units : 'm', isND,
+      role: S.role, points: S.P ? S.P.name : '' }),
+    setGuide: (i, text) => { if (S.role === 'interp' || !S.classes[i]) return; const t = String(text || '').trim(); if (t) S.classes[i].guide = t; else delete S.classes[i].guide; },
+    files: (ctx) => withSession(ctx, () => ({ base: (S.P ? S.P.name.replace(/\.[^.]+$/, '') : 'points') + '_' + ctx.interp, csv: labelsCsv(), record: JSON.parse(recordJson()) })),
+    /* for the assistant (js/ai_chat.js): the steps and their guidance, and the files of the person labelling now */
+    steps: STEPS, specs: () => guideSpecs(),
+    humanFiles: () => (S.storeKey && S.R && S.P && S.order.length ? { base: baseName(), csv: labelsCsv(), record: recordJson() } : null)
+  };
+  PV._test = { S, spareIds, spareMode, canReplace, activeRepl, unclearWithoutSpare, showPoint, labelSet, openRaster, openPoints, applyProject, runCheck, computeStretch, parseClasses, labelsCsv, recordJson, projectObject,
+    sortClasses, savedProjects, readIndex, resumeProject, importLabels, zoomBy, storeKeyOf, renderStart };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
 })();

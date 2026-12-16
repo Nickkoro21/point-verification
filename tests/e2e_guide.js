@@ -52,6 +52,11 @@ const check = (ok, what) => { n++; if (!ok) fails++; console.log((ok ? '  ok    
   check(['Design a sample', 'Label points', 'Continue a project as a second interpreter', 'Compare a map with the labels'].every((t) => start.rows.some((r) => r.path === t)), 'the four paths are named as in the README');
   check(!/\u2014/.test(start.text), 'no em-dash on the start page');
   check(!start.wide, 'start page does not scroll sideways at 1440 px');
+  const nums = await page.evaluate(() => Array.from(document.querySelectorAll('#s-start .paths .path .pn')).map((e) => e.textContent));
+  check(nums.join() === '1,2,3,4', 'the four paths are numbered 1 to 4 in reading order');
+  const prep = await page.evaluate(() => { const d = document.getElementById('prepare'); return d ? { open: d.open, sum: d.querySelector('summary').textContent, text: d.textContent } : null; });
+  check(!!prep && !prep.open && /^Prepare your files/.test(prep.sum), '"Prepare your files" is there, closed until asked for');
+  check(!!prep && /gdal_translate -of COG -co RESAMPLING=AVERAGE/.test(prep.text) && /gdal_translate -of COG -co RESAMPLING=MODE/.test(prep.text) && /gdaladdo --config TIFF_USE_OVR NO -r mode/.test(prep.text) && /Copy Raster with the format COG/.test(prep.text) && /code,name/.test(prep.text), '"Prepare your files" gives the COG and gdaladdo commands (with TIFF_USE_OVR NO), the ArcGIS Pro tool and the class list formats');
   await shot(page, 'start', true);
   await page.setViewport({ width: 420, height: 900 }); await sleep(200);
   check(await page.evaluate('document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1'), 'start page does not scroll sideways at 420 px (the table scrolls inside its own frame)');

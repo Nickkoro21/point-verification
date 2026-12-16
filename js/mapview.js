@@ -25,7 +25,8 @@
     { k: 'none', name: 'None (white, works offline)', attr: '', layers: [] }
   ];
   const STORE = 'pv1:basemap', DEFAULT = 'imagery';
-  const MAX_PX_FILE = 2.2e6, MAX_PX_URL = 1.1e6, MAX_OUT = 1536, GRID = 16;
+  const MAX_PX_FILE = 2.2e6, MAX_PX_URL = 1.1e6, MAX_OUT = 1536, GRID = 16, COARSE_BUDGET_MS = 12000;
+  const KEY_RASTER = 'Dashed line: the edge of the raster file. NoData inside it is not drawn.';
   const RAD = 6378137, D2R = Math.PI / 180, MAXLAT = 85.05, MIN_NATIVE = 12;
 
   /* true for Esri's "no data here" tile: flat grey (204) at the corners and edges, where its text never reaches */
@@ -78,10 +79,12 @@
   /* Preview of the raster in Web Mercator. Every output pixel is mapped back to a raster pixel (nearest
      neighbour); the back-projection is computed with proj4 on a coarse grid and interpolated in between. */
   async function buildPreview(R, crs, o) {
-    const src = pickSource(R);
-    if (!src) return null;
     const rgb = ['Red', 'Green', 'Blue'].map((r) => o.roles.indexOf(r));
     const colour = rgb.every((i) => i >= 0 && i < R.nb), bands = colour ? rgb : [0];
+    /* no overview small enough: a coarse preview from one pixel per tile, when the file allows it (null when too slow) */
+    let src = pickSource(R);
+    if (!src && PV.raster.canCoarse && PV.raster.canCoarse(R)) src = await PV.raster.coarseLevel(R, bands, { budgetMs: COARSE_BUDGET_MS });
+    if (!src) return null;
     const d = await src.img.readRasters({ samples: bands, interleave: false });
     const sw = d.width, sh = d.height, n = sw * sh, nd = (v) => PV.raster.isND(R, v);
     const useGlobal = !!(o.stretch && bands.every((b) => o.stretch.band[b] && Number.isFinite(o.stretch.band[b][0])));
@@ -112,7 +115,7 @@
     const W = Math.max(1, asp >= 1 ? maxDim : Math.round(maxDim * asp)), H = Math.max(1, asp >= 1 ? Math.round(maxDim / asp) : maxDim);
     const gx = Math.ceil(W / GRID) + 1, gy = Math.ceil(H / GRID) + 1;
     const fc = new Float64Array(gx * gy), fr = new Float64Array(gx * gy);
-    const inv = PV.crs.transformer(wgs84(), crs), kx = sw / R.W, ky = sh / R.H;
+    const inv = PV.crs.transformer(wgs84(), crs), kx = sw / (src.W || R.W), ky = sh / (src.H || R.H);
     for (let j = 0; j < gy; j++) for (let i = 0; i < gx; i++) {
       const lon = lonOf(mx0 + ((i * GRID) / W) * (mx1 - mx0)), lat = latOf(my1 - ((j * GRID) / H) * (my1 - my0));
       let c = NaN, r = NaN;
@@ -133,7 +136,7 @@
     ctx.putImageData(im, 0, 0);
     return {
       url: cv.toDataURL('image/png'), bounds: [[la0, lo0], [la1, lo1]], width: W, height: H, colour, useGlobal,
-      how: (src.factor === 1 ? 'the full image' : 'overview 1/' + Math.round(src.factor)) + ' (' + sw + ' × ' + sh + ' px)'
+      how: src.how || ((src.factor === 1 ? 'the full image' : 'overview 1/' + Math.round(src.factor)) + ' (' + sw + ' × ' + sh + ' px)'), coarse: !!src.how
     };
   }
 
@@ -145,14 +148,15 @@
       '<label class="tog"><input type="checkbox" class="free" data-mv="show" checked> My raster</label>' +
       '<label class="pvmap-op">Opacity <input type="range" class="free" data-mv="op" min="0" max="100" step="5" value="100" aria-label="Opacity of my raster"></label>' +
       '<span class="pvmap-fit"><button type="button" class="btn sm" data-mv="fitr">Zoom to raster</button><button type="button" class="btn sm" data-mv="fitp">Zoom to points</button></span></div>' +
-      '<div class="pvmap-map" role="application" aria-label="Map of the raster extent and the points"></div><div class="pvmap-note muted" aria-live="polite"></div>';
+      '<div class="pvmap-map" role="application" aria-label="Map of the raster extent and the points"></div>' +
+      '<div class="pvmap-note muted" aria-live="polite"></div><div class="pvmap-key legend hidden"><span><i class="outl"></i><span class="pvmap-keyt"></span></span></div>';
     const q = (k) => el.querySelector('[data-mv="' + k + '"]');
     const map = L.map(el.querySelector('.pvmap-map'), { preferCanvas: true, maxZoom: 22, zoomSnap: 0.5, worldCopyJump: false, attributionControl: false });
     L.control.attribution({ prefix: '<a href="https://leafletjs.com" target="_blank" rel="noopener">Leaflet</a>' }).addTo(map);
     L.control.scale({ imperial: false }).addTo(map);
     map.createPane('pvraster').style.zIndex = 350;      // above the tiles, below outline and points
     map.setView([20, 0], 2);
-    const st = { base: null, baseLayers: [], tilesOk: 0, tilesErr: 0, tilesBusy: 0, geoKey: '', prevKey: '', overlay: 'none', overlayHow: '', msg: '', rasterBounds: null, pointBounds: null, nPoints: 0, far: 0, dropped: 0, nativeZoom: null, pointsKey: null, pendingFit: null, token: 0 };
+    const st = { base: null, baseLayers: [], tilesOk: 0, tilesErr: 0, tilesBusy: 0, geoKey: '', prevKey: '', overlay: 'none', overlayHow: '', msg: '', cmd: '', rasterBounds: null, pointBounds: null, nPoints: 0, far: 0, dropped: 0, nativeZoom: null, pointsKey: null, pendingFit: null, token: 0 };
     let outline = null, overlay = null;
     const points = L.layerGroup().addTo(map);
 
@@ -162,7 +166,16 @@
       if (st.far) parts.push(st.far + (st.far === 1 ? ' point is' : ' points are') + ' far from the raster: Zoom to points shows ' + (st.far === 1 ? 'it.' : 'them.'));
       if (st.dropped) parts.push(st.dropped + (st.dropped === 1 ? ' point has' : ' points have') + ' coordinates that are not a place on Earth in this coordinate system, so ' + (st.dropped === 1 ? 'it' : 'they') + ' cannot be drawn on the map. Check the coordinate system of the points.');
       if (st.base !== 'none') parts.push(st.tilesErr && !st.tilesOk ? 'The background map cannot be reached. Everything else works; choose None to hide it.' : 'Background tiles come from Esri or OpenStreetMap: they see the area you view, never your files.');
-      el.querySelector('.pvmap-note').textContent = parts.join(' ');
+      const n = el.querySelector('.pvmap-note');
+      n.textContent = parts.join(' ');
+      /* the command that adds overviews inside the file, on its own line so it can be copied */
+      if (st.cmd) n.insertAdjacentHTML('beforeend', '<div class="pvmap-cmd">To add overviews inside the file: <code>' + PV.esc(st.cmd) + '</code> <span>(see "Prepare your files" on the start page)</span></div>');
+    }
+    /* the one-line key of the dashed outline; null hides it */
+    function showKey(text) {
+      const k = el.querySelector('.pvmap-key');
+      k.classList.toggle('hidden', !text);
+      k.querySelector('.pvmap-keyt').textContent = text || '';
     }
     function setBasemap(k, remember) {
       const B = BASEMAPS.find((b) => b.k === k) || BASEMAPS[0];
@@ -214,8 +227,9 @@
       const usable = R && crs && crs.def && !crs.missingDef && !R.rotated;
       const geoKey = usable ? R.fingerprint + '|' + R.name + '|' + crs.def : '';
       if (geoKey !== st.geoKey) {
-        st.geoKey = geoKey; st.prevKey = ''; st.token++; st.rasterBounds = null;
+        st.geoKey = geoKey; st.prevKey = ''; st.token++; st.rasterBounds = null; st.cmd = '';
         if (outline) { map.removeLayer(outline); outline = null; }
+        showKey(null);
         dropOverlay();
         if (usable) {
           try {
@@ -225,6 +239,7 @@
               L.polygon(ring, { color: '#192a3d', weight: 1.5, dashArray: '6 4', fill: false, interactive: false })
             ]).addTo(map);
             st.rasterBounds = outline.getBounds();
+            showKey(KEY_RASTER);
             fit(st.rasterBounds);
           } catch (e) { st.geoKey = ''; st.msg = e.message; syncControls(); note(); return; }
         }
@@ -235,21 +250,26 @@
       if (prevKey === st.prevKey) { syncControls(); return; }
       st.prevKey = prevKey;
       const token = ++st.token;
-      if (!pickSource(R)) {
+      const coarse = !pickSource(R) && !!(PV.raster.canCoarse && PV.raster.canCoarse(R));
+      const outlineOnly = (slow) => {
         dropOverlay();
         st.msg = R.ovr.length
-          ? 'Only the outline of your raster is shown: the smallest overview in the file is still too large for a preview. Add more levels with gdaladdo.'
-          : 'Only the outline of your raster is shown: a preview on the map needs overviews in the file. Add them with gdaladdo, or save the file as a Cloud-Optimised GeoTIFF.';
-        note(); return;
-      }
-      st.overlay = 'building'; st.msg = 'Preparing the preview of your raster…'; note();
+          ? 'Only the outline of your raster is shown: the smallest overview in the file is still too large for a preview.'
+          : 'Only the outline of your raster is shown: a preview on the map needs overviews in the file' + (slow ? ', and reading a coarse preview without them took too long.' : '.');
+        st.cmd = PV.raster.OVR_CMD ? PV.raster.OVR_CMD.image : '';
+        note();
+      };
+      st.cmd = '';
+      if (!pickSource(R) && !coarse) { outlineOnly(false); return; }
+      st.overlay = 'building'; st.msg = coarse ? 'Preparing a coarse preview of your raster (the file has no overviews, so one pixel of each tile is read)…' : 'Preparing the preview of your raster…'; note();
       buildPreview(R, crs, o).then((p) => {
         if (token !== st.token) return;
+        if (!p) { outlineOnly(true); return; }
         const op = +q('op').value / 100;
         if (overlay) map.removeLayer(overlay);
         overlay = L.imageOverlay(p.url, p.bounds, { opacity: op, pane: 'pvraster', className: 'pvmap-ovl', interactive: false });
         if (q('show').checked) overlay.addTo(map);
-        st.overlay = 'ready'; st.overlayHow = p.how;
+        st.overlay = 'ready'; st.overlayHow = p.how; st.cmd = p.coarse && PV.raster.OVR_CMD ? PV.raster.OVR_CMD.image : '';
         st.msg = 'Your raster: ' + (p.colour ? 'true colour' : 'band 1 in grey') + ' from ' + p.how + ', ' + (p.useGlobal ? 'with the stretch of the whole image' : 'stretched 2 to 98 %') + ', reprojected in your browser.';
         syncControls(); note();
       }).catch((e) => {
@@ -293,8 +313,11 @@
     /* offline at start: no tile requests this time; the saved choice is kept */
     setBasemap(navigator.onLine === false ? 'none' : savedBasemap(), false);
     syncControls();
-    return { el, map, setBasemap: (k) => setBasemap(k, true), setRaster, setPoints, fitRaster: () => fit(st.rasterBounds), fitPoints: () => fit(st.pointBounds), attached, status };
+    return { el, map, setBasemap: (k) => setBasemap(k, true), setRaster, setPoints, fitRaster: () => fit(st.rasterBounds), fitPoints: () => fit(st.pointBounds), attached, status, showKey };
   }
 
-  PV.mapview = { BASEMAPS, off: false, ok: () => !!window.L && !PV.mapview.off, create, footprint, pickSource, buildPreview, isPlaceholder };
+  /* true when the map can show more than the outline: an overview small enough, or a coarse preview from the tiles */
+  const canPreview = (R) => !!pickSource(R) || !!(PV.raster.canCoarse && PV.raster.canCoarse(R));
+
+  PV.mapview = { BASEMAPS, off: false, ok: () => !!window.L && !PV.mapview.off, create, footprint, pickSource, canPreview, buildPreview, isPlaceholder, KEY_RASTER };
 })();

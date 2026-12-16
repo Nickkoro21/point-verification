@@ -14,7 +14,8 @@ It is free and open-source software (AGPL-3.0-or-later), made at the Remote Sens
 - **One stretch for the whole image.** Colours are stretched once, from a fixed sample of the image, so the same material looks the same at every point.
 - **Coordinate systems handled openly.** The app shows the coordinate system of the raster and of the points with where each came from, reprojects the points when they differ, and shows on a map how many points land on valid pixels. Points outside the raster or on NoData are left out and listed. When a points file does not name its coordinate system, step 3 asks: confirm the system of the raster, pick one from the open rasters, or type an EPSG code, WKT or PROJ text.
 - **Blind and reproducible.** Points come in a random order from a recorded seed. While labelling, the interpreter never sees coordinates, point ids, strata, model predictions or other interpreters' labels. "Design a sample" writes a separate points file for interpreters that leaves out the map class of the points.
-- **Label and confidence.** Choose a class, then low, medium or high confidence, and confirm. Keyboard shortcuts, back and forward to correct, autosave in the browser.
+- **Label and confidence.** Choose a class, then low, medium or high confidence, and confirm ("Unclear" asks for no confidence). Keyboard shortcuts, back and forward to correct, autosave in the browser. Zoom any level in or out with − and + or Ctrl + mouse wheel on an image (the plain wheel too, while the page fits the window); every point opens at the project's zoom levels, and the record counts the changes per point.
+- **Pick up where you left off.** The start page shows the last project with "Continue": open the same raster and points again and everything else, labels included, comes back (Chromium browsers can remember the two files). "Saved in this browser" lists every saved project and deletes one or all (Delete all keeps the page preferences, the AI settings and the decisions of Resolve disagreements on the compare page). On another computer, load the exported labels CSV in the Session step. When several interpreters share a computer, each should use their own browser profile, so that no one sees or continues the labels of another.
 - **Spare points for Unclear points.** "Design a sample" draws spare points (by default 10 % of each class, at least 1). A point the interpreter cannot see and labels Unclear is replaced by the next spare point of the same stratum, in the order drawn. The labels and the record say which point replaced which, and "Compare" checks it.
 - **Project file for several interpreters.** The person who sets up the assessment saves a `project.json`; every interpreter who opens it with the same raster and points sees exactly the same views, classes and order.
 
@@ -39,7 +40,7 @@ What each path of the start page needs, what you may add, and what comes out. Th
 | Path | Required | Optional | Accepted formats | You get |
 |---|---|---|---|---|
 | **Design a sample** (`sample.html`) | A classified map. | An area of interest. Expected accuracy of each class, a minimum distance between points, spare points. | Map: GeoTIFF of class codes (.tif, .tiff), or polygons with a class field as GeoJSON, zipped Shapefile or GeoPackage. | The points for interpreters (`*_sample_interpreters.csv`), the full points as CSV and GeoJSON, a sampling record (`*_sampling.json`) and a one-page sampling plan. |
-| **Label points** (`index.html`) | A raster image. A points file. At least two classes. An interpreter id (a pseudonym). | A class list file in place of typing the classes. | Raster: GeoTIFF (.tif, .tiff) or the URL of a Cloud-Optimised GeoTIFF. Points: CSV (.csv, .txt, .tsv), GeoJSON (.geojson, .json), zipped Shapefile (.zip), GeoPackage (.gpkg). Classes: JSON or CSV. | Labels (`*_labels.csv`), a project record (`*_record.json`) and a project file for other interpreters (`*_project.json`). |
+| **Label points** (`index.html`) | A raster image. A points file. At least two classes. An interpreter id (a pseudonym). | A class list file in place of typing the classes. | Raster: GeoTIFF (.tif, .tiff), the URL of a Cloud-Optimised GeoTIFF, or a free Sentinel-2 or Landsat image found in step 1. Points: CSV (.csv, .txt, .tsv), GeoJSON (.geojson, .json), zipped Shapefile (.zip), GeoPackage (.gpkg). Classes: JSON or CSV. | Labels (`*_labels.csv`), a project record (`*_record.json`) and a project file for other interpreters (`*_project.json`). |
 | **Continue a project as a second interpreter** (`index.html`) | The project file you were given. The same raster and the same points file. Your own interpreter id. | Nothing: bands, views, classes and order come from the project file. | Project file: `*_project.json`. Raster and points as in "Label points". | Your labels (`*_labels.csv`) and your project record (`*_record.json`). |
 | **Compare a map with the labels** (`compare.html`) | The classified map. The labels of at least one interpreter. | The project record of each interpreter. Labels of more interpreters. The sampling record from "Design a sample". | Map: GeoTIFF of class codes, or polygons as GeoJSON, zipped Shapefile or GeoPackage. Labels: `*_labels.csv`. Records: `*_record.json`, `*_sampling.json`. | A report with accuracies, confidence intervals and agreement, to print, save as PDF or HTML, and the tables as CSV. |
 
@@ -73,7 +74,7 @@ The CSV files open in step 3 of the labelling page as they are (their `crs` colu
 
 The six setup steps of `index.html`:
 
-1. **Raster**: choose a GeoTIFF (or give the URL of a Cloud-Optimised GeoTIFF).
+1. **Raster**: choose a GeoTIFF (or give the URL of a Cloud-Optimised GeoTIFF, or find a free satellite image, see below).
 2. **Bands**: check the role of each band.
 3. **Points**: choose a CSV (x and y, or longitude and latitude columns), GeoJSON, zipped Shapefile or GeoPackage, and the point id field.
 4. **Coordinate systems**: check that the points land on the raster. Change a coordinate system (EPSG code, WKT or PROJ text) or swap the axes if they do not.
@@ -83,6 +84,10 @@ The six setup steps of `index.html`:
 Keys while labelling: the class key, then `L`, `M` or `H` for confidence, `Enter` to save, `Esc` to change, arrow keys to move.
 
 The export gives two files: `*_labels.csv` (point id, label, confidence, UTC timestamp, interpreter id, order, note, coordinates and the original fields) and `*_record.json` (the full project settings, the seed, and the points left out).
+
+### Find imagery
+
+No image of your own? In step 1, "find free satellite imagery" searches public catalogues that need no account: Sentinel-2 L2A (Collection 1, from Earth Search by Element 84) and Landsat 8 and 9 (from Microsoft Planetary Computer); under More sources also Sentinel-2 from Planetary Computer, NAIP aerial photos (USA only) and the Copernicus 30 m elevation model. Draw your area on the map (or take the area around your points), choose the dates and the most clouds you accept, pick one scene and its bands. Only the window of your area is read, once, into the page, so labelling needs no internet. All bands are put on one grid with pixel centres aligned: 20 m Sentinel-2 bands keep their pixels on the 10 m grid (nearest, an exact 2 × 2 copy), or are smoothed (bilinear) if you choose so. One scene per project, up to about 28 × 28 km with 10 Sentinel-2 bands (larger with fewer bands or Landsat). The project file keeps the scene, the bands, the grid and a checksum of the pixels, never an access token; an interpreter loads the same image with one button, and the checks say so if the provider has changed the file since.
 
 ### Classes file
 
@@ -127,7 +132,22 @@ The logo in the report comes from `js/brand.js`, which holds `assets/rsgis_logo.
 
 Your files stay on your computer: nothing is uploaded, and the report is computed in the browser. Labels are kept in your browser's local storage until you export them; clearing the browser data removes them, so export your work.
 
-The only requests to the internet are a raster you choose to open by URL and the background map in setup. Its tiles come from Esri (World Imagery, Light and Dark Gray Canvas) or OpenStreetMap, who see which area you view, never your files. Set the background to None and the page asks for no tiles at all.
+The only requests to the internet are a raster you choose to open by URL, a satellite image you search for with "find free satellite imagery" (the search sends your area and dates to the catalogue, Element 84 or Microsoft; your points file is not sent), the optional AI features once you connect your own Anthropic key (see below), and the background map in setup. Its tiles come from Esri (World Imagery, Light and Dark Gray Canvas) or OpenStreetMap, who see which area you view, never your files. Set the background to None and the page asks for no tiles at all.
+
+## AI interpreter (optional, your own key)
+
+The AI button at the top of the labelling page lets a Claude model label the points as one more interpreter, with your own Anthropic API key. It sees the same views, zoom levels and stretch as a person, as one image per point, plus the band values at the point and short class descriptions you can write. It never gets the map class, the point ids, the coordinates or other labels. Each point is a separate request.
+
+- Your key stays in the tab: paste it or open a `.env` file with `ANTHROPIC_API_KEY=...`. It is never written to a file, a project, a record or the trace. "Remember until I close this tab" keeps it in session storage.
+- Requests go from your browser straight to `api.anthropic.com`, and API use is billed to your Anthropic account. Use a key with a spend limit.
+- Before you start, the drawer shows an estimate. Every run has a cap: the run stops before the next point could pass it. The assistant counts its answers against the same cap, a stopped or broken answer included.
+- Start with a pilot (25 points by default), then open the AI labels next to a person's labels in Compare to see how often they agree.
+- You get `*_ai-opus-5-5_labels.csv` (the same columns as a person's labels; the model's reason goes into `note`), a `*_record.json` with an `ai` block (model, effort, tokens, cost, prompt and protocol) and a `*_trace.jsonl` with one line per request (tokens and cost, never the key, the images or the text). The assistant's requests have a trace of their own ("Assistant trace" at the bottom of the panel), so the cost in a trace always equals the cost in its record.
+
+The same AI button is on the other pages too:
+
+- **Compare: resolve disagreements.** When two or more interpreters gave different labels, step 2 shows "Interpreters disagree on N points. Resolve them". That screen shows each point with every interpreter's label (and, with the raster, the same image grid; an image from "find free satellite imagery" is read again from the catalogue with "Load the project image"). A person decides each point; nothing is chosen for them. Before deciding, the AI panel can ask Claude for a blind second look: the same prompt and image as the AI interpreter, never the labels, the point ids or the map class, at high effort by default. You get `*_decided-<id>_labels.csv` (one more interpreter for Compare) and `*_decided-<id>_decisions.json`; the report adds an "Adjudication" section that says the decision was a person's and not blind.
+- **Every page: the assistant.** "Ask the assistant" at the bottom of the AI panel answers short questions about the page. It can read the steps and the Checks panel, explain a step, open a step, offer to start the AI interpreter (you press Start), and in Chrome or Edge, with a folder you allow, read an image or write a result file. It asks before every image it sends and every file it writes.
 
 ## Problems and ideas
 

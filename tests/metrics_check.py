@@ -238,6 +238,9 @@ def run(args):
         for pid, r in rows.items():
             pts.setdefault(pid, (r["x"], r["y"])); crs = crs or r["crs"]
     smp, areas = sample_map(args.map, pts, crs, cfg.get("layer"), cfg.get("field"))
+    if args.areas:   # the class areas of a sampling record (code and area_m2 of each stratum), which the page uses by default
+        rec = json.load(open(args.areas, encoding="utf-8"))
+        areas = {str(t["code"]): float(t["area_m2"]) for t in rec.get("strata") or [] if isinstance(t, dict) and t.get("code") is not None and float(t.get("area_m2") or 0) > 0}
     strat = args.design == "strat"
     at = sorted({c for s, c in smp.values() if s == "ok"}, key=lambda c: (len(c), c))
     classes = list(ref_classes)
@@ -251,9 +254,14 @@ def run(args):
     def add(t, who, r, c, v):
         out.append([t, who, r, c, "" if v is None or (isinstance(v, float) and not math.isfinite(v)) else repr(float(v)) if isinstance(v, (float, np.floating)) else v])
 
-    def put(t, who, r, name, est, se, lo=0.0, hi=1.0):
+    def put(t, who, r, name, est, se, lo=0.0, hi=1.0, ne=False):
         e, s, a, b = clip(est, se, lo, hi)
+        ne = ne and e is not None           # not estimable: the estimate stays, standard error and interval are left blank
+        if ne:
+            s = a = b = None
         add(t, who, r, name, e); add(t, who, r, name + "_se", s); add(t, who, r, name + "_lo", a); add(t, who, r, name + "_hi", b)
+        if ne:
+            add(t, who, r, name + "_ci", "not estimable")
 
     for c, a in (areas.items() if strat else []):
         add("mapping", "", c, "area", a)
@@ -330,19 +338,32 @@ def run(args):
                     u = njj / ni; assert abs(G["U"][k][0] - u) < 1e-12 and abs(G["U"][k][1] - math.sqrt(nn / (nn - 1) * u * (1 - u) / ni)) < 1e-12
                 if nj > 0:
                     p = njj / nj; assert abs(G["P"][k][0] - p) < 1e-12 and abs(G["P"][k][1] - math.sqrt(nn / (nn - 1) * p * (1 - p) / nj)) < 1e-12
-        put("overall", who, "overall", "oa", *G["O"]); add("overall", who, "overall", "n", len(units))
+        # A stratum with fewer than 2 used points gives no variance: eq. 5 to 7 and 10 divide by n_h - 1, so every interval that
+        # draws on it is not estimable. Overall accuracy, producer's accuracy, F1 and the area shares draw on every stratum. The
+        # user's accuracy of a class draws only on the strata whose map class counts as that class (its terms are zero in the
+        # others); in a simple random sample the one stratum holds every class.
+        small = [k for k in W if int((st == k).sum()) < 2]
+        ne_all = bool(small)
+        ne_ua = set(range(q)) if small and not strat else {ix[mapping[k]] for k in small}
+        put("overall", who, "overall", "oa", *G["O"], ne=ne_all); add("overall", who, "overall", "n", len(units))
         kp = kappa(prop, len(units)); add("overall", who, "overall", "kappa", kp[0])
         if not strat:
             put("overall", who, "overall", "kappa", kp[0], kp[1], -1.0, 1.0)
         used_area = sum(areas[k] for k in W) if strat else None
+        if strat and units:
+            add("overall", who, "overall", "map_share_used", used_area / area_tot)   # the part of the map the estimates describe
         for k in range(q):
             add("accuracy", who, classes[k], "n_map", int(counts[k].sum())); add("accuracy", who, classes[k], "n_ref", int(counts[:, k].sum()))
-            put("accuracy", who, classes[k], "ua", *G["U"][k]); put("accuracy", who, classes[k], "pa", *G["P"][k]); put("accuracy", who, classes[k], "f1", *G["F"][k])
+            put("accuracy", who, classes[k], "ua", *G["U"][k], ne=k in ne_ua); put("accuracy", who, classes[k], "pa", *G["P"][k], ne=ne_all); put("accuracy", who, classes[k], "f1", *G["F"][k], ne=ne_all)
             if strat:
-                add("area", who, classes[k], "map_share", float(prop[k].sum())); put("area", who, classes[k], "share", *G["A"][k])
+                add("area", who, classes[k], "map_share", float(prop[k].sum())); put("area", who, classes[k], "share", *G["A"][k], ne=ne_all)
                 e, s, a, b = clip(*G["A"][k])
-                add("area", who, classes[k], "area", e * used_area); add("area", who, classes[k], "area_se", s * used_area)
-                add("area", who, classes[k], "area_lo", a * used_area); add("area", who, classes[k], "area_hi", b * used_area)
+                if ne_all:
+                    s = a = b = None
+                add("area", who, classes[k], "area", e * used_area); add("area", who, classes[k], "area_se", None if s is None else s * used_area)
+                add("area", who, classes[k], "area_lo", None if a is None else a * used_area); add("area", who, classes[k], "area_hi", None if b is None else b * used_area)
+                if ne_all:
+                    add("area", who, classes[k], "area_ci", "not estimable")
         for lv in ("low", "medium", "high"):
             u = [x for x in units if x[3] == lv]; c = sum(1 for x in u if x[1] == x[2])
             add("confidence", who, lv, "n", len(u)); add("confidence", who, lv, "correct", c); add("confidence", who, lv, "share", c / len(u) if u else None)
@@ -373,6 +394,7 @@ if __name__ == "__main__":
     ap.add_argument("--selftest", action="store_true", help="reproduce the worked example of Olofsson et al. (2014)")
     ap.add_argument("--json", help="with --selftest: also write the computed values to this JSON file")
     ap.add_argument("--map"); ap.add_argument("--labels", nargs="+"); ap.add_argument("--config"); ap.add_argument("--design", choices=["srs", "strat"]); ap.add_argument("--out")
+    ap.add_argument("--areas", help="a sampling record (*_sampling.json) whose class areas replace the pixel count, as the page uses them")
     a = ap.parse_args()
     if a.selftest:
         r = selftest()

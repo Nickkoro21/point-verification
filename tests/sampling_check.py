@@ -207,7 +207,11 @@ def main():
         check(nd is None or not np.any(val == nd), 'no point on NoData (%s)' % nd)
         cx = gt[0] + (col + 0.5) * gt[1]; cy = gt[3] + (row + 0.5) * gt[5]
         off = float(np.max(np.maximum(np.abs(X - cx) / abs(gt[1]), np.abs(Y - cy) / abs(gt[5]))))
-        check(off < 1e-3, 'points sit on pixel centres: largest offset %.2e pixel' % off)
+        # the CSV rounds x and y to a number of decimals: a centre can be off by half of the last decimal, which is a
+        # visible share of a small pixel (0.0005 m of a 4.5 cm pixel is 0.011 pixel)
+        ndec = max([len(r[k].split('.')[1]) if '.' in r[k] else 0 for r in rows for k in ('x', 'y')] or [0])
+        tol = max(1e-3, 0.5 * 10 ** -ndec / min(abs(gt[1]), abs(gt[5])) + 1e-6)
+        check(off <= tol, 'points sit on pixel centres: largest offset %.2e pixel, tolerance %.2e (half of the last of %d decimals)' % (off, tol, ndec))
         check(len(set(zip(col.tolist(), row.tolist()))) == len(rows), 'no pixel is used twice')
         check(rec['map']['pixel_size'] is not None and abs(rec['map']['pixel_size'][0] - abs(gt[1])) < 1e-12 * max(1, abs(gt[1])), 'pixel size in the record equals the file')
     else:

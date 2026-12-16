@@ -6,6 +6,7 @@ table.kv code{font-size:13px}
 .maptab td{vertical-align:top}
 .maptab tr.nop td{color:var(--muted)}
 .maptab select.inp{min-width:190px}
+.maptab .tag,.maptab .src{display:inline-block;white-space:nowrap;margin:1px 0}
 .tag{display:inline-block;font-size:12px;padding:1px 8px;border-radius:10px;background:var(--haze);border:1px solid var(--mist);color:var(--slate)}
 .tag.pass{background:var(--passbg);border-color:#9fd3b9;color:var(--pass)}
 .tag.warn{background:var(--warnbg);border-color:#f0c87a;color:var(--warn)}

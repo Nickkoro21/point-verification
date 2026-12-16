@@ -100,6 +100,86 @@ const check = (ok, msg) => { if (!ok) failures++; console.log((ok ? '   ok  ' : 
   }
   const sameFile = (a, b) => fs.readFileSync(a).equals(fs.readFileSync(b));
 
+  /* ---------- class names from a class list file (step 3), in the formats of the labelling page plus a code column ---------- */
+  async function classListPart() {
+    const dir = OUT + '/classlist'; fs.mkdirSync(dir, { recursive: true });
+    const pg = await openPage('sample.html');
+    await (await pg.$('#mfile')).uploadFile(TIF); await W(pg, 'PV.smpState.areaState==="done"');
+    await step(pg, 2);
+    const codes = await E(pg, 'PV.smpState.classes.map((c) => c.code)');
+    const load = async (name, text) => {
+      fs.writeFileSync(dir + '/' + name, text);
+      await (await pg.$('#clfile')).uploadFile(dir + '/' + name);
+      await W(pg, '!!document.getElementById("clmsg") && document.getElementById("clmsg").textContent.indexOf(' + JSON.stringify(name) + ') >= 0', 20000).catch(() => {});
+      return E(pg, '({ msg: (document.getElementById("clmsg") || {}).textContent || "", cls: (document.getElementById("clmsg") || {}).className || "", names: PV.smpState.classes.map((c) => c.name), led: PV._smp.checks().filter((c) => c.g === "Classes").map((c) => c.t).join(" | ") })');
+    };
+    const last = codes[codes.length - 1];
+    let r = await load('codes.json', JSON.stringify({ classes: codes.slice(0, -1).map((c, i) => ({ code: +c, name: 'Json ' + c, key: String(i + 1) })).concat([{ code: 999, name: 'Not on the map' }]) }, null, 1));
+    check(r.names.slice(0, -1).every((n, i) => n === 'Json ' + codes[i]) && r.names[r.names.length - 1] !== 'Not on the map' && /matched by the code column/.test(r.msg) && /Not on this map, so not used: 999/.test(r.msg) && new RegExp('No name in the list for code ' + last + ':').test(r.msg) && /warn/.test(r.cls),
+      'class list JSON with a code column: ' + (codes.length - 1) + ' names set by code; the note names the code not on the map and the map code without a name: "' + r.msg + '"');
+    r = await load('codes.csv', 'code,name\n' + codes.map((c) => c + ',Csv ' + c).join('\n') + '\n');
+    check(r.names.every((n, i) => n === 'Csv ' + codes[i]) && /Names of \d+ classes from codes\.csv, matched by the code column\.$/.test(r.msg) && !/warn/.test(r.cls), 'class list CSV code,name: every name set, a plain note: "' + r.msg + '"');
+    r = await load('nohead.csv', codes.map((c) => c + ',Bare ' + c).join('\n'));
+    check(r.names.every((n, i) => n === 'Bare ' + codes[i]) && /by the code column/.test(r.msg), 'class list CSV without a header (code,name lines): every name set');
+    r = await load('keys.json', JSON.stringify({ classes: codes.map((c) => ({ name: 'Key ' + c, key: c })) }));
+    check(r.names.every((n, i) => n === 'Key ' + codes[i]) && /matched by key \(each key equals a map code\)/.test(r.msg), 'class list with keys equal to the map codes: matched by key');
+    r = await load('order.csv', 'name,key\n' + codes.map((c, i) => 'Order ' + i + ',' + String.fromCharCode(97 + i)).join('\n'));
+    check(r.names.every((n, i) => n === 'Order ' + i) && /matched by order/.test(r.msg) && /warn/.test(r.cls) && /Class names matched by order/.test(r.led), 'class list as on the labelling page (name,key), as many names as codes: matched by order, with a warning in the note and in the checks');
+    r = await load('short.json', JSON.stringify({ classes: [{ name: 'Only' }, { name: 'Two' }] }));
+    check(/cannot be matched to the \d+ codes of the map\. Add a code column/.test(r.msg) && r.names.every((n, i) => n === 'Order ' + i), 'two names without codes for ' + codes.length + ' codes: a clear error, the names stay: "' + r.msg + '"');
+    r = await load('bad.json', '{"classes": oops}');
+    check(/This JSON file cannot be read/.test(r.msg), 'a broken JSON file: "' + r.msg + '"');
+    await setVal(pg, '[data-name="0"]', 'Typed by hand');
+    check(await E(pg, 'PV.smpState.classes[0].name === "Typed by hand"'), 'a name typed by hand after loading a list is kept');
+    await shot(pg, 'sample_classlist');
+    await pg.close();
+  }
+  if (process.argv[2] === 'classes') {
+    await classListPart();
+    console.log(errs.length ? 'PAGE ERRORS: ' + errs.join(' || ') : 'no page errors');
+    console.log(failures ? failures + ' CHECKS FAILED' : 'ALL CHECKS PASSED');
+    await browser.close();
+    process.exit(failures || errs.length ? 1 : 0);
+  }
+
+  /* ---------- a map with small pixels and overviews (own data): 4 decimals, rounded cell size, class list, Python check ----------
+     node tests/e2e_sample.js own <map.tif> <classes.json> <folder for the files> [n] [seed] */
+  if (process.argv[2] === 'own') {
+    const map = process.argv[3].replace(/\\/g, '/'), cls = process.argv[4].replace(/\\/g, '/'), dest = process.argv[5].replace(/\\/g, '/');
+    const nOwn = +(process.argv[6] || 50), seedOwn = +(process.argv[7] || SEED);
+    fs.mkdirSync(dest, { recursive: true });
+    const page = await openPage('sample.html');
+    await (await page.$('#mfile')).uploadFile(map);
+    await W(page, 'PV.smpState.areaState==="done"||PV.smpState.areaState==="toolarge"||PV.smpState.areaState==="error"', 600000);
+    const info = await E(page, '({ px: PV.smpState.map.R.px, exact: PV.smpState.grid.exact, level: PV.smpState.grid.level, fx: PV.smpState.grid.fx, nd: (Array.from(document.querySelectorAll("#stepBody table.kv tr")).find((r) => /NoData/.test(r.cells[0].textContent)) || { cells: [0, { textContent: "" }] }).cells[1].textContent, small: PV._smp.checks().filter((c) => c.t === "Small patches may be missed").map((c) => c.d)[0] || "" })');
+    lap('own map: pixel ' + info.px + ' m, classes on ' + info.level + ' (cell ' + info.fx + ' px), NoData shown as "' + info.nd + '"');
+    if (!info.exact) check(/covers \d+ × \d+ pixels\./.test(info.small), 'the cell of the overview is written as whole pixels: "' + (info.small.match(/covers [^.]*\./) || [''])[0] + '"');
+    await step(page, 2);
+    await (await page.$('#clfile')).uploadFile(cls);
+    await W(page, '!!document.getElementById("clmsg")', 20000);
+    const cl = await E(page, '({ msg: document.getElementById("clmsg").textContent, names: PV.smpState.classes.map((c) => c.code + "=" + c.name).join(", ") })');
+    check(!/cannot|Not on this map|No name/.test(cl.msg), 'class list ' + path.basename(cls) + ': ' + cl.msg + ' (' + cl.names + ')');
+    await step(page, 3); await setVal(page, '#ntot', nOwn);
+    await step(page, 5); await setVal(page, '#seed', seedOwn);
+    await page.click('#draw');
+    await W(page, 'PV.smpState.draw.state==="done"||PV.smpState.draw.state==="error"', 600000);
+    if (await page.$('#sfew')) { await page.click('#sfew'); }
+    await W(page, 'PV._smp.exportReady()', 60000);
+    const f = await downloads(page, 'own');
+    const rows = fs.readFileSync(f.csv, 'utf8').trim().split('\n').slice(1).map((l) => l.split(','));
+    const decs = new Set(rows.map((c) => (c[1].split('.')[1] || '').length));
+    check(info.px >= 0.1 || (decs.size === 1 && decs.has(4)), 'x and y written with ' + Array.from(decs).join('/') + ' decimals for a ' + info.px.toFixed(4) + ' m pixel (4 below 10 cm)');
+    const notes = JSON.parse(fs.readFileSync(f.json, 'utf8')).notes.join(' ');
+    if (!info.exact) check(/one overview cell \(\d+ × \d+ pixels\)/.test(notes), 'record note gives the overview cell in whole pixels: "' + (notes.match(/one overview cell \([^)]*\)/) || [''])[0] + '"');
+    for (const k of Object.keys(f)) fs.copyFileSync(f[k], dest + '/' + path.basename(f[k]).replace(/^sample_own_/, ''));
+    python('own', map, f);
+    await shot(page, 'sample_own');
+    console.log(errs.length ? 'PAGE ERRORS: ' + errs.join(' || ') : 'no page errors');
+    console.log(failures ? failures + ' CHECKS FAILED' : 'ALL CHECKS PASSED');
+    await browser.close();
+    process.exit(failures || errs.length ? 1 : 0);
+  }
+
   /* ------------------------------------------------ scalability only ------------------------------------------------ */
   if (process.argv[2] === 'big') {
     const big = process.argv[3].replace(/\\/g, '/');
@@ -406,6 +486,8 @@ const check = (ok, msg) => { if (!ok) failures++; console.log((ok ? '   ok  ' : 
   await inLabel(fr.csv, 'CSV from the raster map, crs column EPSG:4326', '4326', nSpare);
   await inLabel(fr.int, 'interpreters CSV from the raster map, crs column EPSG:4326', '4326', nSpare);
   await inLabel(fv.csv, 'CSV from the polygon map, crs column EPSG:32635', '32635');
+
+  await classListPart();
 
   /* a multiband image given as the classified map is refused, and the draw stays locked */
   {

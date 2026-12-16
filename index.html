@@ -8,6 +8,7 @@
 <link rel="icon" href="assets/rsgis_icon.png">
 <link rel="stylesheet" href="vendor/leaflet-1.9.4.css">
 <link rel="stylesheet" href="css/app.css">
+<link rel="stylesheet" href="css/ai.css">
 <!-- Point Verification. Copyright (C) 2026 the authors. Licensed under the GNU Affero General Public License v3.0 or later (see LICENSE).
      Third-party libraries in vendor/ keep their own licences (vendor/licenses/). -->
 </head>
@@ -27,19 +28,19 @@
     <p class="lede">Open a GeoTIFF and a points file from your computer. For every point you see the same set of views at three zoom levels, choose a class and say how sure you are. The labels are ready for an accuracy assessment.</p>
     <div class="paths">
       <a class="path" id="pathSample" href="sample.html">
-        <span class="when">Before labelling</span>
+        <span class="when"><b class="pn" aria-hidden="true">1</b>Before labelling</span>
         <h3>Design a sample</h3>
         <span>For the person who plans the assessment. Open the classified map, choose the sampling design and the number of points, and get the points file with a record of how it was drawn.</span>
         <span class="go">Open the sample design</span>
       </a>
       <button class="path" id="pathCoord">
-        <span class="when">Labelling: start a project</span>
+        <span class="when"><b class="pn" aria-hidden="true">2</b>Labelling: start a project</span>
         <h3>Set up a labelling project</h3>
         <span>For the person who runs the assessment. Choose the bands, views, classes and zoom levels, check the coordinate systems, and save a project file for the interpreters. You can also label the points yourself.</span>
         <span class="go">Start setup</span>
       </button>
       <label class="path" for="projFile">
-        <span class="when">Labelling: join a project</span>
+        <span class="when"><b class="pn" aria-hidden="true">3</b>Labelling: join a project</span>
         <h3>Label points for a project</h3>
         <span>For an interpreter. Open the project file you were given, then the same raster and points. Everything else is already set, so every interpreter sees the same views.</span>
         <span class="go">Open project file</span>
@@ -47,7 +48,7 @@
         <span class="err" id="projErr"></span>
       </label>
       <a class="path" id="pathCompare" href="compare.html">
-        <span class="when">After labelling</span>
+        <span class="when"><b class="pn" aria-hidden="true">4</b>After labelling</span>
         <h3>Compare a map with the labels</h3>
         <span>For the end of the assessment. Open the exported labels and the classified map to see where they agree, and save the result as a report.</span>
         <span class="go">Open the comparison</span>
@@ -69,7 +70,7 @@
             <tr><th scope="row">Label points</th>
               <td>A raster image. A points file. At least two classes. An interpreter id (a pseudonym).</td>
               <td>A class list file in place of typing the classes.</td>
-              <td>Raster: GeoTIFF (.tif, .tiff) or the URL of a Cloud-Optimised GeoTIFF. Points: CSV (.csv, .txt, .tsv), GeoJSON (.geojson, .json), zipped Shapefile (.zip), GeoPackage (.gpkg). Classes: JSON or CSV.</td>
+              <td>Raster: GeoTIFF (.tif, .tiff), the URL of a Cloud-Optimised GeoTIFF, or a free Sentinel-2 or Landsat image found in step 1. Points: CSV (.csv, .txt, .tsv), GeoJSON (.geojson, .json), zipped Shapefile (.zip), GeoPackage (.gpkg). Classes: JSON or CSV.</td>
               <td>Labels (<code>*_labels.csv</code>), a project record (<code>*_record.json</code>) and a project file for other interpreters (<code>*_project.json</code>).</td></tr>
             <tr><th scope="row">Continue a project as a second interpreter</th>
               <td>The project file you were given. The same raster and the same points file. Your own interpreter id.</td>
@@ -85,9 +86,26 @@
         </table>
       </div>
     </section>
+    <details class="prep" id="prepare">
+      <summary>Prepare your files <span>large rasters and class lists</span></summary>
+      <div class="prep-b"><dl>
+        <dt>Large rasters</dt>
+        <dd><p>Save them as a Cloud-Optimised GeoTIFF (COG): tiled, with overviews inside the file. The page reads only the .tif, so it cannot see a separate .ovr file. Without overviews the map preview is coarse or shows only the outline, and "Design a sample" cannot count the classes of a large map.</p></dd>
+        <dt>With GDAL</dt>
+        <dd><p>In ArcGIS Pro, open its Python Command Prompt first.</p>
+          <p>Image: <code>gdal_translate -of COG -co RESAMPLING=AVERAGE image.tif image_cog.tif</code></p>
+          <p>Classified map: <code>gdal_translate -of COG -co RESAMPLING=MODE map.tif map_cog.tif</code></p>
+          <p>Or add overviews to the file itself: <code>gdaladdo --config TIFF_USE_OVR NO -r mode map.tif</code> (<code>-r average</code> for an image). Without <code>--config TIFF_USE_OVR NO</code>, the GDAL of ArcGIS Pro writes them to a separate .ovr file.</p></dd>
+        <dt>In ArcGIS Pro</dt>
+        <dd><p>Copy Raster with the format COG writes the overviews inside the file. Build Pyramids writes a separate .ovr file, which the page cannot read.</p></dd>
+        <dt>Class list</dt>
+        <dd><p>JSON works on every page: <code>{"classes": [{"code": 1, "name": "Tree", "key": "1"}]}</code>. The code ties a name to a map code in "Design a sample"; the key is the keyboard key for labelling.</p>
+          <p>CSV, one class per line: <code>name,key</code> for labelling, <code>code,name</code> for "Design a sample".</p></dd>
+      </dl></div>
+    </details>
     <div class="privacy">
       <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="#2872fa" stroke-width="2" d="M12 3l8 3v6c0 4.5-3.4 8.2-8 9-4.6-.8-8-4.5-8-9V6z"/><path fill="none" stroke="#2872fa" stroke-width="2" d="M8.5 12l2.5 2.5 4.5-5"/></svg>
-      <div><b style="color:var(--ink)">Your files stay on your computer.</b> Nothing is uploaded. The page reads only the small windows of the raster it needs around each point, so a 5 GB GeoTIFF opens in seconds. Labels are saved in this browser until you export them. Apart from a raster you choose to open by URL, the only thing that comes from the internet is the background map in setup: its tiles are served by Esri or OpenStreetMap, who see which area you view, never your files. Set the background to None and the page asks for no map tiles at all.</div>
+      <div><b style="color:var(--ink)">Your files stay on your computer.</b> Nothing is uploaded. The page reads only the small windows of the raster it needs around each point, so a 5 GB GeoTIFF opens in seconds. Labels are saved in this browser until you export them. Apart from a raster you open by URL or a satellite image you find in step 1, the only thing that comes from the internet is the background map in setup: its tiles are served by Esri or OpenStreetMap, who see which area you view, never your files. Set the background to None and the page asks for no map tiles at all.</div>
     </div>
     <div class="howto">
       <div><b>Open</b><span class="muted">A multiband GeoTIFF and points as CSV, GeoJSON, Shapefile or GeoPackage.</span></div>
@@ -135,6 +153,7 @@
       <div class="pbar"><i id="lprog" style="width:0"></i></div>
       <span class="muted num" id="ldone"></span>
       <span class="saved" id="lsaved" aria-live="polite"></span>
+      <button class="lexp" id="lexp" data-go="done" title="Finish and export"></button>
       <span class="muted" style="margin-left:auto">Interpreter <b style="color:var(--ink)" id="lint"></b></span>
     </div>
     <div class="matrix">
@@ -156,14 +175,14 @@
         </div>
       </div>
       <div class="confirm" id="lconfirm" role="dialog" aria-live="polite">
-        <div class="q">You chose <b id="cfl"></b>, <b id="cfc"></b> confidence.</div>
+        <div class="q">You chose <b id="cfl"></b><span id="cfcw">, <b id="cfc"></b> confidence</span>.</div>
         <div class="row"><button class="btn pri" id="cfy">Save (Enter)</button><button class="btn" id="cfn">Change (Esc)</button></div>
       </div>
       <div id="lnotewrap"><div class="muted">Note (optional)</div><textarea id="lnote" maxlength="500"></textarea></div>
       <div class="nav"><button class="btn" id="lprev">Previous</button><button class="btn" id="lnext">Next</button></div>
       <button class="btn" data-go="done">Finish and export</button>
       <button class="btn" data-go="setup">Back to setup</button>
-      <div class="keys"><kbd>←</kbd> <kbd>→</kbd> previous, next<br>class key, then <kbd>L</kbd> <kbd>M</kbd> <kbd>H</kbd> for confidence<br><kbd>Enter</kbd> save, <kbd>Esc</kbd> change</div>
+      <div class="keys"><kbd>←</kbd> <kbd>→</kbd> previous, next<br>class key, then <kbd>L</kbd> <kbd>M</kbd> <kbd>H</kbd> for confidence<br><kbd>Enter</kbd> save, <kbd>Esc</kbd> change<br>zoom: − and + by a level, or <kbd>Ctrl</kbd> + wheel on an image</div>
     </aside>
   </div>
 </section>
@@ -172,7 +191,7 @@
 <section class="screen" id="s-done">
   <div class="done">
     <h2>Export your labels</h2>
-    <p class="muted">Labels are also kept in this browser. Export them before you clear the browser data or move to another computer.</p>
+    <p class="muted">Labels are also kept in this browser. Export them at the end of each sitting. To go on from another computer, open the same project there and load the labels CSV in the Session step.</p>
     <div class="row3">
       <div class="stat"><div class="n num" id="dn">0</div><div class="muted" id="dtot">points labelled</div></div>
       <div class="stat"><div class="n num" id="dh">0</div><div class="muted">with high confidence</div></div>
@@ -206,6 +225,14 @@
 <script src="js/views.js"></script>
 <script src="vendor/leaflet-1.9.4.min.js"></script>
 <script src="js/mapview.js"></script>
+<script src="js/stac.js"></script>
+<script src="js/vraster.js"></script>
+<script src="js/stacpanel.js"></script>
 <script src="js/app.js"></script>
+<script src="js/ai.js"></script>
+<script src="js/ai_grid.js"></script>
+<script src="js/ai_interp.js"></script>
+<script src="js/ai_chat.js"></script>
+<script src="js/ai_ui.js"></script>
 </body>
 </html>

@@ -43,6 +43,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   console.log('interp blocking:', await p.evaluate('[...document.querySelectorAll(".ck.fail,.ck.pend")].map(e=>e.innerText.split("\\n")[0]).join(" | ") || "none"'));
   await p.click('#startBtn'); await W(p, '!document.querySelector("#rows .ld") && document.querySelectorAll("#rows canvas").length');
   console.log('same order:', orderA === await p.evaluate('PV.state.order.join(",")'), 'same stretch:', strA === await p.evaluate('JSON.stringify(PV.state.stretch.band)'));
+  // the key of the labels saved in this browser does not depend on the order of the classes (0.2.2)
+  console.log('browser key independent of class order:', await p.evaluate('(async()=>{ const n=PV.state.classes.map(c=>c.name.trim()); const a=await PV._test.storeKeyOf(n.slice().sort()); return a===PV.state.storeKey && a===await PV._test.storeKeyOf(n.slice().reverse().sort()); })()'));
   // wrong points file for the project
   p = await mk(); await (await p.$('#projFile')).uploadFile(pj); await W(p, 'document.querySelector("#s-setup.on")');
   await (await p.$('#rfile')).uploadFile(RAS); await W(p, 'PV.state.R');

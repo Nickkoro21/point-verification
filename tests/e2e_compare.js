@@ -54,7 +54,7 @@ function compare(name, jsCsv, pyCsv) {
   check(n > 100 && !bad.length, name + ': ' + n + ' values compared with metrics_check.py, largest difference ' + worst.toExponential(2) + (worstKey ? ' (' + worstKey + ')' : '') + ', tolerance ' + TOL);
   bad.slice(0, 12).forEach((b) => console.log('         ' + b));
 }
-const python = (args) => execFileSync(PY, ['-W', 'ignore', ROOT + '/tests/metrics_check.py'].concat(args), { encoding: 'utf8' });
+const python = (args) => execFileSync(PY, ['-I', '-W', 'ignore', ROOT + '/tests/metrics_check.py'].concat(args), { encoding: 'utf8' });
 
 (async () => {
   fs.mkdirSync(OUT, { recursive: true });
@@ -194,20 +194,24 @@ const python = (args) => execFileSync(PY, ['-W', 'ignore', ROOT + '/tests/metric
   check(await S(page, 'document.getElementById("rframe").contentDocument.querySelectorAll("section").length >= 8 && typeof document.getElementById("rframe").contentWindow.print === "function"'), 'preview frame holds the report and can be printed from the page');
   await page.screenshot({ path: OUT + '/compare_6_report.png' });
 
-  /* draft watermark: there while the warnings of the ledger are not accepted, gone after */
-  const d0 = await page.evaluate(() => ({ warn: PV._cmp.checks().filter((c) => c.st === 'warn').length, draft: PV._cmp.isDraft(), meta: PV.cmpState.model.meta.draft, wm: document.getElementById('rframe').contentDocument.querySelectorAll('.wm').length, box: !!document.getElementById('wack') && !document.getElementById('wack').checked,
-    bg: /svg/.test(getComputedStyle(document.getElementById('rframe').contentDocument.querySelector('section')).backgroundImage), notes: /not yet accepted by the user/.test(document.getElementById('rframe').contentDocument.getElementById('sec-notes').innerText) }));
-  check(d0.warn > 0 && d0.draft && d0.meta && d0.wm === 1 && d0.box && d0.bg && d0.notes, 'with ' + d0.warn + ' warnings not yet accepted the report is a draft: watermark on the sheets, said under Notes (' + JSON.stringify(d0) + ')');
+  /* draft watermark: there while the warnings of the ledger are not accepted. interp-B of the demo left one point without a
+     label, so the report is also marked Incomplete, and that mark stays after the warnings are accepted (finding 22) */
+  const d0 = await page.evaluate(() => ({ warn: PV._cmp.checks().filter((c) => c.st === 'warn').length, draft: PV._cmp.isDraft(), meta: PV.cmpState.model.meta.draft, mark: PV.cmpState.model.meta.mark, inc: PV.cmpState.model.meta.incomplete.map((u) => u.id + ':' + u.labelled + '/' + u.total).join(), wm: document.getElementById('rframe').contentDocument.querySelectorAll('.wm').length, box: !!document.getElementById('wack') && !document.getElementById('wack').checked,
+    bg: /svg/.test(getComputedStyle(document.getElementById('rframe').contentDocument.querySelector('section')).backgroundImage), notes: /not yet accepted by the user/.test(document.getElementById('rframe').contentDocument.getElementById('sec-notes').innerText),
+    ledger: PV._cmp.checks().some((c) => c.st === 'warn' && c.t === 'interp-B: labelling not finished, 1 of 60 points without a label' && /marked "Incomplete" until every point has a label/.test(c.d)) }));
+  check(d0.warn > 0 && d0.draft && d0.meta && d0.mark === 'Incomplete' && d0.inc === 'interp-B:59/60' && d0.wm === 1 && d0.box && d0.bg && d0.notes && d0.ledger, 'with ' + d0.warn + ' warnings not yet accepted the report is a draft, and interp-B left a point without a label, so the watermark reads "Incomplete"; the ledger says how to finish (' + JSON.stringify(d0) + ')');
   const draftFile = OUT + '/compare_report_draft.html';
   fs.writeFileSync(draftFile, await S(page, 'PV.cmpState.html'));
   const dp = await browser.newPage();
   await dp.goto('file:///' + draftFile); await dp.emulateMediaType('print');
-  check(await dp.evaluate(() => { const c = getComputedStyle(document.querySelector('.wm')); return c.position === 'fixed' && c.display === 'block' && /^url\("data:image\/svg\+xml,/.test(c.backgroundImage) && /Draft/.test(decodeURIComponent(c.backgroundImage)); }), 'on paper the word "Draft" is a fixed layer behind the content, so it repeats on every page');
+  check(await dp.evaluate(() => { const c = getComputedStyle(document.querySelector('.wm')); return c.position === 'fixed' && c.display === 'block' && /^url\("data:image\/svg\+xml,/.test(c.backgroundImage) && /Incomplete/.test(decodeURIComponent(c.backgroundImage)); }), 'on paper the word "Incomplete" is a fixed layer behind the content, so it repeats on every page');
   await dp.pdf({ path: OUT + '/compare_report_draft.pdf', preferCSSPageSize: true, printBackground: true });
   await dp.close();
   await page.click('#wack'); await W(page, 'PV.cmpState.html && !PV._cmp.isDraft()'); await sleep(600);
-  const d1 = await page.evaluate(() => ({ meta: PV.cmpState.model.meta.draft, wm: document.getElementById('rframe').contentDocument.querySelectorAll('.wm').length, bg: getComputedStyle(document.getElementById('rframe').contentDocument.querySelector('section')).backgroundImage, html: /class="wm"/.test(PV.cmpState.html), notes: /read and accepted by the user/.test(document.getElementById('rframe').contentDocument.getElementById('sec-notes').innerText), band: /Synthetic labels/.test(document.getElementById('rframe').contentDocument.body.innerText) }));
-  check(!d1.meta && d1.wm === 0 && d1.bg === 'none' && !d1.html && d1.notes && d1.band, 'after the user accepts the warnings the watermark is gone, the Notes say so, and the synthetic band stays (' + JSON.stringify(d1) + ')');
+  const d1 = await page.evaluate(() => ({ meta: PV.cmpState.model.meta.draft, mark: PV.cmpState.model.meta.mark, wm: document.getElementById('rframe').contentDocument.querySelectorAll('.wm').length, html: /class="wm"/.test(PV.cmpState.html), notes: /read and accepted by the user/.test(document.getElementById('rframe').contentDocument.getElementById('sec-notes').innerText), band: /Synthetic labels/.test(document.getElementById('rframe').contentDocument.body.innerText),
+    note: (document.getElementById('incnote') || {}).innerText || '', row: document.getElementById('wrow').innerText, state: (document.getElementById('rframe').contentDocument.querySelector('#sec-summary .state') || {}).innerText || '' }));
+  check(!d1.meta && d1.mark === 'Incomplete' && d1.wm === 1 && d1.html && d1.notes && d1.band && /^Labelling not finished\. interp-B labelled 59 of 60 points\. Every page is marked "Incomplete" until each point has a label\. To finish, label the rest/.test(d1.note) && /The "Incomplete" mark stays until the labelling is finished/.test(d1.row) && /^Incomplete\. interp-B labelled 59 of 60 points\. The figures will change when the labelling is finished\.$/.test(d1.state),
+    '22: after the user accepts the warnings the report is no longer a draft (the Notes say so, the synthetic band stays), but it stays marked "Incomplete" on every page; page 1 and the page say why and how to finish (' + JSON.stringify(Object.assign({}, d1, { row: undefined })) + ')');
   await page.screenshot({ path: OUT + '/compare_6_report_accepted.png' });
 
   /* logo and mark of the research group, carried inside the report as data */
@@ -326,7 +330,7 @@ const python = (args) => execFileSync(PY, ['-W', 'ignore', ROOT + '/tests/metric
   check(led.some((l) => /^pass: Every interpreter labelled a points file of this sample \| Same SHA-256 as in the sampling record\. interp-A: points_demo_utm\.csv, the points file for interpreters \(points_interpreters\); interp-B: points_demo_utm\.csv, the points file for interpreters \(points_interpreters\)\./.test(l)),
     'SHA-256: the points file each interpreter labelled (project.points.sha256) is the points file for interpreters of the sampling record, and the ledger says which file each one used');
   check(led.some((l) => /^pass: Sample points file opened here matches the record \| handmade_points\.csv has the SHA-256 of the full points file \(points_file\) in the sampling record\./.test(l)) && led.some((l) => /^pass: Every point of the sample is labelled \| Point ids in both: 60; spare points not labelled, which is expected: 5\./.test(l)), 'ledger: 60 point ids match, the 5 spare points nobody labelled are stated and are fine');
-  check(led.some((l) => /^pass: Class areas: sampling record \| From the sampling record/.test(l)) && !led.some((l) => /^(warn|fail)/.test(l) && !/without points/.test(l)), 'ledger: class areas come from the sampling record, nothing to warn about');
+  check(led.some((l) => /^pass: Class areas: sampling record \| From the sampling record/.test(l)) && !led.some((l) => /^(warn|fail)/.test(l) && !/without labelled points/.test(l)), 'ledger: class areas come from the sampling record, nothing to warn about');
   await page.screenshot({ path: OUT + '/compare_s2_labels.png', fullPage: true });
   await step(page, 4); await sleep(200);
   check(await page.evaluate(() => { const b = document.querySelector('#stepList [data-step="4"]'); return b.querySelector('.gtag').textContent === 'Check' && /from sampling record/.test(b.innerText) && document.getElementById('dstrat').checked && document.getElementById('arec').checked && document.querySelectorAll('#recAreas tbody tr').length === 8 && /Source: sampling record/.test(document.getElementById('stepBody').innerText); }), 'step 5 is now a "Check" step: stratified is selected, the areas table shows the 8 strata of the record with the source "sampling record"');
@@ -432,6 +436,12 @@ const python = (args) => execFileSync(PY, ['-W', 'ignore', ROOT + '/tests/metric
     check(ll.some((l) => /^pass: interp-A: 2 unclear points replaced by spare points \| Only points labelled Unclear are replaced\..* 1 spare point was given back/.test(l)), '1c: ledger: interp-A replaced 2 unclear points, one spare point given back');
     await step(page, 5); await W(page, 'PV.cmpState.html'); await sleep(600);
     check((await openChecks(page)) === '', '1c: no open checks before the report');
+    /* every point of interp-A has a label: page 1 says "Draft" until the warnings are accepted, then the report carries no mark */
+    const dc0 = await page.evaluate(() => ({ mark: PV.cmpState.model.meta.mark, state: (document.getElementById('rframe').contentDocument.querySelector('#sec-summary .state') || {}).innerText || '' }));
+    await page.click('#wack'); await W(page, 'PV.cmpState.html && !PV._cmp.isDraft()'); await sleep(600);
+    const dc = await page.evaluate(() => { const d = document.getElementById('rframe').contentDocument; return { mark: PV.cmpState.model.meta.mark, inc: PV.cmpState.model.meta.incomplete.length, wm: d.querySelectorAll('.wm').length, bg: getComputedStyle(d.querySelector('section')).backgroundImage, html: /class="wm"/.test(PV.cmpState.html), note: !!document.getElementById('incnote'), state: !!d.querySelector('.state'), title: d.title }; });
+    check(dc0.mark === 'Draft' && /^Draft\. \d+ warnings? of the checks ha(s|ve) not been accepted; see "Notes"\.$/.test(dc0.state) && dc.mark === '' && dc.inc === 0 && dc.wm === 0 && dc.bg === 'none' && !dc.html && !dc.note && !dc.state && /^SYNTHETIC Accuracy report/.test(dc.title),
+      '22: with every point labelled, page 1 says "' + dc0.state + '" until the warnings are accepted; then no watermark, no box, no "Incomplete" (' + JSON.stringify(dc) + ')');
     const rt = await page.evaluate(() => { const d = document.getElementById('rframe').contentDocument, sec = d.getElementById('sec-interp-0'); const h = Array.from(sec.querySelectorAll('h3')).find((x) => /Unclear points and spare points/.test(x.textContent)); const t = h ? h.parentElement.querySelector('table') : null;
       return { found: !!h, text: h ? h.parentElement.innerText : '', rows: t ? Array.from(t.querySelectorAll('tbody tr')).map((tr) => Array.from(tr.children).map((td) => td.textContent.trim()).join('|')) : [] }; });
     const unc = code.get('D016');
@@ -561,7 +571,7 @@ const python = (args) => execFileSync(PY, ['-W', 'ignore', ROOT + '/tests/metric
   /* ---------- 4. the map figure stays on one landscape sheet, whatever stands around the panels ---------- */
   const FIT = OUT + '/fit'; fs.mkdirSync(FIT, { recursive: true });
   /* a tall cut of the demo map without its colour table: the panels reach the height limit, and points fall outside (a longer caption and a notes pointer) */
-  execFileSync(PY, ['-W', 'ignore', '-c', [
+  execFileSync(PY, ['-I', '-W', 'ignore', '-c', [
     'import sys', 'from osgeo import gdal', 'src = gdal.Open(sys.argv[1])', 'gt = list(src.GetGeoTransform())', 'x0, w, h = 300, 420, 810',
     'a = src.GetRasterBand(1).ReadAsArray(x0, 0, w, h)', 'dst = gdal.GetDriverByName("GTiff").Create(sys.argv[2], w, h, 1, gdal.GDT_Byte, ["COMPRESS=DEFLATE"])',
     'gt[0] += x0 * gt[1]', 'dst.SetGeoTransform(gt)', 'dst.SetProjection(src.GetProjection())', 'dst.GetRasterBand(1).WriteArray(a)', 'dst.GetRasterBand(1).SetNoDataValue(0)', 'dst = None'
@@ -627,6 +637,106 @@ const python = (args) => execFileSync(PY, ['-W', 'ignore', ROOT + '/tests/metric
   fp = await fitRun(FIT + '/tall_classmap.tif', LABELS, 'tall_2_interpreters'); await fp.close();
   fp = await fitRun(DEMO + '/worldcover_demo.gpkg', ONE, 'polygons_1_interpreter'); await fp.close();
   fp = await fitRun(DEMO + '/worldcover_2021_v200_lesvos_demo.tif', ONE, 'raster_1_interpreter'); await fp.close();
+
+  /* ---------- 5. findings 19 to 22 on the real data of the test of 15/12: a map of 7 classes at 4.5 cm, a stratified sample of
+     50 points with 8 spare points, one interpreter who labelled 11 points (2 Unclear, each replaced by a spare point). The files are
+     local and not in the repository (PV_OWNTEST names their folder); without them this part is skipped. What it writes goes to
+     PV_OWNTEST_OUT (default tests/_shots/owntest). ---------- */
+  {
+    const OWN = path.resolve(process.env.PV_OWNTEST || ROOT + '/local/owntest_2026-12-15').replace(/\\/g, '/'), OWNOUT = path.resolve(process.env.PV_OWNTEST_OUT || OUT + '/owntest').replace(/\\/g, '/');
+    const ST = OWN + '/map_7band_ovr_sample', NAMES = ['Tree', 'Building', 'Road', 'Vehicle', 'Grass', 'Bare Soil', 'Shadow-Noise'], CODES = ['1', '2', '3', '4', '5', '6', '7'];
+    if (!fs.existsSync(OWN + '/map_7band_ovr.tif')) console.log('  skip   5: the files of the test of 15/12 are not in ' + OWN);
+    else {
+      fs.mkdirSync(OWNOUT, { recursive: true });
+      const pg = await openPage();
+      await (await pg.$('#mfile')).uploadFile(OWN + '/map_7band_ovr.tif'); await W(pg, 'PV.cmpState.map || PV.cmpState.mapErr');
+      await step(pg, 1);
+      await (await pg.$('#lfile')).uploadFile(ST + '_interpreters_interp-01_labels.csv', ST + '_interpreters_interp-01_record.json', OWN + '/map_7band_ovr_sampling.json', ST + '.csv');
+      await W(pg, 'PV.cmpState.labels.length===1 && PV.cmpState.records.length===1 && !!PV.cmpState.sampling && !!PV.cmpState.samplingPts'); await sleep(200);
+      await step(pg, 2); await W(pg, 'PV.cmpState.sample.state==="done"||PV.cmpState.sample.state==="error"'); await sleep(300);
+      /* 19: the names of the map codes come from the strata of the sampling record, in step 3 and in step 4, marked as such */
+      const s3 = await pg.evaluate(() => { const t = Array.from(document.querySelectorAll('#stepBody table.kv')).pop(); return { head: t.querySelector('thead').innerText, rows: Array.from(t.querySelectorAll('tbody tr td:first-child')).map((td) => td.innerText.trim()) }; });
+      check(/names from the sampling record/.test(s3.head) && s3.rows.join('|') === CODES.map((c, i) => c + ' ' + NAMES[i]).join('|'), '19: step 3 names the map codes from the strata of the sampling record, marked "names from the sampling record": ' + s3.rows.join(', '));
+      await pg.screenshot({ path: OUT + '/compare_owntest_3_points.png' });
+      await step(pg, 3);
+      const s4 = await pg.evaluate((CODES) => { const S = PV.cmpState; return { rows: CODES.map((c) => [S.codeNames[c], S.nameSrc[c], S.mapHow[c], S.mapping[c], document.querySelector('[data-nm="' + c + '"]').value].join('/')),
+        line: Array.from(document.querySelectorAll('#stepBody span.muted')).map((e) => e.innerText).find((t) => /^Names of the map classes/.test(t)) || '', tags: Array.from(document.querySelectorAll('#stepBody .maptab .src')).filter((e) => e.innerText === 'from the sampling record').length,
+        open: PV._cmp.checks().filter((c) => c.st === 'fail' || c.st === 'pend').map((c) => c.t), confirmed: S.mappingConfirmed }; }, CODES);
+      check(s4.rows.every((r, i) => r === [NAMES[i], 'record', 'record', NAMES[i], NAMES[i]].join('/')) && s4.line === 'Names of the map classes: from the sampling record map_7band_ovr_sampling.json. Check them and edit any that is wrong.' && s4.tags === 7,
+        '19: step 4 takes the 7 names from the sampling record, matches each to the reference class of the same name and marks every row "from the sampling record" (' + s4.rows.join(', ') + ')');
+      check(!s4.confirmed && s4.open.includes('Confirm the class mapping'), '19: the user is still asked to confirm the mapping before the report opens');
+      await pg.screenshot({ path: OUT + '/compare_owntest_4_mapping.png', fullPage: true });
+      /* 20: a choice made by hand and cleared again is no choice: typing the name matches the row again */
+      await pg.select('[data-map="3"]', 'Tree'); await sleep(150);
+      const m1 = await S(pg, 'PV.cmpState.mapping["3"] + "/" + PV.cmpState.mapHow["3"]');
+      await pg.select('[data-map="3"]', ''); await sleep(150);
+      const m2 = await S(pg, 'PV.cmpState.mapping["3"] + "/" + PV.cmpState.mapHow["3"]');
+      await pg.$eval('[data-nm="3"]', (el) => { el.focus(); el.select(); }); await pg.keyboard.press('Backspace'); await pg.keyboard.press('Tab'); await sleep(250);
+      const m3 = await S(pg, 'PV.cmpState.mapping["3"] + "/" + PV.cmpState.mapHow["3"] + "/" + (PV.cmpState.codeNames["3"] || "")');
+      await pg.click('[data-nm="3"]'); await pg.keyboard.type('Road'); await pg.keyboard.press('Tab'); await sleep(250);
+      const m4 = await S(pg, 'PV.cmpState.mapping["3"] + "/" + PV.cmpState.mapHow["3"] + "/" + PV.cmpState.nameSrc["3"] + "/" + document.querySelector(\'[data-map="3"]\').value');
+      check(m1 === 'Tree/user' && m2 === '/' && m3 === '//' && m4 === 'Road/name/user/Road', '20: map class 3 chosen by hand (' + m1 + '), cleared (' + m2 + '), its name cleared (' + m3 + ') and typed again: matched again (' + m4 + ')');
+      await pg.click('#confirmMap'); await sleep(150);
+      await step(pg, 4); await sleep(200);
+      const s5 = await pg.evaluate(() => ({ st: PV.cmpState.design + '/' + PV.cmpState.designFrom + '/' + PV.cmpState.areaSource, led: PV._cmp.checks().map((c) => c.st + ': ' + c.t + ' | ' + c.d) }));
+      check(s5.st === 'strat/record/record', '21: design and class areas come from the sampling record (' + s5.st + ')');
+      check(s5.led.some((l) => /^warn: 3 map classes with 1 labelled point \| 2 Building, 3 Road, 5 Grass\. A confidence interval needs at least 2 points in every map class/.test(l)) && s5.led.some((l) => /^warn: 2 map classes without labelled points \| 1 Tree \(15\.76 % of the map\), 7 Shadow-Noise \(5\.74 % of the map\)\. The estimates describe the rest of the map/.test(l)) && s5.led.some((l) => /^warn: interp-01: labelling not finished, 41 of 52 points without a label \| The report is marked "Incomplete"/.test(l)),
+        '21/22: the checks count the points interp-01 can use: 3 map classes with 1 labelled point, 2 without labelled points with their share of the map, and the labelling is not finished');
+      await step(pg, 5); await W(pg, 'PV.cmpState.html'); await sleep(800);
+      const rep = () => pg.evaluate(() => { const d = document.getElementById('rframe').contentDocument, M = PV.cmpState.model; return { summary: d.getElementById('sec-summary').innerText, interp: d.getElementById('sec-interp-0').innerText, mapping: d.getElementById('sec-mapping').innerText, notes: d.getElementById('sec-notes').innerText, body: d.body.innerText, title: d.title,
+        wm: d.querySelectorAll('.wm').length, bg: decodeURIComponent(getComputedStyle(d.querySelector('section')).backgroundImage), mark: M.meta.mark, draft: M.meta.draft, inc: JSON.stringify(M.meta.incomplete),
+        note: (document.getElementById('incnote') || {}).innerText || '', row: (document.getElementById('wrow') || {}).innerText || '',
+        tables: Array.from(d.querySelectorAll('#sec-interp-0 table')).map((t) => ({ head: t.querySelector('thead') ? t.querySelector('thead').innerText : '', rows: Array.from(t.querySelectorAll('tbody tr')).map((tr) => Array.from(tr.children).map((td) => td.innerText.trim().replace(/\s+/g, ' ')).join(' | ')) })) }; });
+      let R = await rep();
+      console.log('         page 1: ' + R.summary.replace(/\s*\n\s*/g, ' / ').slice(0, 1400));
+      check(/Against interp-01, the overall accuracy of the map is 84\.4 % \(95 % confidence interval not estimable\), from 9 of 52 points\./.test(R.summary), '21: page 1 gives the overall accuracy 84.4 % with "95 % confidence interval not estimable", from 9 of 52 points');
+      check(R.summary.includes('Covers 78.5 % of the map: map classes Tree and Shadow-Noise have no labelled points.') && R.summary.includes('Confidence interval not estimable: map classes Building, Road and Grass have only 1 labelled point, and every map class needs at least 2.'), '21: next to it, one short line each: the share of the map the estimate covers with the classes that have no points, and why there is no interval');
+      check(/95 % CI not estimable · 9 points used · 78\.5 % of the map/.test(R.summary) && !/84\.4 to 84\.4/.test(R.body), '21: the tile says the same, and "84.4 to 84.4" is printed nowhere');
+      check(/Incomplete\. interp-01 labelled 11 of 52 points\. The figures will change when the labelling is finished\./.test(R.summary) && R.mark === 'Incomplete' && R.draft && R.wm === 1 && /Incomplete/.test(R.bg) && /^INCOMPLETE Accuracy report, map_7band_ovr\.tif/.test(R.title) && R.inc === '[{"id":"interp-01","total":52,"labelled":11,"left":41}]',
+        '22: 11 of 52 points labelled: page 1 says "Incomplete" and why, every sheet carries the word, the document title starts with INCOMPLETE');
+      check(/^Labelling not finished\. interp-01 labelled 11 of 52 points\. Every page is marked "Incomplete" until each point has a label\. To finish, label the rest on the labelling page, export the labels and open the new labels file in step 2\./.test(R.note), '22: the page says that the labelling is not finished and how to finish it');
+      const tab = (re) => (R.tables.find((t) => re.test(t.head)) || { rows: [] }).rows.map((r) => r.split(' | '));
+      const acc = tab(/User's accuracy/), cls = (n) => acc.find((r) => r[0] === n) || [];
+      check(/\(not estimable\)$/.test(cls('Building')[3]) && /\(not estimable\)$/.test(cls('Road')[3]) && /\(not estimable\)$/.test(cls('Grass')[3]) && /\(\d+\.\d to \d+\.\d\)$/.test(cls('Vehicle')[3]) && /\(\d+\.\d to \d+\.\d\)$/.test(cls('Bare Soil')[3]) && cls('Tree')[3] === 'n/a' && acc.length === 7 && acc.every((r) => (r[4] === 'n/a' || /\(not estimable\)$/.test(r[4])) && (r[5] === 'n/a' || /\(not estimable\)$/.test(r[5]))) && R.interp.includes('"Not estimable": map classes Building, Road and Grass have only 1 labelled point, and every map class needs at least 2.'),
+        '21: per class: the user\'s accuracy of Building, Road and Grass (1 point each) is "not estimable", Vehicle (2 points) and Bare Soil (4) keep their interval; producer\'s accuracy and F1 draw on every map class and are "not estimable" or n/a; one line says why');
+      const area = tab(/Estimated share/);
+      check(area.length === 7 && area.every((r) => /\(not estimable\)$/.test(r[2]) && r[4] === 'not estimable') && R.interp.includes('Covers 78.5 % of the map: map classes Tree and Shadow-Noise have no labelled points. The area estimates leave that part of the map out.') && /Overall accuracy 84\.4 % \(95 % CI not estimable\)/.test(R.interp), '21: area per class: the estimates stay, every interval is "not estimable", and the part of the map left out is named');
+      check(R.mapping.split('same name, the code named in the sampling record, confirmed by the user').length - 1 === 6 && R.notes.includes('Names of the map codes: from the sampling record map_7band_ovr_sampling.json, partly edited by you.'), '19: the report says which names came from the sampling record (6 codes; code 3 was typed again by hand)');
+      await pg.screenshot({ path: OUT + '/compare_owntest_6_report.png' });
+      await pg.click('#wack'); await W(pg, 'PV.cmpState.html && !PV._cmp.isDraft()'); await sleep(600);
+      R = await rep();
+      check(!R.draft && R.mark === 'Incomplete' && R.wm === 1 && /Incomplete/.test(R.bg) && /^Labelling not finished/.test(R.note) && /The "Incomplete" mark stays until the labelling is finished/.test(R.row), '22: accepting the warnings does not remove the "Incomplete" mark');
+      const csvO = await download(pg, '#rcsv', '_TABLES.csv');
+      fs.copyFileSync(csvO, OWNOUT + '/page_owntest_strat.csv');
+      const tc = fs.readFileSync(csvO, 'utf8');
+      check(/meta,,report,incomplete,yes/.test(tc) && /meta,,report,draft,no/.test(tc) && /overall,interp-01,overall,oa,0\.8439/.test(tc) && /overall,interp-01,overall,oa_se,\r\n/.test(tc) && /overall,interp-01,overall,oa_lo,\r\n/.test(tc) && /overall,interp-01,overall,oa_ci,not estimable/.test(tc) && /overall,interp-01,overall,map_share_used,0\.7849/.test(tc),
+        '21/22: the tables CSV says incomplete, gives OA 0.8439 with blank standard error and interval and "not estimable", and the map share used, 0.7849');
+      const cfgO = OWNOUT + '/check_owntest.json', pyO = OWNOUT + '/check_owntest_strat.csv';
+      fs.writeFileSync(cfgO, JSON.stringify({ classes: ['Tree', 'Building', 'Vehicle', 'Grass', 'Bare Soil', 'Shadow-Noise', 'Road'], mapping: Object.fromEntries(CODES.map((c, i) => [c, NAMES[i]])) }));
+      python(['--map', OWN + '/map_7band_ovr.tif', '--labels', ST + '_interpreters_interp-01_labels.csv', '--config', cfgO, '--design', 'strat', '--areas', OWN + '/map_7band_ovr_sampling.json', '--out', pyO]);
+      compare('21: the data of 15/12, stratified, class areas of the sampling record (blank intervals and "not estimable" rows included)', OWNOUT + '/page_owntest_strat.csv', pyO);
+      fs.writeFileSync(OWNOUT + '/owntest_report.html', await S(pg, 'PV.cmpState.html'));
+      const op = await browser.newPage();
+      await op.goto('file:///' + OWNOUT + '/owntest_report.html');
+      await op.pdf({ path: OWNOUT + '/owntest_report.pdf', preferCSSPageSize: true, printBackground: true });
+      await (await op.$('#sec-summary')).screenshot({ path: OUT + '/compare_owntest_report_1.png' });
+      await (await op.$('#sec-interp-0')).screenshot({ path: OUT + '/compare_owntest_report_interp.png' });
+      await op.close();
+      /* 19: a sampling record made from another map file does not name the codes by itself; the button of step 4 does */
+      const other = JSON.parse(fs.readFileSync(OWN + '/map_7band_ovr_sampling.json', 'utf8')); other.map.sha256 = 'ab'.repeat(32);
+      fs.writeFileSync(OWNOUT + '/othermap_sampling.json', JSON.stringify(other));
+      await step(pg, 1);
+      await (await pg.$('#lfile')).uploadFile(OWNOUT + '/othermap_sampling.json'); await W(pg, 'PV.cmpState.sampling && PV.cmpState.sampling.name==="othermap_sampling.json"'); await sleep(300);
+      await step(pg, 3);
+      const nm = (CODES) => ({ src: CODES.map((c) => PV.cmpState.nameSrc[c] || '-').join(','), map: CODES.map((c) => PV.cmpState.mapping[c] || '-').join(','), how: CODES.map((c) => PV.cmpState.mapHow[c] || '-').join(','), btn: !!document.getElementById('recnames'), confirmed: PV.cmpState.mappingConfirmed });
+      const b0 = await pg.evaluate(nm, CODES);
+      await pg.click('#recnames'); await sleep(250);
+      const b1 = await pg.evaluate(nm, CODES);
+      check(b0.src === '-,-,user,-,-,-,-' && b0.map === '-,-,Road,-,-,-,-' && b0.btn && !b0.confirmed && b1.src === CODES.map(() => 'record').join(',') && b1.map === NAMES.join(',') && b1.how === CODES.map(() => 'record').join(',') && !b1.btn && !b1.confirmed,
+        '19: a sampling record of another map file names no code by itself (' + b0.src + '); "Use the names of the sampling record" names all 7 and matches them, to be confirmed again');
+      await pg.close();
+    }
+  }
 
   /* a multiband image given as the classified map is refused */
   {

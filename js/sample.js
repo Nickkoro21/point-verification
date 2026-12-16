@@ -21,7 +21,7 @@
     map: null, mapCrs: null, mapErr: '', mapBusy: false,
     aoi: null, aoiErr: '', aoiBusy: false,
     grid: null, mask: null, rowArea: null, vec: null, areas: null, areaState: 'idle', areaMsg: '',
-    classes: [], preset: false,
+    classes: [], preset: false, classList: null,   // classList: {file, how, n, unknown, missing, err} after "Load names from a class list"
     design: { type: 'stratified-random', alloc: 'compromise', targetSe: DEFAULT_SE, nUser: null, mUser: null, custom: {} },
     cons: { minDist: 0, edge: 0, backups: 0, spareMode: 'percent', sparePct: SPARE_PCT },   // spareMode 'percent' (sparePct, at least SPARE_MIN) or 'number' (backups)
     seed: PV.newSeed(), carry: [],
@@ -43,6 +43,16 @@
   const int = (v) => Math.round(v).toLocaleString('en-US');
   const metres = (v) => (+(+v).toFixed(3)) + ' m';
   const sig = (v, d) => (Number.isFinite(v) ? (+v.toPrecision(d || 4)).toString() : 'n/a');
+  /* the size of one overview cell in pixels: 4.0006 reads as 4 */
+  const roundish = (v) => (Math.abs(v - Math.round(v)) < 0.01 * Math.max(1, v) ? String(Math.round(v)) : String(+v.toFixed(1)));
+  const cellText = (g) => roundish(g.fx) + ' × ' + roundish(g.fy);
+  /* decimals of x and y in the points files: 8 for degrees, 3 for metres (1 mm), 4 when the pixel is under 10 cm,
+     so that a point written to the file still lies on the centre of its pixel */
+  function coordDecimals() {
+    if (isDeg()) return 8;
+    const px = S.map && S.map.kind === 'raster' ? Math.min(S.map.R.px, S.map.R.py) * toMeter() : null;
+    return px != null && px < 0.1 ? Math.max(4, Math.ceil(-Math.log10(px)) + 2) : 3;
+  }
   const toHex = (c) => {
     if (!c) return null;
     if (/^#[0-9a-f]{6}$/i.test(c)) return c.toLowerCase();
@@ -195,7 +205,7 @@
       const M = isTif ? await MC.openRaster(file) : await MC.openVector(file, opts);
       M.file = file;
       S.map = M; S.mapCrs = M.crs || null;
-      S.classes = []; S.preset = false; S.design.custom = {}; S.design.nUser = null; S.design.mUser = null; S.carry = [];
+      S.classes = []; S.preset = false; S.classList = null; S.design.custom = {}; S.design.nUser = null; S.design.mUser = null; S.carry = [];
       invalidateAreas();
     } catch (e) { S.map = null; S.mapCrs = null; S.mapErr = e.message || String(e); invalidateAreas(); }
     S.mapBusy = false; rerender();
@@ -347,6 +357,43 @@
       };
     });
   }
+  /* class names from a class list file, in the formats of the labelling page (JSON, or CSV with one class per line),
+     plus an optional code column that ties each name to a map code */
+  function readClassList(text, fname) {
+    let list = [];
+    const str = (v) => (v == null ? '' : String(v).trim());
+    if (/\.json$/i.test(fname) || /^\s*[[{]/.test(text)) {
+      let j;
+      try { j = JSON.parse(text); } catch (e) { throw new Error('This JSON file cannot be read (' + e.message + ').'); }
+      if (j && !Array.isArray(j)) j = j.classes;
+      if (!Array.isArray(j)) throw new Error('This JSON file has no list of classes. Use {"classes": [{"code": 1, "name": "Tree"}, ...]}.');
+      list = j.map((c) => (typeof c === 'string' ? { name: c } : c && typeof c === 'object' ? { name: c.name || c.label || c.class, code: c.code != null ? c.code : c.value, key: c.key } : {}));
+    } else {
+      const rows = Papa.parse(text.trim(), { skipEmptyLines: true }).data.map((r) => r.map(str));
+      const head = (rows[0] || []).map((h) => h.toLowerCase());
+      if (head.some((h) => /^(name|class|label|code|value|key)$/.test(h))) {
+        const ix = (re) => head.findIndex((h) => re.test(h)), ni = ix(/^(name|class|label)$/), ci = ix(/^(code|value)$/), ki = ix(/^key$/);
+        if (ni < 0) throw new Error('This CSV has no name column. Use the columns code,name.');
+        list = rows.slice(1).map((r) => ({ name: r[ni], code: ci >= 0 ? r[ci] : null, key: ki >= 0 ? r[ki] : null }));
+      } else list = rows.map((r) => (/^-?\d+$/.test(r[0]) && r[1] && !/^-?\d+$/.test(r[1]) ? { code: r[0], name: r[1] } : { name: r[0], key: r[1] }));
+    }
+    list = list.map((c) => ({ name: str(c.name), code: str(c.code) || null, key: str(c.key) || null })).filter((c) => c.name);
+    if (!list.length) throw new Error('No class names were found in this file.');
+    return list;
+  }
+  /* match the names to the codes of the map: by a code column, else by keys that equal the codes, else by order */
+  function applyClassList(list, fname) {
+    const norm = (v) => (/^-?\d+(\.\d+)?$/.test(v) ? String(+v) : v), byCode = new Map(S.classes.map((c) => [norm(c.code), c]));
+    let how, pairs;
+    if (list.some((c) => c.code != null)) { how = 'code'; pairs = list.filter((c) => c.code != null).map((c) => [byCode.get(norm(c.code)), c, c.code]); }
+    else if (list.some((c) => c.key != null && byCode.has(norm(c.key)))) { how = 'key'; pairs = list.filter((c) => c.key != null).map((c) => [byCode.get(norm(c.key)), c, c.key]); }
+    else if (list.length === S.classes.length) { how = 'order'; pairs = S.classes.map((cl, i) => [cl, list[i], cl.code]); }
+    else throw new Error('The ' + plural(list.length, 'name') + ' in ' + fname + ' cannot be matched to the ' + plural(S.classes.length, 'code') + ' of the map. Add a code column to the file (code,name).');
+    const used = pairs.filter((p) => p[0]);
+    used.forEach(([cl, c]) => { cl.name = c.name; cl.nameSrc = 'list'; });
+    S.classList = { file: fname, how, n: used.length, unknown: pairs.filter((p) => !p[0]).map((p) => p[2]), missing: S.classes.filter((cl) => !used.some((p) => p[0] === cl)).map((cl) => cl.code), err: '' };
+    invalidateDraw();
+  }
   function applyPreset() {
     for (const c of S.classes) if (MC.WORLDCOVER[c.code]) { c.name = MC.WORLDCOVER[c.code][0]; c.nameSrc = 'preset'; if (!(S.map.kind === 'raster' && S.map.hasPalette)) c.colour = MC.WORLDCOVER[c.code][1]; }
     S.preset = true; invalidateDraw();
@@ -494,7 +541,7 @@
         out.push('The map is too large to read whole. Class areas were counted, and places were proposed, on ' + D.level + ' of the file; the class of every proposed place was then read at full resolution.');
         if (D.all.read > 0) out.push(int(D.all.rejClass) + ' of ' + int(D.all.read) + ' places read at full resolution (' + pct(D.all.rejClass / D.all.read, 1) + ') were dropped because the class there differed from the overview or was NoData.');
         out.push('Pixels of a class that the overview shows as another class could not be proposed, so the sample is close to, but not exactly, uniform within each class.');
-        out.push('This matters most for a class made of patches smaller than one overview cell (' + S.grid.fx + ' × ' + S.grid.fy + ' pixels): the overview can miss most of it, so its area in this record can be wrong by half or more, and only the patches that the overview shows can receive points. When such a class matters, build the overviews with nearest-neighbour resampling, or sample a smaller map that is read at full resolution.');
+        out.push('This matters most for a class made of patches smaller than one overview cell (' + cellText(S.grid) + ' pixels): the overview can miss most of it, so its area in this record can be wrong by half or more, and only the patches that the overview shows can receive points. When such a class matters, build the overviews with nearest-neighbour resampling, or sample a smaller map that is read at full resolution.');
       }
     } else {
       out.push('Points are random places inside the polygons of each class, every place of a class with the same chance whatever the shape or size of its polygon; where polygons overlap, the first polygon in the file gives the class.');
@@ -518,7 +565,7 @@
     return out;
   }
   async function buildOut() {
-    const D = S.draw, P = D.P, M = S.map, name = stem(), crsLabel = crsShort(S.mapCrs), dec = isDeg() ? 8 : 3;
+    const D = S.draw, P = D.P, M = S.map, name = stem(), crsLabel = crsShort(S.mapCrs), dec = coordDecimals();
     const csv = SP.toCsv(D.pts, crsLabel, dec), geojson = SP.toGeojson(D.pts, crsLabel, dec, name + '_sample');
     const enc = new TextEncoder(), csvName = name + '_sample.csv', gjName = name + '_sample.geojson', intName = name + '_sample_interpreters.csv';
     const intCsv = SP.toInterpreterCsv(D.pts, crsLabel, dec);
@@ -664,7 +711,7 @@
       if (R.isFloat && R.nb > 1) add('Map', 'fail', 'This looks like an image, not a classified map', R.nb + ' bands of decimal values. Open a map with one band of whole-number class codes.');
       else add('Map', R.isFloat ? 'warn' : 'pass', R.isFloat ? 'Decimal values, not class codes' : 'Whole-number class codes', R.isFloat ? 'A classified map normally stores whole numbers. Each distinct value is treated as a class.' : '');
       if (R.rotated) add('Map', 'fail', 'Rotated grid', 'Rotated or sheared rasters are not supported. Warp it to a north-up grid first.');
-      add('Map', R.nodata != null ? 'pass' : 'warn', R.nodata != null ? 'NoData ' + R.nodata : 'No NoData value declared', R.nodata != null ? 'No point is placed on it.' : 'Every value counts as a class, also 0. Leave it out in step 3 if it is not a class.');
+      add('Map', R.nodata != null ? 'pass' : 'warn', R.nodata != null ? 'NoData ' + PV.raster.nodataText(R.nodata, R.dtype) : 'No NoData value declared', R.nodata != null ? 'No point is placed on it.' : 'Every value counts as a class, also 0. Leave it out in step 3 if it is not a class.');
     } else {
       add('Map', 'pass', M.format + ' readable', M.feats.length + ' polygons' + (M.layer ? ', layer ' + M.layer : '') + (M.skipped ? ', ' + M.skipped + ' features without polygons ignored' : ''));
       add('Map', M.classField ? 'pass' : 'fail', M.classField ? 'Class field "' + M.classField + '"' : 'Choose the class field', M.classField ? '' : 'The field that holds the class of each polygon (step 1).');
@@ -694,14 +741,15 @@
     const inc = included();
     if (S.areaState === 'running') add('Classes', 'pend', 'Measuring the class areas', '');
     else if (S.areaState === 'error') add('Classes', 'fail', 'Class areas could not be measured', S.areaMsg);
-    else if (S.areaState === 'toolarge') add('Classes', 'fail', 'The map is too large to read and has no overviews', 'Add internal overviews (gdaladdo -r mode, or save as a Cloud-Optimised GeoTIFF) and open it again. They let the page count the classes on a smaller copy.');
+    else if (S.areaState === 'toolarge') add('Classes', 'fail', 'The map is too large to read and has no overviews', 'Add overviews inside the file, then open it again: ' + PV.raster.OVR_CMD.map + '. See "Prepare your files" on the start page.');
     else if (S.areaState === 'done') {
       add('Classes', S.areas.approximate ? 'warn' : 'pass', 'Class areas measured', S.areas.how);
-      if (S.grid && !S.grid.exact && M.kind === 'raster') add('Classes', 'warn', 'Small patches may be missed', 'One cell of ' + S.grid.level + ' covers ' + S.grid.fx + ' × ' + S.grid.fy + ' pixels. A class made of patches smaller than that can lose half of its area or more here, and only the patches the overview shows can receive points. If such a class matters, build the overviews with nearest-neighbour resampling (gdaladdo -r nearest) or use a smaller map.');
+      if (S.grid && !S.grid.exact && M.kind === 'raster') add('Classes', 'warn', 'Small patches may be missed', 'One cell of ' + S.grid.level + ' covers ' + cellText(S.grid) + ' pixels. A class made of patches smaller than that can lose half of its area or more here, and only the patches the overview shows can receive points. If such a class matters, build the overviews with nearest-neighbour resampling (gdaladdo --config TIFF_USE_OVR NO -r nearest) or use a smaller map.');
       if (!S.classes.length) add('Classes', 'fail', S.aoi ? 'The area of interest does not overlap the map' : 'No class found on the map', S.aoi ? 'Most likely a wrong coordinate system for one of the two files.' : '');
       else {
         const ex = S.classes.filter((c) => !c.include);
         add('Classes', inc.length ? (ex.length ? 'warn' : 'pass') : 'fail', inc.length ? plural(inc.length, 'class', 'classes') + ' in the sample' : 'No class left in the sample', ex.length ? 'Left out by you: ' + ex.map((c) => c.code + (c.name !== c.code ? ' ' + c.name : '')).join(', ') + '.' : '');
+        if (S.classList && S.classList.how === 'order' && S.classes.some((c) => c.nameSrc === 'list')) add('Classes', 'warn', 'Class names matched by order', 'The list ' + S.classList.file + ' has no code column. Check in step 3 that each name sits on the right code.');
         if (S.classes.some((c) => c.nameSrc === 'preset')) add('Classes', 'warn', 'Names from the ESA WorldCover preset', (declaresWorldCover() ? 'The file points to ESA WorldCover' : 'You asked for the preset') + '. Check the names in step 3.');
         const frac = M.kind === 'raster' ? S.classes.find((c) => Number.isFinite(+c.code) && !Number.isInteger(+c.code)) : null;
         if (frac || (M.kind === 'raster' && S.classes.length > 256)) add('Classes', 'fail', 'This looks like an image, not a classified map', (frac ? 'The raster holds decimal values such as ' + frac.code + '. ' : 'The raster holds ' + S.classes.length + ' different values. ') + 'Open a map of whole-number class codes.');
@@ -819,12 +867,13 @@
     const L = window.L, M = S.map, K = layers.key, my = token;
     const geoKey = M && crsOk() ? M.name + '|' + M.size + '|' + S.mapCrs.def + '|' + (M.classField || '') : '';
     if (geoKey !== K.geo) {
-      K.geo = geoKey; K.ovl = ''; drop('outline'); drop('overlay'); layers.bounds = null; layers.msg = '';
+      K.geo = geoKey; K.ovl = ''; drop('outline'); drop('overlay'); layers.bounds = null; layers.msg = ''; MV.showKey(null);
       if (geoKey) {
         try {
           const ring = M.kind === 'raster' ? PV.mapview.footprint(M.R, S.mapCrs) : (() => { const b = M.bbox, tr = PV.crs.transformer(S.mapCrs, PV.crs.fromEpsg(4326)); return [[b[0], b[3]], [b[2], b[3]], [b[2], b[1]], [b[0], b[1]]].map((p) => { const t = tr(p[0], p[1]); return [t[1], t[0]]; }); })();
           layers.outline = L.featureGroup([L.polygon(ring, { color: '#fff', weight: 3.5, fill: false, interactive: false }), L.polygon(ring, { color: '#192a3d', weight: 1.5, dashArray: '6 4', fill: false, interactive: false })]).addTo(MV.map);
           layers.bounds = layers.outline.getBounds(); fitTo(layers.bounds);
+          MV.showKey(M.kind === 'raster' ? 'Dashed line: the edge of the map file. NoData inside it is not drawn.' : 'Dashed line: the extent of the polygons in the file.');
         } catch (e) { layers.msg = e.message; }
       }
     }
@@ -922,23 +971,33 @@
   const classLegend = (spare) => (S.classes.length ? '<div class="legend">' + S.classes.filter((c) => c.include).map((c) => '<span>' + sw(c.colour) + esc(c.name) + '</span>').join('') +
     (S.aoi ? '<span><i class="sw" style="background:none;border:2px solid #2872fa"></i>Area of interest</span>' : '') + (spare ? '<span><i class="sw" style="background:#fff;border:2px solid #5f7186;border-radius:50%"></i>Spare point</span>' : '') + '</div>' : '');
   const areaBusy = () => (S.areaState === 'running' ? '<div class="note">Measuring the class areas…<div class="prog"><i id="aprog"></i></div></div>' : S.areaState === 'error' ? '<div class="err">' + esc(S.areaMsg) + '</div>'
-    : S.areaState === 'toolarge' ? '<div class="note fail">The map is too large to read whole and has no overviews. Add internal overviews (gdaladdo -r mode) and open it again.</div>' : '');
+    : S.areaState === 'toolarge' ? '<div class="note fail">The map is too large to read whole and has no overviews. Add overviews inside the file, then open it again:<div class="pvmap-cmd"><code>' + esc(PV.raster.OVR_CMD.map) + '</code> <span>(see "Prepare your files" on the <a href="index.html#prepare" target="_blank" rel="noopener">start page</a>)</span></div></div>' : '');
   const needMap = () => '<div class="note">Open the classified map in step 1 first.</div>';
+  /* what "Load names from a class list" did, in one or two short lines */
+  function classListNote() {
+    const L = S.classList; if (!L) return '';
+    if (L.err) return '<div class="err" id="clmsg">' + esc(L.err) + '</div>';
+    const by = { code: 'by the code column', key: 'by key (each key equals a map code)', order: 'by order: the first name went to the smallest code' }[L.how];
+    let extra = '';
+    if (L.unknown.length) extra += ' Not on this map, so not used: ' + L.unknown.join(', ') + '.';
+    if (L.missing.length) extra += ' No name in the list for code ' + L.missing.join(', ') + ': type it, or untick it if it is not a class.';
+    return '<div class="note' + (L.how === 'order' || L.missing.length ? ' warn' : '') + '" id="clmsg">Names of ' + plural(L.n, 'class', 'classes') + ' from ' + esc(L.file) + ', matched ' + by + '.' + (L.how === 'order' ? ' Check that each name sits on the right code.' : '') + esc(extra) + '</div>';
+  }
 
   const GUIDE = [
     { purpose: 'The map whose accuracy you want to assess. The points are drawn on it.',
       accepts: ['GeoTIFF of class codes (.tif, .tiff)', 'GeoJSON polygons (.geojson, .json)', 'zipped Shapefile (.zip)', 'GeoPackage (.gpkg)'],
       needs: ['A raster: one band of whole-number class codes. A colour table in the file is used for the class colours.', 'Polygons: one field that holds the class of each polygon.'],
       tryWith: [{ file: 'worldcover_2021_v200_lesvos_demo.tif', note: 'ESA WorldCover 2021, CC BY 4.0' }, { file: 'worldcover_demo.gpkg', note: 'the same ESA WorldCover map as polygons, CC BY 4.0' }],
-      limits: ['The file stays on your computer. Only background map tiles come from the network.', 'A raster above 40 million pixels needs internal overviews (gdaladdo -r mode): the classes are then counted on an overview, and each point is checked at full resolution.', 'A zipped Shapefile should hold the .shp, .dbf and .prj.'] },
+      limits: ['The file stays on your computer. Only background map tiles come from the network.', 'A raster above 40 million pixels needs overviews inside the file (' + PV.raster.OVR_CMD.map + ', or a Cloud-Optimised GeoTIFF): the classes are then counted on an overview, and each point is checked at full resolution.', 'A zipped Shapefile should hold the .shp, .dbf and .prj.'] },
     { purpose: 'Polygons that limit where points may fall, for example a study area inside a larger map.',
       accepts: ['GeoJSON (.geojson, .json)', 'zipped Shapefile (.zip)', 'GeoPackage (.gpkg)'],
       needs: 'One or more polygons. Together they are the area of interest; attributes are not used.',
       tryWith: [{ file: 'aoi_demo.geojson', note: 'a part of the demo map' }],
       limits: ['Class areas and shares are then measured inside the area only.', 'It may be in another coordinate system than the map: it is reprojected.'] },
     { purpose: 'The classes found on the map, with their areas. The shares decide how many points each class gets.',
-      todo: ['Check the names and correct them if needed.', 'Untick a value that is not a class of the map, for example a NoData-like code or clouds. It gets no points and does not count in the shares.'],
-      limits: ['Areas are counted like in Compare: pixels of the raster (weighted by latitude when the grid is in degrees), or polygon areas.'] },
+      todo: ['Check the names and correct them if needed, or load them from a class list.', 'Untick a value that is not a class of the map, for example a NoData-like code or clouds. It gets no points and does not count in the shares.'],
+      limits: ['Areas are counted like in Compare: pixels of the raster (weighted by latitude when the grid is in degrees), or polygon areas.', 'A class list is matched by its code column (code,name), else by keys that equal the map codes, else by order.'] },
     { purpose: 'How the points are chosen and how many.',
       todo: ['Choose the design. Stratified random by map class is the usual choice for accuracy assessment (Olofsson et al. 2014).', 'Set the expected accuracy of each class and the standard error you aim for; the page computes the number of points. You can type your own number.'],
       limits: ['Simple random and systematic samples give rare classes very few points.'] },
@@ -966,7 +1025,7 @@
         const R = M.R;
         h += '<tr><td class="k">Kind</td><td>Raster, ' + R.W + ' × ' + R.H + ' px, ' + esc(R.dtype) + ', ' + esc(R.compression) + (R.tiled ? ', tiled ' + R.tileW + ' × ' + R.tileH : '') + '</td></tr>' +
           '<tr><td class="k">Pixel size</td><td class="num">' + esc(MC.pixelText(R.px, S.mapCrs)) + '</td></tr>' +
-          '<tr><td class="k">NoData</td><td>' + (R.nodata != null ? R.nodata : 'not declared') + '</td></tr>' +
+          '<tr><td class="k">NoData</td><td>' + PV.raster.nodataText(R.nodata, R.dtype) + '</td></tr>' +
           '<tr><td class="k">Overviews</td><td>' + (R.ovr.length ? plural(R.ovr.length, 'level') : 'none') + '</td></tr>' +
           '<tr><td class="k">Colour table</td><td>' + (M.hasPalette ? 'yes, used for the class colours' : 'none') + '</td></tr>';
       } else {
@@ -1012,7 +1071,8 @@
           '<td class="r num">' + ha(c.area) + '</td><td class="r num">' + (c.include && tot > 0 ? pct(c.area / tot) : '<span class="muted">left out</span>') + '</td></tr>').join('') +
         '<tr><td></td><td></td><td><b>Total in the sample</b></td><td></td><td class="r num"><b>' + ha(tot) + '</b></td><td class="r num"><b>' + (inc.length ? '100.00 %' : '') + '</b></td></tr></tbody></table>' +
         '<p class="muted" style="margin-top:8px">' + esc(S.areas.how) + '</p>' +
-        (canPreset ? '<div class="row"><button class="btn sm" id="preset">Use the ESA WorldCover names</button><span class="muted">The codes on this map are all ESA WorldCover codes.</span></div>' : '');
+        (canPreset ? '<div class="row"><button class="btn sm" id="preset">Use the ESA WorldCover names</button><span class="muted">The codes on this map are all ESA WorldCover codes.</span></div>' : '') +
+        '<div class="row" style="margin-top:8px"><label class="btn sm" for="clfile">Load names from a class list</label><input type="file" id="clfile" accept=".json,.csv,.txt" hidden><span class="muted">JSON or CSV, as on the labelling page.</span></div>' + classListNote();
       return h + mapHost(classLegend());
     },
     /* 4 design */
@@ -1121,7 +1181,7 @@
     () => {
       dropZone('mdrop', 'mfile', (f) => openMap(f[0]));
       wireCrs('m1', (c) => { S.mapCrs = c; S.carry = []; invalidateAreas(); rerender(); measure(); });
-      if ($('mfield')) $('mfield').onchange = (e) => { S.map.classField = e.target.value; S.classes = []; S.preset = false; S.carry = []; invalidateAreas(); rerender(); measure(); };
+      if ($('mfield')) $('mfield').onchange = (e) => { S.map.classField = e.target.value; S.classes = []; S.preset = false; S.classList = null; S.carry = []; invalidateAreas(); rerender(); measure(); };
       if ($('mlayer')) $('mlayer').onchange = (e) => openMap(S.map.file, { layer: e.target.value });
     },
     () => {
@@ -1134,6 +1194,11 @@
       document.querySelectorAll('[data-name]').forEach((e) => (e.onchange = () => { const c = S.classes[+e.dataset.name]; c.name = e.value.trim() || c.code; c.nameSrc = 'user'; invalidateDraw(); rerender(); }));
       document.querySelectorAll('[data-col]').forEach((e) => (e.onchange = () => { S.classes[+e.dataset.col].colour = e.value; if (S.draw.state === 'done' && S.out) buildOut(); rerender(); }));
       if ($('preset')) $('preset').onclick = () => { applyPreset(); rerender(); };
+      if ($('clfile')) $('clfile').onchange = async (e) => {
+        const f = e.target.files[0]; if (!f) return;
+        try { applyClassList(readClassList(await f.text(), f.name), f.name); } catch (err) { S.classList = { file: f.name, err: err.message || String(err) }; }
+        rerender();
+      };
     },
     () => {
       const D = S.design;
@@ -1203,6 +1268,8 @@
   $('vtag').textContent = PV.VERSION;
   $('src').href = PV.REPO; $('issue').href = PV.REPO + '/issues/new';
   renderStep();
+  PV.guide.history();                                     // Back and Forward of the browser move between the steps
 
-  PV._smp = { S, sparePlan, openMap, openAoi, removeAoi, measure, runDraw, resolveShort, plan, feasibility, checks, blocking, exportReady, mapStatus, goStep: (i) => { S.step = i; renderStep(); } };
+  PV._smp = { S, sparePlan, openMap, openAoi, removeAoi, measure, runDraw, resolveShort, plan, feasibility, checks, blocking, exportReady, mapStatus, goStep: (i) => { S.step = i; renderStep(); },
+    steps: STEPS, specs: () => GUIDE.map((g, i) => Object.assign({ status: STATUS[i] }, g)) };     // for the assistant (js/ai_chat.js)
 })();

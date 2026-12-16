@@ -36,6 +36,8 @@
                                               (st is 'pass': a skipped optional step never blocks)
    PV.guide.clearSkipped(page)                forget the skipped steps of a page (a new project)
    PV.guide.isCollapsed(page) / setCollapsed(page, on)   the box is open or closed; remembered in localStorage
+   PV.guide.history(opts)                     Back and Forward of the browser move between the steps (#step-1 ...);
+                                              call once per page, see the comment above the function
 
    Skipped steps are kept in memory for the page load only: what a skip means belongs to the page. */
 (function () {
@@ -142,8 +144,73 @@
     });
   }
 
+  /* ---- Back and Forward of the browser move between the steps ----
+     PV.guide.history(opts), once per page after its first render. The page renders as before; this watches which
+     step button in #stepList has the class "cur" and which .screen is on, and writes every new place as a history
+     entry with a hash: #step-1 ... #step-6, and on index.html also #label and #done (the start screen has no hash).
+     Back and Forward then click that step button, or call opts.go(screen) for another screen. Nothing is reloaded,
+     so files that are open stay open.
+       opts.go(name)      shows a screen of the page ('start', 'setup', 'label', 'done'); only for pages with screens
+       opts.allow(name)   false when that screen cannot be shown now (labelling before the checks pass)
+     A hash that names an element (index.html#prepare) is left alone, and a <details> with that id is opened. */
+  let tracking = false;
+  function track(opts) {
+    if (tracking || typeof window === 'undefined' || !window.history || !window.history.pushState || !window.MutationObserver) return;
+    tracking = true;
+    opts = opts || {};
+    const H = window.history, multi = document.querySelectorAll('.screen').length > 1;
+    function here() {
+      const on = document.querySelector('.screen.on');
+      const scr = multi && on ? on.id.replace(/^s-/, '') : 'setup';
+      if (scr !== 'setup') return scr;
+      const cur = document.querySelector('#stepList button.cur[data-step]');
+      return cur ? 'step-' + (+cur.dataset.step + 1) : 'setup';
+    }
+    const base = () => location.href.split('#')[0];
+    const urlOf = (p) => base() + (p === 'start' ? '' : '#' + p);
+    const parse = (hash) => {
+      const h = String(hash || '').replace(/^#/, '');
+      if (!h) return multi ? 'start' : 'step-1';
+      return /^step-\d+$/.test(h) || (multi && /^(start|setup|label|done)$/.test(h)) ? h : null;
+    };
+    const write = (p, push) => { try { H[push ? 'pushState' : 'replaceState']({ pv: p }, '', urlOf(p)); } catch (e) { /* some file:// setups refuse: Back then leaves the page */ } };
+    try { H.scrollRestoration = 'manual'; } catch (e) { /* older browsers */ }
+    let last = here();
+    const anchor = location.hash && !parse(location.hash) ? document.getElementById(location.hash.slice(1)) : null;
+    if (anchor) { if (anchor.tagName === 'DETAILS') { anchor.open = true; anchor.scrollIntoView(); } try { H.replaceState({ pv: last }, '', location.href); } catch (e) { /* see write */ } }
+    else write(last, false);
+    const seen = () => { const p = here(); if (p !== last) { last = p; write(p, true); } };
+    const obs = new MutationObserver(seen);
+    const watch = () => {
+      const sl = document.getElementById('stepList'); if (sl) obs.observe(sl, { childList: true });
+      document.querySelectorAll('.screen').forEach((s) => obs.observe(s, { attributes: true, attributeFilter: ['class'] }));
+    };
+    watch();
+    function apply(target) {
+      const m = /^step-(\d+)$/.exec(target), scr = m ? 'setup' : target;
+      const ok = (s) => !opts.allow || opts.allow(s);
+      if (multi && opts.go && scr !== here().replace(/^step-\d+$/, 'setup') && ok(scr)) opts.go(scr);
+      if (m) {
+        const b = document.querySelector('#stepList button[data-step="' + (+m[1] - 1) + '"]');
+        if (b && !b.classList.contains('cur') && !b.disabled && here() !== 'start') b.click();
+      }
+      obs.takeRecords();                                   // these changes are not new places
+      last = here();
+      if (last !== target) write(last, false);             // could not go there: the entry shows where we are
+      window.scrollTo(0, 0);
+    }
+    window.addEventListener('popstate', (e) => {
+      const t = (e.state && e.state.pv) || parse(location.hash);
+      if (!t) {                                            // a jump to an anchor in the page
+        const a = document.getElementById(location.hash.slice(1)); if (a && a.tagName === 'DETAILS') a.open = true;
+        return;
+      }
+      if (t !== here()) apply(t);
+    });
+  }
+
   PV.guide = {
-    TAGS, tag, stepLabel, legend, box, ledger,
+    TAGS, tag, stepLabel, legend, box, ledger, history: track,
     onSkip: (fn) => { if (typeof fn === 'function') handlers.push(fn); },
     isSkipped, setSkipped, skipped, clearSkipped, isCollapsed, setCollapsed
   };

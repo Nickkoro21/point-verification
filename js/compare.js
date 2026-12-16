@@ -22,7 +22,7 @@
     labels: [], records: [], labelsErr: '', labelsNote: '', pointsCrs: null, pointsCrsUser: null, swap: false, swapUser: null,
     pts: [], refClasses: [], recordClasses: null, issues: {},
     sample: { state: 'idle' },
-    codeNames: {}, nameSrc: {}, namesFrom: '', mapping: {}, mapHow: {}, mappingConfirmed: false, reviewed: {}, overlapShare: 0, presetOn: false,
+    codeNames: {}, nameSrc: {}, namesFrom: '', mapping: {}, mapHow: {}, mappingConfirmed: false, reviewed: {}, overlapShare: 0, presetOn: false, recNames: 'auto',
     design: '', designFrom: '', areaSource: 'computed', areas: null, areasState: 'idle', areasMsg: '', typed: {},
     sampling: null, samplingPts: null, mapSeq: 0, fig: null, warnAck: '',
     model: null, html: ''
@@ -43,6 +43,17 @@
     if (S.areas) Object.keys(S.areas.byCode).forEach((c) => set.add(c));
     return sortCodes(Array.from(set));
   }
+  /* the points each interpreter can use, per map class, as the report counts them: a class label (not Unclear) on a point
+     whose map class is mapped and not excluded */
+  function usable() {
+    if (S.sample.state !== 'done') return [];
+    const P = new Map(S.sample.pts.map((p) => [p.id, p]));
+    return S.labels.map((L) => {
+      const n = {};
+      for (const r of L.rows.values()) { const p = P.get(r.id); if (p && p.status === 'ok' && r.label && !isUnclear(r.label) && S.mapping[p.code] && S.mapping[p.code] !== EXCLUDE) n[p.code] = (n[p.code] || 0) + 1; }
+      return { interp: L.interp, n };
+    });
+  }
   const className = (code) => S.codeNames[code] || code;
   const showCode = (code) => (S.codeNames[code] ? code + ' ' + S.codeNames[code] : code);
 
@@ -58,15 +69,17 @@
   const subset = (a, b) => a.length > 0 && a.every((t) => b.includes(t));
   /* a reference class for a map class: the same name first, then one name inside the other */
   function suggestFor(code) {
-    /* a name that the preset gave to a code is an assumption about the map, so it never counts as "same name" */
-    const assumed = S.nameSrc[code] === 'preset';
+    /* a name that the preset gave to a code is an assumption about the map, so it never counts as "same name"; a name from the
+       sampling record does, and is marked as such */
+    const assumed = S.nameSrc[code] === 'preset', fromRec = S.nameSrc[code] === 'record';
     const names = [className(code), code];
-    for (const nm of names) { const key = norm(nm); const hit = key === '' ? null : S.refClasses.find((r) => norm(r) === key); if (hit) return { target: hit, how: assumed && nm !== code ? 'preset' : 'name' }; }
+    for (const nm of names) { const key = norm(nm); const hit = key === '' ? null : S.refClasses.find((r) => norm(r) === key); if (hit) return { target: hit, how: assumed && nm !== code ? 'preset' : fromRec && nm !== code ? 'record' : 'name' }; }
     const mt = tokens(className(code));
     const cand = S.refClasses.filter((r) => { const rt = tokens(r); return subset(rt, mt) || subset(mt, rt); });
     return cand.length === 1 ? { target: cand[0], how: 'suggested' } : null;
   }
   function refreshMapping() {
+    applyRecordNames(false);
     const codes = allCodes();
     /* the preset fills the names by itself only when the file says it is WorldCover; otherwise the user asks for it with the button */
     if (S.map && codes.length >= 2 && codes.every((c) => MC.WORLDCOVER[c]) && (S.presetOn || (!S.namesFrom && declaresWorldCover()))) applyPreset(false);
@@ -83,7 +96,41 @@
     for (const c of allCodes()) if (MC.WORLDCOVER[c] && (overwrite || !S.codeNames[c])) { S.codeNames[c] = MC.WORLDCOVER[c][0]; S.nameSrc[c] = 'preset'; }
     S.presetOn = true; S.namesFrom = namesFromText();
   }
-  const namesFromText = () => { const v = Object.keys(S.nameSrc).map((k) => S.nameSrc[k]); return v.includes('preset') ? (v.includes('user') ? WC_PRESET + ', partly edited by you' : WC_PRESET) : v.length ? 'edited by you' : ''; };
+  const namesFromText = () => {
+    const v = Object.keys(S.nameSrc).map((k) => S.nameSrc[k]), user = v.includes('user') ? ', partly edited by you' : '';
+    if (v.includes('record')) return 'from the sampling record' + (S.sampling ? ' ' + S.sampling.name : '') + (v.includes('preset') ? ' and the ' + WC_PRESET : '') + user;
+    return v.includes('preset') ? WC_PRESET + user : v.length ? 'edited by you' : '';
+  };
+  /* names of the map codes written in the sampling record (code and name of each stratum). They are used like typed names but
+     marked as coming from the record, and the user still confirms the mapping. recNames: 'auto' applies them unless the record
+     was made from another map file; 'off' after the user cleared one of them; 'on' after the button of step 4 asked for them. */
+  function recordNames() {
+    const R = S.sampling, out = {}; if (!R || !Array.isArray(R.obj.strata)) return out;
+    for (const t of R.obj.strata) if (t && t.code != null && typeof t.name === 'string' && t.name.trim()) out[String(t.code)] = t.name.trim();
+    return out;
+  }
+  function applyRecordNames(force) {
+    if (!S.map || !S.sampling) return;
+    if (force) S.recNames = 'on';
+    else if (S.recNames === 'off' || (S.recNames === 'auto' && samplingFit().mapMatch === 'different')) return;
+    const rn = recordNames(); let any = false;
+    for (const c of allCodes()) if (rn[c] && (force || S.nameSrc[c] !== 'user') && !(S.nameSrc[c] === 'record' && S.codeNames[c] === rn[c])) { S.codeNames[c] = rn[c]; S.nameSrc[c] = 'record'; any = true; }
+    if (any) S.namesFrom = namesFromText();
+  }
+  /* the record is gone: its names go too (names the user typed stay), and the matches are made again */
+  function dropRecordNames() {
+    let any = false;
+    for (const c of Object.keys(S.nameSrc)) if (S.nameSrc[c] === 'record') { delete S.codeNames[c]; delete S.nameSrc[c]; any = true; }
+    if (any) S.namesFrom = namesFromText();
+    return any;
+  }
+  /* matches made again after the names changed outside step 4; a changed match asks the user to confirm again */
+  function rematch() {
+    if (S.sample.state !== 'done') return;
+    const before = JSON.stringify(S.mapping);
+    refreshMapping();
+    if (JSON.stringify(S.mapping) !== before) S.mappingConfirmed = false;
+  }
   /* true when the file itself points to ESA WorldCover: its name or its GDAL metadata */
   function declaresWorldCover() {
     const M = S.map; if (!M) return false;
@@ -164,7 +211,7 @@
       const M = isTif ? await MC.openRaster(file) : await MC.openVector(file, opts);
       M.file = file;
       S.map = M; S.mapSeq++; S.mapCrs = M.crs && !M.crs.missingDef ? M.crs : M.crs || null;
-      S.codeNames = {}; S.nameSrc = {}; S.namesFrom = ''; S.presetOn = false; S.mapping = {}; S.mapHow = {}; S.reviewed = {}; S.overlapShare = 0;
+      S.codeNames = {}; S.nameSrc = {}; S.namesFrom = ''; S.presetOn = false; S.mapping = {}; S.mapHow = {}; S.reviewed = {}; S.overlapShare = 0; S.recNames = 'auto';
       invalidateSample(); invalidateAreas();
     } catch (e) { S.map = null; S.mapCrs = null; S.mapErr = e.message || String(e); }
     S.mapBusy = false; rerender();
@@ -174,13 +221,14 @@
     S.labelsErr = ''; S.labelsNote = '';
     const errs = [], notes = [];
     let labelsChanged = false;                    // a sampling record or its points file leaves the labels, and what was read for them, as they are
+    let samplingSet = false;                      // a new sampling record can name the map codes (step 4)
     for (const file of files) {
       try {
         const buf = await file.arrayBuffer(), text = new TextDecoder('utf-8').decode(buf).replace(/^﻿/, '');
         const sha = await PV.sha256(buf);
         if (/\.(geo)?json$/i.test(file.name)) {
           const obj = JSON.parse(text);
-          if (obj && obj.kind === SAMPLING_KIND) { setSampling(file, sha, obj); continue; }
+          if (obj && obj.kind === SAMPLING_KIND) { setSampling(file, sha, obj); samplingSet = true; continue; }
           if (obj && obj.type === 'FeatureCollection') {
             const props = (obj.features || []).map((ft) => (ft && ft.properties) || {});
             if (!props.length || props[0].point_id == null || !('stratum_code' in props[0])) throw new Error('this GeoJSON is not the points file of a sample (its features need point_id and stratum_code)');
@@ -227,6 +275,7 @@
     }
     S.labelsErr = errs.join(' '); S.labelsNote = notes.join(' ');
     if (labelsChanged) derive();
+    else if (samplingSet) rematch();
     rerender();
   }
   /* a sampling record (shared format with sample.html). It sets the design and offers its class areas; the user can change both */
@@ -234,6 +283,7 @@
     if (!obj.design || typeof obj.design !== 'object' || typeof obj.design.type !== 'string') throw new Error('this sampling record has no design (design.type), so it was not used');
     if (obj.strata != null && !Array.isArray(obj.strata)) throw new Error('the strata of this sampling record are not a list, so it was not used');
     S.sampling = { name: file.name, size: file.size, sha256: sha, obj };
+    dropRecordNames(); S.recNames = 'auto';                                         // the names of a record it replaces go; its own come with the next match
     const d = DESIGN_OF[obj.design.type];
     if (d) { S.design = d; S.designFrom = 'record'; if (d === 'strat' && recordAreas()) S.areaSource = 'record'; }
     else if (S.designFrom === 'record') { S.design = ''; S.designFrom = ''; }       // the design came from the record this one replaces: it is the user's choice again
@@ -252,7 +302,7 @@
     S.model = null; S.html = '';
   }
   function removeSampling(what) {
-    if (what === 'record') { S.sampling = null; if (S.areaSource === 'record') S.areaSource = 'computed'; if (S.designFrom === 'record') S.designFrom = 'user'; }
+    if (what === 'record') { S.sampling = null; if (S.areaSource === 'record') S.areaSource = 'computed'; if (S.designFrom === 'record') S.designFrom = 'user'; if (dropRecordNames()) rematch(); }
     else S.samplingPts = null;
     S.model = null; S.html = ''; rerender();
   }
@@ -397,7 +447,7 @@
       else if (frac) add('Map', 'fail', 'This looks like an image, not a classified map', 'The raster holds decimal values such as ' + frac.code + ' under the points. Open a map of whole-number class codes.');
       else add('Map', R.isFloat ? 'warn' : 'pass', R.isFloat ? 'Decimal values, not class codes' : 'Whole-number class codes', R.isFloat ? 'A classified map normally stores whole numbers. Each distinct value is treated as a class.' : '');
       if (R.rotated) add('Map', 'fail', 'Rotated grid', 'Rotated or sheared rasters are not supported. Warp it to a north-up grid first.');
-      add('Map', R.nodata != null ? 'pass' : 'warn', R.nodata != null ? 'NoData ' + R.nodata : 'No NoData value declared', R.nodata != null ? 'Points on it are left out.' : 'Every value counts as a class, also 0. Exclude it in the class mapping if it is not a class.');
+      add('Map', R.nodata != null ? 'pass' : 'warn', R.nodata != null ? 'NoData ' + PV.raster.nodataText(R.nodata, R.dtype) : 'No NoData value declared', R.nodata != null ? 'Points on it are left out.' : 'Every value counts as a class, also 0. Exclude it in the class mapping if it is not a class.');
       add('Map', 'pass', M.hasPalette ? 'Colour table found' : 'No colour table', M.hasPalette ? 'Class colours in the report come from the file.' : 'Classes are shown without map colours.');
     } else {
       add('Map', 'pass', M.format + ' readable', M.feats.length + ' polygons' + (M.layer ? ', layer ' + M.layer : '') + (M.skipped ? ', ' + M.skipped + ' features without polygons ignored' : ''));
@@ -422,12 +472,14 @@
       if (named.length) add('Labels', 'warn', 'An interpreter id looks like a name', 'The report prints interpreter ids. Use pseudonyms.');
       for (const L of S.labels) {
         const rows = Array.from(L.rows.values()), un = rows.filter((r) => !r.label).length, uc = rows.filter((r) => isUnclear(r.label)).length;
-        add('Labels', un || uc ? 'warn' : 'pass', L.interp + ': ' + (rows.length - un - uc) + ' of ' + rows.length + ' points with a class', (un ? un + ' without a label. ' : '') + (uc ? uc + ' marked ' + UNCLEAR + '. ' : '') + (un || uc ? 'They are counted and left out of the accuracy.' : ''));
+        /* points without a label: the labelling is not finished, and the report is marked Incomplete until it is */
+        if (un) add('Labels', 'warn', L.interp + ': labelling not finished, ' + un + ' of ' + rows.length + ' points without a label', 'The report is marked "Incomplete" until every point has a label. Label them, export the labels again and open the new file here.' + (uc ? ' ' + uc + ' marked ' + UNCLEAR + '.' : ''));
+        else add('Labels', uc ? 'warn' : 'pass', L.interp + ': ' + (rows.length - uc) + ' of ' + rows.length + ' points with a class', uc ? uc + ' marked ' + UNCLEAR + '. They are counted and left out of the accuracy.' : '');
         const nr = rows.filter((r) => r.replaces).length, nu = L.notUsed ? L.notUsed.size : 0;
         if (nr || nu) add('Labels', 'pass', L.interp + ': ' + plural(nr, 'unclear point', 'unclear points') + ' replaced by spare points', 'Only points labelled ' + UNCLEAR + ' are replaced. The spare points count like the other points of their class.' + (nu ? ' ' + plural(nu, 'spare point was', 'spare points were') + ' given back when the point it replaced got a class; ' + (nu === 1 ? 'it does' : 'they do') + ' not count.' : ''));
         if (L.dup.length) add('Labels', 'fail', L.interp + ': point ids not unique', L.dup.slice(0, 6).join(', ') + '. Each point may appear once.');
         if (L.bad.length) add('Labels', 'warn', L.interp + ': ' + L.bad.length + ' rows without coordinates', L.bad.slice(0, 6).join(', '));
-        const lowc = rows.filter((r) => r.label && !['low', 'medium', 'high'].includes(r.confidence)).length;
+        const lowc = rows.filter((r) => r.label && !isUnclear(r.label) && !['low', 'medium', 'high'].includes(r.confidence)).length;   // Unclear asks no confidence (0.2.2)
         if (lowc) add('Labels', 'warn', L.interp + ': ' + lowc + ' labels without a confidence level', 'They are left out of the table by confidence only.');
       }
       if (S.labels.length > 1) add('Labels', I.idSets ? 'warn' : 'pass', I.idSets ? 'Interpreters labelled different point sets' : 'Same point ids for every interpreter', I.idSets ? I.idSets + '. Each accuracy uses that interpreter\'s points; agreement uses the points they share.' : S.pts.length + ' points');
@@ -554,11 +606,18 @@
         add('Sampling design', miss.length ? 'fail' : A.approximate ? 'warn' : 'pass', miss.length ? 'No area for ' + sortCodes(miss).map(showCode).join(', ') : 'Class areas: ' + A.level, miss.length ? 'Every map class with points needs an area.' + (A.fromRecord ? ' The sampling record has no stratum with this code: measure the areas on the map instead (step 5).' : '') : A.fromRecord ? (A.approximate ? 'From the sampling record, which marks them as an approximation.' : 'From the sampling record. You can measure or type them instead in step 5.') : A.approximate ? 'An approximation: the classes were counted on a reduced copy of the map.' : A.unit === 'typed' ? 'Typed by you.' : '');
         if (S.mapCrs && S.mapCrs.units === 'degree' && A.unit !== 'typed' && !A.fromRecord) add('Sampling design', 'warn', 'Map in degrees', S.map.kind === 'raster' ? 'Pixel areas follow the latitude of each row.' : 'Polygon areas were measured in an equal-area projection.');
         if (S.overlapShare > 0 && A.unit !== 'typed' && !A.fromRecord) add('Sampling design', 'warn', 'Polygons overlap', 'About ' + (100 * S.overlapShare < 0.1 ? 'less than 0.1' : (100 * S.overlapShare).toFixed(1)) + ' % of ' + MC.OVERLAP_PROBE_N + ' test locations on the map lie on more than one polygon. Overlapping ground is counted once for each polygon, so the class areas and the weights are too large there.');
-        const thin = need.filter((c) => at[c] < PV.accuracy.MIN_STRATUM_N);
-        if (thin.length) add('Sampling design', 'warn', thin.length + ' map class' + (thin.length > 1 ? 'es' : '') + ' with one point', sortCodes(thin).map(showCode).join(', ') + '. One point gives no variance; the confidence intervals are too narrow.');
+        /* counted on the points each interpreter can use, as the report does: 1 point leaves the intervals that draw on the class
+           not estimable, none leaves that part of the map out of the estimates */
         const tot = Object.keys(A.byCode).filter((c) => S.mapping[c] !== EXCLUDE).reduce((a, c) => a + A.byCode[c], 0);
-        const empty = Object.keys(A.byCode).filter((c) => !at[c] && S.mapping[c] !== EXCLUDE && A.byCode[c] > 0);
-        if (empty.length) add('Sampling design', 'warn', empty.length + ' map class' + (empty.length > 1 ? 'es' : '') + ' without points', sortCodes(empty).map((c) => showCode(c) + ' (' + (100 * A.byCode[c] / tot).toFixed(2) + ' % of the map)').join(', ') + '. The estimates describe the rest of the map.');
+        const thinC = {}, emptyC = {}, put = (o, c, who) => (o[c] = o[c] || []).push(who);
+        for (const u of usable()) {
+          for (const c of need) if (u.n[c] > 0 && u.n[c] < PV.accuracy.MIN_STRATUM_N) put(thinC, c, u.interp);
+          for (const c of Object.keys(A.byCode)) if (!u.n[c] && S.mapping[c] !== EXCLUDE && A.byCode[c] > 0) put(emptyC, c, u.interp);
+        }
+        const who = (list) => (S.labels.length > 1 && list.length < S.labels.length ? ' for ' + list.join(', ') : '');
+        const thin = sortCodes(Object.keys(thinC)), empty = sortCodes(Object.keys(emptyC));
+        if (thin.length) add('Sampling design', 'warn', plural(thin.length, 'map class', 'map classes') + ' with 1 labelled point', thin.map((c) => showCode(c) + who(thinC[c])).join(', ') + '. A confidence interval needs at least ' + PV.accuracy.MIN_STRATUM_N + ' points in every map class, so the report shows the overall accuracy, and the figures that draw on these classes, without one.');
+        if (empty.length) add('Sampling design', 'warn', plural(empty.length, 'map class', 'map classes') + ' without labelled points', empty.map((c) => showCode(c) + ' (' + (100 * A.byCode[c] / tot).toFixed(2) + ' % of the map)' + who(emptyC[c])).join(', ') + '. The estimates describe the rest of the map, and the report says how much of it.');
       }
     }
     PV.guide.ledger(GPAGE).forEach((c) => add(c.g, c.st, c.t, c.d));
@@ -640,7 +699,7 @@
         const R = M.R;
         h += '<tr><td class="k">Kind</td><td>Raster, ' + R.W + ' × ' + R.H + ' px, ' + esc(R.dtype) + ', ' + esc(R.compression) + (R.tiled ? ', tiled ' + R.tileW + ' × ' + R.tileH : '') + '</td></tr>' +
           '<tr><td class="k">Pixel size</td><td class="num">' + esc(MC.pixelText(R.px, S.mapCrs)) + '</td></tr>' +
-          '<tr><td class="k">NoData</td><td>' + (R.nodata != null ? R.nodata : 'not declared') + '</td></tr>' +
+          '<tr><td class="k">NoData</td><td>' + PV.raster.nodataText(R.nodata, R.dtype) + '</td></tr>' +
           '<tr><td class="k">Overviews</td><td>' + (R.ovr.length ? R.ovr.length + ' level' + (R.ovr.length > 1 ? 's' : '') : 'none') + '</td></tr>' +
           '<tr><td class="k">Colour table</td><td>' + (M.hasPalette ? 'yes, used for the class colours' : 'none') + '</td></tr>';
       } else {
@@ -673,7 +732,7 @@
         S.labels.map((L, i) => {
           const rows = Array.from(L.rows.values()), un = rows.filter((r) => !r.label).length, uc = rows.filter((r) => isUnclear(r.label)).length;
           return '<tr><td><b>' + esc(L.interp) + '</b></td><td>' + esc(L.name) + '</td><td class="r num">' + rows.length + '</td><td class="r num">' + (rows.length - un - uc) + '</td><td class="r num">' + uc + '</td><td class="r num">' + un + '</td><td>' + (L.record ? esc(L.record.name) : '<span class="muted">none</span>') + '</td><td><button class="btn sm" data-rm="' + i + '">Remove</button></td></tr>';
-        }).join('') + '</tbody></table>' +
+        }).join('') + '</tbody></table>' + (PV.aiJudge ? PV.aiJudge.line() : '') +   // "Interpreters disagree on N points. Resolve them" (js/ai_judge.js)
         '<table class="kv"><tbody><tr><td class="k">Coordinate system of the points</td><td>' + crsRow(S.pointsCrs, 'p2', pointsCrsCands()) + '</td></tr>' +
         '<tr><td class="k">Axis order</td><td><label class="tog" style="margin:0"><input type="checkbox" id="pswap"' + (S.swap ? ' checked' : '') + '> x and y are swapped in the file</label></td></tr>' +
         '<tr><td class="k">Classes</td><td>' + S.refClasses.map(esc).join(', ') + ' <span class="src">' + (S.recordClasses ? 'from the project record' : 'found in the labels') + '</span></td></tr></tbody></table>';
@@ -696,7 +755,7 @@
         (S.map.kind === 'raster' || nd.length ? '<div class="count' + (nd.length ? ' bad' : '') + '"><div class="n num">' + nd.length + '</div><div class="muted">on NoData' + (nd.length ? ': ' + esc(nd.slice(0, 8).map((p) => p.id).join(', ')) : '') + '</div></div>' : '') +
         (S.map.kind === 'vector' ? '<div class="count' + (np.length ? ' bad' : '') + '"><div class="n num">' + np.length + '</div><div class="muted">on no polygon' + (np.length ? ': ' + esc(np.slice(0, 8).map((p) => p.id).join(', ')) : '') + '</div></div>' : '') + '</div></div>';
       const at = codesAtPoints();
-      h += '<table class="kv"><thead><tr><th>Map class</th><th class="r">Points</th></tr></thead><tbody>' + sortCodes(Object.keys(at)).map((c) => '<tr><td>' + swatch(c) + esc(showCode(c)) + '</td><td class="r num">' + at[c] + '</td></tr>').join('') + '</tbody></table>';
+      h += '<table class="kv"><thead><tr><th>Map class' + (Object.keys(at).some((c) => S.nameSrc[c] === 'record') ? ' <span class="src">names from the sampling record</span>' : '') + '</th><th class="r">Points</th></tr></thead><tbody>' + sortCodes(Object.keys(at)).map((c) => '<tr><td>' + swatch(c) + esc(showCode(c)) + '</td><td class="r num">' + at[c] + '</td></tr>').join('') + '</tbody></table>';
       return h;
     },
     /* 4 class mapping */
@@ -705,7 +764,8 @@
       if (S.sample.state !== 'done') return h + '<div class="note">The map class at the points is not read yet (step 3).</div>';
       const at = codesAtPoints(), codes = allCodes();
       const isWc = codes.every((c) => MC.WORLDCOVER[c]);
-      h += '<div class="row" style="margin-bottom:10px"><span class="muted">Names of the map classes: ' + (S.presetOn ? 'taken from the ESA WorldCover preset (an assumption, the file does not hold them); edit them below if they are wrong.' : S.namesFrom ? esc(S.namesFrom) + ', edit them below if they are wrong.' : 'if the map stores codes, type their names below; a class is matched by its name.') + '</span>' + (isWc ? '<button class="btn sm" id="wcpreset">Use ESA WorldCover names</button>' : '') + '</div>';
+      const recN = codes.some((c) => S.nameSrc[c] === 'record'), rn = recordNames(), canRec = !recN && codes.some((c) => rn[c]);
+      h += '<div class="row" style="margin-bottom:10px"><span class="muted">Names of the map classes: ' + (recN ? 'from the sampling record ' + esc(S.sampling.name) + '. Check them and edit any that is wrong.' : S.presetOn ? 'taken from the ESA WorldCover preset (an assumption, the file does not hold them); edit them below if they are wrong.' : S.namesFrom ? esc(S.namesFrom) + ', edit them below if they are wrong.' : 'if the map stores codes, type their names below; a class is matched by its name.') + '</span>' + (canRec ? '<button class="btn sm" id="recnames">Use the names of the sampling record</button>' : '') + (isWc ? '<button class="btn sm" id="wcpreset">Use ESA WorldCover names</button>' : '') + '</div>';
       const opts = (cur) => '<option value="">choose…</option>' + S.refClasses.map((r) => '<option value="' + esc(r) + '"' + (cur === r ? ' selected' : '') + '>' + esc(r) + '</option>').join('') +
         '<option value="' + KEEP + '"' + (cur === KEEP ? ' selected' : '') + '>keep as its own class</option><option value="' + EXCLUDE + '"' + (cur === EXCLUDE ? ' selected' : '') + '>exclude these points</option>';
       h += '<table class="kv maptab"><thead><tr><th>Map class</th><th>Name on the map</th><th class="r">Points</th><th>Reference class</th><th>How it was matched</th></tr></thead><tbody>' +
@@ -713,6 +773,7 @@
           const how = S.mapHow[c], t = S.mapping[c];
           const msg = !t ? (at[c] ? '<span class="tag fail">choose a class</span>' : '<span class="muted">no points here, optional</span>')
             : how === 'name' ? '<span class="tag pass">same name</span>'
+            : how === 'record' ? '<span class="tag pass">same name</span> <span class="src">from the sampling record</span>'
             : how === 'preset' ? '<span class="tag warn">name from the preset, confirm</span><div class="muted">Map class ' + esc(c) + ' is named ' + esc(S.codeNames[c]) + ' by the ESA WorldCover preset, not by the file. Labels you named ' + esc(t) + ': matched by suggestion, confirm.</div>'
             : how === 'suggested' ? '<span class="tag warn">suggested, names differ</span><div class="muted">Labels you named ' + esc(t) + ' and map class ' + esc(showCode(c)) + ': matched by suggestion, confirm.</div>'
             : '<span class="tag">chosen by you</span>';
@@ -772,7 +833,7 @@
       const bad = checks().filter((c) => c.st === 'fail' || c.st === 'pend');
       if (bad.length) return h + '<p class="sub muted">The report opens when every check is settled.</p><div class="note warn"><b>Still open:</b><ul class="open">' + bad.map((c) => '<li>' + esc(c.g) + ': ' + esc(c.t) + '</li>').join('') + '</ul></div>';
       h += '<p class="sub muted">What you see below is what prints. In the print window choose A4 and "Save as PDF" to keep it as a file; switch the browser\'s own headers and footers off, the report has its own.</p>' +
-        warnRow() + '<div class="rbar"><button class="btn pri" id="rprint">Print or save as PDF</button><button class="btn" id="rhtml">Download the report (HTML)</button><button class="btn" id="rcsv">Download the tables (CSV)</button>' +
+        incompleteNote() + warnRow() + '<div class="rbar"><button class="btn pri" id="rprint">Print or save as PDF</button><button class="btn" id="rhtml">Download the report (HTML)</button><button class="btn" id="rcsv">Download the tables (CSV)</button>' +
         (S.labels.length > 1 ? '<button class="btn" id="rdis">Download the disagreements (CSV)</button>' : '') + '</div>' +
         '<div class="note" id="rwait">Drawing the map figure…</div><iframe id="rframe" class="rframe" title="Report preview"></iframe>';
       return h;
@@ -808,9 +869,11 @@
     },
     () => { if (S.sample.state === 'idle') runSample(); },
     () => {
-      document.querySelectorAll('[data-map]').forEach((s) => (s.onchange = () => { S.mapping[s.dataset.map] = s.value; S.mapHow[s.dataset.map] = 'user'; S.mappingConfirmed = false; S.model = null; rerender(); }));
-      document.querySelectorAll('[data-nm]').forEach((i) => (i.onchange = () => { const c = i.dataset.nm; if (i.value.trim()) { S.codeNames[c] = i.value.trim(); S.nameSrc[c] = 'user'; } else { delete S.codeNames[c]; delete S.nameSrc[c]; } if (!i.value.trim()) S.presetOn = false; S.namesFrom = namesFromText() || 'edited by you'; S.mappingConfirmed = false; S.model = null; refreshMapping(); rerender(); }));
-      if ($('wcpreset')) $('wcpreset').onclick = () => { applyPreset(true); S.mappingConfirmed = false; refreshMapping(); rerender(); };
+      /* a choice the user empties is no choice: the row is matched by its name again the next time a name changes */
+      document.querySelectorAll('[data-map]').forEach((s) => (s.onchange = () => { S.mapping[s.dataset.map] = s.value; S.mapHow[s.dataset.map] = s.value ? 'user' : ''; S.mappingConfirmed = false; S.model = null; rerender(); }));
+      document.querySelectorAll('[data-nm]').forEach((i) => (i.onchange = () => { const c = i.dataset.nm; if (!i.value.trim() && S.nameSrc[c] === 'record') S.recNames = 'off'; if (i.value.trim()) { S.codeNames[c] = i.value.trim(); S.nameSrc[c] = 'user'; } else { delete S.codeNames[c]; delete S.nameSrc[c]; } if (!i.value.trim()) S.presetOn = false; S.namesFrom = namesFromText() || 'edited by you'; S.mappingConfirmed = false; S.model = null; refreshMapping(); rerender(); }));
+      if ($('wcpreset')) $('wcpreset').onclick = () => { S.recNames = 'off'; applyPreset(true); S.mappingConfirmed = false; refreshMapping(); rerender(); };
+      if ($('recnames')) $('recnames').onclick = () => { applyRecordNames(true); S.mappingConfirmed = false; refreshMapping(); rerender(); };
       if ($('confirmMap')) $('confirmMap').onclick = () => { S.mappingConfirmed = true; S.reviewed = {}; allCodes().forEach((c) => { S.reviewed[c] = true; }); S.model = null; rerender(); };
     },
     () => {
@@ -854,7 +917,7 @@
       const R = M.R;
       out.push(['Kind', 'Raster (GeoTIFF), ' + R.W + ' × ' + R.H + ' px, ' + R.dtype + ', ' + R.compression]);
       out.push(['Pixel size', MC.pixelText(R.px, S.mapCrs)]);
-      out.push(['NoData', R.nodata != null ? String(R.nodata) : 'not declared']);
+      out.push(['NoData', PV.raster.nodataText(R.nodata, R.dtype)]);
       out.push(['Overviews', R.ovr.length ? R.ovr.length + ' levels' : 'none']);
       out.push(['Class under a point', 'value of the pixel that holds the point (band 1), no resampling']);
       let md = null; try { md = R.img.getGDALMetadata(); } catch (e) { md = null; }
@@ -890,7 +953,7 @@
     let pick = levels[0];
     for (const L of levels) if (Math.max(L.w, L.h) >= FIG_PX) pick = L;          // the coarsest level that still fills the picture
     if (pick.w * pick.h > MC.AREA_MAX_PIXELS) pick = levels.find((L) => L.w * L.h <= MC.AREA_MAX_PIXELS) || null;
-    if (!pick) return { png: null, why: 'the raster is larger than ' + (MC.AREA_MAX_PIXELS / 1e6) + ' million pixels and has no overviews. Add overviews to the file (gdaladdo) to see it here.' };
+    if (!pick) return { png: null, why: 'the raster is larger than ' + (MC.AREA_MAX_PIXELS / 1e6) + ' million pixels and has no overviews. Add overviews inside the file (' + PV.raster.OVR_CMD.map + ') to see it here.' };
     const w = pick.w, h = pick.h, k = Math.min(1, FIG_PX / Math.max(w, h)), ow = Math.max(1, Math.round(w * k)), oh = Math.max(1, Math.round(h * k));
     const vals = new Float64Array(ow * oh), cols = new Int32Array(ow);
     for (let i = 0; i < ow; i++) cols[i] = Math.min(w - 1, Math.floor((i + 0.5) * w / ow));
@@ -961,7 +1024,12 @@
     const w = warnList(); if (!w.length) return '';
     const ok = !isDraft();
     return '<div class="confirmrow" id="wrow" style="margin:0 0 14px"><label class="tog" style="margin:0"><input type="checkbox" id="wack"' + (ok ? ' checked' : '') + '> I have read the ' + plural(w.length, 'warning') + ' in the checks and accept ' + (w.length === 1 ? 'it' : 'them') + ' for this report</label>' +
-      '<span class="muted">' + (ok ? 'Accepted. The warnings are listed under "Notes" in the report.' : 'Until you tick this, every page carries a "Draft" watermark. The warnings are listed under "Notes" in the report.') + '</span></div>';
+      '<span class="muted">' + (ok ? 'Accepted. The warnings are listed under "Notes" in the report.' + (RP.unfinished(S.labels).length ? ' The "Incomplete" mark stays until the labelling is finished.' : '') : (RP.unfinished(S.labels).length ? 'Until you tick this, page 1 of the report also says they are not accepted.' : 'Until you tick this, every page carries a "Draft" watermark.') + ' The warnings are listed under "Notes" in the report.') + '</span></div>';
+  }
+  /* labelling not finished: what is missing and how to finish; the report is marked Incomplete whatever is accepted */
+  function incompleteNote() {
+    const inc = RP.unfinished(S.labels); if (!inc.length) return '';
+    return '<div class="note warn" id="incnote"><b>Labelling not finished.</b> ' + esc(inc.map((x) => x.id + ' labelled ' + x.labelled + ' of ' + x.total + ' points').join('; ')) + '. Every page is marked "Incomplete" until each point has a label. To finish, label the rest on the labelling page, export the labels and open the new labels file in step 2.</div>';
   }
 
   function buildReport() {
@@ -979,7 +1047,8 @@
         points: S.samplingPts ? { name: S.samplingPts.name, size: S.samplingPts.size, sha256: S.samplingPts.sha256, format: S.samplingPts.format, rows: S.samplingPts.rows.size } : null }, samplingFit()) : null,
       samplePoints: S.samplingPts ? S.samplingPts.rows : null,
       figure: figureInput(),
-      warnings: warnList().map((c) => ({ g: c.g, t: c.t, d: c.d }))
+      warnings: warnList().map((c) => ({ g: c.g, t: c.t, d: c.d })),
+      adjudication: PV.aiJudge ? PV.aiJudge.reportData() : null          // decisions of Resolve disagreements (js/ai_judge.js)
     });
     S.html = RP.html(S.model);
   }
@@ -993,7 +1062,7 @@
         accepts: ['GeoTIFF whose pixel values are class codes (.tif, .tiff)', 'polygons with a class field: GeoJSON (.geojson, .json), Shapefile zipped into one file (.zip) or GeoPackage (.gpkg)'],
         needs: ['raster: whole-number class codes in band 1, on a north-up grid', 'polygons: one field that holds the class of each polygon', 'a coordinate system; if the file has none you can set it here (EPSG code, WKT or PROJ text)'],
         tryWith: [{ file: 'worldcover_2021_v200_lesvos_demo.tif', note: 'raster, class codes 10 to 100' }, { file: 'worldcover_demo.gpkg', note: 'the same map as polygons' }],
-        limits: ['A raster above ' + (MC.AREA_MAX_PIXELS / 1e6) + ' million pixels needs overviews (gdaladdo) for the class areas and for the map figure of the report.', 'A file above ' + Math.round(MC.HASH_MAX_BYTES / 1048576) + ' MB gets no SHA-256 fingerprint; the report says so.', 'A colour table in the GeoTIFF gives the class colours of the map figure.'] },
+        limits: ['A raster above ' + (MC.AREA_MAX_PIXELS / 1e6) + ' million pixels needs overviews inside the file (' + PV.raster.OVR_CMD.map + ', or a Cloud-Optimised GeoTIFF; see "Prepare your files" on the start page) for the class areas and for the map figure of the report.', 'A file above ' + Math.round(MC.HASH_MAX_BYTES / 1048576) + ' MB gets no SHA-256 fingerprint; the report says so.', 'A colour table in the GeoTIFF gives the class colours of the map figure.'] },
       { status: 'required',
         purpose: 'The labels each interpreter gave to the reference points. Only the labels CSV is required; the other files add checks and provenance.',
         accepts: ['required: the labels CSV of each interpreter (*_labels.csv)', 'optional: the project record of each interpreter (*_record.json)', 'optional: the sampling record of "Design a sample" (*_sampling.json), and its full points file (*_sample.csv or *_sample.geojson, not the file for interpreters) to check the point ids'],
@@ -1016,7 +1085,7 @@
         purpose: 'The accuracy assessment as it will print. It is built by the page; read it before you use it.',
         todo: ['Read the warnings in the checks and accept them. Until then every page carries a "Draft" watermark.', 'To print or save a PDF: choose A4 and switch the browser\'s own headers and footers off.'],
         gives: ['*_ACCURACY_REPORT.html: the whole report in one file, with the logo and the map figure inside', '*_TABLES.csv: every number of the report', '*_DISAGREEMENTS.csv: the points where two interpreters differ (with two or more interpreters)'],
-        limits: ['The report opens when no check is marked ✕ or ·.', 'The map figure is drawn from your map file only. No web map tiles are used, and nothing is uploaded.'] }
+        limits: ['The report opens when no check is marked ✕ or ·.', 'While an interpreter has points without a label, every page is marked "Incomplete"; accepting the warnings does not remove it.', 'The map figure is drawn from your map file only. No web map tiles are used, and nothing is uploaded.'] }
     ];
   }
   PV.guide.onSkip((page) => { if (page === GPAGE) renderStep(); });
@@ -1026,7 +1095,9 @@
     $('src').href = PV.REPO;
     $('issue').href = PV.REPO + '/issues/new?template=bug_report.yml&version=' + encodeURIComponent(PV.VERSION);
     renderStep();
+    PV.guide.history();                                   // Back and Forward of the browser move between the steps
   }
-  PV._cmp = { S, openMap, addLabelFiles, runSample, computeAreas, checks, blocking, buildReport, ensureFigure, samplingFit, recordAreas, isDraft, refreshMapping, goStep: (i) => { S.step = i; renderStep(); } };
+  PV._cmp = { S, openMap, addLabelFiles, runSample, computeAreas, checks, blocking, buildReport, ensureFigure, samplingFit, recordAreas, isDraft, refreshMapping, usable, recordNames, unfinished: () => RP.unfinished(S.labels), goStep: (i) => { S.step = i; renderStep(); },
+    steps: STEPS, specs: () => guideSpecs() };                     // for the assistant (js/ai_chat.js)
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
 })();

@@ -16,6 +16,7 @@
   const INKS = { map: '#192a3d', interp: ['#2872fa', '#b45309', '#16794f', '#7c3aed', '#be185d', '#0e7490'] };
   const GROUP = 'Remote Sensing & GIS research group, University of the Aegean';   // credit line of every page foot
   const DRAFT_WORD = 'Draft';          // watermark of a report built while warnings are still open
+  const INCOMPLETE_WORD = 'Incomplete';   // watermark of a report built while an interpreter has points without a label; accepting the warnings does not remove it
   /* the map figure: a landscape page with the map and one panel per interpreter */
   const FIG = {
     maxInterp: 3,                      // interpreter panels shown next to the map
@@ -46,6 +47,32 @@
   /* only what a file system forbids is replaced; other scripts stay as they are */
   const safeName = (s) => String(s).replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').replace(/[. ]+$/, '');
   const numSort = (list) => (list.every((c) => /^-?\d+(\.\d+)?$/.test(c)) ? list.slice().sort((a, b) => a - b) : list.slice().sort());
+  const listText = (a) => (a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1]);
+  /* a share of the map in words: one decimal, more only when it would read 100.0 */
+  const shareText = (s) => { const t = (100 * s).toFixed(1); return (t !== '100.0' ? t : (100 * s).toFixed(2) !== '100.00' ? (100 * s).toFixed(2) : 'over 99.99') + ' %'; };
+
+  /* interpreters who left points without a label: the labelling is not finished, so the report is marked Incomplete.
+     labels: [{interp, rows: Map of {label}}], as the compare page holds them. */
+  function unfinished(labels) {
+    return labels.map((L) => { const rows = Array.from(L.rows.values()), left = rows.filter((r) => !r.label).length; return { id: L.interp, total: rows.length, labelled: rows.length - left, left }; }).filter((x) => x.left > 0);
+  }
+
+  /* A stratum with fewer than A.MIN_STRATUM_N used points gives no variance estimate: the formulas of Olofsson et al. (2014,
+     eq. 5 to 7 and 10) divide by n_h - 1. Every interval that draws on such a stratum is then not estimable. Overall accuracy,
+     producer's accuracy, F1 and the area shares draw on every stratum. The user's accuracy of a class draws only on the strata
+     whose map class counts as that class (outside them its terms are zero by design); in a simple random sample the one stratum
+     is the whole map. The estimates stay as they are; standard error and interval are removed and marked noCi.
+     Returns the keys of the strata that are too small. */
+  function markNoCi(est, units, strat) {
+    const small = est.strata.filter((s) => s.n < A.MIN_STRATUM_N).map((s) => s.key);
+    if (!small.length) return [];
+    const sm = new Set(small), mapIn = new Set();
+    for (const u of units) if (sm.has(u.stratum)) mapIn.add(u.map);
+    const off = (o) => { if (o && o.est != null) { o.noCi = true; o.se = null; o.lo = null; o.hi = null; } };
+    off(est.overall);
+    for (const c of est.perClass) { if (!strat || mapIn.has(c.name)) off(c.ua); off(c.pa); off(c.f1); off(c.refShare); }
+    return small;
+  }
 
   /* ================================================ model ================================================ */
   function build(inp) {
@@ -76,7 +103,7 @@
       code: c, name: inp.codeNames[c] || '', colour: inp.map.palette[c] || '', points: at[c] || 0,
       choice: inp.mapping[c] || '', target: target(c),
       targetText: inp.mapping[c] === EXCLUDE ? 'excluded' : inp.mapping[c] === KEEP ? keptName(c) + ' (kept as its own class)' : inp.mapping[c] || 'not mapped (no points)',
-      how: !inp.mapping[c] ? '' : (!at[c] && !(inp.reviewed || {})[c]) ? 'suggested by the page, not reviewed (no points in this class, so it changes no figure)' : ({ name: 'same name', preset: 'code named by the ESA WorldCover preset, match confirmed by the user', suggested: 'suggested by the page (names differ), confirmed by the user', user: 'chosen by the user' }[inp.mapHow[c]] || ''),
+      how: !inp.mapping[c] ? '' : (!at[c] && !(inp.reviewed || {})[c]) ? 'suggested by the page, not reviewed (no points in this class, so it changes no figure)' : ({ name: 'same name', record: 'same name, the code named in the sampling record, confirmed by the user', preset: 'code named by the ESA WorldCover preset, match confirmed by the user', suggested: 'suggested by the page (names differ), confirmed by the user', user: 'chosen by the user' }[inp.mapHow[c]] || ''),
       area: inp.areas && inp.areas.byCode[c] != null ? inp.areas.byCode[c] : null,
       share: inp.areas && inp.areas.byCode[c] != null && inp.mapping[c] !== EXCLUDE ? inp.areas.byCode[c] / areaTot : null
     }));
@@ -89,6 +116,7 @@
     if (inp.overlapShare > 0 && inp.areas && inp.areas.unit !== 'typed' && !inp.areas.fromRecord) note('mapping', 'The polygons of the map overlap in places; overlapping ground is counted once for each polygon in the class areas.');
 
     /* interpreters */
+    const nameOf = (c) => inp.codeNames[c] || c;
     const interpreters = inp.labels.map((L, k) => {
       const excl = { outside: [], nodata: [], nopolygon: [], excludedClass: [], unlabelled: [], unclear: [] }, units = [];
       for (const r of L.rows.values()) {
@@ -111,8 +139,17 @@
         if (dropped.length) note(key, 'Map classes with no usable reference point for this interpreter: ' + numSort(dropped.map((d) => d.code)).map((c) => codeLabel(c) + ' (' + (100 * dropped.find((d) => d.code === c).share).toFixed(2) + ' % of the map)').join(', ') + '. They are left out; the estimates describe the rest of the map.');
       } else weights.all = 1;
       const est = units.length ? A.estimate(units, weights, classes) : null;
-      if (est && est.smallStrata.length && strat) note(key, 'Map classes with one reference point: ' + numSort(est.smallStrata).map(codeLabel).join(', ') + '. One point gives no variance, so the standard errors that involve these classes are too small.');
+      const thin = est ? markNoCi(est, units, strat) : [];
+      if (thin.length && strat) note(key, 'Map classes with one reference point: ' + numSort(thin).map(codeLabel).join(', ') + '. One point gives no variance (the formulas divide by n - 1), so the confidence intervals that draw on these classes, the overall one included, are given as not estimable.');
+      else if (thin.length) note(key, 'Only one point is used, so no confidence interval can be estimated.');
       const usedArea = strat ? Object.keys(weights).reduce((a, h) => a + weights[h], 0) : null;
+      /* why an interval is missing, and how much of the map the estimates describe: one short line each, printed next to the numbers */
+      const ciWhy = !thin.length ? '' : strat ? 'Confidence interval not estimable: map ' + (thin.length === 1 ? 'class ' : 'classes ') + listText(numSort(thin).map(nameOf)) + (thin.length === 1 ? ' has' : ' have') + ' only 1 labelled point, and every map class needs at least ' + A.MIN_STRATUM_N + '.'
+        : 'Confidence interval not estimable: only 1 point is used, and at least ' + A.MIN_STRATUM_N + ' are needed.';
+      /* an interval of zero width is no certainty: every point agreed with the map (or none did) in each map class */
+      const zeroWhy = est && !est.overall.noCi && est.overall.se != null && est.overall.se < 1e-12 ? 'Zero-width interval: ' + (strat ? 'in every map class the labelled points all agreed with the map, or all disagreed' : 'the labelled points all agreed with the map, or all disagreed') + '. This is not certainty; more points are needed.' : '';
+      const cover = strat && est && areaTot > 0 ? { share: usedArea / areaTot, dropped: numSort(dropped.map((d) => d.code)).map((c) => ({ code: c, name: nameOf(c), share: dropped.find((d) => d.code === c).share })) } : null;
+      const coverText = cover && cover.dropped.length ? 'Covers ' + shareText(cover.share) + ' of the map: map ' + (cover.dropped.length === 1 ? 'class ' : 'classes ') + listText(cover.dropped.map((d) => d.name)) + (cover.dropped.length === 1 ? ' has' : ' have') + ' no labelled points.' : '';
       const byConf = ['low', 'medium', 'high'].map((lv) => { const u = units.filter((x) => x.conf === lv), c = u.filter((x) => x.map === x.ref).length; return { level: lv, n: u.length, correct: c, share: u.length ? c / u.length : null }; });
       const noConf = units.filter((x) => !['low', 'medium', 'high'].includes(x.conf)).length;
       if (noConf) note(key, noConf + ' labels carry no confidence level and are missing from the table by confidence.');
@@ -120,8 +157,12 @@
       if (nx) note(key, nx + ' of ' + L.rows.size + ' points are left out for this interpreter; the reasons and point ids are in "Data and provenance".');
       const repl = replacements(L, inp, ptById);
       if (repl && repl.notUsed) note(key, repl.notUsed + (repl.notUsed === 1 ? ' spare point was' : ' spare points were') + ' given back when the point it replaced got a class. ' + (repl.notUsed === 1 ? 'Its label is' : 'Their labels are') + ' in the labels file, marked as not used, and count nowhere in this report.');
-      return { key, id: L.interp, ink: INKS.interp[k % INKS.interp.length], file: L.file, record: L.record, total: L.rows.size, excl, units, est, usedArea, byConf, noConf, dropped, repl };
+      return { key, id: L.interp, ink: INKS.interp[k % INKS.interp.length], file: L.file, record: L.record, total: L.rows.size, excl, units, est, usedArea, byConf, noConf, dropped, repl, thin, ciWhy, zeroWhy, cover, coverText };
     });
+    /* labelling not finished: the report is marked Incomplete whatever the user accepts */
+    const incomplete = unfinished(inp.labels);
+    for (const u of incomplete) note('summary', u.id + ' labelled ' + u.labelled + ' of ' + u.total + ' points; ' + u.left + (u.left === 1 ? ' has' : ' have') + ' no label yet. The labelling is not finished, so this report is marked ' + INCOMPLETE_WORD + '.');
+    const mark = incomplete.length ? INCOMPLETE_WORD : inp.draft ? DRAFT_WORD : '';
 
     /* most confused pairs: map class i, reference class j, i != j */
     const pair = new Map();
@@ -150,6 +191,12 @@
     const creditKey = (t) => String(t).replace(/^(\(c\)|©)\s*/i, '').replace(/\s*\(from the metadata of the file\)$/, '').toLowerCase();
     if (inp.map.fileCredit) credits.push({ what: inp.map.name, text: inp.map.fileCredit + ' (from the metadata of the file)' });
     for (const nm of names) for (const [re, text] of CREDITS) if (nm && re.test(nm) && !credits.some((c) => creditKey(c.text) === creditKey(text))) credits.push({ what: nm, text });
+    /* an image found with "Find imagery" carries its own credit line, and a checksum of its pixels: interpreters who saw
+       different pixels for the same project are named in the notes */
+    const srcs = inp.labels.map((L) => (L.record && L.record.obj.project && L.record.obj.project.raster ? L.record.obj.project.raster : null));
+    srcs.forEach((r) => { if (r && r.source && r.source.credit && !credits.some((c) => creditKey(c.text) === creditKey(r.source.credit))) credits.push({ what: r.name, text: r.source.credit }); });
+    const shas = srcs.map((r) => (r && r.content_sha256) || '').filter(Boolean);
+    if (new Set(shas).size > 1) note('provenance', 'The interpreters did not all see the same image: the checksums of the pixels in their records differ.');
 
     if (inp.overlaps) note('provenance', inp.overlaps + (inp.overlaps === 1 ? ' point lies' : ' points lie') + ' on overlapping polygons; the first polygon found gives the class.');
     if (inp.areas && inp.areas.approximate) note('provenance', 'The class areas are an approximation: ' + inp.areas.how);
@@ -180,9 +227,10 @@
     return {
       meta: {
         app: PV.APP, version: PV.VERSION, repo: PV.REPO, generated: iso, dateText, timeText: iso.slice(11, 16) + ' UTC', stampText, stem, synthetic: !!inp.synthetic, draft: !!inp.draft, warnCount: (inp.warnings || []).length,
+        incomplete, mark,
         group: GROUP, credit: PV.APP + ' ' + PV.VERSION + ', ' + GROUP,
         kind: 'Accuracy assessment report', title: inp.map.name + ' against reference labels',
-        identity: inp.map.name + ' · ' + interpreters.map((I) => I.id).join(', ') + ' · ' + dateText,
+        identity: inp.map.name + ' · ' + interpreters.map((I) => I.id).join(', ') + ' · ' + dateText + (mark ? ' · ' + mark : ''),
         keywords: ['accuracy assessment', 'confusion matrix', inp.map.name, iso.slice(0, 10)].concat(interpreters.map((I) => I.id))
       },
       map: inp.map, pointsCrs: inp.pointsCrs, swap: inp.swap, nPoints: inp.pts.length, nOnMap: ok.length,
@@ -193,7 +241,8 @@
       areas: inp.areas, areaTot, classes, refClasses: inp.refClasses, recordClasses: inp.recordClasses, mapping, merged, refWithoutMap,
       interpreters, confused, agreement, credits, notes, wide: classes.length >= WIDE_FROM_CLASSES,
       pointStatus: { outside: inp.pts.filter((p) => p.status === 'outside').map((p) => p.id), nodata: inp.pts.filter((p) => p.status === 'nodata').map((p) => p.id), nopolygon: inp.pts.filter((p) => p.status === 'nopolygon').map((p) => p.id) },
-      hasFirst: !!(first && first.est)
+      hasFirst: !!(first && first.est),
+      adjudication: inp.adjudication || null
     };
   }
 
@@ -264,7 +313,7 @@
     add('meta', '', 'tool', 'name', M.meta.app); add('meta', '', 'tool', 'version', M.meta.version); add('meta', '', 'report', 'generated_utc', M.meta.generated);
     add('meta', '', 'report', 'synthetic', M.meta.synthetic ? 'yes' : 'no'); add('meta', '', 'map', 'file', M.map.name); add('meta', '', 'map', 'sha256', M.map.sha256 || '');
     add('meta', '', 'design', 'sampling', M.design.key); add('meta', '', 'ci', 'z', A.Z95);
-    add('meta', '', 'report', 'draft', M.meta.draft ? 'yes' : 'no');
+    add('meta', '', 'report', 'draft', M.meta.draft ? 'yes' : 'no'); add('meta', '', 'report', 'incomplete', M.meta.incomplete.length ? 'yes' : 'no');
     if (M.sampling) { add('meta', '', 'sampling_record', 'file', M.sampling.file.name); add('meta', '', 'sampling_record', 'sha256', M.sampling.file.sha256); add('meta', '', 'sampling_record', 'design', M.sampling.type); add('meta', '', 'sampling_record', 'seed', M.sampling.obj.seed); add('meta', '', 'sampling_record', 'areas_used', M.sampling.areasFromRecord ? 'yes' : 'no'); }
     for (const m of M.mapping) { add('mapping', '', m.code, 'name', m.name); add('mapping', '', m.code, 'reference_class', m.choice === EXCLUDE ? 'excluded' : m.target || ''); add('mapping', '', m.code, 'points', m.points); add('mapping', '', m.code, 'area', m.area); add('mapping', '', m.code, 'share', m.share); }
     for (const I of M.interpreters) {
@@ -275,17 +324,21 @@
       const E = I.est, C = E.classes;
       for (const s of E.strata) { add('strata', I.id, s.key, 'weight', s.W); add('strata', I.id, s.key, 'n', s.n); }
       C.forEach((ri, i) => C.forEach((cj, j) => { add('confusion_counts', I.id, ri, cj, E.counts[i][j]); if (M.design.strat) add('confusion_area_proportion', I.id, ri, cj, E.prop[i][j]); }));
-      const put = (t, r, nm, o) => { add(t, I.id, r, nm, o.est); add(t, I.id, r, nm + '_se', o.se); add(t, I.id, r, nm + '_lo', o.lo); add(t, I.id, r, nm + '_hi', o.hi); };
+      /* a figure whose interval is not estimable keeps its estimate; standard error and interval stay blank and a row says why */
+      const put = (t, r, nm, o) => { add(t, I.id, r, nm, o.est); add(t, I.id, r, nm + '_se', o.se); add(t, I.id, r, nm + '_lo', o.lo); add(t, I.id, r, nm + '_hi', o.hi); if (o.noCi) add(t, I.id, r, nm + '_ci', 'not estimable'); };
       put('overall', 'overall', 'oa', E.overall); add('overall', I.id, 'overall', 'n', E.n);
+      if (I.cover) add('overall', I.id, 'overall', 'map_share_used', I.cover.share);
       add('overall', I.id, 'overall', 'kappa', E.kappa.est);
       if (!M.design.strat) { add('overall', I.id, 'overall', 'kappa_se', E.kappa.se); add('overall', I.id, 'overall', 'kappa_lo', E.kappa.lo); add('overall', I.id, 'overall', 'kappa_hi', E.kappa.hi); }
       for (const c of E.perClass) {
         add('accuracy', I.id, c.name, 'n_map', c.nMap); add('accuracy', I.id, c.name, 'n_ref', c.nRef);
         put('accuracy', c.name, 'ua', c.ua); put('accuracy', c.name, 'pa', c.pa); put('accuracy', c.name, 'f1', c.f1);
         if (M.design.strat) {
+          const sc = (v) => (v == null ? null : v * I.usedArea);
           add('area', I.id, c.name, 'map_share', c.mapShare); put('area', c.name, 'share', c.refShare);
-          add('area', I.id, c.name, 'area', c.refShare.est * I.usedArea); add('area', I.id, c.name, 'area_se', c.refShare.se * I.usedArea);
-          add('area', I.id, c.name, 'area_lo', c.refShare.lo * I.usedArea); add('area', I.id, c.name, 'area_hi', c.refShare.hi * I.usedArea);
+          add('area', I.id, c.name, 'area', sc(c.refShare.est)); add('area', I.id, c.name, 'area_se', sc(c.refShare.se));
+          add('area', I.id, c.name, 'area_lo', sc(c.refShare.lo)); add('area', I.id, c.name, 'area_hi', sc(c.refShare.hi));
+          if (c.refShare.noCi) add('area', I.id, c.name, 'area_ci', 'not estimable');
         }
       }
       for (const b of I.byConf) { add('confidence', I.id, b.level, 'n', b.n); add('confidence', I.id, b.level, 'correct', b.correct); add('confidence', I.id, b.level, 'share', b.share); }
@@ -311,13 +364,25 @@
   /* ================================================ HTML ================================================ */
   const NA = '<span class="na">n/a</span>';
   const pc = (x, d) => (x == null || !Number.isFinite(x) ? NA : (100 * x).toFixed(d == null ? 1 : d));
-  const pcCi = (o) => (o.est == null ? NA : pc(o.est) + (o.lo == null ? '' : ' <span class="ci">(' + pc(o.lo) + ' to ' + pc(o.hi) + ')</span>'));
+  const pcCi = (o) => (o.est == null ? NA : pc(o.est) + (o.noCi ? ' <span class="ci ne">(not estimable)</span>' : o.lo == null ? '' : ' <span class="ci">(' + pc(o.lo) + ' to ' + pc(o.hi) + ')</span>'));
+  /* the overall accuracy with its interval, or the word that it cannot be estimated */
+  const oaCi = (o, long) => (o.noCi ? (long ? '95 % confidence interval' : '95 % CI') + ' not estimable' : (long ? '95 % confidence interval ' : '95 % CI ') + pc(o.lo) + ' to ' + pc(o.hi));
   const f3 = (x) => (x == null || !Number.isFinite(x) ? NA : x.toFixed(3));
   const sizeText = (b) => (b == null ? NA : b >= 1e9 ? (b / 1e9).toFixed(2) + ' GB' : b >= 1e6 ? (b / 1e6).toFixed(1) + ' MB' : b >= 1e3 ? (b / 1e3).toFixed(1) + ' kB' : b + ' B');
   /* text for a CSS content string inside a <style> element: everything but plain letters, digits and a few signs goes in as a CSS escape,
      so a file name or an interpreter id can never close the string or the style element */
   const cssStr = (s) => '"' + String(s).replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/[^\p{L}\p{N} .,:;()\u00b7_+-]/gu, (c) => '\\' + c.codePointAt(0).toString(16) + ' ') + '"';
   const crsShort = (c) => (c.code ? 'EPSG:' + c.code : c.name && c.name !== 'Custom system' ? c.name : 'a custom system');
+  /* the raster of a record in one line; an image found with "Find imagery" names its collection, scene, date, provider and grid */
+  function imageryText(r) {
+    const s = r.source;
+    if (!s || s.kind !== 'stac') return r.name;
+    const d = s.datetime ? new Date(s.datetime).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }) : '';
+    const px = (v) => (String((s.grid && s.grid.crs) || '') === 'EPSG:4326' ? +(v * 3600).toPrecision(3) + '″' : +(+v).toPrecision(6) + ' m');
+    const coarse = (s.bands || []).filter((b) => b.native_pixel > s.grid.pixel * (1 + 1e-9));
+    return [s.title || s.collection, 'item ' + s.item, d, s.provider].filter(Boolean).join(', ') + '; ' + (s.bands || []).length + ' bands at ' + px(s.grid.pixel) +
+      (coarse.length ? ', ' + px(coarse[0].native_pixel) + ' bands by ' + (s.resampling === 'bilinear' ? 'bilinear' : 'nearest') : '') + (r.content_sha256 ? '; pixel checksum ' + String(r.content_sha256).slice(0, 12) : '');
+  }
   const crsText = (c) => (c ? esc(c.code ? PV.crs.label(c) + ' ' + c.name : c.name || 'Custom system') + ' <span class="src">' + esc(c.source) + '</span>' : NA);
   const sha = (s) => (s ? '<span class="sha">' + esc(s) + '</span>' : NA);
   const areaFmt = (M) => (M.areas && M.areas.unit === 'm2' ? { f: (v) => (v / 1e4).toFixed(2), u: 'ha' } : { f: (v) => (+v.toPrecision(6)).toString(), u: 'typed units' });
@@ -337,13 +402,15 @@
       '@page wide{size:' + SHEET.size + ' landscape}' + CSS +
       (icon ? '\n.rhi{display:inline-block;width:9pt;height:9pt;margin-right:3pt;vertical-align:-1.5pt;background:url(' + icon + ') center/contain no-repeat}' : '') +
       (F && F.png ? '\n.fp-img{background-image:url(' + F.png + ')}' : '') +
-      (M.meta.draft ? '\n.wm{display:none}@media print{.wm{display:block;position:fixed;inset:0;z-index:-1;background:url("' + draftMark(false) + '") center/contain no-repeat}}' +
-        '@media screen{section{background-image:url("' + draftMark(false) + '");background-repeat:repeat-y;background-position:center top;background-origin:content-box;background-size:' + cw + 'mm ' + (SHEET.h - SHEET.top - SHEET.bottom) + 'mm}' +
-        'section.wide{background-image:url("' + draftMark(true) + '");background-size:' + (SHEET.h - SHEET.left - SHEET.right) + 'mm ' + (SHEET.w - SHEET.top - SHEET.bottom) + 'mm}}' : '');
+      (M.meta.mark ? '\n.wm{display:none}@media print{.wm{display:block;position:fixed;inset:0;z-index:-1;background:url("' + draftMark(false, M.meta.mark) + '") center/contain no-repeat}}' +
+        '@media screen{section{background-image:url("' + draftMark(false, M.meta.mark) + '");background-repeat:repeat-y;background-position:center top;background-origin:content-box;background-size:' + cw + 'mm ' + (SHEET.h - SHEET.top - SHEET.bottom) + 'mm}' +
+        'section.wide{background-image:url("' + draftMark(true, M.meta.mark) + '");background-size:' + (SHEET.h - SHEET.left - SHEET.right) + 'mm ' + (SHEET.w - SHEET.top - SHEET.bottom) + 'mm}}' : '');
   }
   const DATA_PNG = /^data:image\/png;base64,[A-Za-z0-9+/=]+$/;
-  /* the watermark of a draft: one faint word across the sheet, as an SVG picture that the section repeats down every page */
-  const draftMark = (wide) => 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + (wide ? '280 200' : '200 280') + '"><text x="' + (wide ? 140 : 100) + '" y="' + (wide ? 100 : 140) + '" transform="rotate(' + (wide ? '-30 140 100' : '-52 100 140') + ')" text-anchor="middle" dominant-baseline="middle" font-family="Segoe UI,Helvetica,Arial,sans-serif" font-size="' + (wide ? 76 : 64) + '" font-weight="700" fill="#192a3d" fill-opacity="0.07">' + DRAFT_WORD + '</text></svg>');
+  /* the watermark of a draft or an incomplete report: one faint word across the sheet, as an SVG picture that the section repeats
+     down every page; a longer word gets a smaller font so it stays on the sheet */
+  const draftMark = (wide, word) => { const w = word || DRAFT_WORD, fs = Math.min(wide ? 76 : 64, Math.floor((wide ? 300 : 230) / (0.56 * w.length)));
+    return 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + (wide ? '280 200' : '200 280') + '"><text x="' + (wide ? 140 : 100) + '" y="' + (wide ? 100 : 140) + '" transform="rotate(' + (wide ? '-30 140 100' : '-52 100 140') + ')" text-anchor="middle" dominant-baseline="middle" font-family="Segoe UI,Helvetica,Arial,sans-serif" font-size="' + fs + '" font-weight="700" fill="#192a3d" fill-opacity="0.07">' + w + '</text></svg>'); };
   const CSS = [
     ':root{--ink:#192a3d;--slate:#3A4F66;--muted:#5f7186;--faint:#8a98a8;--rule:#cfd8df;--mist:#e1e8ed;--haze:#f2f5f7;--aegean:#2872fa;--pass:#16794f;--passbg:#e6f4ee;--warn:#975500;--warnbg:#fff4e0;}',
     '*{box-sizing:border-box}',
@@ -371,6 +438,8 @@
     '.facts b{display:block;color:var(--ink);font-weight:600;overflow-wrap:break-word}',
     '.verdict{border-left:3pt solid var(--aegean);background:var(--haze);padding:3mm 4mm;margin-bottom:4mm}',
     '.verdict p{margin:0 0 1mm;font-size:10.5pt;color:var(--ink)}.verdict p:last-child{margin:0}',
+    '.lim{color:var(--warn)}.verdict p.lim{font-size:9pt;color:var(--warn);margin-bottom:1.5mm}.ci.ne{color:var(--warn)}',
+    '.state{border:.6pt solid #f0c87a;border-left:3pt solid var(--warn);background:var(--warnbg);color:var(--warn);padding:2mm 3mm;margin:0 0 4mm;font-size:9pt;break-inside:avoid}.state b{color:var(--warn)}',
     '.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(40mm,1fr));gap:3mm;margin-bottom:4mm}',
     '.tile{border:.6pt solid var(--rule);border-top:2.2pt solid var(--ink);padding:2.5mm 3mm;break-inside:avoid}',
     '.tile .v{font-size:17pt;font-weight:700;color:var(--ink);line-height:1.15;font-variant-numeric:tabular-nums}.tile .v small{font-size:9pt;font-weight:600}',
@@ -435,6 +504,14 @@
   /* on paper the foot is a page margin box; on screen each sheet ends with the same credit line */
   const close = (M) => '<div class="runfoot"><span>' + esc(M.meta.credit) + '</span><span>Generated ' + esc(M.meta.stampText) + '</span></div></section>';
   const srcline = (parts) => '<p class="srcline"><b>Source.</b> ' + parts.join(' · ') + '</p>';
+  /* page 1: why the report is marked, in one box under the title (also on paper, where the watermark is faint) */
+  function stateBox(M) {
+    const inc = M.meta.incomplete, w = M.meta.warnCount, open = M.meta.draft && w ? w + (w === 1 ? ' warning of the checks has' : ' warnings of the checks have') + ' not been accepted; see "Notes".' : '';
+    if (inc.length) return '<div class="state"><b>' + INCOMPLETE_WORD + '.</b> ' + esc(inc.map((u) => u.id + ' labelled ' + u.labelled + ' of ' + u.total + ' points').join('; ')) + '. The figures will change when the labelling is finished.' + (open ? ' ' + open : '') + '</div>';
+    return open ? '<div class="state"><b>' + DRAFT_WORD + '.</b> ' + open + '</div>' : '';
+  }
+  /* next to an overall accuracy: how much of the map it covers and why its interval is missing, one short line each */
+  const limits = (x) => [x.coverText, x.ciWhy, x.zeroWhy].filter(Boolean).map((t) => '<p class="lim">' + esc(t) + '</p>').join('');
 
   /* confusion matrix as a heatmap table: rows = map, columns = reference; shading = share of the row */
   function matrixTable(M, I, kind) {
@@ -570,11 +647,11 @@
     const tlen = M.meta.title.length, hcls = tlen > 90 ? ' class="vlong"' : tlen > 55 ? ' class="long"' : '';
     let h = '<!doctype html>\n<!-- ' + esc(M.meta.app) + ' ' + esc(M.meta.version) + ': accuracy assessment report (standalone copy). The tool is free software, AGPL-3.0-or-later. -->\n' +
       '<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
-      '<title>' + esc((M.meta.synthetic ? 'SYNTHETIC ' : '') + 'Accuracy report, ' + M.map.name + ', ' + M.meta.dateText) + '</title>' +
+      '<title>' + esc((M.meta.synthetic ? 'SYNTHETIC ' : '') + (M.meta.incomplete.length ? 'INCOMPLETE ' : '') + 'Accuracy report, ' + M.map.name + ', ' + M.meta.dateText) + '</title>' +
       '<meta name="generator" content="' + esc(M.meta.app + ' ' + M.meta.version) + '"><meta name="author" content="' + esc(M.meta.app + ' ' + M.meta.version) + '">' +
       '<meta name="description" content="' + esc('Accuracy assessment of ' + M.map.name + ' against the reference labels of ' + I.map((x) => x.id).join(', ') + '. ' + M.design.label + '.') + '">' +
       '<meta name="keywords" content="' + esc(M.meta.keywords.join(', ')) + '"><meta name="date" content="' + esc(M.meta.generated) + '">' +
-      '<style>' + css(M) + '</style></head><body>' + (M.meta.draft ? '<div class="wm" aria-hidden="true"></div>' : '');
+      '<style>' + css(M) + '</style></head><body>' + (M.meta.mark ? '<div class="wm" aria-hidden="true"></div>' : '');
 
     /* ---- 1 summary ---- */
     const B = PV.brand;
@@ -582,7 +659,7 @@
       '<div class="brand">' + (B && DATA_PNG.test(B.logo) ? '<img class="logo" src="' + B.logo + '" alt="' + esc(B.logoAlt || M.meta.group) + '">' : '') +
       '<div class="bt"><b>' + esc(M.meta.app) + '</b>version ' + esc(M.meta.version) + '</div>' +
       '<div class="date">' + esc(M.meta.dateText) + '<div class="lab">Map | Reference</div></div></div>' +
-      '<div class="first"><div><div class="kind">' + esc(M.meta.kind) + '</div><h1' + hcls + '>' + esc(M.meta.title) + '</h1></div></div>' +
+      '<div class="first"><div><div class="kind">' + esc(M.meta.kind) + '</div><h1' + hcls + '>' + esc(M.meta.title) + '</h1></div></div>' + stateBox(M) +
       '<div class="inks"><span><i style="background:' + INKS.map + '"></i>Map: ' + esc(M.map.name) + '</span>' + I.map((x) => '<span><i style="background:' + x.ink + '"></i>Reference: ' + esc(x.id) + '</span>').join('') + '</div>';
     h += '<div class="facts">' +
       '<div><span class="lab">Classified map</span><b>' + esc(M.map.name) + '</b>' + (M.map.kind === 'raster' ? 'raster' : 'polygons') + ', ' + esc(crsShort(M.map.crs)) + '</div>' +
@@ -592,16 +669,16 @@
       '<div><span class="lab">Classes</span><b>' + M.classes.length + ' compared</b>' + M.mapping.filter((m) => m.points).length + ' map classes at the points' + (M.merged.length ? ', ' + M.merged.length + ' merged' : '') + '</div>' +
       '<div><span class="lab">Made with</span><b>' + esc(M.meta.app + ' ' + M.meta.version) + '</b>' + esc(M.meta.stampText) + '</div></div>';
     h += '<div class="verdict">' + I.map((x) => (x.est
-      ? '<p>Against <b>' + esc(x.id) + '</b>, the overall accuracy of the map is <b class="num">' + pc(x.est.overall.est) + ' %</b> <span class="ci">(95 % confidence interval ' + pc(x.est.overall.lo) + ' to ' + pc(x.est.overall.hi) + ')</span>, from ' + x.units.length + ' of ' + x.total + ' points.</p>'
+      ? '<p>Against <b>' + esc(x.id) + '</b>, the overall accuracy of the map is <b class="num">' + pc(x.est.overall.est) + ' %</b> <span class="ci' + (x.est.overall.noCi ? ' ne' : '') + '">(' + oaCi(x.est.overall, true) + ')</span>, from ' + x.units.length + ' of ' + x.total + ' points.</p>' + limits(x)
       : '<p>Against <b>' + esc(x.id) + '</b> no accuracy can be given: none of the ' + x.total + ' points has both a map class and a class label.</p>')).join('') + '</div>';
-    h += '<div class="tiles">' + I.map((x) => '<div class="tile" style="border-top-color:' + x.ink + '"><div class="lab">Overall accuracy, ' + esc(x.id) + '</div><div class="v">' + (x.est ? pc(x.est.overall.est) + '<small> %</small>' : NA) + '</div><div class="s num">' + (x.est ? '95 % CI ' + pc(x.est.overall.lo) + ' to ' + pc(x.est.overall.hi) + ' · ' + x.units.length + ' points used' : 'no usable points') + '</div></div>').join('') +
+    h += '<div class="tiles">' + I.map((x) => '<div class="tile" style="border-top-color:' + x.ink + '"><div class="lab">Overall accuracy, ' + esc(x.id) + '</div><div class="v">' + (x.est ? pc(x.est.overall.est) + '<small> %</small>' : NA) + '</div><div class="s num">' + (x.est ? oaCi(x.est.overall) + ' · ' + x.units.length + (x.units.length === 1 ? ' point' : ' points') + ' used' + (x.cover && x.cover.dropped.length ? ' · ' + shareText(x.cover.share) + ' of the map' : '') : 'no usable points') + '</div></div>').join('') +
       M.agreement.map((g) => '<div class="tile"><div class="lab">Agreement, ' + esc(g.a) + ' and ' + esc(g.b) + '</div><div class="v">' + pc(g.stat.percent) + '<small> %</small></div><div class="s num">Cohen\'s kappa ' + f3(g.stat.kappa.est) + ' · ' + g.stat.n + ' points with two class labels</div></div>').join('') + '</div>';
     h += '<h3>The ' + (M.confused.length === 1 ? 'most confused class pair' : M.confused.length + ' most confused class pairs') + '</h3>';
     h += M.confused.length ? '<table class="keep"><thead><tr><th>The map says</th><th>The reference says</th>' + I.map((x) => '<th class="r">Points, ' + esc(x.id) + '</th>').join('') + '</tr></thead><tbody>' +
       M.confused.map((q) => '<tr><td class="k">' + esc(q.map) + '</td><td class="k">' + esc(q.ref) + '</td>' + I.map((x) => '<td class="r">' + (q.by[x.id] || 0) + '</td>').join('') + '</tr>').join('') + '</tbody></table>'
       : '<p class="muted">No point has a map class that differs from its reference class, so there is no confused pair to show.</p>';
     h += '<h3>F1 score per class, with 95 % confidence interval</h3>' + f1Chart(M) +
-      srcline(['Dots: F1 = 2 × user\'s × producer\'s accuracy / (user\'s + producer\'s), per interpreter in the colours above', 'Lines: 95 % confidence interval', 'Numbers: the per-class tables on the following pages']) + pointer(M, 'summary') + close(M);
+      srcline(['Dots: F1 = 2 × user\'s × producer\'s accuracy / (user\'s + producer\'s), per interpreter in the colours above', 'Lines: 95 % confidence interval' + (I.some((x) => x.est && x.est.perClass.some((c) => c.f1.noCi)) ? '; no line where it is not estimable' : ''), 'Numbers: the per-class tables on the following pages']) + pointer(M, 'summary') + close(M);
 
     /* ---- 2 the map and the reference points, on a landscape page ---- */
     if (M.figure) h += figureSection(M);
@@ -622,16 +699,18 @@
       h += open(M, 'sec-' + x.key, 'Map against ' + x.id, M.wide) + '<div class="panel" style="border-left-color:' + x.ink + '">';
       if (!x.est) { h += '<p>No accuracy can be given for this interpreter: none of the ' + x.total + ' points has both a map class and a class label. The reasons are in the table "Points used and points left out".</p></div>' + close(M); continue; }
       const E = x.est;
-      h += '<p><b>Overall accuracy ' + pc(E.overall.est) + ' %</b> <span class="ci">(95 % CI ' + pc(E.overall.lo) + ' to ' + pc(E.overall.hi) + ', standard error ' + pc(E.overall.se, 2) + ')</span>, from ' + E.n + ' points. ' + esc(M.design.label) + '.</p></div>';
+      h += '<p><b>Overall accuracy ' + pc(E.overall.est) + ' %</b> <span class="ci' + (E.overall.noCi ? ' ne' : '') + '">(' + oaCi(E.overall) + (E.overall.noCi ? '' : ', standard error ' + pc(E.overall.se, 2)) + ')</span>, from ' + E.n + (E.n === 1 ? ' point. ' : ' points. ') + esc(M.design.label) + '.</p>' + limits(x) + '</div>';
+      const anyNe = E.perClass.some((c) => c.ua.noCi || c.pa.noCi || c.f1.noCi);
       h += '<h3>Confusion matrix, number of points</h3><p class="axis">Rows: class on the map. Columns: class given by ' + esc(x.id) + '. Shading: share of the row; blue where they agree, amber where they differ.</p>' + matrixTable(M, x, 'counts');
       if (M.design.strat) h += '<h3>Confusion matrix, estimated share of the map area (%)</h3><p class="axis">Each cell is the sum over the map classes of W × n<sub>ij</sub> / n, with W the area share of the map class and n its number of points (Olofsson et al. 2014, eq. 4).</p>' + matrixTable(M, x, 'prop');
       h += '<h3>Accuracy per class, with 95 % confidence interval</h3><table' + (E.classes.length <= 16 ? ' class="keep"' : '') + '><thead><tr><th>Class</th><th class="r">Map points</th><th class="r">Reference points</th><th class="r fam">User\'s accuracy (%)</th><th class="r fam">Producer\'s accuracy (%)</th><th class="r fam">F1 (%)</th></tr></thead><tbody>' +
         E.perClass.map((c) => '<tr><td class="k">' + esc(c.name) + '</td><td class="r">' + c.nMap + '</td><td class="r">' + c.nRef + '</td><td class="r fam nw">' + pcCi(c.ua) + '</td><td class="r fam nw">' + pcCi(c.pa) + '</td><td class="r fam nw">' + pcCi(c.f1) + '</td></tr>').join('') + '</tbody></table>' +
-        '<p class="muted">Map points: points the map gives to the class. Reference points: points the interpreter gives to it. User\'s accuracy: of the map points, the share the reference confirms. Producer\'s accuracy: of the reference points, the share the map finds. "n/a": the class has no points on that side, so the value does not exist. An interval of zero width means that every point agreed, not that the value is certain.</p>';
+        '<p class="muted">Map points: points the map gives to the class. Reference points: points the interpreter gives to it. User\'s accuracy: of the map points, the share the reference confirms. Producer\'s accuracy: of the reference points, the share the map finds. "n/a": the class has no points on that side, so the value does not exist. An interval of zero width means that every point agreed, not that the value is certain.</p>' +
+        (anyNe ? '<p class="lim">' + esc(x.ciWhy.replace(/^Confidence interval not estimable/, '"Not estimable"')) + (M.design.strat ? ' A user\'s accuracy depends only on the map classes that count as its class, so it keeps its interval where they have ' + A.MIN_STRATUM_N + ' points or more.' : '') + '</p>' : '');
       if (M.design.strat) {
         h += '<h3>Estimated area per class</h3><table class="keep"><thead><tr><th>Class</th><th class="r">Share on the map (%)</th><th class="r fam">Estimated share (%)</th><th class="r fam">Estimated area (' + AF.u + ')</th><th class="r">95 % CI (' + AF.u + ')</th></tr></thead><tbody>' +
-          E.perClass.map((c) => '<tr><td class="k">' + esc(c.name) + '</td><td class="r">' + pc(c.mapShare, 2) + '</td><td class="r fam">' + pc(c.refShare.est, 2) + ' <span class="ci">(' + pc(c.refShare.lo, 2) + ' to ' + pc(c.refShare.hi, 2) + ')</span></td><td class="r fam">' + AF.f(c.refShare.est * x.usedArea) + '</td><td class="r">' + AF.f(c.refShare.lo * x.usedArea) + ' to ' + AF.f(c.refShare.hi * x.usedArea) + '</td></tr>').join('') + '</tbody></table>' +
-          '<p class="muted">The estimated area corrects the mapped area with the errors found at the reference points (Olofsson et al. 2014, eq. 9 and 10). Total area used: ' + AF.f(x.usedArea) + ' ' + AF.u + '.</p>';
+          E.perClass.map((c) => '<tr><td class="k">' + esc(c.name) + '</td><td class="r">' + pc(c.mapShare, 2) + '</td><td class="r fam">' + pc(c.refShare.est, 2) + (c.refShare.noCi ? ' <span class="ci ne">(not estimable)</span>' : ' <span class="ci">(' + pc(c.refShare.lo, 2) + ' to ' + pc(c.refShare.hi, 2) + ')</span>') + '</td><td class="r fam">' + AF.f(c.refShare.est * x.usedArea) + '</td><td class="r">' + (c.refShare.noCi ? '<span class="ci ne">not estimable</span>' : AF.f(c.refShare.lo * x.usedArea) + ' to ' + AF.f(c.refShare.hi * x.usedArea)) + '</td></tr>').join('') + '</tbody></table>' +
+          '<p class="muted">The estimated area corrects the mapped area with the errors found at the reference points (Olofsson et al. 2014, eq. 9 and 10). Total area used: ' + AF.f(x.usedArea) + ' ' + AF.u + (x.cover && x.cover.dropped.length ? ', ' + shareText(x.cover.share) + ' of the mapped area' : '') + '.</p>' + (x.coverText ? '<p class="lim">' + esc(x.coverText) + ' The area estimates leave that part of the map out.</p>' : '');
       }
       h += '<div class="keep"><h3>Accuracy by confidence of the interpreter</h3><table><thead><tr><th>Confidence</th><th class="r">Points</th><th class="r">Map agrees</th><th class="r fam">Share (%)</th></tr></thead><tbody>' +
         x.byConf.map((b) => '<tr><td class="k">' + b.level + '</td><td class="r">' + b.n + '</td><td class="r">' + b.correct + '</td><td class="r fam">' + pc(b.share) + '</td></tr>').join('') + '</tbody></table>' +
@@ -671,6 +750,21 @@
       h += srcline(['Labels: ' + I.map((x) => esc(x.file.name)).join(', '), 'Kappa: Cohen (1960); interval: delta method, Congalton and Green (2019)']) + pointer(M, 'agreement') + close(M);
     }
 
+    /* ---- 4b adjudication: the decisions of "Resolve disagreements" (js/ai_judge.js), always by a person ---- */
+    const AD = M.adjudication;
+    if (AD) {
+      const cols = AD.interpreters;
+      h += open(M, 'sec-adjudication', 'Adjudication', cols.length > 3) +
+        '<p>' + AD.decided + ' of ' + AD.n + ' points where the interpreters gave different labels were decided by <b>' + esc(AD.adjudicator) + '</b>, a person. The adjudicator saw every interpreter\'s label, so the decision was not blind.' +
+        (AD.aiLooked ? ' For ' + AD.aiLooked + ' of them the adjudicator also saw an AI second look' + (AD.ai ? ' (' + esc(AD.ai.model_name) + ', ' + esc(AD.ai.effort) + ' effort; <span class="num">' + esc(AD.ai.requests) + '</span> requests, <span class="num">' + esc(Number(AD.ai.cost_usd || 0).toFixed(2)) + '</span> USD)' : '') +
+          '. The second look was blind: it saw the same views and zoom levels, never the labels, the point ids or the map class. The decision matched it at ' + AD.aiAgreed + ' of ' + AD.aiLooked + ' points.' : '') +
+        (AD.used ? ' The decided labels are in this report as interpreter <b>' + esc(AD.id) + '</b>.' : ' The decided labels are not used as an interpreter in this report.') + '</p>' +
+        '<table><thead><tr><th>Point id</th>' + cols.map((c) => '<th class="fam">' + esc(c) + '</th>').join('') + (AD.aiLooked ? '<th class="fam">AI second look</th>' : '') + '<th class="fam">Decision</th><th>Note</th></tr></thead><tbody>' +
+        AD.points.map((p) => '<tr><td class="k num">' + esc(p.id) + '</td>' + cols.map((c) => { const l = p.labels.find((x) => x.interp === c); return '<td class="fam">' + (l && l.label ? esc(l.label) : NA) + '</td>'; }).join('') +
+          (AD.aiLooked ? '<td class="fam">' + (p.ai ? esc(p.ai) : NA) + '</td>' : '') + '<td class="fam">' + (p.decision ? '<b>' + esc(p.decision) + '</b>' : '<span class="na">not decided</span>') + '</td><td>' + (p.note ? esc(p.note) : '') + '</td></tr>').join('') +
+        '</tbody></table>' + close(M);
+    }
+
     /* ---- 5 data and provenance ---- */
     h += open(M, 'sec-provenance', 'Data and provenance') + '<p>Every file that went into this report. The SHA-256 is the fingerprint of the file: the same file always gives the same value, so a reader can check they hold the same inputs.</p>' +
       '<table><thead><tr><th>Role</th><th>File</th><th class="r">Size</th><th>SHA-256</th></tr></thead><tbody>' +
@@ -688,7 +782,11 @@
       if (!x.record) continue;
       const o = x.record.obj, pr = o.project || {}, pp = pr.points || {}, pt = o.points || {};
       const row = (k, v) => '<tr><td>' + k + '</td><td>' + (v == null || v === '' ? NA : v) + '</td></tr>';
+      const ai = o.ai && typeof o.ai === 'object' ? o.ai : null;   // an AI interpreter (js/ai_interp.js): its model and what it cost
       h += '<div class="keep"><h3>Project record of ' + esc(x.id) + '</h3><table class="kv"><tbody>' +
+        (ai ? row('AI interpreter', esc((ai.model_name || ai.model || '') + ', ' + (ai.effort || '') + ' effort') + '; <span class="num">' + esc(ai.requests) + '</span> requests, <span class="num">' + esc(Number(ai.cost_usd || 0).toFixed(2)) + '</span> USD' +
+          ((ai.declined || []).length ? ', declined: ' + esc(ai.declined.join(', ')) : '') + ((ai.invalid || []).length ? ', no fitting answer: ' + esc(ai.invalid.join(', ')) : '') +
+          '. Blind: it saw the same views and zoom levels, never the map class, the point ids or the coordinates.') : '') +
         row('Written by', esc((o.app || '') + ' ' + (o.version || '')) + (o.exported ? ', exported ' + esc(o.exported) : '') + (o.synthetic ? ' <b>(synthetic record, for testing)</b>' : '')) +
         row('Seed of the random order', o.seed != null ? '<span class="num">' + esc(o.seed) + '</span>' : null) +
         row('Points file', pp.name ? esc(pp.name) + (pp.format ? ' (' + esc(pp.format) + ')' : '') : null) + row('SHA-256 of the points file', pp.sha256 ? sha(pp.sha256) : null) +
@@ -696,7 +794,7 @@
         row('Left out while labelling', pt.total != null ? 'outside the raster: ' + ((pt.outside_raster || []).length ? esc(pt.outside_raster.join(', ')) : 'none') + '; on NoData: ' + ((pt.on_nodata || []).length ? esc(pt.on_nodata.join(', ')) : 'none') + '; without coordinates: ' + ((pt.without_coordinates || []).length ? esc(pt.without_coordinates.join(', ')) : 'none') +
           (pt.spare_points ? '; spare points of the sample: ' + (pt.spare_mode === 'replace unclear' ? '<span class="num">' + (pt.spare_points_used || []).length + '</span> of <span class="num">' + esc(pt.spare_points) + '</span> used to replace points labelled ' + UNCLEAR + ((o.unclear_without_spare || []).length ? ', <span class="num">' + o.unclear_without_spare.length + '</span> ' + UNCLEAR + ' without a spare point left' : '')
             : (pt.spare_points_left_out || []).length ? '<span class="num">' + pt.spare_points_left_out.length + '</span> of <span class="num">' + esc(pt.spare_points) + '</span> left out by choice' : 'all <span class="num">' + esc(pt.spare_points) + '</span> labelled by choice') : '') : null) +
-        row('Imagery the interpreter saw', pr.raster && pr.raster.name ? esc(pr.raster.name) : null) +
+        row('Imagery the interpreter saw', pr.raster && pr.raster.name ? esc(imageryText(pr.raster)) : null) +
         row('Views', pr.views ? esc(pr.views.join(', ')) : null) + row('Zoom levels', pr.mags ? esc(pr.mags.join(', ')) : null) + row('Stretch', pr.lo != null ? esc(pr.lo + ' to ' + pr.hi + ' %, one for the whole image') : null) +
         row('Classes offered', pr.classes ? esc(pr.classes.map((c) => c.name).join(', ')) + (pr.unclear ? ', and ' + UNCLEAR : '') : null) + '</tbody></table></div>';
     }
@@ -717,20 +815,20 @@
         : M.design.systematic
         ? '<p><b>Estimators.</b> The sampling record says the points lie on a systematic grid. One systematic sample has no unbiased variance estimator, so the simple random estimators were used, as is common practice (Stehman 2009): every point counts the same, overall accuracy is the share of points where the map and the reference agree, user\'s accuracy the share within a map class, producer\'s accuracy the share within a reference class. The accuracies themselves are not affected by this choice. The standard errors and confidence intervals are an approximation; for a systematic sample they are usually somewhat too wide rather than too narrow.</p>'
         : '<p><b>Estimators.</b> The sampling design was ' + (M.sampling && M.sampling.designFollowed ? 'taken from the sampling record: simple random' : 'declared as simple random, or unknown') + '. Every point counts the same: overall accuracy is the share of points where the map and the reference agree, user\'s accuracy the share within a map class, producer\'s accuracy the share within a reference class (Stehman 2009; Congalton and Green 2019). If the points were in fact drawn per map class, these numbers describe the sample and not the map, and the stratified design should be chosen instead.</p>') +
-      '<p><b>Confidence intervals.</b> Estimate ± ' + A.Z95.toFixed(2) + ' × standard error (normal approximation, 95 %), cut at 0 and 100 %. Standard errors of user\'s and producer\'s accuracy and of F1 treat them as ratios of two estimated totals. With few points in a class the intervals are rough, and a class with a single point adds no variance at all.</p>' +
+      '<p><b>Confidence intervals.</b> Estimate ± ' + A.Z95.toFixed(2) + ' × standard error (normal approximation, 95 %), cut at 0 and 100 %. Standard errors of user\'s and producer\'s accuracy and of F1 treat them as ratios of two estimated totals. With few points in a class the intervals are rough. A map class with a single point gives no variance, because the formulas divide by the number of points minus 1; every interval that draws on such a class, the overall one included, is then given as "not estimable" and the estimate is shown without it.' + (M.design.strat ? ' When a map class has no usable point, the estimates describe the rest of the map, and the summary says how much of the map that is.' : '') + '</p>' +
       '<p><b>F1.</b> 2 × user\'s × producer\'s accuracy / (user\'s + producer\'s accuracy), per class.</p>' +
       '<p><b>Kappa.</b> Cohen\'s kappa (Cohen 1960) with the delta-method standard error given in Congalton and Green (2019), which assumes simple random sampling. For the map it is a secondary figure (Pontius and Millones 2011; Olofsson et al. 2014).</p>' +
       (M.agreement.length ? '<p><b>Agreement between interpreters.</b> Percent agreement and Cohen\'s kappa over the points to which both interpreters gave a class. The points where they differ are listed for a later blind adjudication.</p>' : '') +
       '<div class="keep"><h3>Rules and constants used</h3><table class="kv"><tbody>' +
       '<tr><td>Confidence level</td><td class="num">95 %, z = ' + A.Z95 + '</td></tr>' +
       '<tr><td>Label that means "could not decide"</td><td>' + UNCLEAR + ' (left out)</td></tr>' +
-      '<tr><td>Points a map class needs to add variance</td><td class="num">' + A.MIN_STRATUM_N + '</td></tr>' +
+      '<tr><td>Points a map class needs for a confidence interval</td><td class="num">' + A.MIN_STRATUM_N + '</td></tr>' +
       '<tr><td>Confused pairs shown in the summary</td><td class="num">' + TOP_CONFUSED + '</td></tr>' +
       '<tr><td>Largest raster counted at full resolution</td><td class="num">' + (PV.mapclass.AREA_MAX_PIXELS / 1e6) + ' million pixels; above that an overview is counted</td></tr>' +
       '<tr><td>Pixel area on a grid in degrees</td><td class="num">sphere of radius ' + PV.mapclass.AUTHALIC_RADIUS_M + ' m</td></tr>' +
       (M.figure ? '<tr><td>Interpreter panels in the map figure</td><td class="num">' + FIG.maxInterp + ' at most; the map behind them is faded to ' + Math.round(100 * FIG.fade) + ' %</td></tr>' +
         '<tr><td>Picture of the map in the figure</td><td class="num">' + (M.figure.px ? M.figure.px[0] + ' × ' + M.figure.px[1] + ' px, ' : '') + esc(M.figure.source || 'not drawn') + '</td></tr>' : '') +
-      '<tr><td>Draft watermark</td><td>the word "' + DRAFT_WORD + '" on every page while a warning of the checks has not been accepted by the user' + (M.meta.draft ? ' (this report is a draft)' : '') + '</td></tr>' +
+      '<tr><td>Draft watermark</td><td>the word "' + DRAFT_WORD + '" on every page while a warning of the checks has not been accepted by the user, and "' + INCOMPLETE_WORD + '" while an interpreter has points without a label, whatever was accepted' + (M.meta.incomplete.length ? ' (this report is incomplete)' : M.meta.draft ? ' (this report is a draft)' : '') + '</td></tr>' +
       '<tr><td>Largest file fingerprinted (SHA-256)</td><td class="num">' + Math.round(PV.mapclass.HASH_MAX_BYTES / 1048576) + ' MB</td></tr></tbody></table></div>' +
       '<h3>References</h3><ol class="refs">' + REFS.map((r) => '<li>' + esc(r.a) + ' (' + r.y + '). ' + esc(r.t) + ' ' + (r.j ? '<i>' + esc(r.j) + '</i>, ' : '') + esc(r.v) + '. https://doi.org/' + esc(r.d) + '</li>').join('') + '</ol>' + close(M);
 
@@ -790,5 +888,5 @@
     return text;
   }
 
-  PV.report = { UNCLEAR, KEEP, EXCLUDE, POINTS_FILES, KEEP_SUFFIX, TOP_CONFUSED, SHEET, REFS, FIG, GROUP, DRAFT_WORD, build, html, fitted, measureFigure, tablesCsv, tableRows, disagreementsCsv };
+  PV.report = { UNCLEAR, KEEP, EXCLUDE, POINTS_FILES, KEEP_SUFFIX, TOP_CONFUSED, SHEET, REFS, FIG, GROUP, DRAFT_WORD, INCOMPLETE_WORD, build, html, fitted, measureFigure, tablesCsv, tableRows, disagreementsCsv, unfinished };
 })();

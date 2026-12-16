@@ -118,6 +118,7 @@ fs.writeFileSync(DIR + '/classes_other.json', JSON.stringify({ classes }));
   check(head.slice(0, 12).join() === 'point_id,label,confidence,timestamp_utc,interpreter_id,order,note,x,y,crs,replaces,used' && head.includes('attr_group'), 'labels CSV columns: ' + head.slice(0, 12).join(','));
   check(rowOf('B002')[col('replaces')] === 'P004' && rowOf('B002')[col('used')] === '1' && rowOf('B003')[col('replaces')] === 'B002' && rowOf('P004')[col('used')] === '1' && rowOf('P004')[col('label')] === 'Unclear',
     'labels CSV: B002 replaces P004, B003 replaces B002, both used; P004 stays in the file as Unclear');
+  check(rowOf('P004')[col('confidence')] === '' && rowOf('P001')[col('confidence')] === 'high' && out.rec.labels.unclear === 2, 'labels CSV: Unclear asks no confidence, so its rows have an empty confidence (the "h" pressed after 9 is ignored); record labels.unclear = 2');
   check(rowOf('B004')[col('used')] === '0' && rowOf('B004')[col('label')] === 'Cropland' && rowOf('B004')[col('replaces')] === '' && rowOf('B004')[col('order')] === '' && lines.length === 1 + 23, 'labels CSV: the withdrawn B004 keeps its label, marked used = 0, after the ' + 22 + ' points of the list');
   const R = out.rec;
   check(R.points.spare_mode === 'replace unclear' && R.points.spare_points === 4 && R.points.spare_points_used.join() === 'B002,B003' && R.points.spare_points_left_out.sort().join() === 'B001,B004' && R.labels.not_used === 1,

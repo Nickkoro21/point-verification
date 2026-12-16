@@ -22,6 +22,98 @@
     return null;
   }
 
+  /* NoData as people write it: the shortest number that gives the same value in the file's own precision,
+     so a Float32 file shows 3.4e+38 instead of 3.3999999521443642e+38 */
+  function nodataText(v, dtype) {
+    if (v == null) return 'not declared';
+    if (!Number.isFinite(v)) return String(v);
+    if (dtype === 'Float32') {
+      const f = Math.fround(v);
+      for (let p = 1; p <= 9; p++) { const t = parseFloat(v.toPrecision(p)); if (Math.fround(t) === f) return String(t); }
+    }
+    return String(v);
+  }
+
+  /* Coarse preview of a large file without overviews: one pixel from the middle of every tile (or of every k-th
+     tile), read with small range reads. Possible only for a local file that is tiled and uncompressed, where the
+     byte offset of every pixel is known. The tiles are read in passes, each in file order: every 8th tile across
+     and down, then every 4th, every 2nd, and the rest. When the time runs out the passes stop, and a tile not read
+     takes the value of the nearest tile of an earlier pass; if even the first pass does not finish, null. */
+  const COARSE_MAX_READS = 12000, COARSE_PARALLEL = 16;
+  function canCoarse(R) {
+    const fd = R && R.img && R.img.fileDirectory;
+    if (!fd || !R.isFile || !R.blob || !R.tiled || fd.Compression !== 1 || !fd.TileOffsets || !fd.TileOffsets.length) return false;
+    const bits = fd.BitsPerSample || [8];
+    return bits.every((b) => b === bits[0]) && [8, 16, 32, 64].indexOf(bits[0]) >= 0 && !(bits[0] === 64 && !R.isFloat);
+  }
+  function coarseLevel(R, bands, opts) {
+    opts = opts || {};
+    R._coarse = R._coarse || {};
+    const key = bands.join(',');
+    if (!R._coarse[key]) R._coarse[key] = readCoarse(R, bands, opts).catch((e) => { delete R._coarse[key]; throw e; });
+    return R._coarse[key];
+  }
+  async function readCoarse(R, bands, opts) {
+    const t0 = performance.now(), budget = opts.budgetMs || 15000;
+    const fd = R.img.fileDirectory, tw = R.tileW, th = R.tileH, nb = R.nb, bps = fd.BitsPerSample[0] / 8;
+    const planar = fd.PlanarConfiguration === 2, le = R.img.littleEndian;
+    const nx = Math.ceil(R.W / tw), ny = Math.ceil(R.H / th), per = planar ? bands.length : 1;
+    let k = 1;
+    while (Math.ceil(nx / k) * Math.ceil(ny / k) * per > COARSE_MAX_READS) k++;
+    const sw = Math.ceil(nx / k), sh = Math.ceil(ny / k), bw = k * tw, bh = k * th;
+    const out = bands.map(() => new Float64Array(sw * sh).fill(NaN));
+    const bmin = Math.min.apply(null, bands), bmax = Math.max.apply(null, bands);
+    const STEPS = [8, 4, 2, 1], passOf = (i, j) => STEPS.findIndex((s) => i % s === 0 && j % s === 0);
+    const passes = STEPS.map(() => []);
+    for (let j = 0; j < sh; j++) for (let i = 0; i < sw; i++) {
+      const col = Math.min(i * bw + Math.floor(bw / 2), R.W - 1), row = Math.min(j * bh + Math.floor(bh / 2), R.H - 1);
+      const t = Math.floor(row / th) * nx + Math.floor(col / tw), pix = (row % th) * tw + (col % tw), o = j * sw + i, list = passes[passOf(i, j)];
+      if (planar) bands.forEach((b, q) => list.push({ at: fd.TileOffsets[b * nx * ny + t] + pix * bps, len: bps, o, q: [q], b0: b }));
+      else list.push({ at: fd.TileOffsets[t] + (pix * nb + bmin) * bps, len: (bmax - bmin + 1) * bps, o, q: bands.map((b, q) => q), b0: bmin });
+    }
+    passes.forEach((l) => l.sort((a, b) => a.at - b.at));
+    const total = passes.reduce((a, l) => a + l.length, 0);
+    const fmt = (fd.SampleFormat && fd.SampleFormat[0]) || 1;
+    const get = (dv, off) => fmt === 3 ? (bps === 4 ? dv.getFloat32(off, le) : dv.getFloat64(off, le))
+      : bps === 1 ? (fmt === 2 ? dv.getInt8(off) : dv.getUint8(off))
+      : bps === 2 ? (fmt === 2 ? dv.getInt16(off, le) : dv.getUint16(off, le))
+      : (fmt === 2 ? dv.getInt32(off, le) : dv.getUint32(off, le));
+    const got = new Uint8Array(sw * sh);
+    let done = 0, late = false;
+    for (let p = 0; p < passes.length && !late; p++) {
+      const reads = passes[p];
+      for (let s = 0; s < reads.length; s += COARSE_PARALLEL) {
+        const part = reads.slice(s, s + COARSE_PARALLEL);
+        const bufs = await Promise.all(part.map((r) => R.blob.slice(r.at, r.at + r.len).arrayBuffer()));
+        part.forEach((r, n) => {
+          const dv = new DataView(bufs[n]);
+          for (const q of r.q) out[q][r.o] = get(dv, ((planar ? r.b0 : bands[q]) - r.b0) * bps);
+          got[r.o] = 1;
+        });
+        done += part.length;
+        if (opts.onProgress) opts.onProgress(done / total);
+        if (performance.now() - t0 > budget) { late = true; break; }   // too slow on this disk
+      }
+      if (late && p === 0) return null;                    // not even the first pass: the outline stays
+    }
+    /* a tile not read takes the value of the tile of an earlier pass that it lies next to */
+    let filled = 0;
+    if (late) for (let j = 0; j < sh; j++) for (let i = 0; i < sw; i++) {
+      const o = j * sw + i; if (got[o]) continue;
+      let src = o;
+      for (const s of [2, 4, 8]) { const a = (j - j % s) * sw + (i - i % s); if (got[a]) { src = a; break; } }
+      for (let q = 0; q < bands.length; q++) out[q][o] = out[q][src];
+      filled++;
+    }
+    out.width = sw; out.height = sh;
+    const share = Math.round((100 * (sw * sh - filled)) / (sw * sh));
+    return {
+      img: { getWidth: () => sw, getHeight: () => sh, readRasters: async () => out },
+      factor: bw, W: sw * bw, H: sh * bh, ms: performance.now() - t0, reads: done, complete: !late,
+      how: 'one pixel ' + (k === 1 ? 'per tile' : 'per ' + k + ' × ' + k + ' tiles') + (late ? ' from ' + share + ' % of them' : '') + ' (' + sw + ' × ' + sh + ' px), a coarse preview'
+    };
+  }
+
   async function open(source) {
     const isFile = typeof source !== 'string';
     /* a file that is not a TIFF fails here with a message of the library ("Invalid byte order value"); the pages say it plainly */
@@ -66,6 +158,8 @@
       crs: crsFromKeys(img.getGeoKeys()),
       bbox: [origin[0], origin[1] + res[1] * H, origin[0] + res[0] * W, origin[1]]
     };
+    R.nodataText = nodataText(nodata, dtype);
+    R.blob = isFile ? source : null;                       // for the coarse preview (one pixel per tile)
     R.fill = nodata != null ? nodata : (R.isFloat ? NaN : 0);
     R.fingerprint = [R.W, R.H, R.nb, R.dtype, origin[0].toFixed(4), origin[1].toFixed(4), R.px.toPrecision(8)].join('|');
     return R;
@@ -154,5 +248,12 @@
     return { samples: out, how: good + ' tiles of ' + bw + ' × ' + bh + ' px, seeded sample (' + tries + ' tried)' };
   }
 
-  PV.raster = { open, toPixel, readPixel, pixelIsNoData, readChip, sampleImage, isND };
+  /* how to add overviews that stay inside the file. The GDAL of ArcGIS Pro sets TIFF_USE_OVR=YES, so a plain
+     gdaladdo there writes a separate .ovr file, which a browser page cannot see. */
+  const OVR_CMD = {
+    image: 'gdaladdo --config TIFF_USE_OVR NO -r average image.tif',
+    map: 'gdaladdo --config TIFF_USE_OVR NO -r mode map.tif'
+  };
+
+  PV.raster = { open, toPixel, readPixel, pixelIsNoData, readChip, sampleImage, isND, nodataText, canCoarse, coarseLevel, OVR_CMD };
 })();
