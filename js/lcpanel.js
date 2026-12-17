@@ -2,8 +2,8 @@
    One calm panel in step 1 of sample.html, in the style of "find free satellite imagery" (js/stacpanel.js): which map,
    which area, one button. The map is read by js/landcover.js and handed to the page like an opened file. On
    compare.html a card offers to build the map of a sampling record again, and checks its pixels against the record.
-   Hooks: entry(S) returns HTML for step 1 of sample.html, wire(ctx) connects it after every render ({S, use(M, aoiFile),
-   rerender}); compareTop(S), compareEntry(S) and wireCompare(ctx) ({S, addFiles(files), useMap(M), rerender}) do the
+   Hooks: entry(S) returns HTML for step 1 of sample.html, wire(ctx) connects it after every render ({S, use(M, aoiFile,
+   keepAoi), rerender, aoiBox()}); compareTop(S), compareEntry(S) and wireCompare(ctx) ({S, addFiles(files), useMap(M), rerender}) do the
    same on compare.html. */
 (function () {
   'use strict';
@@ -35,8 +35,11 @@
       return { box: [Math.max(-180, v[0]), Math.max(-85, v[1]), Math.min(180, v[2]), Math.min(85, v[3])] };
     }
     if (U.areaMode === 'file') return U.fileBox ? { box: PV.wrapLonBox(U.fileBox) } : { why: 'Choose an area file first: GeoJSON, a zipped Shapefile or a GeoPackage.' };
+    if (U.areaMode === 'aoi') { const b = aoiBox(); return b ? { box: PV.wrapLonBox(b) } : { why: 'There is no area of interest now. Draw your area on the map.' }; }
     return U.box ? { box: PV.wrapLonBox(U.box) } : { why: 'Draw your area on the map first, or choose This map view.' };
   }
+  /* the box around the area of interest of step 2 (a file or polygons drawn on the map), when there is one */
+  const aoiBox = () => (U.ctx && U.ctx.aoiBox ? U.ctx.aoiBox() : null);
   function areaText() {
     if (U.drawing) return 'Drag on the map to draw your area. Esc stops.';
     const a = area();
@@ -55,8 +58,10 @@
   }
   function body() {
     const radio = (v, t) => '<label class="tog"><input type="radio" name="lcArea" value="' + v + '"' + (U.areaMode === v ? ' checked' : '') + (U.busy ? ' disabled' : '') + '> ' + t + '</label>';
-    let h = '<div class="stac-r"><span class="stac-l">Map</span><div class="stac-v"><select class="inp" id="lcSrc"' + (U.busy ? ' disabled' : '') + '>' + sourceOptions() + '</select></div></div>' +
-      '<div class="stac-r"><span class="stac-l">Area</span><div class="stac-v"><div class="row stac-radios" role="radiogroup" aria-label="Area">' + radio('draw', 'Draw on the map') + radio('view', 'This map view') + radio('file', 'Open an area file') + '</div>' +
+    const hasAoi = !!aoiBox();
+    if (U.areaMode === 'aoi' && !hasAoi) U.areaMode = 'draw';
+    let h = '<div class="stac-r"><span class="stac-l">Map</span><div class="stac-v"><select class="inp" id="lcSrc" aria-label="Map"' + (U.busy ? ' disabled' : '') + '>' + sourceOptions() + '</select></div></div>' +
+      '<div class="stac-r"><span class="stac-l">Area</span><div class="stac-v"><div class="row stac-radios" role="radiogroup" aria-label="Area">' + radio('draw', 'Draw on the map') + radio('view', 'This map view') + radio('file', 'Open an area file') + (hasAoi ? radio('aoi', 'Use the area of interest') : '') + '</div>' +
       (U.areaMode === 'file' ? '<div class="row" style="margin-top:4px"><label class="btn sm" for="lcFile">Choose a file</label><input type="file" id="lcFile" accept=".geojson,.json,.zip,.gpkg" hidden><span class="muted">' +
         (U.file ? esc(U.file.name) + '. Its polygons also become the area of interest of step 2.' : 'GeoJSON, zipped Shapefile or GeoPackage. Its polygons also become the area of interest of step 2.') + '</span></div>' : '') + '</div></div>' +
       '<div class="stac-map" id="lcMap"></div>' +
@@ -142,11 +147,11 @@
     U.busy = true; U.quiet = false; U.msg = ''; U.abort = ac; U.prog = { msg: 'Finding the tiles', f: 0 }; stopDrawing(); paint();
     const prog = progress('lcU', U);
     try {
-      const blk = await LC().plan(s, a.box, { signal: ac.signal, onProgress: prog, from: U.areaMode === 'file' && U.file ? 'file:' + U.file.name : U.areaMode === 'view' ? 'view' : 'drawn' });
+      const blk = await LC().plan(s, a.box, { signal: ac.signal, onProgress: prog, from: U.areaMode === 'file' && U.file ? 'file:' + U.file.name : U.areaMode === 'view' ? 'view' : U.areaMode === 'aoi' ? 'aoi' : 'drawn' });
       const R = await LC().build(blk, { signal: ac.signal, onProgress: prog });
       if (ac.signal.aborted) throw new DOMException('Stopped', 'AbortError');
       U.busy = false; U.abort = null; U.open = false;
-      await U.ctx.use(LC().asMap(R), U.areaMode === 'file' ? U.file : null);
+      await U.ctx.use(LC().asMap(R), U.areaMode === 'file' ? U.file : null, U.areaMode === 'aoi');   // the area of interest stays when the map was read for it
       PV.toast('Map ready. The sampling record keeps where it came from, so Compare can load it again.', 5000);
     } catch (e) {
       U.busy = false; U.abort = null;

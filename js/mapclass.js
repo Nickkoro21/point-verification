@@ -162,6 +162,25 @@
     geom();
     return out;
   }
+  /* the JSON metadata that refers to a table of a GeoPackage (gpkg_metadata, mime type application/json), or null.
+     A copy saved again by GDAL (QGIS "Save as", ogr2ogr) keeps only GDAL's own row (text/xml, <MDI key="...">), which
+     holds the JSON as GPKG_METADATA_ITEM_n, or at least its items with the keys in capitals: these are read too. */
+  function gpkgJsonMetadata(db, table) {
+    try {
+      if (!q(db, "SELECT 1 AS x FROM sqlite_master WHERE type='table' AND name='gpkg_metadata_reference'").length) return null;
+      const rows = q(db, "SELECT m.metadata AS j, m.mime_type AS t FROM gpkg_metadata m JOIN gpkg_metadata_reference r ON r.md_file_id = m.id WHERE r.table_name = ? ORDER BY m.id", [table]);
+      for (const r of rows) if (r.t === 'application/json') { const j = JSON.parse(r.j); if (j && typeof j === 'object') return j; }
+      const unxml = (v) => v.replace(/&(lt|gt|quot|apos|amp);/g, (m, k) => ({ lt: '<', gt: '>', quot: '"', apos: "'", amp: '&' }[k]));
+      for (const r of rows) {
+        if (typeof r.j !== 'string' || r.j.indexOf('<MDI') < 0) continue;
+        const items = {}, re = /<MDI key="([^"]+)">([\s\S]*?)<\/MDI>/g; let m;
+        while ((m = re.exec(r.j))) items[unxml(m[1])] = unxml(m[2]);
+        for (const k of Object.keys(items)) if (/^GPKG_METADATA_ITEM_\d+$/.test(k)) { try { const j = JSON.parse(items[k]); if (j && typeof j === 'object' && j.purpose) return j; } catch (e) { /* not JSON */ } }
+        if (items.PURPOSE) { const j = {}; for (const k of Object.keys(items)) j[k.toLowerCase()] = /^(POLYGONS|TOTAL_AREA_HA)$/.test(k) && Number.isFinite(+items[k]) ? +items[k] : items[k]; return j; }
+      }
+    } catch (e) { /* no metadata this page can read */ }
+    return null;
+  }
   function geojsonPolygons(g) {
     if (!g) return [];
     const ring = (r) => { const a = new Float64Array(r.length * 2); r.forEach((p, i) => { a[2 * i] = +p[0]; a[2 * i + 1] = +p[1]; }); return a; };
@@ -195,7 +214,8 @@
     if (name.endsWith('.geojson') || name.endsWith('.json')) {
       const gj = JSON.parse(new TextDecoder('utf-8').decode(buf));
       const list = gj.type === 'FeatureCollection' ? gj.features : gj.type === 'Feature' ? [gj] : [];
-      V = Object.assign({ format: 'GeoJSON', crs: geojsonCrs(gj) }, fromGeojsonFeatures(list));
+      /* aoiMeta: the file-level metadata of an area of interest saved by sample.html (js/aoidraw.js) */
+      V = Object.assign({ format: 'GeoJSON', crs: geojsonCrs(gj), aoiMeta: gj.metadata && typeof gj.metadata === 'object' ? gj.metadata : null }, fromGeojsonFeatures(list));
     } else if (name.endsWith('.zip')) {
       let gj = await shp(buf);
       if (Array.isArray(gj)) gj = gj.find((g) => g.features.some((f) => geojsonPolygons(f.geometry).length)) || gj[0];
@@ -224,7 +244,7 @@
           const attrs = {}; fields.forEach((k) => { attrs[k] = r[k]; });
           feats.push({ attrs, polys });
         }
-        V = { format: 'GeoPackage', layer: L.t, layerNames: layers.map((l) => l.t), fields, feats, skipped, crs };
+        V = { format: 'GeoPackage', layer: L.t, layerNames: layers.map((l) => l.t), fields, feats, skipped, crs, aoiMeta: gpkgJsonMetadata(db, L.t) };
       } finally { db.close(); }
     } else throw new Error('Unknown map format. Use a GeoTIFF, or polygons as GeoJSON, a zipped Shapefile or a GeoPackage.');
     if (!V.feats.length) throw new Error('No polygons in this file.');
@@ -361,5 +381,5 @@
 
   PV.mapclass = { pixelText, AREA_MAX_PIXELS, AUTHALIC_RADIUS_M, DEG_AREA_TEXT, zoneArea, HASH_MAX_BYTES, WORLDCOVER, hashFile, openRaster, sampleRaster, rasterAreas, openVector, sampleVector, vectorAreas, overlapProbe, OVERLAP_PROBE_N,
     /* added for sample.html */
-    classGrid, rowAreaFn, inRing, inPolys, ringArea, geojsonPolygons };
+    classGrid, rowAreaFn, inRing, inPolys, ringArea, geojsonPolygons, loadSql };
 })();

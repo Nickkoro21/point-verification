@@ -64,9 +64,9 @@
           <tbody>
             <tr><th scope="row">Design a sample</th>
               <td>A classified map.</td>
-              <td>An area of interest. Expected accuracy of each class, a minimum distance between points, spare points.</td>
+              <td>An area of interest (a file, or polygons drawn on the map). Expected accuracy of each class, a minimum distance between points, spare points.</td>
               <td>Map: GeoTIFF of class codes (.tif, .tiff), or polygons with a class field as GeoJSON, zipped Shapefile or GeoPackage.</td>
-              <td>The points for interpreters (<code>*_sample_interpreters.csv</code>), the full points as CSV and GeoJSON, and a sampling record (<code>*_sampling.json</code>).</td></tr>
+              <td>The points for interpreters (<code>*_sample_interpreters.csv</code>), the full points as CSV and GeoJSON, a sampling record (<code>*_sampling.json</code>) and a one-page sampling plan.</td></tr>
             <tr><th scope="row">Label points</th>
               <td>A raster image. A points file. At least two classes. An interpreter id (a pseudonym).</td>
               <td>A class list file in place of typing the classes.</td>
@@ -178,7 +178,7 @@
         <div class="q">You chose <b id="cfl"></b><span id="cfcw">, <b id="cfc"></b> confidence</span>.</div>
         <div class="row"><button class="btn pri" id="cfy">Save (Enter)</button><button class="btn" id="cfn">Change (Esc)</button></div>
       </div>
-      <div id="lnotewrap"><div class="muted">Note (optional)</div><textarea id="lnote" maxlength="500"></textarea></div>
+      <div id="lnotewrap"><label class="muted" for="lnote" style="display:block">Note (optional)</label><textarea id="lnote" maxlength="500"></textarea></div>
       <div class="nav"><button class="btn" id="lprev">Previous</button><button class="btn" id="lnext">Next</button></div>
       <button class="btn" data-go="done">Finish and export</button>
       <button class="btn" data-go="setup">Back to setup</button>

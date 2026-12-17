@@ -377,7 +377,8 @@
     const byCode = {};
     for (const t of R.obj.strata) { const a = t && +t.area_m2; if (t && t.code != null && Number.isFinite(a) && a > 0) byCode[String(t.code)] = a; }
     if (!Object.keys(byCode).length) return null;
-    const src = typeof R.obj.area_source === 'string' ? R.obj.area_source.trim() : '', aoi = R.obj.aoi && R.obj.aoi.name;
+    const src = typeof R.obj.area_source === 'string' ? R.obj.area_source.trim() : '', dr = R.obj.aoi && R.obj.aoi.drawn;
+    const aoi = R.obj.aoi && R.obj.aoi.name && (R.obj.aoi.name + (dr && +dr.polygons > 0 ? ' (' + dr.polygons + (+dr.polygons === 1 ? ' polygon' : ' polygons') + (typeof dr.geometry_sha256 === 'string' ? ', geometry SHA-256 ' + dr.geometry_sha256.slice(0, 12) + '…' : '') + ')' : ''));
     return { byCode, unit: 'm2', approximate: /approx/i.test(src), level: 'sampling record', fromRecord: true,
       how: 'Class areas taken from the sampling record ' + R.name + (src ? ', where they were measured as: ' + src.replace(/[.\s]+$/, '') : '') + '.' + (aoi ? ' They cover the area of interest ' + aoi + ' only.' : '') };
   }
@@ -718,7 +719,10 @@
     }).join('');
     if ($('stepLegend')) $('stepLegend').innerHTML = PV.guide.legend();
     $('stepList').querySelectorAll('[data-step]').forEach((b) => (b.onclick = () => { S.step = +b.dataset.step; renderStep(); }));
-    const fwPlain = S.step === 0 && (!S.map || (PV.lcpanel && PV.lcpanel.cardShown(S)));   // step 1: plain until a map is open, and while the card of a ready map asks to load it
+    /* one primary button per step. Continue is plain: in step 1 until a map is open and while the card of a ready map asks to load it;
+       in step 2 until labels are open; in step 4 until the mapping is confirmed; in step 5 while the class areas wait to be measured */
+    const fwPlain = (S.step === 0 && (!S.map || (PV.lcpanel && PV.lcpanel.cardShown(S)))) || (S.step === 1 && !S.labels.length) || (S.step === 3 && !S.mappingConfirmed) ||
+      (S.step === 4 && S.design === 'strat' && S.areaSource === 'computed' && !S.areas);
     $('stepBody').innerHTML = BODY[S.step]() + '<div class="foot">' + (S.step > 0 ? '<button class="btn" id="bk">Back</button>' : '') + (S.step < 5 ? '<button class="btn' + (fwPlain ? '' : ' pri') + '" id="fw">Continue</button>' : '') + '</div>';
     if ($('bk')) $('bk').onclick = () => { S.step--; renderStep(); };
     if ($('fw')) $('fw').onclick = () => { S.step++; renderStep(); };
@@ -782,9 +786,9 @@
           '<tr><td class="k">Colour table</td><td>' + (M.hasPalette ? 'yes, used for the class colours' : 'none') + '</td></tr>';
       } else {
         h += '<tr><td class="k">Kind</td><td>Polygons, ' + esc(M.format) + ', ' + M.feats.length + ' features</td></tr>';
-        if (M.layerNames && M.layerNames.length > 1) h += '<tr><td class="k">Layer</td><td><select class="inp" id="mlayer">' + M.layerNames.map((l) => '<option' + (l === M.layer ? ' selected' : '') + '>' + esc(l) + '</option>').join('') + '</select></td></tr>';
+        if (M.layerNames && M.layerNames.length > 1) h += '<tr><td class="k">Layer</td><td><select class="inp" id="mlayer" aria-label="Layer">' + M.layerNames.map((l) => '<option' + (l === M.layer ? ' selected' : '') + '>' + esc(l) + '</option>').join('') + '</select></td></tr>';
         else if (M.layer) h += '<tr><td class="k">Layer</td><td>' + esc(M.layer) + '</td></tr>';
-        h += '<tr><td class="k">Class field</td><td><select class="inp" id="mfield"><option value="">choose…</option>' + M.fields.map((f) => '<option' + (f === M.classField ? ' selected' : '') + '>' + esc(f) + '</option>').join('') + '</select> <span class="muted">the field that holds the class of each polygon</span></td></tr>';
+        h += '<tr><td class="k">Class field</td><td><select class="inp" id="mfield" aria-label="Class field"><option value="">choose…</option>' + M.fields.map((f) => '<option' + (f === M.classField ? ' selected' : '') + '>' + esc(f) + '</option>').join('') + '</select> <span class="muted">the field that holds the class of each polygon</span></td></tr>';
       }
       h += (M.source ? '<tr><td class="k">Source</td><td>' + esc(PV.landcover.summary(M.source)) + ', held in memory</td></tr><tr><td class="k">Licence</td><td>' + esc(PV.landcover.creditLine(M.source)) + '</td></tr>'
         : '<tr><td class="k">File</td><td>' + esc(M.name) + ', ' + sizeText(M.size) + '</td></tr>') +
@@ -794,7 +798,7 @@
     /* 2 labels */
     () => {
       let h = '<h2>Reference labels</h2><p class="sub muted">The labels CSV of each interpreter, as exported by Point Verification. Add the matching project record (<code>*_record.json</code>) as well when you have it: it carries the seed, the class list and the coordinate system of the points. If the points were made with "Design a sample", add its sampling record (<code>*_sampling.json</code>) too.</p>' +
-        '<div class="drop" id="ldrop"><label class="btn pri" for="lfile">Choose labels and records</label><input type="file" id="lfile" accept=".csv,.json,.geojson" multiple hidden>' +
+        '<div class="drop" id="ldrop"><label class="btn' + (S.labels.length ? '' : ' pri') + '" for="lfile">Choose labels and records</label><input type="file" id="lfile" accept=".csv,.json,.geojson" multiple hidden>' +
         '<span class="muted">several files at once, or drop them here</span></div>';
       if (S.labelsErr) h += '<div class="err">' + esc(S.labelsErr) + '</div>';
       let sp = '';
@@ -856,12 +860,12 @@
             : how === 'preset' ? '<span class="tag warn">name from the preset, confirm</span><div class="muted">Map class ' + esc(c) + ' is named ' + esc(S.codeNames[c]) + ' by the ESA WorldCover preset, not by the file. Labels you named ' + esc(t) + ': matched by suggestion, confirm.</div>'
             : how === 'suggested' ? '<span class="tag warn">suggested, names differ</span><div class="muted">Labels you named ' + esc(t) + ' and map class ' + esc(showCode(c)) + ': matched by suggestion, confirm.</div>'
             : '<span class="tag">chosen by you</span>';
-          return '<tr' + (at[c] ? '' : ' class="nop"') + '><td>' + swatch(c) + '<b>' + esc(c) + '</b></td><td><input class="inp w" data-nm="' + esc(c) + '" value="' + esc(S.codeNames[c] || '') + '" placeholder="' + (/^-?\d+$/.test(c) ? 'name' : 'same as the class') + '"></td>' +
-            '<td class="r num">' + (at[c] || 0) + '</td><td><select class="inp" data-map="' + esc(c) + '">' + opts(t) + '</select></td><td>' + msg + '</td></tr>';
+          return '<tr' + (at[c] ? '' : ' class="nop"') + '><td>' + swatch(c) + '<b>' + esc(c) + '</b></td><td><input class="inp w" data-nm="' + esc(c) + '" aria-label="Name of map class ' + esc(c) + '" value="' + esc(S.codeNames[c] || '') + '" placeholder="' + (/^-?\d+$/.test(c) ? 'name' : 'same as the class') + '"></td>' +
+            '<td class="r num">' + (at[c] || 0) + '</td><td><select class="inp" data-map="' + esc(c) + '" aria-label="Reference class for map class ' + esc(c) + '">' + opts(t) + '</select></td><td>' + msg + '</td></tr>';
         }).join('') + '</tbody></table>';
       const unm = Object.keys(at).filter((c) => !S.mapping[c]);
       if (!Object.keys(at).length) return h + '<div class="note">No point has a map class, so there is nothing to confirm. Check the coordinate systems in steps 1 and 2.</div>';
-      h += '<div class="confirmrow"><button class="btn pri" id="confirmMap"' + (unm.length ? ' disabled' : '') + '>' + (S.mappingConfirmed ? 'Mapping confirmed' : 'I have checked this mapping') + '</button>' +
+      h += '<div class="confirmrow"><button class="btn' + (S.mappingConfirmed ? '' : ' pri') + '" id="confirmMap"' + (unm.length ? ' disabled' : '') + '>' + (S.mappingConfirmed ? 'Mapping confirmed' : 'I have checked this mapping') + '</button>' +
         '<span class="muted">' + (unm.length ? 'Choose a reference class for every map class that has points.' : S.mappingConfirmed ? 'Changing a row asks you to confirm again.' : 'The report stays locked until you confirm.') + '</span></div>';
       return h;
     },

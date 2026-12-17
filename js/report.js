@@ -616,6 +616,14 @@
     return h;
   }
 
+  /* polygons drawn on the map that a sampling record holds inline (aoi.drawn, sample.html 0.4.3 and later) */
+  function drawnAoiText(d) {
+    if (!d || typeof d !== 'object' || !(+d.polygons > 0)) return '';
+    const ha = (v) => (+v).toLocaleString('en-US', { maximumFractionDigits: +v >= 100 ? 0 : 1 });
+    const n = +d.polygons, inside = Number.isFinite(+d.map_area_inside_ha) && ((d.overlaps || []).length || (d.outside_map || []).length) ? ', <span class="num">' + esc(ha(d.map_area_inside_ha)) + '</span> ha of the map inside them' : '';
+    return ': <span class="num">' + n + '</span> ' + (n === 1 ? 'polygon' : 'polygons') + (Number.isFinite(+d.total_area_ha) ? ', <span class="num">' + esc(ha(d.total_area_ha)) + '</span> ha' : '') + inside +
+      (typeof d.geometry_sha256 === 'string' ? '; SHA-256 of the geometry (' + esc(d.geometry_canonical || 'pv-aoi-1') + ') ' + esc(d.geometry_sha256) : '');
+  }
   /* the sampling record under "Data and provenance": what was planned, and how it fits the files of this report */
   function samplingBlock(M) {
     const Sm = M.sampling, o = Sm.obj, d = o.design || {}, mp = o.map || {}, pf = o.points_file || {};
@@ -634,7 +642,7 @@
       row('Spare points', (() => { const sr = d.spare_rule; if (sr && (sr.mode === 'none' || (sr.mode === 'percent' && !(+sr.percent > 0)))) return 'none'; if (sr && sr.mode === 'percent') return esc(sr.percent + ' % of the planned points' + (d.type === 'stratified-random' ? ' of each class' : '') + ', at least ' + sr.min_per_class) + (d.n_spare_planned != null ? ', <span class="num">' + esc(d.n_spare_planned) + '</span> in total' : '');
         const v = val(d.backups_per_class); return v == null ? null : +d.backups_per_class === 0 ? 'none' : v + (d.type === 'stratified-random' ? ' per class' : ' in total'); })()) +
       row('Class areas measured as', o.area_source ? esc(o.area_source) : null) +
-      row('Area of interest', o.aoi && o.aoi.name ? esc(o.aoi.name) : 'none, the whole map') +
+      row('Area of interest', o.aoi && o.aoi.name ? esc(o.aoi.name) + drawnAoiText(o.aoi.drawn) : 'none, the whole map') +
       (Array.isArray(o.excluded) && o.excluded.length ? row('Map classes left out of the sample', esc(o.excluded.map((c) => (c && c.name ? c.code + ' ' + c.name : String(c && c.code))).join(', '))) : '') +
       row('Map named in the record', (mp.name ? esc(mp.name) + ': ' : '') + fit) +
       row('Points file named in the record', pf.name ? esc(pf.name) + (pf.rows != null ? ', <span class="num">' + esc(pf.rows) + '</span> rows' : '') + (o.points_geojson && o.points_geojson.name ? '; the same points as GeoJSON: ' + esc(o.points_geojson.name) : '') + (o.points_interpreters && o.points_interpreters.name ? '; for interpreters: ' + esc(o.points_interpreters.name) : '') : null) +
@@ -918,5 +926,5 @@
     return text;
   }
 
-  PV.report = { UNCLEAR, KEEP, EXCLUDE, POINTS_FILES, KEEP_SUFFIX, TOP_CONFUSED, SHEET, REFS, FIG, GROUP, DRAFT_WORD, INCOMPLETE_WORD, build, html, fitted, measureFigure, tablesCsv, tableRows, disagreementsCsv, unfinished, imageryText };
+  PV.report = { UNCLEAR, KEEP, EXCLUDE, POINTS_FILES, KEEP_SUFFIX, TOP_CONFUSED, SHEET, REFS, FIG, GROUP, DRAFT_WORD, INCOMPLETE_WORD, build, html, fitted, measureFigure, tablesCsv, tableRows, disagreementsCsv, unfinished, imageryText, drawnAoiText };
 })();

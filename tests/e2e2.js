@@ -3,7 +3,9 @@ const OUT = path.join(__dirname, '_shots'); const EDGE = 'C:/Program Files (x86)
 const RAS = path.resolve(__dirname, '..', 'demo') + '/' + 'landsat9_c2l2_lesvos_demo.tif', PTS = path.resolve(__dirname, '..', 'demo') + '/' + 'points_demo_latlon.csv', CLS = path.resolve(__dirname, '..', 'demo') + '/' + 'classes_demo.json';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 (async () => {
-  const b = await puppeteer.launch({ executablePath: EDGE, headless: 'new', defaultViewport: { width: 1440, height: 1000 } });
+  const b = await puppeteer.launch({ executablePath: EDGE, headless: 'new', timeout: 180000, defaultViewport: { width: 1440, height: 1000 } });
+  /* a loaded machine: up to 180 s for the browser and 120 s for a page to load (puppeteer waits 30 s by default) */
+  { const np = b.newPage.bind(b); b.newPage = async () => { const pg = await np(); pg.setDefaultNavigationTimeout(120000); return pg; }; }
   const errs = []; const mk = async () => { const p = await b.newPage(); p.on('pageerror', (e) => errs.push(e.message)); p.on('console', (m) => m.type() === 'error' && errs.push(m.text())); await p.goto('file:///' + path.resolve(__dirname, '..', 'index.html').replace(/\\/g, '/')); return p; };
   const W = (p, e) => p.waitForFunction(e, { timeout: 120000, polling: 200 });
   const step = async (p, i) => { await p.click('[data-step="' + i + '"]'); await sleep(150); };

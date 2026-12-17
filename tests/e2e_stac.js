@@ -166,7 +166,9 @@ async function handle(req) {
   /* no --allow-file-access-from-files here (the other tests use it): with it a file:// page sends "Origin: file://",
      and reads from the Earth Search bucket come back empty (204). A browser as people use it sends "Origin: null",
      which works. */
-  const browser = await puppeteer.launch({ executablePath: EDGE, headless: 'new', args: [], defaultViewport: { width: 1440, height: 1000 } });
+  const browser = await puppeteer.launch({ executablePath: EDGE, headless: 'new', timeout: 180000, args: [], defaultViewport: { width: 1440, height: 1000 } });
+  /* a loaded machine: up to 180 s for the browser and 120 s for a page to load (puppeteer waits 30 s by default) */
+  { const np = browser.newPage.bind(browser); browser.newPage = async () => { const pg = await np(); pg.setDefaultNavigationTimeout(120000); return pg; }; }
   const errs = [];
   async function openPage(url, mocked) {
     const p = await browser.newPage();

@@ -67,11 +67,12 @@
     return Math.sqrt(MAX_PX) * pm / 1000;
   }
   /* null when the area fits, else the message that says what to do. a: a box already moved onto -180..180
-     (PV.wrapLonBox); how: 'draw', 'view' (this map view) or 'file' (an area file), for the action the message names */
-  const SMALLER = { draw: 'Draw a smaller area.', view: 'Zoom in, or draw a smaller area.', file: 'Use a smaller area file, or draw an area.' };
-  const LARGER = { draw: 'Draw an area', view: 'Zoom out, or draw an area', file: 'Use a larger area file, or draw an area' };
+     (PV.wrapLonBox); how: 'draw', 'view' (this map view), 'file' (an area file) or 'aoi' (the area of interest of step 2), for the
+     action the message names */
+  const SMALLER = { draw: 'Draw a smaller area.', view: 'Zoom in, or draw a smaller area.', file: 'Use a smaller area file, or draw an area.', aoi: 'Choose Draw on the map and draw a smaller area.' };
+  const LARGER = { draw: 'Draw an area', view: 'Zoom out, or draw an area', file: 'Use a larger area file, or draw an area', aoi: 'Choose Draw on the map and draw an area' };
   function areaProblem(src, a, how) {
-    how = how === 'view' || how === 'file' ? how : 'draw';
+    how = how === 'view' || how === 'file' || how === 'aoi' ? how : 'draw';
     if (PV.crossesAntimeridian(a)) return 'Draw an area that does not cross the 180° meridian.';
     const [nx, ny] = pixelsOf(src, a);
     if (nx * ny > MAX_PX) {
@@ -81,7 +82,7 @@
     if (Math.min(nx, ny) < MIN_PX) { const m = kmText(MIN_PX * (src.deg ? 10 : src.px) / 1000); return 'Your area is ' + sizeText(a) + '. ' + LARGER[how] + ' of at least ' + m + ' × ' + m + ' km: a sample needs room.'; }
     return null;
   }
-  const howOf = (from) => (/^file:/.test(from || '') ? 'file' : from === 'view' ? 'view' : 'draw');
+  const howOf = (from) => (/^file:/.test(from || '') ? 'file' : from === 'view' ? 'view' : from === 'aoi' ? 'aoi' : 'draw');
   const areaText = (src, a) => 'Your area: ' + sizeText(a) + '. Up to about ' + kmText(sideKm(src, a)) + ' × ' + kmText(sideKm(src, a)) + ' km here.';
 
   /* ---------------- search ---------------- */
@@ -188,7 +189,7 @@
   };
 
   /* The source block: the tiles, the grid of the window and the class table. Opens the header of every tile (signed),
-     so the grid comes from the files themselves. area: [w, s, e, n]; o: {signal, onProgress, from: 'drawn'|'view'|'file:name'} */
+     so the grid comes from the files themselves. area: [w, s, e, n]; o: {signal, onProgress, from: 'drawn'|'view'|'aoi'|'file:name'} */
   async function plan(src, area, o) {
     o = o || {};
     const prog = o.onProgress || (() => {}), how = howOf(o.from);

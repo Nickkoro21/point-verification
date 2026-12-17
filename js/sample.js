@@ -1,7 +1,7 @@
 /* Point Verification: sampling design page. State, steps and checks for designing a sample of points on a classified map. AGPL-3.0-or-later */
 (function () {
   'use strict';
-  const PV = window.PV, $ = PV.$, esc = PV.esc, MC = PV.mapclass, SP = PV.sampling, GPAGE = 'sample';
+  const PV = window.PV, $ = PV.$, esc = PV.esc, MC = PV.mapclass, SP = PV.sampling, AD = PV.aoidraw, GPAGE = 'sample';
 
   const STEPS = ['Classified map', 'Area of interest', 'Classes', 'Design', 'Constraints', 'Draw and export'];
   const STATUS = ['required', 'optional', 'check', 'check', 'check', 'required'];   // the design has defaults: the points can be drawn without opening it
@@ -20,6 +20,7 @@
     step: 0, visited: new Set([0]),
     map: null, mapCrs: null, mapErr: '', mapBusy: false,
     aoi: null, aoiErr: '', aoiBusy: false,
+    drawn: { open: false, polys: [], sum: '', over: [], src: null, ask: -1, err: '', dirty: false, pending: null },   // polygons drawn on the map in step 2 (js/aoidraw.js); over: pairs that overlap; src: the file or record they were opened from, while unchanged; dirty: changed since the last save or sampling record; pending: a file that would replace them, waiting for an answer
     grid: null, mask: null, rowArea: null, vec: null, areas: null, areaState: 'idle', areaMsg: '',
     classes: [], preset: false, classList: null,   // classList: {file, how, n, unknown, missing, err} after "Load names from a class list"
     design: { type: 'stratified-random', alloc: 'compromise', targetSe: DEFAULT_SE, nUser: null, mUser: null, custom: {} },
@@ -29,6 +30,9 @@
   };
   PV.smpState = S;
   let token = 0, drawToken = 0;
+  /* code -> every class this map has shown, as last set (name, colour, in the sample, expected accuracy). An area of
+     interest drawn on the map changes with every corner: a class that it leaves out for a while comes back as it was. */
+  let seen = {};
 
   /* ---------------------------------------------- small helpers ---------------------------------------------- */
   const num = (v) => parseFloat(String(v).replace(',', '.'));
@@ -212,6 +216,7 @@
   /* ---------------------------------------------- loading ---------------------------------------------- */
   async function openMap(file, opts) {
     if (PV.lcpanel) PV.lcpanel.stopBuild();   // a ready map still being built never replaces the file opened here
+    gridCache = { M: null, g: null }; seen = {};
     S.mapErr = ''; S.mapBusy = true; rerender();
     try {
       const isTif = /\.tiff?$/i.test(file.name);
@@ -225,25 +230,122 @@
     measure();
   }
   /* a ready land cover map (js/lcpanel.js): taken like an opened file; an area file becomes the area of interest too */
-  async function useReadyMap(M, aoiFile) {
+  async function useReadyMap(M, aoiFile, keepAoi) {
+    gridCache = { M: null, g: null }; seen = {};
     S.mapErr = ''; S.map = M; S.mapCrs = M.crs || null;
     S.classes = []; S.preset = false; S.classList = null; S.design.custom = {}; S.design.nUser = null; S.design.mUser = null; S.carry = [];
-    if (!aoiFile && S.aoi && S.aoi.fromReadyMap) { S.aoi = null; S.aoiErr = ''; }   // the area file of an earlier ready map does not belong to this one
+    if (!aoiFile && !keepAoi && S.aoi && S.aoi.fromReadyMap) { S.aoi = null; S.aoiErr = ''; }   // the area file of an earlier ready map does not belong to this one
     invalidateAreas(); rerender();
     if (aoiFile) { await openAoi(aoiFile); if (S.aoi) S.aoi.fromReadyMap = true; } else measure();
+  }
+  /* a sampling record given as the area of interest: the polygons drawn on the map that it holds inline */
+  async function recordPolygons(file) {
+    if (!/\.json$/i.test(file.name) || file.size > 50e6) return null;
+    let j = null; try { j = JSON.parse(await file.text()); } catch (e) { return null; }   // not JSON: the vector reader says why
+    if (!j || j.kind !== 'point-verification-sampling') return null;
+    const own = AD ? await AD.fromRecord(j) : null;
+    if (!own) throw new Error(j.aoi ? 'This sampling record holds no polygons drawn on the map. Open the area file it names: ' + j.aoi.name + '.' : 'This sampling record has no area of interest.');
+    return own;
   }
   async function openAoi(file) {
     S.aoiErr = ''; S.aoiBusy = true; rerender();
     try {
       if (/\.tiff?$/i.test(file.name)) throw new Error('The area of interest has to be polygons (GeoJSON, zipped Shapefile or GeoPackage), not a raster.');
-      const V = await MC.openVector(file);
-      S.aoi = { name: V.name, size: V.size, sha256: V.sha256, format: V.format, feats: V.feats, nPolys: V.feats.reduce((a, f) => a + f.polys.length, 0), crs: V.crs || null, assumed: !V.crs };
+      const rec = await recordPolygons(file), V = rec ? null : await MC.openVector(file);
+      const own = rec || (AD ? await AD.fromVector(V) : null);   // polygons saved here: they open as drawn polygons, with their names and notes
+      S.drawn.pending = null;
+      if (own && S.drawn.dirty && S.drawn.polys.length) {           // polygons drawn here and not saved: ask before they are replaced
+        S.drawn.pending = { file, own, rec: !!rec, V }; S.aoiBusy = false; rerender(); return;
+      }
+      if (own) await takeOwn(file, own, !!rec, V);
+      else {
+        S.aoi = { name: V.name, size: V.size, sha256: V.sha256, format: V.format, feats: V.feats, nPolys: V.feats.reduce((a, f) => a + f.polys.length, 0), crs: V.crs || null, assumed: !V.crs };
+        S.drawn.open = false;
+      }
       PV.guide.setSkipped(GPAGE, 1, false);
-    } catch (e) { S.aoi = null; S.aoiErr = e.message || String(e); }
+    } catch (e) { S.aoi = null; S.aoiErr = e.message || String(e); S.drawn.open = false; }
     S.aoiBusy = false; S.carry = []; invalidateAreas(); rerender();
     measure();
   }
-  function removeAoi() { S.aoi = null; S.aoiErr = ''; S.carry = []; invalidateAreas(); rerender(); measure(); }
+  /* the polygons of a file saved here, or of a sampling record, in the place of those drawn in the page */
+  async function takeOwn(file, own, rec, V) {
+    const D = S.drawn;
+    D.polys.length = 0; own.polys.forEach((p) => D.polys.push(p));
+    D.src = { kind: rec ? 'record' : 'file', name: file.name, size: file.size, sha256: rec ? null : V.sha256, crsSource: rec ? 'from the sampling record' : V.crs.source, match: own.match,
+      version: own.meta ? own.meta.app_version : '', saved: own.meta ? String(own.meta.created_utc || '').slice(0, 10) : '' };
+    D.open = true; D.ask = -1; D.err = ''; D.dirty = false; D.pending = null;
+    if (DT) DT.setPolys(D.polys);
+    await drawnAoi();
+  }
+  /* the answer to "Replace the polygons drawn here?" */
+  async function answerPending(replace) {
+    const D = S.drawn, q = D.pending; D.pending = null;
+    if (!q || !replace) { rerender(); return; }
+    S.aoiErr = '';
+    await takeOwn(q.file, q.own, q.rec, q.V);
+    PV.guide.setSkipped(GPAGE, 1, false);
+    S.carry = []; invalidateAreas(); rerender(); measure();
+  }
+  /* Remove takes the area of interest away. Polygons drawn on the map stay in the page: the link brings them back. */
+  function removeAoi() { S.aoi = null; S.aoiErr = ''; S.drawn.open = false; S.carry = []; invalidateAreas(); rerender(); measure(); }
+
+  /* ---- an area of interest drawn on the map (js/aoidraw.js) ---- */
+  let DT = null, drawnTok = 0;                             // the drawing tool on the map of the step
+  const drawOn = () => S.step === 1 && S.drawn.open && !!S.map;
+  /* step 2: Choose the polygons is the primary button while there is nothing to continue with */
+  const aoiLeads = () => !!S.map && !S.aoi && !S.drawn.open && !PV.guide.isSkipped(GPAGE, 1);
+  const drawingAoi = () => !!(S.aoi && S.aoi.drawn) && drawOn();   // the drawing tool shows the polygons itself
+  /* the drawn polygons as the area of interest: the same object a file gives, so the rest of the page needs no second path */
+  async function drawnAoi() {
+    const D = S.drawn, my = ++drawnTok, sum = D.polys.length ? await AD.checksum(D.polys) : '';
+    if (my !== drawnTok) return false;
+    D.sum = sum; D.over = AD.overlaps(D.polys);
+    const f = D.src && D.src.kind === 'file' ? D.src : null;
+    if (D.polys.length) S.aoi = { drawn: true, name: f ? f.name : 'drawn on the map', size: f ? f.size : null, sha256: f ? f.sha256 : sum, geomSha: sum, format: f ? 'Saved here' : 'Drawn on the map',
+      feats: AD.toFeats(D.polys), nPolys: D.polys.length, crs: PV.crs.fromEpsg(4326, D.src ? D.src.crsSource : 'drawn on the map'), assumed: false };
+    else if (S.aoi && S.aoi.drawn) S.aoi = null;
+    return true;
+  }
+  /* after every change made with the drawing tool (a polygon closed, a corner moved, added or removed, a polygon deleted) */
+  async function applyDrawn() {
+    const D = S.drawn; D.src = null; D.ask = -1; D.err = '';                 // changed here: no longer the file it was opened from
+    if (!(await drawnAoi())) return;
+    if (D.polys.length) PV.guide.setSkipped(GPAGE, 1, false);
+    S.aoiErr = ''; S.carry = []; invalidateAreas(); rerender(); measure();
+  }
+  /* a name or a note changed: the geometry and the points stay, the record of a sample already drawn is written again */
+  async function renameDrawn() {
+    const D = S.drawn, had = !!D.src; D.src = null; D.dirty = true;
+    if (!(S.aoi && S.aoi.drawn)) return;
+    if (had) { S.aoi.name = 'drawn on the map'; S.aoi.size = null; S.aoi.sha256 = D.sum; S.aoi.format = 'Drawn on the map'; S.aoi.crs = PV.crs.fromEpsg(4326, 'drawn on the map'); }
+    S.aoi.feats.forEach((f, i) => { f.attrs.name = D.polys[i].name; f.attrs.note = D.polys[i].note; });
+    if (S.draw.state === 'done' && S.out) await buildOut();
+    setTimeout(had ? rerender : renderChecks, 0);          // after the focus has moved on: drawing the step again inside the change event would drop it
+  }
+  function drawTool() {
+    if (DT || !AD || !mapView()) return DT;
+    DT = AD.tool(MV.map, { change: () => { S.drawn.dirty = true; applyDrawn(); }, state: syncDrawBar, ask: (i) => { S.drawn.ask = i; rerender(); const b = $('adDelYes'); if (b) b.focus({ preventScroll: true }); } });
+    DT.setPolys(S.drawn.polys);
+    return DT;
+  }
+  /* the button of the drawing tool and the marked row, without drawing the step again (the tool writes its own hint on the map) */
+  function syncDrawBar() {
+    if (!DT) return;
+    const T = DT.T, b = $('adDraw'), m = $('adErr');
+    if (b) b.textContent = T.drawing ? 'Stop drawing' : T.polys.length ? 'Draw another polygon' : 'Draw a polygon';
+    if (m) { m.className = S.drawn.err ? 'note fail' : 'hidden'; m.textContent = S.drawn.err; }
+    document.querySelectorAll('#adList tr[data-ad]').forEach((tr) => tr.classList.toggle('sel', +tr.dataset.ad === T.sel));
+  }
+  async function saveDrawn(kind) {
+    const D = S.drawn; if (!D.polys.length) return;
+    try {
+      const meta = AD.metadata(D.polys, await AD.checksum(D.polys)), name = stem() + '_aoi.' + (kind === 'gpkg' ? 'gpkg' : 'geojson');
+      if (kind === 'gpkg') PV.download(name, AD.toGpkg(await MC.loadSql(), D.polys, meta), 'application/geopackage+sqlite3');
+      else PV.download(name, AD.toGeojson(D.polys, meta), 'application/geo+json;charset=utf-8');
+      D.err = ''; D.dirty = false; PV.toast('Saved: ' + name + '. It opens here again with Choose the polygons.', 6000);
+    } catch (e) { D.err = 'The file could not be written: ' + (e.message || e) + '.'; }
+    syncDrawBar();
+  }
   const aoiCrs = () => (S.aoi ? S.aoi.crs || (S.mapCrs ? Object.assign({}, S.mapCrs, { source: 'assumed: same as the map' }) : null) : null);
   /* the polygons of the area of interest in the coordinate system of the map */
   function aoiPolys() {
@@ -259,6 +361,35 @@
     }
     if (![x0, y0, x1, y1].every(Number.isFinite)) throw new Error('The area of interest cannot be placed on the map with these coordinate systems.');
     return { polys: out, bbox: [x0, y0, x1, y1] };
+  }
+
+  /* polygons drawn on the map that lie wholly (out) or partly (part) outside the extent of the map: lists of numbers from 1 */
+  function drawnPlace() {
+    const res = { out: [], part: [] };
+    if (!(S.aoi && S.aoi.drawn && S.map)) return res;
+    let A = null; try { A = aoiPolys(); } catch (e) { return res; }
+    const b = mapBbox(); if (!A || !b) return res;
+    A.polys.forEach((rings, i) => {
+      const r = rings[0]; let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, off = false;
+      for (let k = 0; k < r.length; k += 2) {
+        const x = r[k], y = r[k + 1];
+        if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+        if (x < b[0] || x > b[2] || y < b[1] || y > b[3]) off = true;
+      }
+      if (x1 <= b[0] || x0 >= b[2] || y1 <= b[1] || y0 >= b[3]) res.out.push(i + 1); else if (off) res.part.push(i + 1);
+    });
+    return res;
+  }
+  const numList = (a) => (a.length === 1 ? 'polygon ' + a[0] : 'polygons ' + a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1]);
+  const insideLabel = () => (S.map && S.map.kind === 'raster' ? 'Map pixels inside' : 'Map area inside');   // pixel centres, not the outline of the polygons
+  /* the box around the area of interest in longitude and latitude [w, s, e, n], for "Use the area of interest" of the ready-map panel */
+  function aoiLonLatBox() {
+    const c = aoiCrs(); if (!S.aoi || !c || c.missingDef) return null;
+    try {
+      const tr = PV.crs.transformer(c, PV.crs.fromEpsg(4326)); let w = Infinity, s = Infinity, e = -Infinity, n = -Infinity;
+      for (const f of S.aoi.feats) for (const rings of f.polys) { const r = rings[0]; for (let i = 0; i < r.length; i += 2) { const t = tr(r[i], r[i + 1]); if (t[0] < w) w = t[0]; if (t[0] > e) e = t[0]; if (t[1] < s) s = t[1]; if (t[1] > n) n = t[1]; } }
+      return [w, s, e, n].every(Number.isFinite) && Math.abs(s) <= 90 && Math.abs(n) <= 90 ? [w, s, e, n] : null;
+    } catch (e) { return null; }
   }
 
   /* feature lookup for polygon maps: the class at a place is the class of the first feature found there, as in compare.html */
@@ -298,7 +429,9 @@
     return { codes, parts, classAt };
   }
 
-  /* class areas, restricted to the area of interest when there is one */
+  /* class areas, restricted to the area of interest when there is one. The class grid of a raster does not depend on
+     the area of interest, so it is read once per map: a polygon drawn on the map measures again after every change. */
+  let gridCache = { M: null, g: null };
   async function measure() {
     const M = S.map;
     if (!M || !crsOk() || (M.kind === 'vector' && !M.classField) || (M.kind === 'raster' && M.R.rotated)) { renderChecks(); return; }
@@ -310,9 +443,10 @@
       const byCode = {}, pixels = {};
       let how, approximate, source;
       if (M.kind === 'raster') {
-        const R = M.R, g = await MC.classGrid(M, (f) => { const e = $('aprog'); if (e && my === token) e.style.width = (f * 100) + '%'; });
+        const R = M.R, g = gridCache.M === M ? gridCache.g : await MC.classGrid(M, (f) => { const e = $('aprog'); if (e && my === token) e.style.width = (f * 100) + '%'; });
         if (my !== token) return;
         if (!g) { S.areaState = 'toolarge'; rerender(); return; }
+        gridCache = { M, g };
         const rowArea = MC.rowAreaFn(R, S.mapCrs, g.factor);
         const mask = A ? SP.polygonMask(A.polys, { x0: R.origin[0], y0: R.origin[1], dx: R.res[0] * g.fx, dy: R.res[1] * g.fy, w: g.w, h: g.h }) : null;
         const area = new Float64Array(g.codes.length), cnt = new Float64Array(g.codes.length);
@@ -362,7 +496,7 @@
   }
   /* the class table: codes found now, with what the user set before kept by code */
   function mergeClasses() {
-    const old = new Map(S.classes.map((c) => [c.code, c])), M = S.map;
+    const old = new Map(Object.keys(seen).map((k) => [k, seen[k]]).concat(S.classes.map((c) => [c.code, c]))), M = S.map;
     const codes = sortCodes(Object.keys(S.areas.byCode));
     const allWc = codes.length >= 2 && codes.every((c) => MC.WORLDCOVER[c]);
     if (allWc && declaresWorldCover() && !S.classes.length && !M.source) S.preset = true;
@@ -378,6 +512,7 @@
         include: o ? o.include : t ? t.include !== false : true, auto: !o && t ? t.include === false : o ? o.auto : false, U: o ? o.U : DEFAULT_U
       };
     });
+    S.classes.forEach((c) => { seen[c.code] = c; });
   }
   /* class names from a class list file, in the formats of the labelling page (JSON, or CSV with one class per line),
      plus an optional code column that ties each name to a map code */
@@ -417,7 +552,7 @@
     invalidateDraw();
   }
   function applyPreset() {
-    for (const c of S.classes) if (MC.WORLDCOVER[c.code]) { c.name = MC.WORLDCOVER[c.code][0]; c.nameSrc = 'preset'; if (!(S.map.kind === 'raster' && S.map.hasPalette)) c.colour = MC.WORLDCOVER[c.code][1]; }
+    for (const c of Object.keys(seen).map((k) => seen[k])) if (MC.WORLDCOVER[c.code]) { c.name = MC.WORLDCOVER[c.code][0]; c.nameSrc = 'preset'; if (!(S.map.kind === 'raster' && S.map.hasPalette)) c.colour = MC.WORLDCOVER[c.code][1]; }
     S.preset = true; invalidateDraw();
   }
 
@@ -578,7 +713,16 @@
     }
     const ex = S.classes.filter((c) => !c.include);
     if (ex.length) out.push('Left out of the sample' + (ex.every((c) => c.auto) ? ' (not land cover, left out by default): ' : ' by the user: ') + ex.map((c) => (c.name === c.code ? c.code : c.code + ' ' + c.name)).join(', ') + '. Shares and numbers of points refer to the other classes only.');
-    if (S.areas.aoi) out.push('Points were drawn only inside the area of interest (' + S.aoi.name + '); the class areas are those inside it.');
+    if (S.areas.aoi && S.aoi.drawn) {
+      out.push('Points were drawn only inside the area of interest' + (S.aoi.name === 'drawn on the map' ? '' : ' (' + S.aoi.name + ')') + ': ' + plural(S.aoi.nPolys, 'polygon') + ' drawn on the map, ' + ha(AD.totalArea(S.drawn.polys)) +
+        ' ha (geodesic area on the WGS 84 ellipsoid); the class areas are those inside it. The sampling record holds the polygons and a checksum of their geometry.');
+      /* overlaps and parts outside the map: the total of the polygons is then not the ground that was sampled */
+      const ov = S.drawn.over, pl = drawnPlace(), bits = [];
+      if (ov.length) bits.push((ov.length === 1 ? 'polygons ' : 'the pairs of polygons ') + ov.map((q) => (q[0] + 1) + ' and ' + (q[1] + 1)).join(', ') + ' overlap, so that total counts the shared ground twice');
+      if (pl.out.length) bits.push(numList(pl.out) + (pl.out.length === 1 ? ' lies' : ' lie') + ' outside the map');
+      if (pl.part.length) bits.push(numList(pl.part) + (pl.part.length === 1 ? ' lies' : ' lie') + ' partly outside the map');
+      if (bits.length) { const t = bits.join('; '); out.push(t.charAt(0).toUpperCase() + t.slice(1) + '. The map inside the polygons covers ' + ha(S.classes.reduce((a, c) => a + c.area, 0)) + ' ha' + (ov.length ? '; a place inside two polygons counts once' : '') + '.'); }
+    } else if (S.areas.aoi) out.push('Points were drawn only inside the area of interest (' + S.aoi.name + '); the class areas are those inside it.');
     if (D.cons.edge > 0) out.push('No point lies within ' + metres(D.cons.edge) + ' of the edge of the map extent' + (S.areas.aoi ? ' or of the area of interest' : '') + '. The class areas still include that strip.');
     if (P.type === 'systematic') {
       out.push('Systematic sample: a square grid with a random start and a spacing of ' + metres(+P.spacing.toFixed(2)) + ' (square root of the area divided by n). ' + int(D.nMain) + ' of its ' + int(D.nodes) + ' nodes fall on a class of the sample; the number asked for was ' + int(P.n) + '.');
@@ -593,6 +737,21 @@
     if (M.sha256 == null && !M.source) out.push('The map file is larger than ' + Math.round(MC.HASH_MAX_BYTES / 1048576) + ' MB, so its SHA-256 was not computed.');
     return out;
   }
+  /* the area of interest in the record. Polygons drawn on the map are held inline (aoi.drawn), as the GeoJSON that
+     "Save as GeoJSON" writes, with the checksum of their geometry: the sample can be made again without a file. sha256
+     is that of a file, so it is null unless the polygons were opened from a file and not changed since. */
+  function aoiRecord(when) {
+    const c = aoiCrs(), A = S.aoi, fromFile = !A.drawn || !!(S.drawn.src && S.drawn.src.kind === 'file');
+    const o = { name: A.name, sha256: fromFile ? A.sha256 : null, crs: { epsg: c.code ? +c.code : null, text: c.def || null, source: c.source || '' } };
+    if (A.drawn) {
+      const meta = AD.metadata(S.drawn.polys, A.geomSha, when);
+      const pl = drawnPlace();
+      /* total_area_ha: the sum of the polygons; map_area_inside_ha: the map inside them, what was sampled (overlaps once, nothing outside the map) */
+      o.drawn = { geometry_sha256: A.geomSha, geometry_canonical: AD.CANON, polygons: A.nPolys, total_area_ha: meta.total_area_ha, map_area_inside_ha: +(S.classes.reduce((a, c) => a + c.area, 0) / 1e4).toFixed(4),
+        overlaps: S.drawn.over.map((q) => [q[0] + 1, q[1] + 1]), outside_map: pl.out.concat(pl.part).sort((a, b) => a - b), geojson: AD.geojsonObject(S.drawn.polys, meta) };
+    }
+    return o;
+  }
   async function buildOut() {
     const D = S.draw, P = D.P, M = S.map, name = stem(), crsLabel = crsShort(S.mapCrs), dec = coordDecimals();
     const csv = SP.toCsv(D.pts, crsLabel, dec), geojson = SP.toGeojson(D.pts, crsLabel, dec, name + '_sample');
@@ -602,7 +761,7 @@
       kind: 'point-verification-sampling', version: 1, app: PV.APP, app_version: PV.VERSION, created_utc: D.created, seed: D.seed,
       map: { name: M.name, size: M.size, sha256: M.sha256 == null ? null : M.sha256, type: M.kind, crs: { epsg: S.mapCrs.code ? +S.mapCrs.code : null, text: S.mapCrs.def || null, source: S.mapCrs.source || '' },
         class_field: M.kind === 'vector' ? M.classField : null, pixel_size: M.kind === 'raster' ? [Math.abs(M.R.res[0]), Math.abs(M.R.res[1])] : null },
-      aoi: S.areas.aoi ? { name: S.aoi.name, sha256: S.aoi.sha256, crs: (() => { const c = aoiCrs(); return { epsg: c.code ? +c.code : null, text: c.def || null, source: c.source || '' }; })() } : null,
+      aoi: S.areas.aoi ? aoiRecord(D.created) : null,
       design: { type: P.type, allocation: P.alloc, n_total: D.nMain, target_se_oa: S.design.nUser == null && P.alloc !== 'custom' ? S.design.targetSe : null,
         min_distance_m: P.type === 'systematic' ? 0 : D.cons.minDist, edge_buffer_m: D.cons.edge,
         backups_per_class: P.type === 'systematic' ? 0 : D.cons.spareMode === 'number' ? D.cons.backups : P.strat ? null : D.sp.total,
@@ -707,7 +866,8 @@
       '<table class="kv"><tbody>' +
       '<tr><td>Classified map</td><td>' + esc(M.name) + ', ' + (M.kind === 'raster' ? 'raster ' + M.R.W + ' × ' + M.R.H + ' px, pixel ' + esc(MC.pixelText(M.R.px, S.mapCrs)) : 'polygons, class field "' + esc(M.classField) + '"') + ', ' + esc(crsLong(S.mapCrs)) + '</td></tr>' +
       (lic ? '<tr><td>Map source and licence</td><td>' + esc(lic) + '</td></tr>' : '') +
-      '<tr><td>Area of interest</td><td>' + (rec.aoi ? esc(rec.aoi.name) : 'none: the whole map') + '</td></tr>' +
+      '<tr><td>Area of interest</td><td>' + (rec.aoi ? esc(rec.aoi.name) + (rec.aoi.drawn ? ', ' + plural(rec.aoi.drawn.polygons, 'polygon') + ', ' + ha(rec.aoi.drawn.total_area_ha * 1e4) + ' ha' +
+        (rec.aoi.drawn.overlaps.length || rec.aoi.drawn.outside_map.length ? ' (' + ha(rec.aoi.drawn.map_area_inside_ha * 1e4) + ' ha of the map inside them; see the notes)' : '') : '') : 'none: the whole map') + '</td></tr>' +
       '<tr><td>Design</td><td><b>' + esc(design) + '</b>, ' + int(D.nMain) + ' points' + (D.nSpare ? ' and ' + int(D.nSpare) + ' spare points' : '') + '</td></tr>' +
       '<tr><td>Constraints</td><td>Minimum distance ' + (rec.design.min_distance_m > 0 ? metres(rec.design.min_distance_m) : 'none') + '; edge buffer ' + (rec.design.edge_buffer_m > 0 ? metres(rec.design.edge_buffer_m) : 'none') + '; NoData never sampled; spare points ' + esc(spareText(P, D.cons)) + (D.sp.total > 0 ? ', for Unclear points only' : '') + '</td></tr>' +
       '<tr><td>Seed</td><td>' + rec.seed + ' <span class="muted">(the same seed and inputs give the same points)</span></td></tr>' +
@@ -722,7 +882,8 @@
       '<tr>' + fname(rec.points_interpreters.name) + '<td>for interpreters: ids and coordinates, no map class</td><td class="sha">' + esc(rec.points_interpreters.sha256) + '</td></tr>' +
       (M.source ? '<tr>' + fname(M.name) + '<td>the map, built from ' + M.source.items.length + (M.source.items.length === 1 ? ' tile' : ' tiles') + ' of ' + esc(M.source.collection) + ' (checksum of the pixels; the sampling record holds the addresses)</td><td class="sha">' + esc(M.contentSha) + '</td></tr>'
         : '<tr>' + fname(M.name) + '<td>the map, ' + sizeText(M.size) + '</td><td class="sha">' + esc(rec.map.sha256 || 'not computed') + '</td></tr>') +
-      (rec.aoi ? '<tr>' + fname(rec.aoi.name) + '<td>the area of interest</td><td class="sha">' + esc(rec.aoi.sha256) + '</td></tr>' : '') + '</tbody></table>' +
+      (rec.aoi ? (rec.aoi.sha256 ? '<tr>' + fname(rec.aoi.name) + '<td>the area of interest</td><td class="sha">' + esc(rec.aoi.sha256) + '</td></tr>'
+        : '<tr><td>' + esc(rec.aoi.name) + '</td><td>the area of interest (checksum of its geometry)</td><td class="sha">' + esc(rec.aoi.drawn.geometry_sha256) + '</td></tr>') : '') + '</tbody></table>' +
       (cut ? '<p class="muted cut">Long file names are shortened in this table (…). The sampling record holds them in full.</p>' : '') +
       '<h2>Notes</h2><ul>' + rec.notes.map((n) => '<li>' + esc(n) + '</li>').join('') + '</ul>' +
       '<h2>References</h2><ol>' + REFS.slice(0, P.strat ? 2 : 3).map((r) => '<li>' + r + '</li>').join('') + '</ol>' +
@@ -764,7 +925,14 @@
     else if (S.aoiErr) add('Area of interest', 'fail', 'Area of interest not readable', S.aoiErr + ' Open another file, or skip this step.');
     else if (S.aoi) {
       const c = aoiCrs();
-      add('Area of interest', 'pass', S.aoi.format + ' readable', plural(S.aoi.nPolys, 'polygon') + ' in ' + S.aoi.name);
+      if (S.aoi.drawn) {                                    // drawn on the map, or opened from a file saved here
+        const src = S.drawn.src;
+        add('Area of interest', 'pass', plural(S.aoi.nPolys, 'polygon') + ' drawn on the map', (src ? 'Opened from ' + src.name + '. ' : '') + ha(AD.totalArea(S.drawn.polys)) + ' ha in total. The sampling record keeps the polygons.');
+        if (src && src.match === false) add('Area of interest', 'warn', 'Changed after it was saved', 'The checksum in ' + src.name + ' is not that of its polygons now: they were changed in another program. They are used as they are.');
+        if (S.drawn.over.length) add('Area of interest', 'warn', 'Polygons overlap', 'The total area counts the shared part twice. The sample does not: a place is inside the area of interest once.');
+        const pl = S.areaState === 'done' && S.classes.length ? drawnPlace() : { out: [] };
+        if (pl.out.length) { const t = numList(pl.out); add('Area of interest', 'warn', t.charAt(0).toUpperCase() + t.slice(1) + (pl.out.length === 1 ? ' lies' : ' lie') + ' outside the map', (pl.out.length === 1 ? 'It adds' : 'They add') + ' no points. Move ' + (pl.out.length === 1 ? 'it' : 'them') + ' inside the dashed line, or delete ' + (pl.out.length === 1 ? 'it' : 'them') + '.'); }
+      } else add('Area of interest', 'pass', S.aoi.format + ' readable', plural(S.aoi.nPolys, 'polygon') + ' in ' + S.aoi.name);
       if (!c) add('Area of interest', 'fail', 'No coordinate system', 'Set the coordinate system of the map first.');
       else if (c.missingDef) add('Area of interest', 'fail', 'EPSG:' + c.code + ' not built in', 'Paste its WKT or PROJ text in step 2.');
       else if (S.aoi.assumed && !S.aoi.crs) add('Area of interest', 'warn', 'Coordinate system assumed', 'The file does not name one, so the system of the map is used. Set it in step 2 if that is wrong.');
@@ -778,7 +946,8 @@
     else if (S.areaState === 'done') {
       add('Classes', S.areas.approximate ? 'warn' : 'pass', 'Class areas measured', S.areas.how);
       if (S.grid && !S.grid.exact && M.kind === 'raster') add('Classes', 'warn', 'Small patches may be missed', 'One cell of ' + S.grid.level + ' covers ' + cellText(S.grid) + ' pixels. A class made of patches smaller than that can lose half of its area or more here, and only the patches the overview shows can receive points. If such a class matters, build the overviews with nearest-neighbour resampling (gdaladdo --config TIFF_USE_OVR NO -r nearest) or use a smaller map.');
-      if (!S.classes.length) add('Classes', 'fail', S.aoi ? 'The area of interest does not overlap the map' : 'No class found on the map', S.aoi ? 'Most likely a wrong coordinate system for one of the two files.' : '');
+      if (!S.classes.length) add('Classes', 'fail', S.aoi && S.aoi.drawn ? 'The polygons lie outside the map' : S.aoi ? 'The area of interest does not overlap the map' : 'No class found on the map',
+        S.aoi && S.aoi.drawn ? 'Draw them inside the dashed line in step 2.' : S.aoi ? 'Most likely a wrong coordinate system for one of the two files.' : '');
       else {
         const ex = S.classes.filter((c) => !c.include);
         if (S.classes.some((c) => c.nameSrc === 'source')) add('Classes', 'pass', 'Class names from ' + (M.source ? M.source.title : 'the file'), 'From the class table of the map. You can rename classes in step 3.');
@@ -876,13 +1045,16 @@
   async function rasterOverlay(my) {
     const R = S.map.R, g = S.grid, step = Math.max(1, Math.ceil(Math.sqrt(g.w * g.h / 1.4e6))), sw = Math.floor(g.w / step), sh = Math.floor(g.h / step);
     if (!sw || !sh) return null;
-    const rgb = S.classes.reduce((m, c) => { const hx = toHex(c.colour) || '#888888'; m[c.code] = [parseInt(hx.slice(1, 3), 16), parseInt(hx.slice(3, 5), 16), parseInt(hx.slice(5, 7), 16)]; return m; }, {});
+    /* while polygons are drawn on the map, the whole map stays in view: no mask, and also the classes that are not inside the polygons */
+    const whole = drawingAoi(), mask = whole ? null : S.mask, cols = {};
+    (whole ? Object.keys(seen).map((k) => seen[k]) : S.classes).forEach((c) => { cols[c.code] = c.colour; });
+    const rgb = Object.keys(cols).reduce((m, code) => { const hx = toHex(cols[code]) || '#888888'; m[code] = [parseInt(hx.slice(1, 3), 16), parseInt(hx.slice(3, 5), 16), parseInt(hx.slice(5, 7), 16)]; return m; }, {});
     const lut = g.codes.map((c) => rgb[c] || null);
     const bands = [new Int16Array(sw * sh), new Int16Array(sw * sh), new Int16Array(sw * sh)];
     const off = Math.floor(step / 2);
     for (let r = 0; r < sh; r++) for (let c = 0; c < sw; c++) {
       const k = g.idx[(r * step + off) * g.w + c * step + off], col = k === g.NONE ? null : lut[k], o = r * sw + c;
-      if (!col || (S.mask && !(S.mask[(r * step + off) * g.w + c * step + off] & 1))) { bands[0][o] = bands[1][o] = bands[2][o] = -1; continue; }
+      if (!col || (mask && !(mask[(r * step + off) * g.w + c * step + off] & 1))) { bands[0][o] = bands[1][o] = bands[2][o] = -1; continue; }
       bands[0][o] = col[0]; bands[1][o] = col[1]; bands[2][o] = col[2];
     }
     bands.width = sw; bands.height = sh;
@@ -911,7 +1083,7 @@
         } catch (e) { layers.msg = e.message; }
       }
     }
-    const ovlKey = geoKey && S.areaState === 'done' ? geoKey + '|' + (S.aoi ? S.aoi.sha256 : '') + '|' + S.classes.map((c) => c.code + c.colour).join(',') : '';
+    const ovlKey = geoKey && S.areaState === 'done' ? geoKey + '|' + (drawingAoi() ? 'drawing|' + Object.keys(seen).map((k) => k + seen[k].colour).join(',') : (S.aoi ? S.aoi.sha256 : '') + '|' + S.classes.map((c) => c.code + c.colour).join(',')) : '';
     if (ovlKey !== K.ovl) {
       K.ovl = ovlKey; drop('overlay');
       if (ovlKey) {
@@ -933,7 +1105,7 @@
         } catch (e) { console.warn('map preview', e); layers.msg = 'The picture of your map could not be made; the outline is still correct.'; }
       }
     }
-    const A = S.areaState === 'done' && S.areas.aoi ? S.areas.aoi : null, aoiKey = A ? S.aoi.sha256 + '|' + geoKey + '|' + (aoiCrs().def || '') : '';
+    const A = S.areaState === 'done' && S.areas.aoi && !drawingAoi() ? S.areas.aoi : null, aoiKey = A ? S.aoi.sha256 + '|' + geoKey + '|' + (aoiCrs().def || '') : '';   // while the drawing tool is on, it shows the polygons
     if (aoiKey !== K.aoi) {
       K.aoi = aoiKey; drop('aoi');
       if (A) { const tr = PV.crs.transformer(S.mapCrs, PV.crs.fromEpsg(4326)); layers.aoi = L.polygon(ringsLatLng(A.polys, tr), { color: '#2872fa', weight: 2.5, fill: false, interactive: false }).addTo(MV.map); }
@@ -974,14 +1146,21 @@
     const body = BODY[S.step]();
     const cut = body.indexOf('</p>') + 4;
     $('stepBody').innerHTML = body.slice(0, cut) + PV.guide.box(Object.assign({ page: GPAGE, step: S.step, name: STEPS[S.step], status: STATUS[S.step] }, GUIDE[S.step])) + body.slice(cut) +
-      '<div class="foot">' + (S.step > 0 ? '<button class="btn" id="bk">Back</button>' : '') + (S.step < STEPS.length - 1 ? '<button class="btn' + (S.step === 0 && (!S.map || (PV.lcpanel && PV.lcpanel.isOpen())) ? '' : ' pri') + '" id="fw">Continue</button>' : '') + '</div>';   // step 1: plain until a map is open, and while the ready-map panel is open
+      '<div class="foot">' + (S.step > 0 ? '<button class="btn" id="bk">Back</button>' : '') + (S.step < STEPS.length - 1 ? '<button class="btn' + ((S.step === 0 && (!S.map || (PV.lcpanel && PV.lcpanel.isOpen()))) || (S.step === 1 && aoiLeads()) ? '' : ' pri') + '" id="fw">Continue</button>' : '') + '</div>';   // step 1: plain until a map is open, and while the ready-map panel is open; step 2: plain while Choose the polygons leads
     if ($('bk')) $('bk').onclick = () => { S.step--; renderStep(); window.scrollTo(0, 0); };
     if ($('fw')) $('fw').onclick = () => { S.step++; renderStep(); window.scrollTo(0, 0); };
     WIRE[S.step]();
     mountMap();
+    if (drawOn() && $('maphost') && drawTool()) DT.show(true); else if (DT) DT.show(false);   // the drawing tool of step 2
     renderChecks();
   }
-  const rerender = () => { const y = window.scrollY; renderStep(); window.scrollTo(0, y); };
+  /* a field or button of the drawing panel (ids adXxx) that had the focus keeps it */
+  const rerender = () => {
+    const y = window.scrollY, a = document.activeElement, id = a && /^ad[A-Z]/.test(a.id || '') ? a.id : '', sel = id && a.tagName === 'INPUT' ? [a.selectionStart, a.selectionEnd] : null;
+    renderStep(); window.scrollTo(0, y);
+    const e = id ? $(id) : null;
+    if (e) { e.focus({ preventScroll: true }); if (sel && e.setSelectionRange) e.setSelectionRange(sel[0], sel[1]); }
+  };
   /* fixed: the system of a ready land cover map comes with the map itself, so it cannot be changed */
   function crsRow(c, id, fixed) {
     const head = !c ? '<div class="crsrow"><b>not set</b> <span class="src assumed">unknown</span><button class="btn sm" data-chg="' + id + '">Set</button></div>'
@@ -1020,6 +1199,31 @@
     return '<div class="note' + (L.how === 'order' || L.missing.length ? ' warn' : '') + '" id="clmsg">Names of ' + plural(L.n, 'class', 'classes') + ' from ' + esc(L.file) + ', matched ' + by + '.' + (L.how === 'order' ? ' Check that each name sits on the right code.' : '') + esc(extra) + '</div>';
   }
 
+  /* step 2, "draw them on the map": the map of the step with the drawing tool (js/aoidraw.js), the list of polygons and the two files */
+  function drawPanel() {
+    const D = S.drawn, P = D.polys, T = DT ? DT.T : null, src = D.src;
+    let h = '<section class="adraw" id="adPanel" aria-label="Draw the area of interest">' +
+      '<div class="stac-h"><div><b>Draw the area of interest</b><div class="muted">One polygon or several, on any background. They are kept in longitude and latitude (EPSG:4326).</div></div>' +
+      '<div class="row adbtns"><button type="button" class="btn sm" id="adDraw">' + (T && T.drawing ? 'Stop drawing' : P.length ? 'Draw another polygon' : 'Draw a polygon') + '</button><button type="button" class="btn sm" id="adClose">Close</button></div></div>' +
+      '<div id="maphost"></div>' + classLegend();   // nothing above the map changes its height while a polygon is drawn
+    if (!P.length) return h + '</section>';
+    const ov = D.over;
+    h += '<table class="kv adlist" id="adList"><tbody>' + P.map((p, i) => '<tr data-ad="' + i + '"' + (T && T.sel === i ? ' class="sel"' : '') + '>' +
+      '<td><button type="button" class="ad-n" id="adSel' + i + '" data-adsel="' + i + '" title="Show polygon ' + (i + 1) + ' on the map" aria-label="Select polygon ' + (i + 1) + ' on the map">' + (i + 1) + '</button></td>' +
+      '<td><input class="inp" id="adName' + i + '" data-adname="' + i + '" maxlength="80" placeholder="Name" value="' + esc(p.name) + '" aria-label="Name of polygon ' + (i + 1) + '"></td>' +
+      '<td><input class="inp" id="adNote' + i + '" data-adnote="' + i + '" maxlength="240" placeholder="Note" value="' + esc(p.note) + '" aria-label="Note for polygon ' + (i + 1) + '"></td>' +
+      '<td class="r num" title="Geodesic area on the WGS 84 ellipsoid">' + ha(p.area) + ' ha</td>' +
+      '<td class="r">' + (D.ask === i ? '<button type="button" class="btn sm danger" id="adDelYes" data-addel2="' + i + '">Delete polygon ' + (i + 1) + '</button> <button type="button" class="btn sm" id="adKeep">Keep</button>' : '<button type="button" class="btn sm" id="adDel' + i + '" data-addel="' + i + '">Delete</button>') + '</td></tr>').join('') +
+      (P.length > 1 ? '<tr class="tot"><td></td><td colspan="2"><b>Total</b></td><td class="r num" title="Geodesic area on the WGS 84 ellipsoid"><b id="adTotal">' + ha(AD.totalArea(P)) + ' ha</b></td><td></td></tr>' : '') + '</tbody></table>';
+    if (ov.length) h += '<div class="note warn" id="adOver">Polygons ' + (ov[0][0] + 1) + ' and ' + (ov[0][1] + 1) + ' overlap' + (ov.length > 1 ? ', and so do ' + plural(ov.length - 1, 'more pair') : '') + '. The total counts the shared part twice; the sample does not.</div>';
+    if (src) h += src.match ? '<p class="muted" id="adSrc">Opened from ' + esc(src.name) + (src.saved ? ', saved with ' + esc(PV.APP) + ' ' + esc(src.version) + ' on ' + esc(src.saved) : '') + '. The checksum of the geometry matches.</p>'
+      : src.match === null ? '<p class="muted" id="adSrc">Opened from ' + esc(src.name) + '. It was saved again in another program and holds no checksum, so the polygons cannot be checked against the ones saved here.</p>'
+      : '<div class="note warn" id="adSrc">The polygons of ' + esc(src.name) + ' were changed after they were saved: the checksum in the file is not theirs now. They are used as they are.</div>';
+    if (S.areaState === 'done' && S.areas.aoi && S.aoi && S.aoi.drawn) h += S.classes.length ? '<p class="muted" id="adInside">' + insideLabel() + ': ' + ha(S.classes.reduce((a, c) => a + c.area, 0)) + ' ha in ' + plural(S.classes.length, 'class', 'classes') + '.</p>'
+      : '<div class="note warn" id="adInside">These polygons do not overlap the map.</div>';
+    return h + '<div class="row adsave"><button type="button" class="btn sm" id="adGj">Save as GeoJSON</button><button type="button" class="btn sm" id="adGp">Save as GeoPackage</button><span class="muted">Both keep the names, notes, areas and a checksum, and open here again.</span></div><div id="adErr" class="hidden" role="status"></div></section>';
+  }
+
   const GUIDE = [
     { purpose: 'The map whose accuracy you want to assess. The points are drawn on it.',
       accepts: ['GeoTIFF of class codes (.tif, .tiff)', 'GeoJSON polygons (.geojson, .json)', 'zipped Shapefile (.zip)', 'GeoPackage (.gpkg)', 'or a free global land cover map found here (ESA WorldCover, Esri land cover)'],
@@ -1027,10 +1231,10 @@
       tryWith: [{ file: 'worldcover_2021_v200_lesvos_demo.tif', note: 'ESA WorldCover 2021, CC BY 4.0' }, { file: 'worldcover_demo.gpkg', note: 'the same ESA WorldCover map as polygons, CC BY 4.0' }],
       limits: ['The file stays on your computer. Only background map tiles come from the network.', 'A raster above 40 million pixels needs overviews inside the file (' + PV.raster.OVR_CMD.map + ', or a Cloud-Optimised GeoTIFF): the classes are then counted on an overview, and each point is checked at full resolution.', 'A zipped Shapefile should hold the .shp, .dbf and .prj.', 'A ready land cover map is read for your area only, up to 40 million pixels (about 50 × 50 km), on its own grid; the sampling record keeps where it came from.'] },
     { purpose: 'Polygons that limit where points may fall, for example a study area inside a larger map.',
-      accepts: ['GeoJSON (.geojson, .json)', 'zipped Shapefile (.zip)', 'GeoPackage (.gpkg)'],
-      needs: 'One or more polygons. Together they are the area of interest; attributes are not used.',
+      accepts: ['GeoJSON (.geojson, .json)', 'zipped Shapefile (.zip)', 'GeoPackage (.gpkg)', 'or polygons you draw on the map here'],
+      needs: 'One or more polygons. Together they are the area of interest; attributes are not used, except the names and notes of polygons saved here.',
       tryWith: [{ file: 'aoi_demo.geojson', note: 'a part of the demo map' }],
-      limits: ['Class areas and shares are then measured inside the area only.', 'It may be in another coordinate system than the map: it is reprojected.'] },
+      limits: ['Class areas and shares are then measured inside the area only.', 'It may be in another coordinate system than the map: it is reprojected.', 'Polygons drawn here can be saved as GeoJSON and as GeoPackage, with their names, notes and areas. The sampling record keeps them too.'] },
     { purpose: 'The classes found on the map, with their areas. The shares decide how many points each class gets.',
       todo: ['Check the names and correct them if needed, or load them from a class list.', 'Untick a value that is not a class of the map, for example a NoData-like code or clouds. It gets no points and does not count in the shares.'],
       limits: ['Areas are counted like in Compare: pixels of the raster (weighted by latitude when the grid is in degrees), or polygon areas.', 'A class list is matched by its code column (code,name), else by keys that equal the map codes, else by order.'] },
@@ -1067,9 +1271,9 @@
           '<tr><td class="k">Colour table</td><td>' + (M.hasPalette ? 'yes, used for the class colours' : 'none') + '</td></tr>';
       } else {
         h += '<tr><td class="k">Kind</td><td>Polygons, ' + esc(M.format) + ', ' + M.feats.length + ' features</td></tr>';
-        if (M.layerNames && M.layerNames.length > 1) h += '<tr><td class="k">Layer</td><td><select class="inp" id="mlayer">' + M.layerNames.map((l) => '<option' + (l === M.layer ? ' selected' : '') + '>' + esc(l) + '</option>').join('') + '</select></td></tr>';
+        if (M.layerNames && M.layerNames.length > 1) h += '<tr><td class="k">Layer</td><td><select class="inp" id="mlayer" aria-label="Layer">' + M.layerNames.map((l) => '<option' + (l === M.layer ? ' selected' : '') + '>' + esc(l) + '</option>').join('') + '</select></td></tr>';
         else if (M.layer) h += '<tr><td class="k">Layer</td><td>' + esc(M.layer) + '</td></tr>';
-        h += '<tr><td class="k">Class field</td><td><select class="inp" id="mfield"><option value="">choose…</option>' + M.fields.map((f) => '<option' + (f === M.classField ? ' selected' : '') + '>' + esc(f) + '</option>').join('') + '</select> <span class="muted">the field that holds the class of each polygon</span></td></tr>';
+        h += '<tr><td class="k">Class field</td><td><select class="inp" id="mfield" aria-label="Class field"><option value="">choose…</option>' + M.fields.map((f) => '<option' + (f === M.classField ? ' selected' : '') + '>' + esc(f) + '</option>').join('') + '</select> <span class="muted">the field that holds the class of each polygon</span></td></tr>';
       }
       const lic = mapLicence();
       h += (M.source ? '<tr><td class="k">Source</td><td>' + esc(PV.landcover.summary(M.source)) + ', held in memory</td></tr><tr><td class="k">Licence</td><td>' + esc(lic) + '</td></tr>'
@@ -1079,18 +1283,24 @@
     },
     /* 2 area of interest */
     () => {
-      const A = S.aoi, sk = PV.guide.isSkipped(GPAGE, 1);
+      const A = S.aoi, sk = PV.guide.isSkipped(GPAGE, 1), D = S.drawn, canDraw = !!AD && PV.mapview.ok(), fromFile = !!A && (!A.drawn || !!(D.src && D.src.kind === 'file'));
       let h = '<h2>Area of interest</h2><p class="sub muted">Optional. Polygons that limit where points may fall. Without them the whole map is sampled.</p>';
       if (!S.map) return h + needMap();
-      h += '<div class="drop" id="adrop"><label class="btn pri" for="afile">Choose the polygons</label><input type="file" id="afile" accept=".geojson,.json,.zip,.gpkg" hidden>' +
-        '<span class="muted">or drop the file here</span>' + (A ? '<span class="fn">' + esc(A.name) + '</span><button class="btn sm" id="arem">Remove</button>' : '') + '</div>';
+      /* one primary button: Choose the polygons until there is an area of interest (or the step is skipped, or the drawing panel is open), then Continue */
+      h += '<div class="drop" id="adrop"><label class="btn' + (aoiLeads() ? ' pri' : '') + '" for="afile">Choose the polygons</label><input type="file" id="afile" accept=".geojson,.json,.zip,.gpkg" hidden>' +
+        '<span class="muted">or drop the file here</span>' + (A ? '<span class="fn">' + esc(fromFile ? A.name : plural(A.nPolys, 'polygon') + ' drawn on the map') + '</span><button class="btn sm" id="arem">Remove</button>' : '') + '</div>' +
+        (canDraw ? '<div class="or stac-or"><span class="muted">or</span><button type="button" class="lnk" id="adOpen" aria-expanded="' + D.open + '" aria-controls="adPanel">draw them on the map</button></div>' : '');
       if (S.aoiBusy) h += '<div class="note">Reading the polygons…</div>';
       if (S.aoiErr) h += '<div class="err">' + esc(S.aoiErr) + '</div>';
+      if (D.pending) h += '<div class="note warn" id="adAsk">' + plural(D.polys.length, 'polygon') + ' drawn here ' + (D.polys.length === 1 ? 'is' : 'are') + ' not saved. Replace ' + (D.polys.length === 1 ? 'it' : 'them') + ' with the ' + plural(D.pending.own.polys.length, 'polygon') + ' of ' + esc(D.pending.file.name) + '?' +
+        '<div class="row" style="margin-top:8px"><button type="button" class="btn sm" id="adRepl">Replace</button><button type="button" class="btn sm" id="adKeepD">Keep the drawn ones</button></div></div>';
       if (sk && !A) h += '<div class="note">Skipped: points may fall anywhere on the map.</div>';
+      if (D.open && canDraw) return h + drawPanel() + areaBusy();
       if (A) {
-        h += '<table class="kv"><tbody><tr><td class="k">Kind</td><td>' + esc(A.format) + ', ' + plural(A.nPolys, 'polygon') + '</td></tr><tr><td class="k">File</td><td>' + esc(A.name) + ', ' + sizeText(A.size) + '</td></tr>' +
-          '<tr><td class="k">Coordinate system</td><td>' + crsRow(aoiCrs(), 'a1') + '</td></tr>';
-        if (S.areaState === 'done' && S.areas.aoi) { const t = S.classes.reduce((a, c) => a + c.area, 0); h += '<tr><td class="k">Map area inside</td><td class="num">' + ha(t) + ' ha in ' + plural(S.classes.length, 'class', 'classes') + '</td></tr>'; }
+        h += '<table class="kv"><tbody><tr><td class="k">Kind</td><td>' + (A.drawn ? (fromFile ? 'Saved from this page, ' : 'Drawn on the map, ') + plural(A.nPolys, 'polygon') + ', ' + ha(AD.totalArea(D.polys)) + ' ha' : esc(A.format) + ', ' + plural(A.nPolys, 'polygon')) + '</td></tr>' +
+          (fromFile ? '<tr><td class="k">File</td><td>' + esc(A.name) + ', ' + sizeText(A.size) + '</td></tr>' : '') +
+          '<tr><td class="k">Coordinate system</td><td>' + crsRow(aoiCrs(), 'a1', !!A.drawn) + '</td></tr>';
+        if (S.areaState === 'done' && S.areas.aoi) { const t = S.classes.reduce((a, c) => a + c.area, 0); h += '<tr><td class="k">' + insideLabel() + '</td><td class="num">' + ha(t) + ' ha in ' + plural(S.classes.length, 'class', 'classes') + '</td></tr>'; }
         h += '</tbody></table>';
       }
       return h + areaBusy() + mapHost(classLegend());
@@ -1100,7 +1310,7 @@
       let h = '<h2>Classes</h2><p class="sub muted">The values found on the map' + (S.aoi ? ', inside the area of interest' : '') + '. Check the names, and untick anything that is not a class.</p>';
       if (!S.map) return h + needMap();
       if (S.areaState !== 'done') return h + (areaBusy() || '<div class="note">The classes appear here once the map has a coordinate system' + (S.map.kind === 'vector' ? ' and a class field' : '') + ' (step 1).</div>');
-      if (!S.classes.length) return h + '<div class="note fail">' + (S.aoi ? 'The area of interest does not overlap the map.' : 'No class was found on the map.') + '</div>';
+      if (!S.classes.length) return h + '<div class="note fail">' + (S.aoi && S.aoi.drawn ? 'The polygons drawn in step 2 lie outside the map.' : S.aoi ? 'The area of interest does not overlap the map.' : 'No class was found on the map.') + '</div>';
       const inc = included(), tot = inc.reduce((a, c) => a + c.area, 0), canPreset = !S.map.source && S.classes.every((c) => MC.WORLDCOVER[c.code]) && S.classes.some((c) => c.nameSrc !== 'preset');
       h += '<table class="kv" id="ctab"><thead><tr><th>In the sample</th><th>Code</th><th>Name</th><th>Colour</th><th class="r">Area (ha)</th><th class="r">Share</th></tr></thead><tbody>' +
         S.classes.map((c, i) => '<tr' + (c.include ? '' : ' class="nop"') + '><td><input type="checkbox" data-inc="' + i + '"' + (c.include ? ' checked' : '') + ' aria-label="Include ' + esc(c.name) + '"></td><td class="num">' + esc(c.code) + '</td>' +
@@ -1123,7 +1333,7 @@
         opt('simple-random', 'Simple random', 'Every place on the map has the same chance. Simple to analyse; rare classes get few points.') +
         opt('systematic', 'Systematic', 'A square grid of points with a random start. Even coverage of the map; rare classes get few points.');
       if (P.strat) {
-        h += '<h3 style="margin-top:18px">Allocation</h3><div class="row" style="margin-top:6px"><select class="inp" id="alloc">' + Object.keys(ALLOCS).map((k) => '<option value="' + k + '"' + (D.alloc === k ? ' selected' : '') + '>' + ALLOCS[k] + '</option>').join('') + '</select>' +
+        h += '<h3 style="margin-top:18px">Allocation</h3><div class="row" style="margin-top:6px"><select class="inp" id="alloc" aria-label="Allocation">' + Object.keys(ALLOCS).map((k) => '<option value="' + k + '"' + (D.alloc === k ? ' selected' : '') + '>' + ALLOCS[k] + '</option>').join('') + '</select>' +
           (D.alloc === 'compromise' ? '<label class="row">at least <input class="inp n" id="mper" type="number" min="1" step="1" value="' + P.m + '"> points per class</label>' + (D.mUser != null ? '<button class="btn sm" id="mauto">Use the default</button>' : '') : '') + '</div><p class="muted" style="margin-top:6px">' +
           { compromise: 'Every class gets at least that many points; the rest goes to the larger classes in proportion to their area. This is the kind of allocation Olofsson et al. (2014) recommend. The default is 50, or less when the sample is small.',
             proportional: 'Points in proportion to class area (at least 2 per class). Best for overall accuracy; rare classes get very few points.',
@@ -1150,9 +1360,9 @@
       const c = S.cons, sys = P.type === 'systematic', R = S.map.kind === 'raster' ? S.map.R : null;
       const pxm = pixelMetres();
       h += '<table class="kv"><tbody>' +
-        '<tr><td class="k">Minimum distance between points</td><td><div class="row"><input class="inp n" id="cmin" type="number" min="0" step="any" value="' + c.minDist + '"' + (sys ? ' disabled' : '') + '> m' +
+        '<tr><td class="k">Minimum distance between points</td><td><div class="row"><input class="inp n" id="cmin" aria-label="Minimum distance between points, in metres" type="number" min="0" step="any" value="' + c.minDist + '"' + (sys ? ' disabled' : '') + '> m' +
         (pxm >= 0.01 && !sys ? '<button class="btn sm" id="cpx">Use the pixel size (' + metres(+pxm.toPrecision(3)) + ')</button>' : '') + '</div><div class="muted">' + (sys ? 'Not used: the grid of a systematic sample sets the distance (' + metres(+P.spacing.toFixed(1)) + ').' : '0 means no limit. Spare points keep the distance too.') + '</div></td></tr>' +
-        '<tr><td class="k">Edge buffer</td><td><div class="row"><input class="inp n" id="cedge" type="number" min="0" step="any" value="' + c.edge + '"> m</div><div class="muted">No point closer than this to the edge of the map extent' + (S.aoi ? ' or of the area of interest' : '') + '. 0 means no buffer.</div></td></tr>' +
+        '<tr><td class="k">Edge buffer</td><td><div class="row"><input class="inp n" id="cedge" aria-label="Edge buffer, in metres" type="number" min="0" step="any" value="' + c.edge + '"> m</div><div class="muted">No point closer than this to the edge of the map extent' + (S.aoi ? ' or of the area of interest' : '') + '. 0 means no buffer.</div></td></tr>' +
         '<tr><td class="k">Spare points</td><td>' + (sys ? '<div class="row"><input class="inp n" id="cpct" type="number" value="' + c.sparePct + '" disabled> %</div><div class="muted">Not used with a systematic sample: spare points would break the grid.</div>'
           : '<label class="row" style="margin-bottom:6px"><input type="radio" name="cspm" value="percent"' + (c.spareMode !== 'number' ? ' checked' : '') + '><input class="inp n" id="cpct" type="number" min="0" max="100" step="any" value="' + c.sparePct + '"> % of the planned points' + (P.strat ? ' of each class' : '') + ', at least ' + SPARE_MIN + '</label>' +
             '<label class="row"><input type="radio" name="cspm" value="number"' + (c.spareMode === 'number' ? ' checked' : '') + '><input class="inp n" id="cbak" type="number" min="0" step="1" value="' + c.backups + '"> ' + (P.strat ? 'per class' : 'in total') + '</label>' +
@@ -1179,7 +1389,7 @@
       if (!P) return h + (S.map ? areaBusy() || '<div class="note">Finish the earlier steps first.</div>' : needMap());
       const B = blocking(), D = S.draw;
       h += '<div class="confirmrow"><label class="row">Seed <input class="inp n" id="seed" type="number" min="0" step="1" value="' + S.seed + '" style="width:110px"></label><button class="btn sm" id="newseed">New seed</button>' +
-        '<button class="btn pri" id="draw"' + (B.length || D.state === 'running' ? ' disabled' : '') + '>' + (D.state === 'done' ? 'Draw again' : 'Draw the points') + '</button>' +
+        '<button class="btn' + (D.state === 'done' && S.out ? '' : ' pri') + '" id="draw"' + (B.length || D.state === 'running' ? ' disabled' : '') + '>' + (D.state === 'done' ? 'Draw again' : 'Draw the points') + '</button>' +
         '<span class="muted">' + esc(DESIGNS[P.type]) + ', ' + int(P.n) + ' points' + (sparePlan(P).total > 0 ? ' and ' + sparePlan(P).total + ' spare' : '') + '. The seed fixes the random numbers: write it down, or keep the record.</span></div>';
       if (B.length) h += '<div class="note warn">Not ready yet: ' + esc(B.map((c) => c.t).join('; ')) + '.</div>';
       if (D.state === 'running') h += '<div class="note"><span id="dmsg">' + esc(D.msg || 'Drawing') + '</span>…<div class="prog"><i id="dprog"></i></div></div>';
@@ -1205,7 +1415,7 @@
       h += mapHost(classLegend(D.state === 'done' && D.nSpare > 0));
       if (D.state === 'done' && S.out) {
         const ok = exportReady();
-        h += '<h3 style="margin-top:20px">Files</h3><div class="rbar" style="margin-top:8px"><button class="btn pri" id="dint"' + (ok ? '' : ' disabled') + '>Points for interpreters (CSV)</button><button class="btn pri" id="dcsv"' + (ok ? '' : ' disabled') + '>Full points (CSV)</button><button class="btn pri" id="dgj"' + (ok ? '' : ' disabled') + '>Full points (GeoJSON)</button><button class="btn pri" id="djson"' + (ok ? '' : ' disabled') + '>Sampling record (JSON)</button><button class="btn" id="dprint"' + (ok ? '' : ' disabled') + '>Print the sampling plan</button></div>' +
+        h += '<h3 style="margin-top:20px">Files</h3><div class="rbar" style="margin-top:8px"><button class="btn' + (ok ? ' pri' : '') + '" id="dint"' + (ok ? '' : ' disabled') + '>Points for interpreters (CSV)</button><button class="btn" id="dcsv"' + (ok ? '' : ' disabled') + '>Full points (CSV)</button><button class="btn" id="dgj"' + (ok ? '' : ' disabled') + '>Full points (GeoJSON)</button><button class="btn" id="djson"' + (ok ? '' : ' disabled') + '>Sampling record (JSON)</button><button class="btn" id="dprint"' + (ok ? '' : ' disabled') + '>Print the sampling plan</button></div>' +
           '<p class="muted" id="fnote"><b>' + esc(S.out.intName) + '</b> is the file for the people who label: point ids and coordinates in the order of the ids, without the map class. Its group column (random letters, one code per stratum) only tells which spare points may replace a point. The size of a group can hint at its class, so keep the sampling plan and the sampling record away from the interpreters too. Open it in step 3 of <a href="index.html">Set up a labelling project</a>; ' + (S.mapCrs.code ? 'it needs no settings there, because its crs column names the coordinate system (' + esc(crsShort(S.mapCrs)) + ').' : 'the map has a coordinate system without an EPSG code, so set the system of the points there by hand, or use the GeoJSON.') + '</p>' +
           '<p class="muted">' + esc(S.out.csvName) + ' and ' + esc(S.out.gjName) + ' are the full points files. They name the map class of every point (stratum_code, stratum_name), so keep them away from interpreters: labelling is blind only if the interpreter does not know what the map says. Keep them, with ' + esc(S.out.jsonName) + ', for <a href="compare.html">Compare</a>.</p>' +
           (ok ? '<iframe id="pframe" class="rframe" title="Sampling plan preview"></iframe>' : '');
@@ -1218,15 +1428,43 @@
   const WIRE = [
     () => {
       dropZone('mdrop', 'mfile', (f) => openMap(f[0]));
-      if (PV.lcpanel) PV.lcpanel.wire({ S, use: useReadyMap, rerender });   // "or use a ready land cover map"
+      if (PV.lcpanel) PV.lcpanel.wire({ S, use: useReadyMap, rerender, aoiBox: aoiLonLatBox });   // "or use a ready land cover map"
       wireCrs('m1', (c) => { S.mapCrs = c; S.carry = []; invalidateAreas(); rerender(); measure(); });
-      if ($('mfield')) $('mfield').onchange = (e) => { S.map.classField = e.target.value; S.classes = []; S.preset = false; S.classList = null; S.carry = []; invalidateAreas(); rerender(); measure(); };
+      if ($('mfield')) $('mfield').onchange = (e) => { S.map.classField = e.target.value; seen = {}; S.classes = []; S.preset = false; S.classList = null; S.carry = []; invalidateAreas(); rerender(); measure(); };
       if ($('mlayer')) $('mlayer').onchange = (e) => openMap(S.map.file, { layer: e.target.value });
     },
     () => {
       dropZone('adrop', 'afile', (f) => openAoi(f[0]));
       if ($('arem')) $('arem').onclick = removeAoi;
       wireCrs('a1', (c) => { S.aoi.crs = c; S.aoi.assumed = false; S.carry = []; invalidateAreas(); rerender(); measure(); });
+      /* "draw them on the map" */
+      const D = S.drawn, on = (id, fn) => { const e = $(id); if (e) e.onclick = fn; }, all = (sel, fn) => document.querySelectorAll(sel).forEach(fn);
+      on('adOpen', () => {
+        D.open = !D.open; D.ask = -1;
+        if (D.open && D.polys.length && !(S.aoi && S.aoi.drawn)) {                 // the polygons drawn before are the area of interest again
+          const file = !!S.aoi;
+          applyDrawn().then(() => { if (file) PV.toast('The polygons drawn on the map are the area of interest again.', 5000); });
+          return;
+        }
+        rerender();
+        const p = $('adPanel'); if (p) window.scrollTo(0, Math.max(0, p.getBoundingClientRect().top + window.scrollY - 12));   // the panel and its map in view
+      });
+      on('adClose', () => { D.open = false; rerender(); const b = $('adOpen'); if (b) b.focus(); });
+      on('adRepl', () => answerPending(true));
+      on('adKeepD', () => answerPending(false));
+      on('adDraw', () => { const t = drawTool(); if (!t) return; if (t.T.drawing) t.stop(); else t.start(); });
+      on('adGj', () => saveDrawn('geojson'));
+      on('adGp', () => saveDrawn('gpkg'));
+      on('adKeep', () => { D.ask = -1; rerender(); });
+      all('[data-adsel]', (e) => (e.onclick = () => { const t = drawTool(); if (t) { t.select(+e.dataset.adsel); t.reveal(+e.dataset.adsel); } }));
+      all('[data-addel]', (e) => (e.onclick = () => { D.ask = +e.dataset.addel; rerender(); }));
+      all('[data-addel2]', (e) => (e.onclick = () => { const t = drawTool(); if (t) t.remove(+e.dataset.addel2); }));
+      all('[data-adname],[data-adnote]', (e) => {
+        const name = e.dataset.adname != null, i = +(name ? e.dataset.adname : e.dataset.adnote);
+        e.oninput = () => { D.polys[i][name ? 'name' : 'note'] = e.value; };
+        e.onchange = () => { D.polys[i][name ? 'name' : 'note'] = e.value.trim(); renameDrawn(); };
+      });
+      syncDrawBar();
     },
     () => {
       document.querySelectorAll('[data-inc]').forEach((e) => (e.onchange = () => { S.classes[+e.dataset.inc].include = e.checked; S.classes[+e.dataset.inc].auto = false; userChange(); rerender(); }));
@@ -1292,15 +1530,21 @@
       if ($('dcsv')) $('dcsv').onclick = () => PV.download(o.csvName, o.csv, 'text/csv;charset=utf-8');
       if ($('dint')) $('dint').onclick = () => PV.download(o.intName, o.intCsv, 'text/csv;charset=utf-8');
       if ($('dgj')) $('dgj').onclick = () => PV.download(o.gjName, o.geojson, 'application/geo+json;charset=utf-8');
-      if ($('djson')) $('djson').onclick = () => PV.download(o.jsonName, o.json, 'application/json;charset=utf-8');
+      if ($('djson')) $('djson').onclick = () => { PV.download(o.jsonName, o.json, 'application/json;charset=utf-8'); if (o.rec && o.rec.aoi && o.rec.aoi.drawn) S.drawn.dirty = false; };   // the record holds the drawn polygons
       if ($('pframe')) $('pframe').srcdoc = o.html;
       if ($('dprint')) $('dprint').onclick = () => { const w = $('pframe').contentWindow; w.focus(); w.print(); };
     }
   ];
 
   /* ---------------------------------------------- start ---------------------------------------------- */
+  /* leaving the page while a polygon is drawn, or with drawn polygons changed since the last save or sampling record */
+  window.addEventListener('beforeunload', (e) => {
+    const T = DT && DT.T;
+    if ((T && T.drawing && T.ring.length) || (S.drawn.dirty && S.drawn.polys.length)) { e.preventDefault(); e.returnValue = ''; }
+  });
   PV.guide.onSkip((page, step, on) => {
     if (page !== GPAGE) return;
+    if (on) S.drawn.open = false;
     if (on && S.aoi) { removeAoi(); return; }
     rerender();
   });
@@ -1309,6 +1553,6 @@
   renderStep();
   PV.guide.history();                                     // Back and Forward of the browser move between the steps
 
-  PV._smp = { S, sparePlan, openMap, useReadyMap, openAoi, removeAoi, measure, runDraw, resolveShort, plan, feasibility, checks, blocking, exportReady, mapStatus, goStep: (i) => { S.step = i; renderStep(); },
+  PV._smp = { S, sparePlan, openMap, useReadyMap, openAoi, removeAoi, drawTool: () => DT, applyDrawn, saveDrawn, measure, runDraw, resolveShort, plan, feasibility, checks, blocking, exportReady, mapStatus, goStep: (i) => { S.step = i; renderStep(); },
     steps: STEPS, specs: () => GUIDE.map((g, i) => Object.assign({ status: STATUS[i] }, g)) };     // for the assistant (js/ai_chat.js)
 })();

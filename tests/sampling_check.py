@@ -7,6 +7,9 @@
 #   is then built again with GDAL from the tiles the record names (/vsicurl/, signed with an anonymous token of Planetary
 #   Computer, read only), warped onto the target grid of the record by nearest, written to OUT.tif, and its pixel checksum
 #   compared with the record; every other check then runs on it. With --map a GeoTIFF copy of that map is checked instead.
+#   An area of interest drawn on the map (aoi.drawn in the record): the polygons are taken from the record itself, so --aoi
+#   is not needed. Their checksum is computed here from the canonical geometry "pv-aoi-1", their areas with pyproj Geod.
+#   With --aoi, a file saved by "Save as GeoJSON" or "Save as GeoPackage" must hold the same geometry (same checksum).
 # Needs numpy, GDAL, pyproj and scipy (the Python of ArcGIS Pro has them). Exit code 1 when a check fails.
 import argparse, csv, hashlib, json, math, re, sys
 import numpy as np
@@ -133,6 +136,12 @@ def selftest():
     tops = 90 - 0.1 * np.arange(1800)
     got = float(row_areas_deg(tops, tops - 0.1, 360).sum())
     check(abs(got - earth) <= 1e-12 * earth, 'pixel areas in degrees: 1800 rows of 0.1° around the globe sum to the surface of the WGS 84 ellipsoid, %.6f km2 (formula %.6f km2)' % (got / 1e6, earth / 1e6))
+    from osgeo import ogr
+    sq = lambda x0, y0, x1, y1: ogr.CreateGeometryFromWkt('POLYGON ((%g %g,%g %g,%g %g,%g %g,%g %g))' % (x0, y0, x1, y0, x1, y1, x0, y1, x0, y0))
+    multi = ogr.Geometry(ogr.wkbMultiPolygon); multi.AddGeometry(sq(0, 0, 2, 2)); multi.AddGeometry(sq(1, 0, 3, 2))
+    u, pt = aoi_union([sq(0, 0, 2, 2), sq(1, 0, 3, 2)]), ogr.CreateGeometryFromWkt('POINT (2 1)')
+    check(u.IsValid() and u.Contains(pt) and abs(u.GetArea() - 6) < 1e-12 and not multi.IsValid(),
+          'two overlapping polygons as the area of interest: their union is valid, 6 square units, and holds a point on the edge of one that lies inside the other (as one MultiPolygon they would be invalid)')
     return not FAILS
 
 
@@ -179,6 +188,120 @@ def rebuild(src, out):
     ds.GetRasterBand(1).SetNoDataValue(0); ds.GetRasterBand(1).WriteArray(acc)
     ds.FlushCache(); ds = None
     return out, acc
+
+
+# ------------------------------------------------------------------ an area of interest drawn on the map
+def canonical_geometry(polys):
+    """The canonical text 'pv-aoi-1' of polygons, written from its definition (README), not from the page's code.
+    polys: list of polygons, each a list of rings of (lon, lat); the first ring is the outline."""
+    def fix(v):
+        s = '%.7f' % v
+        return s[1:] if s.startswith('-') and float(s) == 0 else s
+
+    def ring_text(pts, outer):
+        r = [(float('%.7f' % float(x)), float('%.7f' % float(y))) for x, y in pts]
+        if len(r) > 1 and r[0] == r[-1]:
+            r = r[:-1]
+        twice = 0.0
+        for i in range(len(r)):
+            x1, y1 = r[i]; x2, y2 = r[(i + 1) % len(r)]
+            twice += x1 * y2 - x2 * y1
+        if (twice < 0) == outer:                # outline counterclockwise, holes clockwise
+            r.reverse()
+        k = min(range(len(r)), key=lambda i: r[i])   # start at the smallest longitude, then the smallest latitude
+        r = r[k:] + r[:k]
+        r.append(r[0])
+        return ','.join('%s %s' % (fix(x), fix(y)) for x, y in r)
+    lines = sorted('|'.join([ring_text(p[0], True)] + sorted(ring_text(h, False) for h in p[1:])) for p in polys)
+    return '\n'.join(['pv-aoi-1'] + lines)
+
+
+def geometry_sha(polys):
+    return hashlib.sha256(canonical_geometry(polys).encode('utf-8')).hexdigest()
+
+
+def ogr_polygons(path):
+    """The polygons of the first layer of a vector file as lists of rings of (x, y), and its spatial reference."""
+    from osgeo import ogr
+    ds = ogr.Open(path); lyr = ds.GetLayer(0); out = []
+    for f in lyr:
+        g = f.GetGeometryRef()
+        parts = [g] if ogr.GT_Flatten(g.GetGeometryType()) == ogr.wkbPolygon else [g.GetGeometryRef(k) for k in range(g.GetGeometryCount())]
+        for p in parts:
+            out.append([[pt[:2] for pt in p.GetGeometryRef(k).GetPoints()] for k in range(p.GetGeometryCount())])
+    srs = lyr.GetSpatialRef()
+    return out, (srs.GetAuthorityCode(None) if srs else None)
+
+
+def aoi_union(geoms):
+    """The area of interest as one valid MultiPolygon: the union of its polygons. The page takes a place that lies inside
+    any of them, once; overlapping parts of one MultiPolygon would make an invalid geometry, on which GEOS can answer
+    Contains wrongly for a point on the edge of one polygon that lies inside another."""
+    from osgeo import ogr
+    u = None
+    for g in geoms:
+        g = g.Clone(); g.FlattenTo2D()
+        parts = [g] if g.GetGeometryType() == ogr.wkbPolygon else [g.GetGeometryRef(k).Clone() for k in range(g.GetGeometryCount())]
+        for q in parts:
+            if not q.IsValid():
+                q = q.MakeValid()
+            u = q if u is None else u.Union(q)
+    return ogr.ForceToMultiPolygon(u)
+
+
+def check_drawn_aoi(rec, aoi_path):
+    """aoi.drawn of a sampling record: polygons drawn on the map, held inline as GeoJSON with a checksum of their geometry."""
+    from osgeo import ogr
+    from pyproj import Geod
+    aoi, d = rec['aoi'], rec['aoi']['drawn']
+    gj = d['geojson']; feats = gj['features']; md = gj.get('metadata') or {}
+    polys = [f['geometry']['coordinates'] for f in feats]
+    got = geometry_sha(polys)
+    check(d.get('geometry_canonical') == 'pv-aoi-1' and got == d['geometry_sha256'] == md.get('geometry_sha256'),
+          'area of interest drawn on the map: %d polygons held in the record; the checksum of their canonical geometry (pv-aoi-1), computed here, equals the record: %s' % (len(polys), got))
+    check(gj.get('type') == 'FeatureCollection' and 'crs' not in gj and aoi['crs']['epsg'] == 4326 and md.get('crs') == 'EPSG:4326' and md.get('purpose') == 'area of interest'
+          and all(f['geometry']['type'] == 'Polygon' and len(f['geometry']['coordinates']) == 1 for f in feats),
+          'the inline polygons are GeoJSON in EPSG:4326 (RFC 7946: no crs member, one outline each), purpose "area of interest"')
+    ok_valid, ok_ccw, worst, total = True, True, 0.0, 0.0
+    geod = Geod(ellps='WGS84')
+    for i, f in enumerate(feats):
+        ring = f['geometry']['coordinates'][0]
+        g = ogr.CreateGeometryFromJson(json.dumps(f['geometry']))
+        ok_valid = ok_valid and g.IsValid() and g.IsSimple() and ring[0] == ring[-1] and len(ring) >= 4
+        signed, _ = geod.polygon_area_perimeter([p[0] for p in ring], [p[1] for p in ring])
+        ok_ccw = ok_ccw and signed > 0                # pyproj: positive for a counterclockwise ring
+        total += abs(signed)
+        worst = max(worst, abs(f['properties']['area_ha'] * 1e4 - abs(signed)))
+        ok_valid = ok_valid and f['properties'].get('id') == i + 1 and isinstance(f['properties'].get('name'), str) and isinstance(f['properties'].get('note'), str)
+    check(ok_valid and ok_ccw, 'every inline polygon is valid and simple (GEOS), closed, counterclockwise, with id, name and note')
+    check(worst <= 0.5 + 1e-9 * total and abs(d['total_area_ha'] * 1e4 - total) <= 0.5 + 1e-9 * total and d['polygons'] == len(feats) and md.get('total_area_ha') == d['total_area_ha'],
+          'area_ha of every polygon equals the geodesic area of pyproj Geod on WGS 84 (largest difference %.3f m2, written to 1 m2); total %.4f ha' % (worst, total / 1e4))
+    if aoi_path:
+        fp, code = ogr_polygons(aoi_path)
+        fsum = geometry_sha(fp) if str(code) == '4326' else 'not EPSG:4326'
+        check(fsum == d['geometry_sha256'], 'the area file %s holds the same geometry as the record (checksum of the canonical geometry %s)' % (aoi_path.replace('\\', '/').split('/')[-1], fsum))
+        check(aoi['sha256'] is None or sha256(aoi_path) == aoi['sha256'], 'SHA-256 of the area file equals the record' if aoi['sha256'] else 'the polygons were drawn on the map, so the record names no area file (sha256 null)')
+
+
+def check_drawn_place(d, srs, ext):
+    """aoi.drawn.overlaps and outside_map: the pairs of polygons that overlap, and the polygons not wholly inside the extent
+    of the map (x0, x1, y0, y1 in the map system), recomputed with OGR."""
+    from osgeo import ogr, osr
+    s84 = osr.SpatialReference(); s84.ImportFromEPSG(4326); s84.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
+    t = osr.SpatialReference(); t.ImportFromWkt(srs.ExportToWkt()); t.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
+    ct = osr.CoordinateTransformation(s84, t)
+    g84 = [ogr.CreateGeometryFromJson(json.dumps(f['geometry'])) for f in d['geojson']['features']]
+    share = {(i + 1, j + 1) for i in range(len(g84)) for j in range(i + 1, len(g84)) if g84[i].Intersection(g84[j]).GetArea() > 0}
+    touch = {(i + 1, j + 1) for i in range(len(g84)) for j in range(i + 1, len(g84)) if g84[i].Intersects(g84[j])}
+    listed = {tuple(q) for q in d.get('overlaps', [])}
+    check(share <= listed <= touch, 'aoi.drawn.overlaps %s: every pair of polygons that shares ground is listed (%s), and no pair that does not meet' % (sorted(listed), sorted(share)))
+    out = []
+    for i, g in enumerate(g84):
+        gm = g.Clone(); gm.Transform(ct)
+        p = gm.GetGeometryRef(0).GetPoints()
+        if any(x < ext[0] or x > ext[1] or y < ext[2] or y > ext[3] for x, y in (q[:2] for q in p)):
+            out.append(i + 1)
+    check(sorted(d.get('outside_map', [])) == out, 'aoi.drawn.outside_map %s: the polygons not wholly inside the extent of the map, recomputed %s' % (d.get('outside_map', []), out))
 
 
 # ------------------------------------------------------------------ the files
@@ -242,7 +365,10 @@ def main():
         check(set(s['code'] for s in strata) <= codes_lc, 'every stratum is a class of the class table of the map (%s)' % ', '.join(sorted(codes_lc, key=lambda v: int(v))))
     else:
         check(rec['map']['sha256'] is None or sha256(a.map) == rec['map']['sha256'], 'SHA-256 of the map equals the record' + (' (not computed by the page: large file)' if rec['map']['sha256'] is None else ''))
-    if a.aoi:
+    drawn = (rec.get('aoi') or {}).get('drawn')      # polygons drawn on the map: held in the record itself
+    if drawn:
+        check_drawn_aoi(rec, a.aoi)
+    elif a.aoi:
         check(rec['aoi'] is not None and sha256(a.aoi) == rec['aoi']['sha256'], 'SHA-256 of the area of interest equals the record')
     else:
         check(rec['aoi'] is None, 'no area of interest in the record')
@@ -285,20 +411,20 @@ def main():
 
     # ---- 3. every point lies in its stated stratum, at full resolution, and not on NoData
     aoi_geom = None
-    if a.aoi:
-        ads = ogr.Open(a.aoi); al = ads.GetLayer(0)
-        asrs = al.GetSpatialRef() or srs
+    if a.aoi or drawn:
+        if a.aoi:
+            ads = ogr.Open(a.aoi); al = ads.GetLayer(0)
+            asrs = al.GetSpatialRef() or srs
+            geoms = [f.GetGeometryRef().Clone() for f in al]
+        else:                                    # no file: the polygons of the record, in longitude and latitude
+            asrs = osr.SpatialReference(); asrs.ImportFromEPSG(4326)
+            geoms = [ogr.CreateGeometryFromJson(json.dumps(f['geometry'])) for f in drawn['geojson']['features']]
         tsrs = osr.SpatialReference(); tsrs.ImportFromWkt(srs.ExportToWkt())
         asrs.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER); tsrs.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
         ct = osr.CoordinateTransformation(asrs, tsrs)
-        aoi_geom = ogr.Geometry(ogr.wkbMultiPolygon)
-        for f in al:
-            g = f.GetGeometryRef().Clone(); g.Transform(ct)
-            if g.GetGeometryType() in (ogr.wkbPolygon, ogr.wkbPolygon25D):
-                aoi_geom.AddGeometry(g)
-            else:
-                for k in range(g.GetGeometryCount()):
-                    aoi_geom.AddGeometry(g.GetGeometryRef(k))
+        for g in geoms:
+            g.Transform(ct)
+        aoi_geom = aoi_union(geoms)
     if is_raster:
         gt = ds.GetGeoTransform(); band = ds.GetRasterBand(1); nd = band.GetNoDataValue()
         W_, H_ = ds.RasterXSize, ds.RasterYSize
@@ -471,18 +597,31 @@ def main():
 
     # ---- 8. class areas against an independent count
     approx = 'approximate' in rec['area_source']
-    area = {}
+    area, tie_area = {}, {}
+    tie = None
     cls_grid = None            # (array of codes, geotransform) for the uniformity check
     if is_raster:
         if W_ * H_ <= 60e6:
             A = arr
             keep = np.ones(A.shape, bool) if nd is None else (A != nd)
+            tie = np.zeros(A.shape, bool)
             if aoi_geom is not None:
                 mem = gdal.GetDriverByName('MEM').Create('', W_, H_, 1, gdal.GDT_Byte); mem.SetGeoTransform(gt); mem.SetProjection(srs.ExportToWkt())
                 vm = gdal.GetDriverByName('MEM').Create('', 0, 0, 0, gdal.GDT_Unknown); vl = vm.CreateLayer('a', srs, ogr.wkbMultiPolygon)
                 ft = ogr.Feature(vl.GetLayerDefn()); ft.SetGeometry(aoi_geom); vl.CreateFeature(ft)
                 gdal.RasterizeLayer(mem, [1], vl, burn_values=[1])
                 keep &= mem.GetRasterBand(1).ReadAsArray() == 1
+                # pixels whose centre lies exactly on the outline of the area of interest: GDAL may count them inside, the
+                # page counts them outside. They are found here (the outline burnt with ALL_TOUCHED, then each centre
+                # measured against it) and allowed as a difference of the class areas, not more.
+                bm = gdal.GetDriverByName('MEM').Create('', W_, H_, 1, gdal.GDT_Byte); bm.SetGeoTransform(gt); bm.SetProjection(srs.ExportToWkt())
+                bl = vm.CreateLayer('b', srs, ogr.wkbMultiLineString); fb = ogr.Feature(bl.GetLayerDefn()); bnd0 = aoi_geom.GetBoundary(); fb.SetGeometry(bnd0); bl.CreateFeature(fb)
+                gdal.RasterizeLayer(bm, [1], bl, burn_values=[1], options=['ALL_TOUCHED=TRUE'])
+                eps = 1e-6 * min(abs(gt[1]), abs(gt[5]))
+                for r_, c_ in zip(*np.nonzero(bm.GetRasterBand(1).ReadAsArray() == 1)):
+                    pt = ogr.Geometry(ogr.wkbPoint); pt.AddPoint_2D(gt[0] + (c_ + 0.5) * gt[1], gt[3] + (r_ + 0.5) * gt[5])
+                    if bnd0.Distance(pt) <= eps:
+                        tie[r_, c_] = True
             if geographic:
                 top = gt[3] + np.arange(H_) * gt[5]; bot = top + gt[5]
                 roww = row_areas_deg(top, bot, gt[1], old_sphere(rec))
@@ -491,6 +630,7 @@ def main():
             wgrid = np.broadcast_to(roww[:, None], A.shape)
             for v in np.unique(A[keep]):
                 area[str(int(v))] = float(np.sum(wgrid[keep & (A == v)]))
+                tie_area[str(int(v))] = float(np.sum(wgrid[keep & tie & (A == v)]))
             cls_grid = (A, keep, roww)
         else:
             # a large raster: counted at full resolution strip by strip (no area of interest, whole-number codes 0 to 65535)
@@ -559,7 +699,7 @@ def main():
         d = abs(v - ref) / max(ref, 1e-9)
         if d > worst:
             worst, worst_code = d, c
-        if abs(v - ref) > tol * ref + slack:
+        if abs(v - ref) > tol * ref + slack + tie_area.get(c, 0.0):
             bad = True
     if approx:
         # areas counted on an overview or on test places: no exact bound exists; the shares must agree within 1 percentage point
@@ -567,7 +707,12 @@ def main():
         dsh = max(abs(v / ta - area.get(c, 0.0) / tb) for c, v in listed.items())
         check(set(listed) <= set(area) and dsh <= 0.01, 'class areas (%s): %d classes, largest difference of a share from the independent count %.3f percentage points (largest relative difference of an area %.1f %%, class %s); allowed 1 point' % (rec['area_source'], len(listed), 100 * dsh, 100 * worst, worst_code))
     else:
-        check(set(listed) == set(area) and not bad, 'class areas (%s): %d classes, largest relative difference from the independent count %.2e (class %s), tolerance %.0e' % (rec['area_source'], len(listed), worst, worst_code, tol))
+        nt = int(tie.sum()) if tie is not None else 0
+        check(set(listed) == set(area) and not bad, 'class areas (%s): %d classes, largest relative difference from the independent count %.2e (class %s), tolerance %.0e%s' % (rec['area_source'], len(listed), worst, worst_code, tol,
+              ', plus %d pixels whose centre lies exactly on the outline of the area of interest' % nt if nt else ''))
+    if drawn and 'map_area_inside_ha' in drawn:
+        check(abs(drawn['map_area_inside_ha'] * 1e4 - sum(listed.values())) <= 1.0, 'aoi.drawn.map_area_inside_ha (%.4f ha) is the sum of the class areas of the record (%.4f ha)' % (drawn['map_area_inside_ha'], sum(listed.values()) / 1e4))
+        check_drawn_place(drawn, srs, (gt[0], gt[0] + gt[1] * W_, min(gt[3], gt[3] + gt[5] * H_), max(gt[3], gt[3] + gt[5] * H_)) if is_raster else lyr.GetExtent())
     tot = sum(listed[s['code']] for s in strata)
     check(max(abs(s['share'] - s['area_m2'] / tot) for s in strata) < 1e-12, 'shares equal area over the total area of the classes in the sample')
 

@@ -3,7 +3,7 @@
   'use strict';
   const PV = (window.PV = window.PV || {});
 
-  PV.VERSION = '0.4.2';
+  PV.VERSION = '0.4.3';
   PV.APP = 'Point Verification';
   PV.REPO = 'https://github.com/Nickkoro21/point-verification';
 
@@ -101,4 +101,22 @@
 
   PV.readFileText = (file) => file.text();
   PV.readFileBuf = (file) => file.arrayBuffer();
+
+  /* Keyboard: a file button is a <label> over a hidden file input, which Tab would skip. Every such label (and the
+     project card of the start page) becomes a tab stop, and Enter or Space opens it as a click does. A label whose
+     input is disabled (a locked step) is left alone. */
+  if (typeof document !== 'undefined' && typeof MutationObserver !== 'undefined' && document.documentElement) {
+    const SEL = 'label.btn, label.path';
+    const one = (l) => { if (l.hasAttribute('tabindex') || (l.control && l.control.disabled)) return; l.setAttribute('tabindex', '0'); l.setAttribute('role', 'button'); };
+    const mark = (root) => { if (root.matches && root.matches(SEL)) one(root); if (root.querySelectorAll) root.querySelectorAll(SEL).forEach(one); };
+    new MutationObserver((list) => { for (const m of list) for (const n of m.addedNodes) if (n.nodeType === 1) mark(n); }).observe(document.documentElement, { childList: true, subtree: true });
+    document.addEventListener('DOMContentLoaded', () => mark(document.documentElement));
+    document.addEventListener('keydown', (e) => {
+      const l = e.target;
+      if ((e.key !== 'Enter' && e.key !== ' ') || !l || !l.matches || !l.matches(SEL) || e.ctrlKey || e.metaKey || e.altKey) return;
+      e.preventDefault();
+      const c = l.control;
+      if (c && c.type === 'file') { if (!c.disabled) c.click(); } else l.click();     // the file input itself: a label around its input would get the click twice
+    });
+  }
 })();

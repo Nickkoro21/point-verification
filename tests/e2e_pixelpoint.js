@@ -86,7 +86,9 @@ async function handle(req) {
 (async () => {
   const oldVraster = execFileSync('git', ['-C', ROOT, 'show', OLD + ':js/vraster.js'], { encoding: 'utf8' });
   /* no --allow-file-access-from-files (see tests/e2e_stac.js) */
-  const browser = await puppeteer.launch({ executablePath: EDGE, headless: 'new', args: [], defaultViewport: { width: 1280, height: 900 } });
+  const browser = await puppeteer.launch({ executablePath: EDGE, headless: 'new', timeout: 180000, args: [], defaultViewport: { width: 1280, height: 900 } });
+  /* a loaded machine: up to 180 s for the browser and 120 s for a page to load (puppeteer waits 30 s by default) */
+  { const np = browser.newPage.bind(browser); browser.newPage = async () => { const pg = await np(); pg.setDefaultNavigationTimeout(120000); return pg; }; }
   const p = await browser.newPage();
   const errs = [];
   p.on('pageerror', (e) => errs.push('pageerror: ' + e.message));

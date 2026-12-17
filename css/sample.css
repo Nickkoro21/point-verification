@@ -24,3 +24,29 @@ table.kv th.r,table.kv td.r{text-align:right}
 .sopt .muted{display:block;max-width:74ch}
 .rbar{display:flex;gap:10px;flex-wrap:wrap;margin:0 0 12px}
 .rframe{width:100%;min-height:640px;border:1px solid var(--mist);border-radius:var(--r);background:#dfe5ea}
+/* step 2: the area of interest drawn on the map (js/aoidraw.js). The panel looks like .stac of css/app.css, with the full map of the step inside */
+.adraw{margin-top:10px;background:var(--white);border:1px solid var(--mist);border-left:3px solid var(--aegean);border-radius:var(--r);padding:12px 14px;font-size:14px}
+.adraw .adbtns{gap:8px;flex-wrap:nowrap;flex-shrink:0}
+#adDraw{min-width:164px}   /* the same width for its three labels: the text beside it, and so the map, must not move while a polygon is drawn */
+.adraw .pvmap-note:empty{display:none}
+.adraw .legend{margin-bottom:2px}
+.ad-tip{max-width:330px;background:rgba(255,255,255,.94);border:1px solid var(--mist);border-radius:var(--r);padding:5px 9px;font-size:12.5px;line-height:1.4;color:var(--slate);box-shadow:0 1px 3px rgba(25,42,61,.18);pointer-events:none}
+.ad-tip #adMsg{display:block;margin-top:3px;color:var(--warn);font-weight:600}
+.adraw .note{margin:8px 0 0}
+.leaflet-container.ad-drawing,.leaflet-container.ad-drawing .leaflet-interactive{cursor:crosshair}
+.ad-h{box-sizing:border-box;background:#fff;border:2.5px solid var(--aegean);border-radius:50%;cursor:grab;box-shadow:0 0 0 1px rgba(255,255,255,.9)}
+.ad-h.act{background:var(--aegean);border-color:#fff;box-shadow:0 0 0 2px var(--aegean)}
+.ad-h.first{border-color:var(--ink)}
+.ad-m{box-sizing:border-box;background:#fff;border:1.5px solid var(--aegean);border-radius:2px;opacity:.8;cursor:copy}
+.ad-m:hover{opacity:1}
+.ad-num,.ad-n{display:grid;place-items:center;width:22px;height:22px;border-radius:50%;background:var(--aegean);color:#fff;font-size:12px;font-weight:650;line-height:1;border:1.5px solid #fff}
+.ad-num.sel,tr.sel .ad-n{background:var(--ink)}
+.ad-n{cursor:pointer;padding:0}
+table.adlist{margin-top:10px}
+table.adlist td{vertical-align:middle;white-space:nowrap}
+table.adlist td:first-child{width:34px}
+table.adlist td:nth-child(2){width:26%}
+table.adlist td:nth-child(3){width:auto}
+table.adlist input.inp{width:100%;min-width:90px}
+table.adlist tr.sel td{background:#f3f7ff}
+.adsave{margin-top:12px}

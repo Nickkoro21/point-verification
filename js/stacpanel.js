@@ -130,7 +130,7 @@
       '<div class="stac-map" id="stacMap"></div>' +
       '<div class="row stac-mapbar">' + (U.areaMode === 'draw' ? '<button type="button" class="btn sm" id="stacDraw">' + (U.drawing ? 'Drawing…' : U.box ? 'Draw again' : 'Draw area') + '</button>' : '') +
       '<span class="muted" id="stacAreaTxt" aria-live="polite">' + esc(areaText()) + '</span></div>' +
-      '<div class="stac-r"><span class="stac-l">Image</span><div class="stac-v"><select class="inp" id="stacSrc">' + sourceOptions() + '</select></div></div>' +
+      '<div class="stac-r"><span class="stac-l">Image</span><div class="stac-v"><select class="inp" id="stacSrc" aria-label="Image">' + sourceOptions() + '</select></div></div>' +
       (s.dates ? '<div class="stac-r"><span class="stac-l">When</span><div class="stac-v row"><input class="inp" type="date" id="stacFrom" value="' + U.from + '" aria-label="From"> to <input class="inp" type="date" id="stacTo" value="' + U.to + '" aria-label="To">' +
         (s.clouds ? '<label class="row stac-cl">Clouds at most <select class="inp" id="stacCloud">' + [10, 20, 30, 50, 100].map((c) => '<option value="' + c + '"' + (c === U.maxCloud ? ' selected' : '') + '>' + (c === 100 ? 'any' : c + ' %') + '</option>').join('') + '</select></label>' : '') + '</div></div>' : '') +
       msgBox() + '<div class="foot"><button class="btn pri" id="stacFind"' + (U.busy ? ' disabled' : '') + '>' + (U.busy ? 'Searching…' : 'Find images') + '</button></div>';

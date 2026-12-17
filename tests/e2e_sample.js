@@ -20,7 +20,9 @@ const check = (ok, msg) => { if (!ok) failures++; console.log((ok ? '   ok  ' : 
 
 (async () => {
   fs.mkdirSync(OUT, { recursive: true });
-  const browser = await puppeteer.launch({ executablePath: EDGE, headless: 'new', args: ['--allow-file-access-from-files'], defaultViewport: { width: 1500, height: 1050 }, protocolTimeout: 600000 });
+  const browser = await puppeteer.launch({ executablePath: EDGE, headless: 'new', timeout: 180000, args: ['--allow-file-access-from-files'], defaultViewport: { width: 1500, height: 1050 }, protocolTimeout: 600000 });
+  /* a loaded machine: up to 180 s for the browser and 120 s for a page to load (puppeteer waits 30 s by default) */
+  { const np = browser.newPage.bind(browser); browser.newPage = async () => { const pg = await np(); pg.setDefaultNavigationTimeout(120000); return pg; }; }
   const errs = [];
   async function openPage(file) {
     const page = await browser.newPage();

@@ -569,8 +569,19 @@ const show = (x) => (Number.isNaN(x) ? 'NaN' : +x.toFixed(4));
         ms.sort((a, b) => a - b); return { mean: ms.reduce((a, b) => a + b, 0) / ms.length, median: ms[Math.floor(ms.length / 2)] };
       });
       console.log('   the image alone again (warm disk cache): mean ' + tBase2.mean.toFixed(0) + ' ms, median ' + tBase2.median.toFixed(0) + ' ms per point');
-      check(tComp.median <= Math.max(tBase.median, tBase2.median) * 1.5 + 30, 'time per point: ' + tComp.median.toFixed(0) + ' ms with the bands against ' + Math.min(tBase.median, tBase2.median).toFixed(0) + '-' + Math.max(tBase.median, tBase2.median).toFixed(0) + ' ms alone (median)');
-      fs.writeFileSync(LOUT + '/timing.json', JSON.stringify({ points: tComp.n, image_alone_cold: tBase, image_alone_warm: tBase2, with_satellite_bands: tComp, scene, windows: R.windows }, null, 2));
+      /* the check: both read point by point in turns (which one first changes every point), so a busy computer or a cold
+         disk slows both alike; timed one after the other, a load in between could fail it (review of 0.4.3) */
+      const tPair = await E(p, async () => {
+        const R = PV.state.R, B = R.base, mags = PV.state.mags, a = [], b = [];
+        const one = async (X) => { const t = performance.now(); await Promise.all(mags.map((m) => PV.raster.readChip(X, q.col, q.row, m, 160))); return performance.now() - t; };
+        let q = null, k = 0;
+        for (q of PV.state.check.inside) { if (k++ % 2) { b.push(await one(R)); a.push(await one(B)); } else { a.push(await one(B)); b.push(await one(R)); } }
+        const med = (v) => v.slice().sort((x, y) => x - y)[Math.floor(v.length / 2)];
+        return { alone: med(a), bands: med(b) };
+      });
+      console.log('   in turns, point by point: median ' + tPair.alone.toFixed(0) + ' ms alone, ' + tPair.bands.toFixed(0) + ' ms with the bands');
+      check(tPair.bands <= tPair.alone * 1.5 + 30, 'time per point, read in turns: ' + tPair.bands.toFixed(0) + ' ms with the bands against ' + tPair.alone.toFixed(0) + ' ms alone (median; one after the other: ' + tComp.median.toFixed(0) + ' against ' + Math.min(tBase.median, tBase2.median).toFixed(0) + '-' + Math.max(tBase.median, tBase2.median).toFixed(0) + ' ms)');
+      fs.writeFileSync(LOUT + '/timing.json', JSON.stringify({ points: tComp.n, image_alone_cold: tBase, image_alone_warm: tBase2, with_satellite_bands: tComp, in_turns: tPair, scene, windows: R.windows }, null, 2));
       /* chips with the short-wave view */
       await step(p, 4); await (await p.$('#cfile')).uploadFile(ROOT + '/local/classes_lesvos7.json'); await sleep(200);
       await E(p, () => { PV.state.viewsTouched = true; PV.state.views = ['rgb', 'cir', 'swir'].filter((k) => PV.views.available(PV.state.roles).some((v) => v.k === k)); });

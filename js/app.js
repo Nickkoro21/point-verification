@@ -331,7 +331,7 @@
       h += '<div class="drop" id="rdrop"><svg width="30" height="30" viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="#3A4F66" stroke-width="1.6" d="M4 5h16v14H4zM4 15l5-5 4 4 3-3 4 4"/></svg>' +
         '<div>' + (R ? '<div class="fn">' + esc(R.name) + '</div><div class="muted">' + (R.composite ? esc(R.where) : R.virtual ? 'from ' + esc(R.source.provider) + ', held in this tab; the project file loads it again' : R.isFile ? (R.size / 1e6).toFixed(1) + ' MB, read from disk, not uploaded' : 'read from the web with range requests') + '</div>' : '<div class="fn">Drop a GeoTIFF here</div><div class="muted">.tif or .tiff, any size</div>') + '</div>' +
         '<label class="btn" style="margin-left:auto">Choose file<input type="file" id="rfile" accept=".tif,.tiff,image/tiff" hidden></label></div>' +
-        '<div class="or"><span class="muted">or URL</span><input class="inp" style="flex:1" id="rurl" placeholder="https://…/image.tif (server must allow range requests and CORS)"><button class="btn sm" id="rurlgo">Open</button></div>' +
+        '<div class="or"><span class="muted">or URL</span><input class="inp" style="flex:1" id="rurl" aria-label="URL of a Cloud-Optimised GeoTIFF" placeholder="https://…/image.tif (server must allow range requests and CORS)"><button class="btn sm" id="rurlgo">Open</button></div>' +
         (PV.stacpanel ? PV.stacpanel.entry(S) : '') +
         (S.role === 'coord' && !S.R && !S.resume ? '<p class="muted ownproj">Changing a project you saved? <label class="lnk" for="coordProj">Open its project file</label><input type="file" id="coordProj" class="free" accept=".json,application/json" hidden></p>' : '') +
         '<div id="rstat" class="muted" style="margin-top:6px"></div>' + (S.rasterErr ? '<div class="note fail">' + esc(S.rasterErr) + '</div>' : '');
@@ -348,7 +348,7 @@
     () => {
       if (!S.R) return '<h2>Band roles</h2><div class="note">Open a raster first.</div>';
       return '<h2>Band roles</h2><p class="sub muted">Tell the app what each band is, so it can offer the right views. Suggested from the band names in the file.</p>' + lockNote() +
-        '<table class="kv"><tr><th>Band</th><th>Name in file</th><th>Role</th></tr>' + S.R.names.map((n, i) => '<tr><td class="num">' + (i + 1) + '</td><td>' + esc(n || '(no name)') + '</td><td><select class="inp role" data-i="' + i + '">' +
+        '<table class="kv"><tr><th>Band</th><th>Name in file</th><th>Role</th></tr>' + S.R.names.map((n, i) => '<tr><td class="num">' + (i + 1) + '</td><td>' + esc(n || '(no name)') + '</td><td><select class="inp role" data-i="' + i + '" aria-label="Role of band ' + (i + 1) + '">' +
         PV.views.ROLES.map((r) => '<option' + (r === S.roles[i] ? ' selected' : '') + '>' + r + '</option>').join('') + '</select></td></tr>').join('') + '</table>';
     },
     /* 3 points */
@@ -364,10 +364,10 @@
       h += '<table class="kv">';
       if (P.layers && P.layers.length > 1) h += '<tr><td class="k">Layer</td><td><select class="inp" id="player">' + P.layerNames.map((l, i) => '<option value="' + esc(l) + '"' + (l === P.layer ? ' selected' : '') + '>' + esc(P.layers[i]) + '</option>').join('') + '</select></td></tr>';
       if (P.format === 'CSV') {
-        h += '<tr><td class="k">Coordinates</td><td><div class="row"><select class="inp" id="pmode"><option value="xy"' + (P.csv.mode === 'xy' ? ' selected' : '') + '>x and y (projected)</option><option value="lonlat"' + (P.csv.mode === 'lonlat' ? ' selected' : '') + '>longitude and latitude</option></select>' +
-          '<select class="inp" id="pxf">' + opt(P.fields, P.csv.xField, '<option value="">(x / lon column)</option>') + '</select><select class="inp" id="pyf">' + opt(P.fields, P.csv.yField, '<option value="">(y / lat column)</option>') + '</select></div></td></tr>';
+        h += '<tr><td class="k">Coordinates</td><td><div class="row"><select class="inp" id="pmode" aria-label="Kind of coordinates"><option value="xy"' + (P.csv.mode === 'xy' ? ' selected' : '') + '>x and y (projected)</option><option value="lonlat"' + (P.csv.mode === 'lonlat' ? ' selected' : '') + '>longitude and latitude</option></select>' +
+          '<select class="inp" id="pxf" aria-label="x or longitude column">' + opt(P.fields, P.csv.xField, '<option value="">(x / lon column)</option>') + '</select><select class="inp" id="pyf" aria-label="y or latitude column">' + opt(P.fields, P.csv.yField, '<option value="">(y / lat column)</option>') + '</select></div></td></tr>';
       }
-      h += '<tr><td class="k">Point id</td><td><select class="inp" id="pid"><option value="">(row number: P0001, P0002…)</option>' + opt(P.fields, P.idField) + '</select></td></tr>' +
+      h += '<tr><td class="k">Point id</td><td><select class="inp" id="pid" aria-label="Point id column"><option value="">(row number: P0001, P0002…)</option>' + opt(P.fields, P.idField) + '</select></td></tr>' +
         '<tr><td class="k">Other fields</td><td class="muted">' + (P.fields.filter((f) => f !== P.idField).map(esc).join(', ') || 'none') + '. Never shown while labelling; copied to the export.</td></tr>' +
         (() => {
           const n = spareIds().size; if (!n) return '';
@@ -428,9 +428,9 @@
         }).join('');
         const units = S.rasterCrs ? S.rasterCrs.units : 'm';
         h += '<h3 style="margin:16px 0 6px">Zoom levels</h3><div class="muted" style="margin-bottom:6px">From the pixel size (' + PV.fmt(S.R.px) + (units === 'degree' ? '°' : ' m') + '). ×4 shows each pixel as 4 × 4 screen pixels; ×1/4 puts 4 × 4 pixels in one screen pixel.</div><div class="row">' +
-          S.mags.map((m, i) => '<select class="inp num" data-m="' + i + '">' + [8, 4, 2, 1, 0.5, 0.25, 0.125].map((o) => '<option value="' + o + '"' + (o === m ? ' selected' : '') + '>' + PV.magLabel(o) + '</option>').join('') + '</select>').join('') + '</div>' +
+          S.mags.map((m, i) => '<select class="inp num" data-m="' + i + '" aria-label="Zoom level ' + (i + 1) + '">' + [8, 4, 2, 1, 0.5, 0.25, 0.125].map((o) => '<option value="' + o + '"' + (o === m ? ' selected' : '') + '>' + PV.magLabel(o) + '</option>').join('') + '</select>').join('') + '</div>' +
           '<div class="muted num" style="margin-top:6px">' + S.mags.map((m) => PV.magLabel(m) + ': ' + PV.fmtLen((S.chipPx / m) * S.R.px, units) + ' across').join(', ') + '</div>' +
-          '<h3 style="margin:16px 0 6px">Stretch</h3><div class="row"><input class="inp num n" type="number" id="slo" min="0" max="20" step="0.5" value="' + S.lo + '"> to <input class="inp num n" type="number" id="shi" min="80" max="100" step="0.5" value="' + S.hi + '"> % <span class="muted">for the whole image, not per chip</span></div>';
+          '<h3 style="margin:16px 0 6px">Stretch</h3><div class="row"><input class="inp num n" type="number" id="slo" aria-label="Stretch from, percent" min="0" max="20" step="0.5" value="' + S.lo + '"> to <input class="inp num n" type="number" id="shi" aria-label="Stretch to, percent" min="80" max="100" step="0.5" value="' + S.hi + '"> % <span class="muted">for the whole image, not per chip</span></div>';
       }
       return h + '</div></div>';
     },
@@ -438,7 +438,7 @@
     () => {
       const K = S.check;
       let h = '<h2>Session</h2><p class="sub muted">Who is labelling, and the random order of the points.</p>' +
-        '<table class="kv"><tr><td class="k">Interpreter id</td><td><input class="inp" id="iid" value="' + esc(S.interp) + '" placeholder="interp-01" autocomplete="off"> <span class="muted">a pseudonym, not a name</span></td></tr>' +
+        '<table class="kv"><tr><td class="k">Interpreter id</td><td><input class="inp" id="iid" aria-label="Interpreter id" value="' + esc(S.interp) + '" placeholder="interp-01" autocomplete="off"> <span class="muted">a pseudonym, not a name</span></td></tr>' +
         '<tr><td class="k">Random order seed</td><td><span class="num"><b>' + S.seed + '</b></span> ' + (S.role === 'coord' ? '<button class="btn sm" id="reseed">New seed</button> <span class="muted">saved in the project file</span>' : '<span class="muted">from the project file</span>') + '</td></tr>' +
         '<tr><td class="k">Points to label</td><td class="num">' + (K.state === 'done' ? labelSet().length + (labelSet().length < K.inside.length ? ' <span class="muted">(' + (K.inside.length - labelSet().length) + (spareMode() === 'replace' ? ' spare points kept to replace unclear points)' : ' spare points left out)') + '</span>' : '') : 'checked in step 4') + '</td></tr>' +
         '<tr><td class="k">Stretch</td><td>' + (S.stretchState === 'running' ? '<span class="muted">' + esc(S.stretchMsg) + '</span><div class="prog"><i id="sprog" style="width:0"></i></div>' : S.stretch && S.stretchKey === stretchKey() ? esc(S.stretch.how) : S.role === 'interp' && S.stretch ? 'from the project file' : '<button class="btn sm" id="sgo">Compute now</button>') + '</td></tr>' +
@@ -1048,7 +1048,17 @@
     return { byView, labW: byView ? 124 : 100, cs: Math.max(nv >= 6 ? 88 : 96, Math.min(340, Math.floor(byView ? a : b))) };   // six views may go a little smaller, so they still fit 1024 px
   }
   let rsz = null;
-  window.addEventListener('resize', () => { clearTimeout(rsz); rsz = setTimeout(() => { if ($('s-label').classList.contains('on') && S.order.length) showPoint(); }, 250); });
+  /* a resize (the window, or the AI panel opening) draws the chips again; a class, confidence or note not saved yet stays as it is */
+  window.addEventListener('resize', () => {
+    clearTimeout(rsz);
+    rsz = setTimeout(() => {
+      if (!($('s-label').classList.contains('on') && S.order.length)) return;
+      const pend = S.pend, note = $('lnote').value, ask = $('lconfirm').classList.contains('on'), foc = document.activeElement;
+      showPoint();
+      S.pend = pend; $('lnote').value = note; markSel();
+      if (ask && pend) { openConfirm(); if (foc && foc !== document.body && foc !== $('cfy') && foc.focus) foc.focus(); }
+    }, 250);
+  });
   /* one chip of a point at one zoom level; kept for the last few points and levels */
   function loadChip(id, m) {
     const key = id + '|' + m;
