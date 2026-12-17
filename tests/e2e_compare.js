@@ -637,6 +637,37 @@ const python = (args) => execFileSync(PY, ['-I', '-W', 'ignore', ROOT + '/tests/
   fp = await fitRun(FIT + '/tall_classmap.tif', LABELS, 'tall_2_interpreters'); await fp.close();
   fp = await fitRun(DEMO + '/worldcover_demo.gpkg', ONE, 'polygons_1_interpreter'); await fp.close();
   fp = await fitRun(DEMO + '/worldcover_2021_v200_lesvos_demo.tif', ONE, 'raster_1_interpreter'); await fp.close();
+  /* 0.4.2: every interpreter has a panel in the figure (the AI pilot of 17/12 compared 5 and the figure showed 3), in rows when
+     one row would make the panels too small; checked with 5 and 8 interpreters on the demo map and on the tall cut */
+  const MANY = FIT + '/many'; fs.mkdirSync(MANY, { recursive: true });
+  const manyFiles = (n) => {
+    const out = [];
+    for (let k = 0; k < n; k++) {
+      const id = 'interp-' + String.fromCharCode(65 + k), src = k % 2 ? 'B' : 'A';
+      const lines = fs.readFileSync(DEMO + '/synthetic_labels_interp-' + src + '.csv', 'utf8').trim().split(/\r?\n/), ci = lines[0].split(',').indexOf('interpreter_id');
+      fs.writeFileSync(MANY + '/' + id + '_labels.csv', [lines[0]].concat(lines.slice(1).map((l) => { const c = l.split(','); c[ci] = id; return c.join(','); })).join('\n') + '\n');
+      const rec = JSON.parse(fs.readFileSync(DEMO + '/synthetic_record_interp-' + src + '.json', 'utf8')); rec.interpreter_id = id;
+      fs.writeFileSync(MANY + '/' + id + '_record.json', JSON.stringify(rec));
+      out.push(MANY + '/' + id + '_labels.csv', MANY + '/' + id + '_record.json');
+    }
+    return out;
+  };
+  /* the rows that give the largest panels: one row for 6 panels of the square demo map (two rows would be lower), two rows for 9,
+     and one row of tall panels for the tall cut */
+  for (const [map, n, tag, rows] of [[DEMO + '/worldcover_2021_v200_lesvos_demo.tif', 5, 'raster_5_interpreters', 1], [DEMO + '/worldcover_2021_v200_lesvos_demo.tif', 8, 'raster_8_interpreters', 2], [FIT + '/tall_classmap.tif', 8, 'tall_8_interpreters', 1]]) {
+    fp = await fitRun(map, manyFiles(n), tag);
+    const ff = await figureFacts(fp, true);
+    const lay = await fp.evaluate(() => {
+      const d = document.getElementById('rframe').contentDocument, ps = Array.from(d.querySelectorAll('#sec-figure .fpanel')), mm = (v) => v * 25.4 / 96;
+      return { rows: new Set(ps.map((x) => Math.round(x.getBoundingClientRect().top))).size, w: ps.map((x) => mm(x.querySelector('.fp-m').getBoundingClientRect().width)), h: mm(ps[0].querySelector('.fp-m').getBoundingClientRect().height),
+        letters: ps.map((x) => (x.querySelector('.fp-t').textContent.match(/^\((\w+)\)/) || [])[1]).join(''), inks: new Set(ps.slice(1).map((x) => x.querySelector('.fp-t').style.borderTopColor)).size, notes: d.body.innerText };
+    });
+    check(ff.keys.length === n + 1 && ff.keys.slice(1).every((k, i) => k === 'interp-' + i) && ff.circles.every((x) => x === ff.circles[0]) && !/The figure shows the first/.test(lay.notes),
+      'figure with ' + n + ' interpreters: ' + ff.keys.length + ' panels, all points in each, no note that only some are shown (' + tag + ')');
+    check(lay.rows === rows && lay.w.every((x) => Math.abs(x - lay.w[0]) < 0.2) && Math.min(lay.w[0], lay.h) >= 25 && lay.letters === 'abcdefghi'.slice(0, n + 1) && lay.inks === n,
+      'in ' + lay.rows + ' rows of panels ' + lay.w[0].toFixed(1) + ' x ' + lay.h.toFixed(1) + ' mm, letters (' + lay.letters + '), a colour of its own for each interpreter');
+    await fp.close();
+  }
 
   /* ---------- 5. findings 19 to 22 on the real data of the test of 15/12: a map of 7 classes at 4.5 cm, a stratified sample of
      50 points with 8 spare points, one interpreter who labelled 11 points (2 Unclear, each replaced by a spare point). The files are

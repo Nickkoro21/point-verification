@@ -37,8 +37,10 @@
     renderButton();
   }
   function toggle(v) {
+    const was = ui.open;
     ui.open = v == null ? !ui.open : v;
     $('aiDrawer').hidden = !ui.open; document.body.classList.toggle('aiopen', ui.open);
+    if (was !== ui.open) window.dispatchEvent(new Event('resize'));     // on a wide screen the page makes room for the panel: the labelling chips fit again
     $('aiBtn').setAttribute('aria-expanded', String(ui.open));
     if (ui.open) {
       if (AI.hasKey() && !AI.connected() && !ui.checking) { ui.checking = true; AI.recheck().then((r) => { ui.checking = false; if (!r.ok) ui.keyMsg = r.msg || ''; render(); }); }
@@ -105,7 +107,7 @@
       '<li>Anthropic handles the data under its commercial terms and your organisation\'s data retention settings. Organisations with zero data retention may block requests from a browser.</li>' +
       '<li>API use is billed per token to your Anthropic account, separately from any Claude subscription. Use a key with a spend limit.</li>' +
       '<li>If the model declines a point, it is left for a person, unless you choose under More settings to let Anthropic retry on another model.</li>' +
-      '<li>The assistant gets your question, the steps and checks of the page and what its tools return. It reads an image or writes a file only after you confirm, and only in a folder you allow.</li></ul></details>';
+      '<li>The assistant gets your question with the costs and progress of this panel, the steps and checks of the page and what its tools return. It reads an image or writes a file only after you confirm, and only in a folder you allow.</li></ul></details>';
   }
 
   /* 2. model, effort and cap: one line, or the editor */
@@ -130,6 +132,8 @@
       '</details><div class="airow"><button class="btn pri" id="aiDone">Done</button></div></div>';
   }
   const cap1 = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+  /* the editor opens: an effort saved earlier counts as chosen, so a change of model keeps it */
+  function startEdit() { ui.edit = true; ui.effortSet = AI.EFFORTS.includes(AI.settings.effort); }
   const pageDefault = (id) => (H() ? AI.model(id).effort : JG() ? 'high' : 'low');
 
   /* 3. the main action of the page */
@@ -230,21 +234,26 @@
       PV.download(JG() ? JG().traceName() : 'point-verification_ai_trace.jsonl', AI.traceText(), 'application/x-ndjson');
     });
     on('aiChatTrace', 'onclick', () => PV.download('point-verification_assistant_trace.jsonl', AI.traceText('chat'), 'application/x-ndjson'));
-    on('aiChange', 'onclick', () => { ui.edit = true; render(); });
-    on('aiChange2', 'onclick', () => { ui.edit = true; render(); const c = $('aiCap'); if (c) c.focus(); });
+    on('aiChange', 'onclick', () => { startEdit(); render(); });
+    on('aiChange2', 'onclick', () => { startEdit(); render(); const c = $('aiCap'); if (c) c.focus(); });
     on('aiDone', 'onclick', () => {
       const pick = (n) => { const el = document.querySelector('input[name="' + n + '"]:checked'); return el ? el.value : null; };
       const cap = parseFloat($('aiCap').value), o = { model: pick('aiModel') || AI.settings.model, effort: $('aiEffort').value, image: pick('aiImg') || 'standard', fallbacks: pick('aiFb') === '1' };
       if (!(cap > 0)) { PV.toast('Type a cap above $0.'); $('aiCap').focus(); return; }
       o.cap = Math.round(cap * 100) / 100;
-      if (o.model !== AI.settings.model && $('aiEffort').value === AI.model(AI.settings.model).effort && !AI.EFFORTS.includes(AI.settings.effort)) o.effort = '';   // the old default effort: take the new model's default
       if (o.effort && o.effort === pageDefault(o.model)) o.effort = '';     // a default is not kept as a choice, so each page keeps its own default
       if (!AI.model(o.model).fallbacks) o.fallbacks = false;
       if ($('aiWs')) o.workspace = $('aiWs').value.trim();
       ui.edit = false;
       AI.setSettings(o);
     });
-    document.querySelectorAll('input[name="aiModel"]').forEach((r) => (r.onchange = () => { const m = AI.model(r.value); $('aiEffort').value = m.effort; }));
+    /* another model: the effort list marks that model's default, and takes it unless the user chose an effort already */
+    on('aiEffort', 'onchange', () => { ui.effortSet = true; });
+    document.querySelectorAll('input[name="aiModel"]').forEach((r) => (r.onchange = () => {
+      const sel = $('aiEffort'), def = pageDefault(r.value);
+      Array.from(sel.options).forEach((op) => { op.textContent = cap1(op.value) + (op.value === def ? ' (default)' : ''); });
+      if (!ui.effortSet) sel.value = def;
+    }));
     on('aiGoStep', 'onclick', (e) => { H().goStep(+e.target.dataset.step); });
     on('aiGuideSave', 'onclick', () => {
       document.querySelectorAll('[data-gi]').forEach((t) => H().setGuide(+t.dataset.gi, t.value));
@@ -279,7 +288,7 @@
   const sessionLink = () => '<p class="ailink"><button class="lnk" type="button" data-ai-open>Or let an AI model label these points</button> <span class="muted">with your own Anthropic API key</span></p>';
 
   PV.aiUi = { sessionLink, open: () => toggle(true), close: () => toggle(false), render, isOpen: () => ui.open,
-    editSettings: () => { ui.edit = true; toggle(true); const c = $('aiCap'); if (c) c.focus(); },
+    editSettings: () => { startEdit(); toggle(true); const c = $('aiCap'); if (c) c.focus(); },
     /* the assistant asks for the Label with AI card with a pilot or every point */
     showLabelCard: (pilot) => { ui.guideOpen = false; ui.guideSkip = true; ui.pilotOn = !!pilot; ui.edit = false; toggle(true); } };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mount); else mount();

@@ -21,6 +21,8 @@ const BASES = (process.env.PV_COMPOSITE_DIR || ROOT + '/local/owntest_2026-12-16
 const BASE35 = BASES + '/base_utm35.tif', BASE34 = BASES + '/base_utm34.tif';
 const CLS = ROOT + '/demo/classes_demo.json';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/* the project file as an interpreter gets it: saved in another browser, whose mark differs from this one (0.4.2) */
+const asSent = (pr) => Object.assign({}, pr, { made_by: Object.assign({}, pr.made_by, { browser: 'f0f0f0f0f0f0f0f0' }) });
 let failures = 0;
 const check = (ok, msg) => { if (!ok) failures++; console.log((ok ? '   ok  ' : ' FAIL  ') + msg); };
 fs.mkdirSync(DIR, { recursive: true });
@@ -245,6 +247,11 @@ const show = (x) => (Number.isNaN(x) ? 'NaN' : +x.toFixed(4));
     /* the values the AI interpreter and the AI second look read at a point: satellite bands with their scale and offset */
     const vt = await E(p, async () => { const R = PV.state.R, d = await R.img.readRasters({ window: [300, 100, 301, 101] }), v = Array.from(d, (a) => a[0]); return { text: PV.aiGrid ? PV.aiGrid.valuesText(PV.state.roles, v, (x) => PV.raster.isND(R, x), R) : null, swir: v[8], nir: v[2] }; });
     check(vt.text && vt.text.includes('SWIR1 ' + String(+(vt.swir * 0.0001 - 0.1).toPrecision(5))) && vt.text.includes('NIR ' + String(+vt.nir.toPrecision(5))), 'AI values at a point: satellite DN scaled to reflectance (scale 0.0001, offset -0.1), own bands as stored: ' + vt.text);
+    /* 0.4.2: a drone image (five default views) with SWIR 1 and 2 added keeps its five views and gets the short-wave view as a sixth */
+    const dv = await E(p, () => { const base = ['Red', 'Green', 'Blue', 'RedEdge', 'NIR', 'nDSM', 'Thermal'], all = base.concat(['SWIR1', 'SWIR2']); return { alone: PV.views.defaults(base), comp: PV.composite.viewsFor(base, all, 7), max: PV.views.MAX, lay: PV.aiGrid.layout(6, 3, 'standard') }; });
+    check(JSON.stringify(dv.alone) === '["rgb","cir","thermal","ndsm","ndvi"]' && JSON.stringify(dv.comp) === '["rgb","cir","swir","thermal","ndsm","ndvi"]' && dv.max === 6,
+      'views of a drone image with Sentinel-2 SWIR added: ' + dv.comp.join(', ') + ' (the short-wave view is a sixth view; NDVI stays)');
+    check(dv.lay.chip === 320 && Math.max(dv.lay.w, dv.lay.h) <= 2576 && dv.lay.tokens <= 4784, 'six views in the image grid of the AI keep chips of 320 px: ' + dv.lay.w + ' x ' + dv.lay.h + ' px, ' + dv.lay.tokens + ' tokens');
 
     /* 3. exact values for the three methods at chosen pixels (same system) */
     const PIX = [[300, 100, 'interior'], [100, 290, 'centre on a satellite NoData pixel'], [163, 290, 'next to satellite NoData'], [378, 100, 'next to the east edge of the 20 m file'],
@@ -288,13 +295,33 @@ const show = (x) => (Number.isNaN(x) ? 'NaN' : +x.toFixed(4));
     check(hasNdre && /warn: NDRE mixes your bands and satellite bands An index needs its bands on one scale; the satellite values are kept as stored \(scale 0\.0001, offset -0\.1\)\. Prefer a colour view\./.test(ck), 'checks: an index view the user adds that mixes the two sources is flagged');
     await tickNdre(false); await sleep(200);
     await step(p, 5); await W(p, 'PV.state.stretchState === "done"'); await p.type('#iid', 'coord-01');
+    /* 0.4.2: the protocol of the AI says where the satellite bands come from, from the project record */
+    const pt = await E(p, () => { const v = PV._ai.view(), base = Object.assign({}, v, { R: PV.state.R.base, roles: v.roles.slice(0, 3) }); return { comp: PV.aiInterp._test.protocolText(v), alone: PV.aiInterp._test.protocolText(base) }; });
+    const satLine = (pt.comp.split('\n').find((l) => /^Satellite bands/.test(l)) || '');
+    check(satLine === 'Satellite bands added to the image: Sentinel-2A, scene of 10 Oct 2025 (Blue at 10 m; RedEdge, Band 6, Band 7, Band 8, SWIR1 and SWIR2 at 20 m), resampled onto the image pixels by bilinear interpolation. One satellite pixel spans 20 image pixels or more, so these bands show only broad patterns. In the values at the point they are reflectance (the provider\'s scale and offset applied); the other bands are the values stored in the image file.',
+      'AI protocol: the satellite bands, their source, scene date, native pixels and resampling: "' + satLine + '"');
+    check(!/Satellite bands/.test(pt.alone), 'the protocol of the image alone has no such line');
+    /* 0.4.2: the AI interpreter id says the image had satellite bands; labels of a run made before (id without the tag) move to it */
+    const ids = await E(p, async () => {
+      const T = PV.aiInterp._test, swir = { composite: { bands: [{ name: 'Red', from: 'image' }, { name: 'S2 SWIR1', from: 'Sentinel-2' }], satellite: { bands: [{ name: 'SWIR1' }, { name: 'SWIR2' }] } } };
+      const ctx0 = await PV._ai.session('ai-opus-5-5');
+      localStorage.setItem(ctx0.storeKey, JSON.stringify({ P2: { label: 'Tree', confidence: 'high', note: '', ts: '2026-12-01T10:00:00.000Z', order: 1 } }));
+      localStorage.setItem(ctx0.storeKey + ':ai', JSON.stringify({ requests: 1, cost_usd: 0.0123 }));
+      await PV.aiInterp.prepare();
+      const st = PV.aiInterp.state(), c = T.ctx(), out = { tag: T.imageTag(PV.state.R), swir: T.imageTag(swir), none: T.imageTag(PV.state.R.base), id: st.id, label: c.labels.P2 && c.labels.P2.label, cost: st.cost, old: localStorage.getItem(ctx0.storeKey), key: c.storeKey };
+      [c.storeKey, c.storeKey + ':ai', c.storeKey + ':repl', c.storeKey + ':zoom'].forEach((k) => localStorage.removeItem(k));
+      return out;
+    });
+    check(ids.tag === 's2-7bands' && ids.swir === 's2swir' && ids.none === '' && ids.id === 'ai-opus-5-5-s2-7bands', 'AI interpreter id with what it saw: ' + ids.id + ' (SWIR 1 and 2 alone: ai-opus-5-5-' + ids.swir + '; the image alone: no tag)');
+    check(ids.label === 'Tree' && ids.cost === 0.0123 && ids.old === null && /:ai-opus-5-5-s2-7bands$/.test(ids.key), 'labels and costs of an AI run made before 0.4.2 (id without the tag) move to the new id in this browser');
     ck = await checksText(p);
     check(!/mixes your bands/.test(ck), 'without the index view the warning goes');
     await E(p, 'window.__dl = []; PV.download = (name, text) => window.__dl.push({name, text})');
     await p.click('#psave'); await sleep(200);
     const proj = JSON.parse(await E(p, 'window.__dl[0].text'));
     const c = proj.raster.composite;
-    fs.writeFileSync(DIR + '/project_mock.json', JSON.stringify(proj, null, 2));
+    fs.writeFileSync(DIR + '/project_mock.json', JSON.stringify(asSent(proj), null, 2));
+    check(proj.for_role === 'interpreter' && proj.made_by && proj.made_by.role === 'coordinator' && /^[0-9a-f]{16}$/.test(proj.made_by.browser), 'the project file says it is for interpreters and was made by a coordinator in this browser (a random mark: ' + (proj.made_by && proj.made_by.browser) + ')');
     check(!!c && c.kind === 'composite' && c.base.fingerprint === base0.fp && c.base.name === 'base_utm35.tif' && c.resampling === 'bilinear' && /^[0-9a-f]{64}$/.test(c.satellite_sha256) && !proj.raster.source,
       'project file: raster.composite with the fingerprint of the own image, the method and the satellite checksum (no raster.source)');
     check(c && c.target_grid.width === 600 && c.target_grid.height === 500 && c.target_grid.pixel[0] === 0.5 && c.target_grid.crs.code === '32635' && c.bands.length === 10 && c.bands[8].name === 'S2 SWIR1' && c.bands[8].native_pixel === 20 && c.bands[0].from === 'image',
@@ -304,6 +331,14 @@ const show = (x) => (Number.isNaN(x) ? 'NaN' : +x.toFixed(4));
     await p.click('#startBtn'); await W(p, 'document.getElementById("s-label").classList.contains("on") && !document.querySelector("#rows .ld") && document.querySelectorAll("#rows canvas").length', 60000).catch(() => {});
     // The chips can redraw once more right after the first draw, so wait for the settled state again instead of sampling it once.
     check(await W(p, 'document.getElementById("s-label").classList.contains("on") && !document.querySelector("#rows .ld") && document.querySelectorAll("#rows canvas").length', 30000).then(() => true, () => false), 'labelling starts and the chips draw');
+    /* 0.4.2: "At the point" shows the satellite bands as reflectance, as the AI gets them */
+    const atp = await E(p, async () => {
+      const S = PV.state, b = S.roles.indexOf('SWIR1'), i = S.order.findIndex((id) => Number.isFinite(S.byId.get(id).vals[b]));
+      S.I = i; await PV._test.showPoint();
+      const q = S.byId.get(S.order[i]);
+      return { line: document.getElementById('vals').innerText.replace(/\s+/g, ' '), want: 'SWIR1 ' + PV.fmt(q.vals[b] * 0.0001 - 0.1), raw: 'SWIR1 ' + PV.fmt(q.vals[b]), nir: 'NIR ' + PV.fmt(q.vals[S.roles.indexOf('NIR')]), ai: PV.aiGrid.valuesText(S.roles, q.vals, (x) => PV.raster.isND(S.R, x), S.R) };
+    });
+    check(atp.line.includes(atp.want) && !atp.line.includes(atp.raw) && atp.line.includes(atp.nir), '"At the point" shows the satellite bands as reflectance, own bands as stored: "' + atp.line + '" (the AI gets: ' + atp.ai + ')');
     await sleep(500); await shot(p, 'mock_labelling');
     const rec = JSON.parse(await E(p, 'PV._test.recordJson()'));
     check(rec.project.raster.composite && rec.project.raster.composite.satellite_sha256 === c.satellite_sha256 && rec.project.raster.fingerprint === proj.raster.fingerprint, 'the record keeps raster.composite');

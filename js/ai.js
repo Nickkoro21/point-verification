@@ -10,28 +10,37 @@
   const API = 'https://api.anthropic.com';
   const VERSION = '2026-10-21';
 
-  /* prices in USD per million tokens: input, output, cache read, cache write (5 minutes) */
+  /* prices in USD per million tokens: input, output, cache read, cache write (5 minutes).
+     outPer: output tokens to expect per point at each effort, thinking included. Measured on 17/12/2026 (drone image,
+     5 views x 3 zoom levels): the pilot, 50 points a run, gave Opus medium 130, 133 and 143 (and 120 on 16/12), Opus high
+     259 (second look, 19 points), Sonnet medium 85, Haiku medium 300 (and 358 on 16/12); the review, 10 to 20 points a
+     run, gave Opus low 74, Sonnet low 85, medium 85 and high 87 (Sonnet hardly thinks at any effort), Haiku low 111,
+     medium 327 and high 436. The values sit a little above these means. Fable is not measured: it keeps the guess of 0.4. */
   const MODELS = [
-    { id: 'claude-opus-5-5', name: 'Claude Opus 5.5', note: 'best results', in: 4, out: 20, cr: 0.2, cw: 5, effort: 'medium', fallbacks: true, outEst: 80 },
-    { id: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5', note: 'good, about half the price', in: 2, out: 10, cr: 0.1, cw: 2.5, effort: 'high', fallbacks: true, outEst: 150 },
-    { id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5', note: 'cheapest, for a quick try', in: 0.1, out: 0.5, cr: 0.01, cw: 0.125, effort: 'medium', fallbacks: false, outEst: 250 },
-    { id: 'claude-fable-5-2', name: 'Claude Fable 5.2', note: 'most capable, about three times the cost of Opus', in: 8, out: 40, cr: 0.2, cw: 10, effort: 'high', fallbacks: true, outEst: 300 }
+    { id: 'claude-opus-5-5', name: 'Claude Opus 5.5', note: 'best results', in: 4, out: 20, cr: 0.2, cw: 5, effort: 'medium', fallbacks: true, outPer: { low: 80, medium: 135, high: 260 } },
+    { id: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5', note: 'good, about half the price', in: 2, out: 10, cr: 0.1, cw: 2.5, effort: 'high', fallbacks: true, outPer: { low: 85, medium: 85, high: 90 } },
+    { id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5', note: 'cheapest, for a quick try', in: 0.1, out: 0.5, cr: 0.01, cw: 0.125, effort: 'medium', fallbacks: false, outPer: { low: 120, medium: 320, high: 450 } },
+    { id: 'claude-fable-5-2', name: 'Claude Fable 5.2', note: 'most capable, about three times the cost of Opus', in: 8, out: 40, cr: 0.2, cw: 10, effort: 'high', fallbacks: true, outPer: { low: 210, medium: 300, high: 600 } }
   ];
   const DEFAULT_MODEL = MODELS[0].id;
   const model = (id) => MODELS.find((m) => m.id === id) || MODELS[0];
   const EFFORTS = ['low', 'medium', 'high'];
-  const EFFORT_OUT = { low: 0.7, medium: 1, high: 2 };
 
   /* ---------------- settings (no secret in them) ---------------- */
   const readLS = (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
   const writeLS = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* storage full or blocked */ } };
-  const settings = Object.assign({ model: DEFAULT_MODEL, effort: '', cap: 2, image: 'standard', fallbacks: false, workspace: '' }, readLS(LS_SET, {}));
+  /* the cap is per run (one labelling run, one second look, one chat with the assistant); it is stored as cap_per_run_usd,
+     and the field cap of 0.4.1 and earlier is still read */
+  const stored = readLS(LS_SET, {}) || {};
+  const settings = Object.assign({ model: DEFAULT_MODEL, effort: '', cap: 2, image: 'standard', fallbacks: false, workspace: '' }, stored);
+  delete settings.cap_per_run_usd;
+  if (Number.isFinite(stored.cap_per_run_usd) && stored.cap_per_run_usd > 0) settings.cap = stored.cap_per_run_usd;
   if (!MODELS.some((m) => m.id === settings.model)) settings.model = DEFAULT_MODEL;
   const effortOf = () => (EFFORTS.includes(settings.effort) ? settings.effort : model(settings.model).effort);
   function setSettings(o) {
     Object.assign(settings, o);
     if (o.model && !o.effort) settings.effort = '';              // a new model starts at its own default effort
-    writeLS(LS_SET, { model: settings.model, effort: settings.effort, cap: settings.cap, image: settings.image, fallbacks: settings.fallbacks, workspace: settings.workspace });
+    writeLS(LS_SET, { model: settings.model, effort: settings.effort, cap_per_run_usd: settings.cap, image: settings.image, fallbacks: settings.fallbacks, workspace: settings.workspace });
     emit();
   }
 
@@ -100,7 +109,8 @@
   /* output tokens to expect per point, learnt from earlier runs (only numbers are kept) */
   function outEstimate(id, effort) {
     const learnt = readLS(LS_OUT, {})[id + '|' + effort];
-    return learnt && learnt.n >= 5 ? Math.round(learnt.avg) : Math.round(model(id).outEst * (EFFORT_OUT[effort] || 1));
+    const m = model(id);
+    return learnt && learnt.n >= 5 ? Math.round(learnt.avg) : m.outPer[effort] || m.outPer[m.effort];
   }
   function learnOut(id, effort, avg, n) {
     if (!n) return;
@@ -113,7 +123,7 @@
     const m = model(o.model), n = o.n;
     if (!n) return { usd: 0, upTo: 0 };
     const base = (o.prefix * m.cw + Math.max(0, n - 1) * o.prefix * m.cr + n * o.perPoint * m.in) / 1e6;
-    const spare = 1.1;                                          // spare points and retries
+    const spare = 1.03;                                         // a retry or a spare point now and then: the 250 labelling requests of the pilot of 17/12 needed none
     return { usd: (base + (n * o.out * m.out) / 1e6) * spare, upTo: (base + (n * Math.max(o.out * 3, o.model === 'claude-fable-5-2' ? 800 : 600) * m.out) / 1e6) * spare };
   }
   /* the most a request can cost: every input token written to the cache, and max_tokens of output */

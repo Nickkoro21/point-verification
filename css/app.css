@@ -104,6 +104,7 @@ table.kv{border-collapse:collapse;width:100%;margin-top:14px;background:var(--wh
 table.kv td,table.kv th{padding:7px 12px;border-bottom:1px solid var(--mist);text-align:left;vertical-align:middle}
 table.kv th{font-weight:600;color:var(--ink);background:var(--haze);font-size:13.5px}
 table.kv td.k{color:var(--muted);width:32%}
+table.kv td.fn{overflow-wrap:anywhere}            /* long file names wrap inside the main column */
 .crsrow{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .src{font-size:12px;padding:1px 7px;border-radius:10px;background:var(--haze);border:1px solid var(--mist);color:var(--slate)}
 .src.assumed{background:var(--warnbg);border-color:#f0c87a;color:var(--warn)}

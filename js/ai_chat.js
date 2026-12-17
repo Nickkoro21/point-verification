@@ -53,6 +53,7 @@
       '- Answer in the language the user writes in. Keep it short: at most about 80 words, in a few sentences or a short list. No headings and no tables. Keep the names of steps and buttons in English, as the page shows them.',
       '- Name the one or two next actions on screen, not everything at once. The user can ask for more.',
       '- Before you say what is missing or wrong, call get_app_state. The Checks panel on the right of the page is the source of truth. Call explain_step for the details of a step, and go_to_step to take the user there.',
+      '- Costs and counts change all the time. For the cost cap, the money spent or any count, use the page state that comes with the latest question, or call get_app_state again; never repeat a number from an earlier answer. The cost cap is per run: each AI labelling run, each second look and each chat with you has its own cap, set under Change in the AI panel. It is not a limit of the tab or of the account.',
       '- You cannot see the map, the images of the points or the labels. Do not guess classes, and never tell an interpreter the map class of a point.',
       '- Nothing that costs money starts without a click by the user: start_ai_labelling only shows a card with the cost, and the user presses Start.',
       '- Reading an image or writing a file needs a folder the user allowed with open_folder, and the user confirms each time. If the user declines, accept it and point to the Download buttons of the page.',
@@ -102,19 +103,35 @@
       o.role = S.role === 'coord' ? 'coordinator (sets up the project)' : S.role === 'interp' ? 'interpreter (opened a project file)' : 'not chosen yet';
       o.files = { raster: S.R ? S.R.name : null, points: S.P ? S.P.name : null, classes: (S.classes || []).length };
       if (S.order && S.order.length) o.labelling = { interpreter_id: S.interp || '', labelled: S.order.filter((id) => S.labels && S.labels[id]).length, points: S.order.length };
-      if (PV.aiInterp) { const st = PV.aiInterp.state(), c = PV.aiInterp.counts(); o.ai_interpreter = { phase: st.phase, labelled: c.allDone || 0, points: c.all || 0, message: st.msg || '' }; }
+      if (PV.aiInterp) o.ai_interpreter = Object.assign(aiRun(), { message: PV.aiInterp.state().msg || '' });
     } else if (p === 'compare') {
       const S = PV.cmpState;
       o.files = { map: S.map ? S.map.name : null, labels: S.labels.map((L) => ({ file: L.name, interpreter: L.interp, points: L.rows.size })), records: S.records.length, sampling_record: S.sampling ? S.sampling.name : null };
       o.report_built = !!S.html;
-      if (PV.aiJudge) o.disagreements = PV.aiJudge.summary();
+      if (PV.aiJudge) { o.disagreements = PV.aiJudge.summary(); const j = PV.aiJudge.state(); o.second_look = { phase: j.phase, spent_usd: round4(j.cost || 0) }; }
     } else if (p === 'sample') {
       const S = PV._smp.S;
       o.files = { map: S.map ? S.map.name : null };
     }
-    o.ai = { model: AI().model(AI().settings.model).name, cap_usd: AI().settings.cap, spent_in_tab_usd: Math.round(AI().spent() * 10000) / 10000 };
+    o.ai = Object.assign({ model: AI().model(AI().settings.model).name }, money());
     o.folder = folder ? 'allowed: ' + folder.name : hasFS() ? 'none allowed yet' : 'not available in this browser (needs Chrome or Edge)';
     return { text: JSON.stringify(o) };
+  }
+  const round4 = (x) => Math.round(x * 10000) / 10000;
+  /* the AI interpreter's run: a pilot of 3 points that is done has finished as asked, with the rest of the project still to label */
+  function aiRun() {
+    const st = PV.aiInterp.state(), c = PV.aiInterp.counts();
+    return { phase: st.phase, this_run: st.pilot ? 'pilot' : 'every point', points_in_this_run: c.total || 0, labelled_in_this_run: c.done || 0,
+      labelled: c.allDone || 0, points: c.all || 0, left_in_project: c.allLeft || 0, spent_in_this_run_usd: round4(st.spentRun || 0) };
+  }
+  /* the money of the AI panel, read afresh each time: the cap is per run (a labelling run, a second look, this chat) */
+  const money = () => ({ cost_cap_per_run_usd: AI().settings.cap, cost_cap_applies_to: 'each AI labelling run, each second look and each chat with the assistant on its own; not the tab', spent_in_this_tab_usd: round4(AI().spent()), spent_in_this_chat_usd: round4(chat.spent) });
+  /* sent with every question, so an answer about money or progress never rests on an earlier, out-of-date state */
+  function pageNow() {
+    const m = money(), o = { page_state_now: 'Read this for any cost or count; earlier ones are out of date.', cost_cap_per_run_usd: m.cost_cap_per_run_usd, cost_cap_applies_to: m.cost_cap_applies_to, spent_in_this_tab_usd: m.spent_in_this_tab_usd, spent_in_this_chat_usd: m.spent_in_this_chat_usd };
+    if (page() === 'label' && PV.aiInterp) { const st = PV.aiInterp.state(), c = PV.aiInterp.counts(); if (st.phase !== 'idle' || c.allDone) o.ai_interpreter = aiRun(); }
+    if (page() === 'compare' && PV.aiJudge) { const j = PV.aiJudge.state(); if (j.phase !== 'idle' || j.done) o.second_look = { phase: j.phase, done: j.done, points: j.total, spent_usd: round4(j.cost || 0) }; }
+    return JSON.stringify(o);
   }
   const L = (v) => (v == null || v === '' ? [] : Array.isArray(v) ? v : [v]).map((x) => (typeof x === 'string' ? x : x.file ? x.file + (x.note ? ' (' + x.note + ')' : '') : String(x)));
   function explainStep(inp) {
@@ -290,7 +307,8 @@
     if (!chat.system) { chat.system = systemText(); chat.tools = toolList(); }
     const startLen = chat.messages.length, last = chat.messages[startLen - 1];
     const into = last && last.role === 'user' ? { m: last, n: last.content.length } : null;   // after a turn cut short, the question joins its tool results
-    if (into) last.content.push({ type: 'text', text }); else chat.messages.push({ role: 'user', content: [{ type: 'text', text }] });
+    const now = { type: 'text', text: pageNow() };
+    if (into) last.content.push({ type: 'text', text }, now); else chat.messages.push({ role: 'user', content: [{ type: 'text', text }, now] });
     const revert = () => { chat.messages.length = startLen; if (into) into.m.content.length = into.n; };
     say({ k: 'user', t: text });
     $('acIn').value = '';
@@ -418,5 +436,5 @@
   }
 
   PV.aiChat = { mount, refresh, ask, stop, reset, effort, busy: () => chat.busy,
-    _test: { chat, systemText, toolList, producers, invalid, setFolder: (h) => { folder = h; }, hasFolder: () => !!folder } };
+    _test: { chat, systemText, toolList, producers, invalid, appState, pageNow, setFolder: (h) => { folder = h; }, hasFolder: () => !!folder } };
 })();

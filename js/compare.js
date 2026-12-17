@@ -149,7 +149,8 @@
   /* everything that follows from the label files: interpreters, points, classes, the points coordinate system */
   function derive() {
     const I = (S.issues = { dupInterp: [], coordClash: [], idSets: '', crsLabels: [], classClash: '', outsideList: [] });
-    for (const L of S.labels) L.record = S.records.find((r) => r.obj.interpreter_id === L.interp) || null;
+    numberRuns();
+    assignRecords();
     const seen = new Set();
     for (const L of S.labels) { if (seen.has(L.interp)) I.dupInterp.push(L.interp); seen.add(L.interp); }
     const recs = S.labels.map((L) => L.record).filter(Boolean);
@@ -235,6 +236,47 @@
     if (S.map === M) { applyRecordNames(false); rematch(); rerender(); }
   }
   const num = (v) => parseFloat(String(v).replace(',', '.'));
+  /* two label files of one interpreter share labels (the same point labelled at the same moment) when one is a later
+     export of the other */
+  const sharesLabels = (a, b) => { for (const [id, r] of b.rows) { const o = a.rows.get(id); if (o && r.ts && o.ts === r.ts) return true; } return false; };
+  const firstLabel = (L) => { let t = ''; for (const r of L.rows.values()) if (r.ts && (!t || r.ts < t)) t = r.ts; return t; };
+  /* AI interpreters: files of one AI id that share no label are different runs (for example the same model and settings
+     in two browsers). The oldest run, by its first label, keeps the id and the others get -2, -3 and so on, so the names
+     do not depend on the order the files were opened in. Later exports of one run keep one name. */
+  function numberRuns() {
+    const groups = {}, taken = new Set(S.labels.map((L) => L.fileInterp)), said = [];
+    for (const L of S.labels) { L.interp = L.fileInterp; if (/^ai-/.test(L.fileInterp)) (groups[L.fileInterp] = groups[L.fileInterp] || []).push(L); }
+    for (const id of Object.keys(groups)) {
+      const runs = [];
+      for (const L of groups[id].slice().sort((a, b) => firstLabel(a).localeCompare(firstLabel(b)) || a.sha256.localeCompare(b.sha256))) {
+        const run = runs.find((R) => R.some((x) => sharesLabels(x, L)));
+        if (run) run.push(L); else runs.push([L]);
+      }
+      if (runs.length < 2) continue;
+      let k = 1;
+      const names = runs.map((R, i) => { let n = id; if (i) { do k++; while (taken.has(id + '-' + k)); n = id + '-' + k; } R.forEach((L) => (L.interp = n)); return n; });
+      said.push(plural(runs.length, 'run') + ' of ' + id + ' are shown as ' + names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] + ', oldest first.');
+    }
+    S.runsNote = said.map((t) => t.charAt(0).toUpperCase() + t.slice(1)).join(' ');
+  }
+  /* records go to labels files every time the labels change, so the order the files come in does not matter. A record goes
+     to a labels file of its interpreter id; of two runs with one id, to the run whose labels were made between the start
+     of the run and the export of the record. A record that fits no labels file is listed as having none. */
+  function assignRecords() {
+    for (const L of S.labels) L.record = null;
+    for (const r of S.records) r.id = null;
+    const inRun = (obj, L) => {
+      const from = (obj.ai && obj.ai.started_utc) || '', to = obj.exported || '';
+      let n = 0; for (const r of L.rows.values()) if (r.ts && (!from || r.ts >= from) && (!to || r.ts <= to)) n++; return n;
+    };
+    const ids = Array.from(new Set(S.records.map((r) => r.obj.interpreter_id)));
+    for (const id of ids) {
+      const pairs = [];
+      S.records.forEach((r, i) => { if (r.obj.interpreter_id === id) for (const L of S.labels) if (L.fileInterp === id) pairs.push({ r, L, fit: inRun(r.obj, L), i }); });
+      pairs.sort((a, b) => b.fit - a.fit || b.i - a.i);          // the best fit first; of two that fit alike, the record opened last
+      for (const q of pairs) if (!q.L.record && q.r.id == null) { q.L.record = q.r; q.r.id = q.L.interp; }
+    }
+  }
   async function addLabelFiles(files) {
     S.labelsErr = ''; S.labelsNote = '';
     const errs = [], notes = [];
@@ -258,8 +300,10 @@
           if (!Array.isArray(pj.classes) || !pj.classes.length || pj.classes.some((c) => !c || typeof c.name !== 'string' || !c.name.trim())) throw new Error('this record has no class list (project.classes), so it was not used. The labels are read without it');
           if (!pj.points || typeof pj.points !== 'object') throw new Error('this record does not describe the points file (project.points), so it was not used. The labels are read without it');
           if (typeof obj.interpreter_id !== 'string' || !obj.interpreter_id.trim()) throw new Error('this record has no interpreter id, so it cannot be matched to a labels file');
-          S.records = S.records.filter((r) => r.obj.interpreter_id !== obj.interpreter_id);
-          S.records.push({ name: file.name, size: file.size, sha256: sha, obj });
+          /* a record replaces the same file, or an earlier export of the same interpreter and run; records of other runs stay */
+          const run = (o) => (o.ai && o.ai.started_utc) || '';
+          S.records = S.records.filter((r) => r.sha256 !== sha && !(r.obj.interpreter_id === obj.interpreter_id && run(r.obj) === run(obj)));
+          S.records.push({ name: file.name, size: file.size, sha256: sha, obj, id: null });
           continue;
         }
         const res = Papa.parse(text, { header: true, skipEmptyLines: 'greedy', dynamicTyping: false });
@@ -285,8 +329,10 @@
         const L = { name: file.name, size: file.size, sha256: sha, interp, rows, notUsed, hasReplace: f.includes('replaces'), dup, bad, nRows: res.data.length,
           crsLabels: Array.from(new Set(res.data.map((r) => String(r.crs || '').trim()).filter(Boolean))),
           allSynthetic: res.data.length > 0 && res.data.every((r) => /synthetic/i.test(r.note || '')) };
-        /* a file replaces an earlier one only when it is the same file again (same bytes), or the same name for the same interpreter */
-        const old = S.labels.filter((x) => x.sha256 === sha || (x.name === file.name && x.interp === interp));
+        L.fileInterp = interp;                    // the id in the file; derive() may show another run of an AI id with a running number
+        /* a file replaces an earlier one only when it is the same file again (same bytes), or the same name for the same
+           interpreter; for an AI id, only a later export of the same run (two runs of one AI id are both kept) */
+        const old = S.labels.filter((x) => x.sha256 === sha || (x.name === file.name && x.fileInterp === interp && (!/^ai-/.test(interp) || sharesLabels(x, L))));
         if (old.length) { S.labels = S.labels.filter((x) => !old.includes(x)); notes.push(file.name + ' (' + interp + ') replaced the ' + (old[0].sha256 === sha ? 'same file opened before' : 'file of the same name and interpreter opened before') + '.'); }
         S.labels.push(L);
       } catch (e) { errs.push((file.name + ': ' + (e.message || e)).replace(/[.\s]*$/, '.')); }
@@ -413,7 +459,7 @@
     return out;
   }
 
-  function removeLabels(i) { const L = S.labels[i]; S.labels.splice(i, 1); S.records = S.records.filter((r) => r.obj.interpreter_id !== L.interp); derive(); rerender(); }
+  function removeLabels(i) { const L = S.labels[i]; S.labels.splice(i, 1); if (L.record) S.records = S.records.filter((r) => r !== L.record); derive(); rerender(); }
 
   async function runSample() {
     if (!S.map || !S.mapCrs || S.mapCrs.missingDef || !S.pointsCrs || S.pointsCrs.missingDef || !S.pts.length) return;
@@ -491,7 +537,7 @@
       if (S.labelsNote) add('Labels', 'warn', 'A labels file replaced another', S.labelsNote);
       const sameName = S.labels.filter((L, i) => S.labels.findIndex((x) => x.name === L.name) !== i).map((L) => L.name);
       if (sameName.length) add('Labels', 'warn', 'Two labels files have the same file name', Array.from(new Set(sameName)).join(', ') + '. Both are kept because their interpreter ids differ. The SHA-256 in the report tells them apart.');
-      add('Labels', I.dupInterp.length ? 'fail' : 'pass', I.dupInterp.length ? 'Interpreter ids not distinct' : S.labels.length + ' interpreter' + (S.labels.length > 1 ? 's' : '') + ': ' + S.labels.map((L) => L.interp).join(', '), I.dupInterp.length ? I.dupInterp.join(', ') + ' appears in two files.' : 'Pseudonyms, as written in the files.');
+      add('Labels', I.dupInterp.length ? 'fail' : 'pass', I.dupInterp.length ? 'Interpreter ids not distinct' : S.labels.length + ' interpreter' + (S.labels.length > 1 ? 's' : '') + ': ' + S.labels.map((L) => L.interp).join(', '), I.dupInterp.length ? I.dupInterp.join(', ') + ' appears in two files.' : 'Pseudonyms, as written in the files.' + (S.runsNote ? ' ' + S.runsNote : ''));
       const named = S.labels.filter((L) => /@|\s/.test(L.interp));
       if (named.length) add('Labels', 'warn', 'An interpreter id looks like a name', 'The report prints interpreter ids. Use pseudonyms.');
       for (const L of S.labels) {
@@ -510,7 +556,7 @@
       if (I.coordClash.length) add('Labels', 'fail', 'A point id has different coordinates in two files', I.coordClash.slice(0, 6).join(', ') + '. These are not the same points.');
       const recs = S.labels.filter((L) => L.record).length;
       add('Labels', recs === S.labels.length ? 'pass' : 'warn', recs + ' of ' + S.labels.length + ' project records', recs === S.labels.length ? 'Seed, classes and file hashes go into the report.' : 'Without the *_record.json the report cannot show the seed, the project settings or the points left out while labelling.');
-      const orphan = S.records.filter((r) => !S.labels.some((L) => L.interp === r.obj.interpreter_id));
+      const orphan = S.records.filter((r) => r.id == null);
       if (orphan.length) add('Labels', 'warn', 'A record has no labels file', orphan.map((r) => r.name).join(', '));
       if (recs > 1) {
         const R0 = S.labels.find((L) => L.record).record.obj.project;
@@ -764,7 +810,7 @@
       h += '<table class="kv"><thead><tr><th>Interpreter</th><th>Labels file</th><th class="r">Points</th><th class="r">With a class</th><th class="r">' + UNCLEAR + '</th><th class="r">No label</th><th>Project record</th><th></th></tr></thead><tbody>' +
         S.labels.map((L, i) => {
           const rows = Array.from(L.rows.values()), un = rows.filter((r) => !r.label).length, uc = rows.filter((r) => isUnclear(r.label)).length;
-          return '<tr><td><b>' + esc(L.interp) + '</b></td><td>' + esc(L.name) + '</td><td class="r num">' + rows.length + '</td><td class="r num">' + (rows.length - un - uc) + '</td><td class="r num">' + uc + '</td><td class="r num">' + un + '</td><td>' + (L.record ? esc(L.record.name) : '<span class="muted">none</span>') + '</td><td><button class="btn sm" data-rm="' + i + '">Remove</button></td></tr>';
+          return '<tr><td><b>' + esc(L.interp) + '</b></td><td class="fn">' + esc(L.name) + '</td><td class="r num">' + rows.length + '</td><td class="r num">' + (rows.length - un - uc) + '</td><td class="r num">' + uc + '</td><td class="r num">' + un + '</td><td class="fn">' + (L.record ? esc(L.record.name) : '<span class="muted">none</span>') + '</td><td><button class="btn sm" data-rm="' + i + '">Remove</button></td></tr>';
         }).join('') + '</tbody></table>' + (PV.aiJudge ? PV.aiJudge.line() : '') +   // "Interpreters disagree on N points. Resolve them" (js/ai_judge.js)
         '<table class="kv"><tbody><tr><td class="k">Coordinate system of the points</td><td>' + crsRow(S.pointsCrs, 'p2', pointsCrsCands()) + '</td></tr>' +
         '<tr><td class="k">Axis order</td><td><label class="tog" style="margin:0"><input type="checkbox" id="pswap"' + (S.swap ? ' checked' : '') + '> x and y are swapped in the file</label></td></tr>' +

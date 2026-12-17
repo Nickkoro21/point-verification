@@ -134,7 +134,7 @@
         dn !== undefined ? 'Class names must be unique and not empty' : dk !== undefined ? 'Each class needs its own key (not L, M, H or Z)' : S.classes.length + (S.unclear ? ' classes + Unclear' : ' classes') + ', keys unique', '');
     }
     if (S.R) {
-      add('Views', S.views.length >= 1 && S.views.length <= 5 ? 'pass' : 'fail', S.views.length + ' of at most 5 views', '');
+      add('Views', S.views.length >= 1 && S.views.length <= PV.views.MAX ? 'pass' : 'fail', S.views.length + ' of at most ' + PV.views.MAX + ' views', '');
       if (S.stretchState === 'running') add('Views', 'pend', 'Computing the stretch', S.stretchMsg);
       else if (S.stretch && S.stretchKey === stretchKey()) add('Views', 'pass', 'Stretch ' + S.lo + ' to ' + S.hi + ' % for the whole image', S.stretch.how);
       else if (S.stretchState === 'error') add('Views', 'fail', 'Stretch failed', S.stretchMsg);
@@ -189,6 +189,8 @@
     if (lead) lead.insertAdjacentHTML('afterend', PV.guide.box(Object.assign({ page: GPAGE, step: S.step, name: STEPS[S.step] }, G[S.step])));
     (WIRE[S.step] || (() => {}))();
     if ($('rsmOpen')) $('rsmOpen').onclick = openRemembered;
+    if ($('rsmInterp')) $('rsmInterp').onclick = () => openProjectFile(S.resume.project, false);
+    if ($('coordProj')) $('coordProj').onchange = async (e) => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { openProjectFile(JSON.parse(await f.text()), true); } catch (err) { PV.toast(/JSON/.test(err.message) ? 'This is not a Point Verification project file.' : err.message, 4000); } };
     if (locked(S.step)) $('stepBody').querySelectorAll('input:not(.free),select:not(.free),textarea,button.lockable').forEach((x) => (x.disabled = true));
     if (keepFocus) { const f = $(keepFocus.id); if (f && !f.disabled && $('stepBody').contains(f)) { f.focus(); try { f.setSelectionRange(keepFocus.s, keepFocus.e); } catch (err) { /* type without a caret */ } } }
     renderChecks();
@@ -228,7 +230,7 @@
         needs: interp ? '' : ['JSON: {"classes": [{"name": "Tree", "key": "1"}]} or a plain list of names', 'CSV: one class per line, the key in a second column if you want', 'at least two classes'],
         todo: interp ? 'Nothing to change.' : ['Type at least two classes or load a list. Each class gets a one-character key.', 'The views, zoom levels and stretch are filled in from the band roles and the pixel size. Change them if you need to.'],
         tryWith: interp ? '' : ['classes_demo.json'],
-        limits: interp ? '' : ['Keys L, M, H and Z are taken; 9 (or 0) is taken by "Unclear" while it is offered.', 'At most five views at once.'] },
+        limits: interp ? '' : ['Keys L, M, H and Z are taken; 9 (or 0) is taken by "Unclear" while it is offered.', 'At most six views at once.'] },
       { status: 'required',
         purpose: interp ? 'Your interpreter id. Then you can start.' : 'Who is labelling, the random order of the points, and the project file for other interpreters.',
         todo: interp ? 'Type your interpreter id: a pseudonym such as interp-02, never a name.' : ['Type an interpreter id: a pseudonym such as interp-01, never a name.', 'If others will label the same points, save the project file and give it to them with the same raster and points files.'],
@@ -331,6 +333,7 @@
         '<label class="btn" style="margin-left:auto">Choose file<input type="file" id="rfile" accept=".tif,.tiff,image/tiff" hidden></label></div>' +
         '<div class="or"><span class="muted">or URL</span><input class="inp" style="flex:1" id="rurl" placeholder="https://…/image.tif (server must allow range requests and CORS)"><button class="btn sm" id="rurlgo">Open</button></div>' +
         (PV.stacpanel ? PV.stacpanel.entry(S) : '') +
+        (S.role === 'coord' && !S.R && !S.resume ? '<p class="muted ownproj">Changing a project you saved? <label class="lnk" for="coordProj">Open its project file</label><input type="file" id="coordProj" class="free" accept=".json,application/json" hidden></p>' : '') +
         '<div id="rstat" class="muted" style="margin-top:6px"></div>' + (S.rasterErr ? '<div class="note fail">' + esc(S.rasterErr) + '</div>' : '');
       if (R) {
         h += '<table class="kv num"><tr><td class="k">Size</td><td>' + R.W + ' × ' + R.H + ' pixels, ' + R.nb + ' bands, ' + R.dtype + '</td></tr>' +
@@ -417,7 +420,7 @@
       if (!S.R) h += '<div class="note">Open a raster to choose views.</div>';
       else {
         const av = PV.views.available(S.roles).map((v) => v.k);
-        h += '<h3 style="margin-bottom:8px">Views <span class="muted" style="font-weight:400">(up to 5)</span></h3>' + PV.views.VIEWS.map((V) => {
+        h += '<h3 style="margin-bottom:8px">Views <span class="muted" style="font-weight:400">(up to ' + PV.views.MAX + ')</span></h3>' + PV.views.VIEWS.map((V) => {
           const ok = av.includes(V.k), on = S.views.includes(V.k);
           const sw = V.ramp ? PV.rampCss(V.ramp) : V.k === 'rgb' ? 'linear-gradient(90deg,#6b8f4e,#b8a98a,#8a8f95)' : V.k === 'cir' ? 'linear-gradient(90deg,#c8323c,#e7a0a0,#6f7f9a)' : 'linear-gradient(90deg,#3f7f3f,#c8b46e,#7d6bb0)';
           return '<label class="vw' + (ok ? '' : ' off') + '"><input type="checkbox" data-v="' + V.k + '"' + (on ? ' checked' : '') + (ok ? '' : ' disabled') + '><span class="sw" style="background:' + sw + '"></span>' + V.name +
@@ -508,7 +511,7 @@
       };
       document.querySelectorAll('[data-v]').forEach((c) => (c.onchange = () => {
         S.viewsTouched = true;
-        if (c.checked) { if (S.views.length >= 5) { c.checked = false; PV.toast('At most 5 views at once.'); return; } S.views.push(c.dataset.v); }
+        if (c.checked) { if (S.views.length >= PV.views.MAX) { c.checked = false; PV.toast('At most ' + PV.views.MAX + ' views at once.'); return; } S.views.push(c.dataset.v); }
         else S.views = S.views.filter((k) => k !== c.dataset.v);
         S.views = PV.views.VIEWS.map((v) => v.k).filter((k) => S.views.includes(k));
         renderChecks();
@@ -794,12 +797,36 @@
       classes: S.classes, unclear: S.unclear, note: S.note, seed: S.seed
     };
   }
+  /* who made a project file and for whom: a file is for interpreters, made by a coordinator in a browser that keeps a random
+     mark of its own (no personal data). Opened again in that browser, the file opens for its coordinator; anywhere else it
+     opens for an interpreter, as before */
+  function browserMark() {
+    try {
+      let m = localStorage.getItem('pv1:browser');
+      if (!/^[0-9a-f]{16}$/.test(m || '')) { m = Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, '0')).join(''); localStorage.setItem('pv1:browser', m); }
+      return m;
+    } catch (e) { return ''; }
+  }
+  function ownProject(pr) {
+    let mark = ''; try { mark = localStorage.getItem('pv1:browser') || ''; } catch (e) { /* blocked */ }
+    if (pr.made_by && typeof pr.made_by === 'object') return !!mark && pr.made_by.browser === mark;
+    /* a file of 0.4.1 or earlier has no mark: it is the coordinator's own when it is the project file saved last in this browser */
+    const last = readJson('pv1:lastProject', null);
+    return !!(last && last.created && last.created === pr.created && last.raster && pr.raster && last.raster.fingerprint === pr.raster.fingerprint && last.points && pr.points && last.points.sha256 === pr.points.sha256);
+  }
+  /* a project file: for its coordinator the setup to change (as continuing a saved project), for anyone else the locked
+     setup of an interpreter */
+  function openProjectFile(pr, asCoord) {
+    if (!pr || pr.kind !== 'point-verification-project') throw new Error('This is not a Point Verification project file.');
+    if (asCoord) { resumeProject({ key: 'pv1:file', file: true, own: true, role: 'coord', interp: '', points: pr.points.name, raster: pr.raster.name, n: 0, total: 0, project: pr }); return; }
+    applyProject(pr); S.resume = null; S.step = 0; S.visited = new Set([0]); go('setup');
+  }
   function saveProject() {
     if (!S.R || !S.P) { PV.toast('Open a raster and points first.'); return; }
     if (!S.stretch) { PV.toast('Compute the stretch first.'); return; }
     /* the interpreters cannot choose the points' system, so a project carries only a system the coordinator chose */
     if (!S.pointsCrs || S.pointsCrs.missingDef || !S.crsConfirmed) { PV.toast('Choose the points coordinate system in step 3 first.'); return; }
-    const pr = projectObject();
+    const pr = Object.assign(projectObject(), { for_role: 'interpreter', made_by: { role: 'coordinator', browser: browserMark() } });
     try { localStorage.setItem('pv1:lastProject', JSON.stringify(pr)); } catch (e) { /* storage full: the file is what counts */ }
     PV.download(S.P.name.replace(/\.[^.]+$/, '') + '_project.json', JSON.stringify(pr, null, 2), 'application/json');
   }
@@ -1018,7 +1045,7 @@
     const a = Math.min((aw - 124 - gap * nm) / nm, (ah - 30 - gap * nv) / nv);
     const b = Math.min((aw - 100 - gap * nv) / nv, (ah - 96 - gap * nm) / nm);
     const byView = a >= b;
-    return { byView, labW: byView ? 124 : 100, cs: Math.max(96, Math.min(340, Math.floor(byView ? a : b))) };
+    return { byView, labW: byView ? 124 : 100, cs: Math.max(nv >= 6 ? 88 : 96, Math.min(340, Math.floor(byView ? a : b))) };   // six views may go a little smaller, so they still fit 1024 px
   }
   let rsz = null;
   window.addEventListener('resize', () => { clearTimeout(rsz); rsz = setTimeout(() => { if ($('s-label').classList.contains('on') && S.order.length) showPoint(); }, 250); });
@@ -1118,7 +1145,8 @@
     $('vals').style.maxWidth = (L.labW + (L.byView ? S.mags.length : V.length) * (L.cs + 6)) + 'px';
     const vals = q.vals;
     const shown = S.roles.map((r, b) => [r, b]).filter(([r]) => r !== 'Ignore');
-    $('vals').innerHTML = '<span class="muted">At the point</span>' + shown.map(([r, b]) => '<span>' + esc(r === 'Other' ? 'Band ' + (b + 1) : r) + ' <b>' + (isND(vals[b]) ? 'NoData' : PV.fmt(vals[b])) + '</b></span>').join('');
+    const atPoint = (b) => (PV.composite ? PV.composite.shownValue(S.R, b, vals[b]) : vals[b]);      // satellite bands as reflectance, as the AI gets them
+    $('vals').innerHTML = '<span class="muted">At the point</span>' + shown.map(([r, b]) => '<span>' + esc(r === 'Other' ? 'Band ' + (b + 1) : r) + ' <b>' + (isND(vals[b]) ? 'NoData' : PV.fmt(atPoint(b))) + '</b></span>').join('');
     V.forEach((v) => { const el = document.querySelector('[data-val="' + v.k + '"]'); if (el) el.textContent = PV.views.valueText(v, vals, S.roles, isND); });
     try {
       const mags = S.zoom.slice(), chips = await loadPoint(i, mags);
@@ -1370,8 +1398,10 @@
     } catch (err) { /* storage blocked */ }
     dropHandles(key);
   }
-  /* every saved project and label of this page, the AI interpreter's included; the page preferences (background map,
-     closed guidance boxes, AI settings) stay, and so do the decisions of Resolve disagreements, which belong to compare.html */
+  /* every saved project and label of this page, the AI interpreter's included, and the mark of this browser in its project
+     files (after Delete all, a project file saved here earlier opens for an interpreter, as on a shared computer it should);
+     the page preferences (background map, closed guidance boxes, AI settings) stay, and so do the decisions of Resolve
+     disagreements, which belong to compare.html */
   function savedKeys() {
     const keys = [];
     try { for (let i = 0; i < localStorage.length; i++) keys.push(localStorage.key(i)); } catch (err) { return []; }
@@ -1390,7 +1420,7 @@
     applyProject(e.project);
     if (e.role !== 'interp') { S.role = 'coord'; S.project = null; S.viewsTouched = true; }
     S.interp = e.interp || ''; S.handles = { raster: null, points: null }; S.importLab = null; S.importErr = ''; S.importMsg = ''; S.importErrWho = ''; S.importFiles = null;
-    S.resume = { key: e.key, n: e.n || 0, total: e.total || 0, project: e.project, url: e.raster_url || null, handles: null, msg: '', ready: false };
+    S.resume = { key: e.key, n: e.n || 0, total: e.total || 0, project: e.project, url: e.raster_url || null, handles: null, msg: '', ready: false, own: !!e.own };
     S.step = 0; S.visited = new Set([0]);
     go('setup');
     if (e.raster_url) openRaster(e.raster_url);
@@ -1409,7 +1439,7 @@
     const r = S.resume; if (!r || r.ready) return '';
     const pr = r.project, n = r.n;
     const line = (k, name, where) => '<li class="' + (fileOk(k) ? 'ok' : '') + '"><span class="ic" aria-hidden="true">' + (fileOk(k) ? '✓' : '·') + '</span>' + (k === 'raster' ? 'Raster ' : 'Points ') + '<b>' + esc(name) + '</b> <span class="muted">' + (fileOk(k) ? 'open' : where) + '</span></li>';
-    return '<div class="resumebar" id="resumeBar"><b>Continue the saved project.</b> Open these two files again; everything else is restored.' + (n ? ' ' + n + (n === 1 ? ' label is' : ' labels are') + ' waiting.' : '') +
+    return '<div class="resumebar" id="resumeBar">' + (r.own ? '<b>Your project file is open to change.</b> Open these two files again; everything else is restored. <button class="lnk" type="button" id="rsmInterp">Label it as an interpreter instead</button>' : '<b>Continue the saved project.</b> Open these two files again; everything else is restored.') + (n ? ' ' + n + (n === 1 ? ' label is' : ' labels are') + ' waiting.' : '') +
       '<ul>' + line('raster', pr.raster.name, r.url ? 'opening from its URL' : 'in step 1') + line('points', pr.points.name, 'in step 3') + '</ul>' +
       (r.handles ? '<div class="row"><button class="btn sm" id="rsmOpen">Open the remembered files</button><span class="muted">The browser asks once to read them.</span></div>' : '') +
       (r.msg ? '<div class="err">' + esc(r.msg) + '</div>' : '') + '</div>';
@@ -1567,8 +1597,9 @@
     $('pathCoord').onclick = () => { S.role = 'coord'; S.project = null; S.spares = null; S.resume = null; S.step = 0; go('setup'); };
     $('projFile').onchange = async (e) => {
       const f = e.target.files[0]; if (!f) return;
-      try { applyProject(JSON.parse(await f.text())); S.resume = null; S.step = 0; S.visited = new Set([0]); go('setup'); }
-      catch (err) { $('projErr').textContent = err.message; }
+      try { const pr = JSON.parse(await f.text()); openProjectFile(pr, !!(pr && pr.kind === 'point-verification-project' && ownProject(pr))); $('projErr').textContent = ''; }
+      catch (err) { $('projErr').textContent = /JSON/.test(err.message) ? 'This is not a Point Verification project file.' : err.message; }
+      e.target.value = '';
     };
     $('dlcsv').onclick = () => { PV.download(baseName() + '_labels.csv', labelsCsv(), 'text/csv;charset=utf-8'); markExported(); };
     /* leaving the labelling screen with labels that were never exported: a short reminder (they stay in this browser) */

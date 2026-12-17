@@ -15,6 +15,8 @@ const ROOT = path.resolve(__dirname, '..').replace(/\\/g, '/'), DEMO = ROOT + '/
 const EDGE = process.env.PV_BROWSER || 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
 const CLS = DEMO + '/classes_demo.json';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/* the project file as an interpreter gets it: saved in another browser, whose mark differs from this one (0.4.2) */
+const asSent = (pr) => Object.assign({}, pr, { made_by: Object.assign({}, pr.made_by, { browser: 'f0f0f0f0f0f0f0f0' }) });
 let failures = 0;
 const check = (ok, msg) => { if (!ok) failures++; console.log((ok ? '   ok  ' : ' FAIL  ') + msg); };
 fs.mkdirSync(DIR, { recursive: true });
@@ -337,7 +339,7 @@ async function handle(req) {
     check(s && s.kind === 'stac' && s.collection === 'sentinel-2-c1-l2a' && s.item === 'S2A_T35SMD_20251010T090719_L2A' && s.bands.length === 10 && s.bands.every((b) => b.href && !b.href.includes('?')) && s.grid.pixel === 10 && s.resampling === 'nearest' && /^[0-9a-f]{64}$/.test(proj.raster.content_sha256),
       'project file: source block with plain addresses, grid, resampling and pixel checksum');
     check(s && s.credit === 'Contains modified Copernicus Sentinel data 2025' && s.bands[3].scale === 0.0001 && s.bands[3].offset === -0.1 && s.bands[3].native_pixel === 20, 'credit, scale, offset and native pixel of every band');
-    fs.writeFileSync(DIR + '/project_mock.json', JSON.stringify(proj, null, 2));
+    fs.writeFileSync(DIR + '/project_mock.json', JSON.stringify(asSent(proj), null, 2));
     await p.click('#startBtn'); await W(p, 'document.getElementById("s-label").classList.contains("on") && document.querySelector(".chip canvas")', 30000).catch(() => {});
     check(await E(p, 'document.getElementById("s-label").classList.contains("on")'), 'labelling starts on the image held in memory');
     await sleep(1500); await shot(p, 'mock_labelling');
@@ -460,7 +462,7 @@ async function handle(req) {
       await E(p, 'window.__dl = []; PV.download = (name, text) => window.__dl.push({name, text})');
       await p.click('#psave'); await sleep(200);
       const proj = JSON.parse(await E(p, 'window.__dl[0].text'));
-      fs.writeFileSync(DIR + '/project_live.json', JSON.stringify(proj, null, 2));
+      fs.writeFileSync(DIR + '/project_live.json', JSON.stringify(asSent(proj), null, 2));
       check(proj.raster.source.bands.every((b) => /^https:\/\/e84-earth-search-sentinel-data\.s3\.us-west-2\.amazonaws\.com\//.test(b.href) && !b.href.includes('?')) && proj.raster.source.signing === null, 'project file: plain Earth Search addresses, no signing');
       /* data for the cross-check with GDAL (tests/stac_gdal_check.py): Red (10 m copy) and RedEdge1 (20 m) by nearest and by bilinear */
       const dump = await E(p, async () => {

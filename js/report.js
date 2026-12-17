@@ -13,16 +13,16 @@
   const TOP_CONFUSED = 3;               // confused class pairs shown in the summary
   const WIDE_FROM_CLASSES = 10;         // from this many classes the matrices go on a landscape page
   const SHEET = { size: 'A4', w: 210, h: 297, top: 17, right: 14, bottom: 16, left: 14 };   // millimetres
-  const INKS = { map: '#192a3d', interp: ['#2872fa', '#b45309', '#16794f', '#7c3aed', '#be185d', '#0e7490'] };
+  const INKS = { map: '#192a3d', interp: ['#2872fa', '#b45309', '#16794f', '#7c3aed', '#be185d', '#0e7490', '#4d7c0f', '#475569'] };   // eight interpreters get eight colours
   const GROUP = 'Remote Sensing & GIS research group, University of the Aegean';   // credit line of every page foot
   const DRAFT_WORD = 'Draft';          // watermark of a report built while warnings are still open
   const INCOMPLETE_WORD = 'Incomplete';   // watermark of a report built while an interpreter has points without a label; accepting the warnings does not remove it
-  /* the map figure: a landscape page with the map and one panel per interpreter */
+  /* the map figure: a landscape page with the map and one panel per interpreter, in as many rows as give the largest panels */
   const FIG = {
-    maxInterp: 3,                      // interpreter panels shown next to the map
     agree: '#2872fa', differ: '#b45309', none: '#8a98a8', ref: '#192a3d',   // point colours
     fade: 0.32,                        // opacity of the map behind the agreement points
-    gap: 5, reserve: 74,               // millimetres: space between panels; height kept for heading, legend strip and caption when it was not measured (see fitted)
+    gap: 5, reserve: 74,               // millimetres: space between panels and rows; height kept for heading, legend strip, caption and one row of panel titles when it was not measured (see fitted)
+    rowText: 16,                       // millimetres: the title and the count line of a row of panels (both wrap in a narrow panel), when not measured
     fitSpare: 3, minPanel: 40,         // millimetres: air left under the measured figure page; a panel is never made lower than this
     scaleShare: 0.3,                   // the scale bar is at most this share of a panel's width
     maxLegend: 24                      // class colours listed in the legend strip
@@ -223,7 +223,6 @@
     const figure = figureModel(inp, interpreters, target);
     if (figure && figure.outside) note('figure', figure.outside + (figure.outside === 1 ? ' reference point lies' : ' reference points lie') + ' outside the extent of the map and ' + (figure.outside === 1 ? 'is' : 'are') + ' not drawn.');
     if (figure && !figure.png) note('figure', 'The map itself is not drawn: ' + figure.why);
-    if (figure && interpreters.length > FIG.maxInterp) note('figure', 'The figure shows the first ' + FIG.maxInterp + ' of ' + interpreters.length + ' interpreters.');
 
     const first = interpreters[0];
     return {
@@ -289,14 +288,14 @@
     const pos = new Map();
     for (const p of inp.pts) if (Number.isFinite(p.mx) && Number.isFinite(p.my) && p.mx >= b[0] && p.mx <= b[2] && p.my >= b[1] && p.my <= b[3]) pos.set(p.id, [(p.mx - b[0]) / w, (b[3] - p.my) / h]);
     const panels = [{ key: 'map', letter: 'a', title: 'Classified map, all reference points', ink: INKS.map, faded: false, pts: Array.from(pos.values()).map((q) => [q[0], q[1], 'ref']), counts: { ref: pos.size } }];
-    interpreters.slice(0, FIG.maxInterp).forEach((I, i) => {
+    interpreters.forEach((I, i) => {
       const pts = [], counts = { agree: 0, differ: 0, none: 0 };
       const put = (id, st) => { const q = pos.get(id); if (!q) return; pts.push([q[0], q[1], st]); counts[st]++; };
       for (const kx of Object.keys(I.excl)) for (const id of I.excl[kx]) put(id, 'none');
       for (const u of I.units) put(u.id, u.map === u.ref ? 'agree' : 'differ');
       const rank = { none: 0, agree: 1, differ: 2 };
       pts.sort((x, y) => rank[x[2]] - rank[y[2]]);          // disagreements are drawn last, on top
-      panels.push({ key: I.key, letter: 'bcd'[i], title: 'Map against ' + I.id, ink: I.ink, faded: true, pts, counts });
+      panels.push({ key: I.key, letter: i < 25 ? String.fromCharCode(98 + i) : 'z' + (i - 24), title: 'Map against ' + I.id, ink: I.ink, faded: true, pts, counts });
     });
     const scaleM = niceLength(widthM * FIG.scaleShare);
     const png = typeof F.png === 'string' && /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(F.png) ? F.png : null;
@@ -565,13 +564,27 @@
     return '<div class="chart">' + s + '</svg></div>';
   }
 
+  /* the columns and the size of the panels: one row while it gives the largest panels (the map and up to three
+     interpreters on most maps), then two rows or more, so every interpreter has a panel on the one landscape sheet */
+  function figureGrid(F, n) {
+    const cw = SHEET.h - SHEET.left - SHEET.right, ch = SHEET.w - SHEET.top - SHEET.bottom;
+    const reserve = F.reserve > 0 ? F.reserve : FIG.reserve, rowText = F.rowText > 0 ? F.rowText : FIG.rowText;
+    let best = null;
+    for (let rows = 1; rows <= n; rows++) {
+      const c = Math.ceil(n / rows);                                   // the fewest columns for this many rows
+      if (Math.ceil(n / c) !== rows) continue;                          // these columns need fewer rows: already tried
+      const w = (cw - FIG.gap * (c - 1)) / c, h = (ch - reserve - (rows - 1) * (rowText + FIG.gap)) / rows;
+      const fit = Math.min(w / F.aspect, h);                           // the panel height that fits both ways
+      if (!best || fit > best.fit + 1e-9) best = { cols: c, rows, w, h, fit };   // on a tie the fewer rows stay
+    }
+    let pw = best.w, ph = pw / F.aspect;
+    const hmax = best.rows === 1 ? Math.max(FIG.minPanel, best.h) : best.h;      // one row is never made lower than minPanel (the page may then run over); rows always fit
+    if (ph > hmax) { ph = hmax; pw = ph * F.aspect; }
+    return { cols: best.cols, rows: best.rows, pw, ph };
+  }
   /* the landscape page with the map and one panel per interpreter; every size comes from SHEET, in millimetres */
   function figureSection(M) {
-    const F = M.figure, n = F.panels.length;
-    const cw = SHEET.h - SHEET.left - SHEET.right, ch = SHEET.w - SHEET.top - SHEET.bottom;
-    let pw = (cw - FIG.gap * (n - 1)) / n, ph = pw / F.aspect;
-    const hmax = Math.max(FIG.minPanel, ch - (F.reserve > 0 ? F.reserve : FIG.reserve));
-    if (ph > hmax) { ph = hmax; pw = ph * F.aspect; }
+    const F = M.figure, n = F.panels.length, L = figureGrid(F, n), pw = L.pw, ph = L.ph;
     const mm = (v) => v.toFixed(1) + 'mm';
     const VW = 1000, VH = 1000 * ph / pw, u = VW / pw;                      // u = drawing units per millimetre
     const most = Math.max.apply(null, F.panels.map((p) => p.pts.length));
@@ -582,7 +595,7 @@
     const count = (p) => (p.key === 'map' ? p.counts.ref + ' reference points on the map extent'
       : p.counts.agree + ' agree, ' + p.counts.differ + ' differ, ' + p.counts.none + ' without a class');
     let h = open(M, 'sec-figure', 'Map and reference points', true) +
-      '<div class="fig" style="grid-template-columns:repeat(' + n + ',' + mm(pw) + ');gap:' + FIG.gap + 'mm">' +
+      '<div class="fig" style="grid-template-columns:repeat(' + L.cols + ',' + mm(pw) + ');gap:' + FIG.gap + 'mm">' +
       F.panels.map((p) => '<figure class="fpanel" data-panel="' + esc(p.key) + '"><div class="fp-t" style="border-top-color:' + p.ink + '">(' + p.letter + ') ' + esc(p.title) + '</div>' +
         '<div class="fp-m' + (p.faded ? ' faded' : '') + (F.png ? '' : ' nomap') + '" style="width:' + mm(pw) + ';height:' + mm(ph) + '">' + (F.png ? '<div class="fp-img"></div>' : '<div class="why">' + esc(F.why) + '</div>') + svg(p) + '</div>' +
         '<p class="fp-c">' + count(p) + '</p></figure>').join('') + '</div>';
@@ -839,7 +852,7 @@
       '<tr><td>Confused pairs shown in the summary</td><td class="num">' + TOP_CONFUSED + '</td></tr>' +
       '<tr><td>Largest raster counted at full resolution</td><td class="num">' + (PV.mapclass.AREA_MAX_PIXELS / 1e6) + ' million pixels; above that an overview is counted</td></tr>' +
       '<tr><td>Pixel area on a grid in degrees</td><td class="num">exact area on the WGS 84 ellipsoid</td></tr>' +
-      (M.figure ? '<tr><td>Interpreter panels in the map figure</td><td class="num">' + FIG.maxInterp + ' at most; the map behind them is faded to ' + Math.round(100 * FIG.fade) + ' %</td></tr>' +
+      (M.figure ? '<tr><td>Interpreter panels in the map figure</td><td class="num">one per interpreter; the map behind them is faded to ' + Math.round(100 * FIG.fade) + ' %</td></tr>' +
         '<tr><td>Picture of the map in the figure</td><td class="num">' + (M.figure.px ? M.figure.px[0] + ' × ' + M.figure.px[1] + ' px, ' : '') + esc(M.figure.source || 'not drawn') + '</td></tr>' : '') +
       '<tr><td>Draft watermark</td><td>the word "' + DRAFT_WORD + '" on every page while a warning of the checks has not been accepted by the user, and "' + INCOMPLETE_WORD + '" while an interpreter has points without a label, whatever was accepted' + (M.meta.incomplete.length ? ' (this report is incomplete)' : M.meta.draft ? ' (this report is a draft)' : '') + '</td></tr>' +
       '<tr><td>Largest file fingerprinted (SHA-256)</td><td class="num">' + Math.round(PV.mapclass.HASH_MAX_BYTES / 1048576) + ' MB</td></tr></tbody></table></div>' +
@@ -871,7 +884,9 @@
     const sec = doc.getElementById('sec-figure'); if (!sec) return null;
     const kids = Array.from(sec.children).filter((e) => !/^(band|runhead|runfoot)$/.test(e.className));
     const pm = sec.querySelector('.fp-m'); if (!kids.length || !pm) return null;
-    return { total: (kids[kids.length - 1].getBoundingClientRect().bottom - kids[0].getBoundingClientRect().top) / PX_MM, panel: pm.getBoundingClientRect().height / PX_MM };
+    const fps = Array.from(sec.querySelectorAll('.fpanel')), tops = new Set(fps.map((e) => Math.round(e.getBoundingClientRect().top)));
+    return { total: (kids[kids.length - 1].getBoundingClientRect().bottom - kids[0].getBoundingClientRect().top) / PX_MM, panel: pm.getBoundingClientRect().height / PX_MM,
+      rows: tops.size || 1, rowText: fps.length ? (Math.max.apply(null, fps.map((e) => e.getBoundingClientRect().height)) - pm.getBoundingClientRect().height) / PX_MM : 0 };   // the tallest title and count line
   }
   function layOut(text) {
     return new Promise((resolve) => {
@@ -889,14 +904,16 @@
     let text = html(M);
     if (!M.figure || typeof document === 'undefined') return text;
     const ch = SHEET.w - SHEET.top - SHEET.bottom;
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < 4; i++) {
       const m = await layOut(text); if (!m) break;
-      const reserve = Math.ceil(m.total - m.panel + FIG.fitSpare);
+      const rows = m.rows || 1, curRt = M.figure.rowText > 0 ? M.figure.rowText : FIG.rowText;
+      const rowText = Math.max(curRt, Math.ceil(m.rowText * 10) / 10);         // titles wrap in narrow panels: never assume less than seen
+      const reserve = Math.ceil(m.total - rows * m.panel - (rows - 1) * (m.rowText + FIG.gap) + FIG.fitSpare);   // everything but the panels, with one row of titles
       const fits = m.total + FIG.fitSpare <= ch + 0.05, cur = M.figure.reserve > 0 ? M.figure.reserve : FIG.reserve;
-      if (fits && reserve >= cur) break;                       // on one sheet, and nothing to gain
-      if (!fits && m.panel <= FIG.minPanel + 0.05) break;      // the words alone fill the sheet; the panels stay readable and the page may run over
-      if (reserve === cur) break;
-      M.figure.reserve = reserve; text = html(M);
+      if (fits && reserve >= cur && rowText === curRt) break;  // on one sheet, and nothing to gain
+      if (!fits && rows === 1 && m.panel <= FIG.minPanel + 0.05) break;   // the words alone fill the sheet; the panels stay readable and the page may run over
+      if (reserve === cur && rowText === curRt) break;
+      M.figure.reserve = reserve; M.figure.rowText = rowText; text = html(M);
     }
     return text;
   }

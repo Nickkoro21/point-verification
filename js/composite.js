@@ -525,17 +525,20 @@
     const nbB = R.base.nb, baseRoles = prev && baseOf(prev) === R.base ? roles.slice(0, nbB) : S.roles.slice(0, nbB);
     const used = new Set(baseRoles.filter((r) => r !== 'Other' && r !== 'Ignore'));
     S.roles = baseRoles.concat(R.composite.satellite.bands.map((b) => { const r = PV.views.suggestRole(b.name); if (r && !used.has(r)) { used.add(r); return r; } return 'Other'; }));
-    if (!S.viewsTouched) {
-      /* an index view that takes one band from each source (NDRE of your NIR and a satellite red edge) is left out: its
-         bands are on different scales (the checks warn when the user adds one) */
-      const mixes = (k) => { const V = PV.views.byKey(k); if (!V || !V.fn) return false; const ix = V.req.map((r) => S.roles.indexOf(r)); return ix.some((i) => i >= nbB) && ix.some((i) => i >= 0 && i < nbB); };
-      let v = PV.views.defaults(S.roles).filter((k) => !mixes(k));
-      const before = new Set(PV.views.available(baseRoles).map((x) => x.k));
-      const fresh = PV.views.available(S.roles).filter((x) => !before.has(x.k) && !x.fn);
-      if (fresh.length && !v.some((k) => fresh.some((x) => x.k === k))) v = (v.length >= 5 ? v.slice(0, 4) : v).concat(fresh[0].k);
-      S.views = v;
-    }
+    if (!S.viewsTouched) S.views = viewsFor(baseRoles, S.roles, nbB);
     ctx.rerender();
+  }
+  /* the default views of a composite: the defaults of its roles, without an index view that takes one band from each source
+     (NDRE of your NIR and a satellite red edge: its bands are on different scales, and the checks warn when the user adds
+     one), plus the first colour view the satellite bands make possible (for a drone image: the short-wave false colour) as
+     a sixth view, so no view of the image alone is dropped for it. Rows in the order of the view list. */
+  function viewsFor(baseRoles, roles, nbB) {
+    const mixes = (k) => { const V = PV.views.byKey(k); if (!V || !V.fn) return false; const ix = V.req.map((r) => roles.indexOf(r)); return ix.some((i) => i >= nbB) && ix.some((i) => i >= 0 && i < nbB); };
+    let v = PV.views.defaults(roles).filter((k) => !mixes(k));
+    const before = new Set(PV.views.available(baseRoles).map((x) => x.k));
+    const fresh = PV.views.available(roles).filter((x) => !before.has(x.k) && !x.fn);
+    if (fresh.length && !v.some((k) => fresh.some((x) => x.k === k))) v = (v.length >= PV.views.MAX ? v.slice(0, PV.views.MAX - 1) : v).concat(fresh[0].k);
+    return PV.views.VIEWS.map((x) => x.k).filter((k) => v.includes(k));
   }
   function wirePanel(host, U) {
     host.querySelectorAll('input[name="cmpRs"]').forEach((r) => (r.onchange = () => { U.cmpMethod = r.value; const el = $('stacEst'); if (el) el.textContent = estText(U); }));
@@ -590,6 +593,13 @@
     const c = $('cmpLCancel'); if (c) c.onclick = () => { if (L.abort) L.abort.abort(); };
   }
 
+  /* a value at the point as a person ("At the point") and the AI read it: a satellite band with its scale and offset
+     (reflectance), an own band as stored */
+  function shownValue(R, b, x) {
+    const c = R && R.composite, nb = c ? c.base.bands : 0, s = c && b >= nb ? (c.satellite.bands || [])[b - nb] : null;
+    return s && s.scale != null && Number.isFinite(x) ? x * s.scale + (s.offset || 0) : x;
+  }
+
   /* ---------------- checks ledger (Raster group) ---------------- */
   function checks(S) {
     const out = [], R = S.R, pr = projRaster(S);
@@ -613,6 +623,6 @@
     return out;
   }
 
-  PV.composite = { canAdd, imageBox, lacking, optionsHtml, estText, problem, add, wirePanel, top, wire, checks, isBase, isBaseOf, rebuild, build, plan, make, readSat,
+  PV.composite = { canAdd, imageBox, lacking, optionsHtml, estText, problem, add, wirePanel, top, wire, checks, isBase, isBaseOf, rebuild, build, plan, make, readSat, shownValue, viewsFor,
     METHODS, CHANGED, _sampler: sampler, _L: L, _opened: opened };
 })();

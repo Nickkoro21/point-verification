@@ -37,12 +37,16 @@
     { k: 'nbr', name: 'NBR (burn ratio)', req: ['NIR', 'SWIR2'], fn: (v) => nd(v.NIR, v.SWIR2), ramp: R_.brbg }
   ];
   const ORDER = ['rgb', 'cir', 'thermal', 'ndsm', 'dem', 'ndvi', 'swir', 'ndre', 'nbr', 'ndwi', 'gndvi'];
+  /* views shown at once: at most MAX (six fit the labelling page at 1366 px wide: chips of 149 px in a page of 1366 x 768,
+     114 px in 1366 x 640, a browser window on a laptop screen); an image on its own starts with DEFAULT_N, so a sixth view
+     is a choice, or the colour view that satellite bands added to the image make possible (js/composite.js) */
+  const MAX = 6, DEFAULT_N = 5;
 
   const bandOf = (roles, role) => roles.indexOf(role);
   const available = (roles) => VIEWS.filter((v) => v.req.every((r) => bandOf(roles, r) >= 0));
   function defaults(roles) {
     const av = available(roles).map((v) => v.k);
-    return ORDER.filter((k) => av.includes(k)).slice(0, 5);
+    return ORDER.filter((k) => av.includes(k)).slice(0, DEFAULT_N);
   }
 
   /* global stretch from the image-wide sample: percentiles per band and per index view */
@@ -119,5 +123,5 @@
     return s ? PV.fmt(s[0]) + ' to ' + PV.fmt(s[1]) + (V.unit ? ' ' + V.unit : '') : '';
   }
 
-  PV.views = { ROLES, VIEWS, suggestRole, available, defaults, stretch, render, valueText, rangeText, bandOf, byKey: (k) => VIEWS.find((v) => v.k === k) };
+  PV.views = { ROLES, VIEWS, MAX, DEFAULT_N, suggestRole, available, defaults, stretch, render, valueText, rangeText, bandOf, byKey: (k) => VIEWS.find((v) => v.k === k) };
 })();

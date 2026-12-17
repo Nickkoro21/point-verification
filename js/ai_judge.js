@@ -52,7 +52,7 @@
 
   /* the project settings (views, zoom levels, stretch, classes): from a project record of step 2, or a project file */
   function projectFromRecords() {
-    for (const r of (CS() ? CS().records : [])) { const pr = r.obj && r.obj.project; if (pr && pr.raster && pr.views && pr.mags && pr.stretch) return { pr, from: 'the record of ' + r.obj.interpreter_id }; }
+    for (const r of (CS() ? CS().records : [])) { const pr = r.obj && r.obj.project; if (pr && pr.raster && pr.views && pr.mags && pr.stretch) return { pr, from: 'the record of ' + (r.id || r.obj.interpreter_id) }; }
     return null;
   }
   function project() {
@@ -201,13 +201,14 @@
   const todo = () => split().dis.filter((p) => !J.second[p.id] && !(J.imgs[p.id] && J.imgs[p.id].out));
   function estimate(n) { const P = params(); return AI().estimate({ model: P.model, n, prefix: P.prefix || 1900, perPoint: P.perPoint, out: AI().outEstimate(P.model, P.effort) }); }
   const worst = (maxTok) => { const P = params(); return AI().worstCost(P.model, (P.prefix || 1900) + P.perPoint + 50, maxTok || MAX_TOKENS); };
-  /* interpreters that are this same model at this same effort: their second look would only repeat them */
+  /* interpreters labelled by the model of the second look, at any effort: a model tends to side with its own labels (in
+     the pilot of 17/12 a second look by Opus at high effort sided with the Opus interpreter at 18 of 19 points) */
   function sameModel() {
-    const s = AI().settings, e = effort(), short = 'ai-' + s.model.replace(/^claude-/, '');
+    const s = AI().settings, short = 'ai-' + s.model.replace(/^claude-/, '');
     return interpreters().filter((L) => {
-      const rec = CS().records.find((r) => r.obj.interpreter_id === L.interp), ai = rec && rec.obj.ai;
-      if (ai) return ai.model === s.model && ai.effort === e;
-      return L.interp === short + (e !== AI().model(s.model).effort ? '-' + e : '') || L.interp === short + (e !== AI().model(s.model).effort ? '-' + e : '') + '-small';
+      const ai = L.record && L.record.obj.ai;
+      if (ai) return ai.model === s.model;
+      return L.interp === short || L.interp.indexOf(short + '-') === 0;
     }).map((L) => L.interp);
   }
 
@@ -295,7 +296,7 @@
   function stem() {
     const L = interpreters()[0]; if (!L) return 'labels';
     const reEsc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    return L.name.replace(/\.csv$/i, '').replace(/_labels$/i, '').replace(new RegExp('_' + reEsc(L.interp) + '$'), '') || 'labels';
+    return L.name.replace(/\.csv$/i, '').replace(/_labels$/i, '').replace(new RegExp('_' + reEsc(L.fileInterp || L.interp) + '$'), '') || 'labels';   // the id in the file name, also for a run shown with a running number
   }
   /* the decided labels, in the labels format: the shared label where the interpreters agree, the decision elsewhere */
   function decidedCsv() {
@@ -498,7 +499,7 @@
     let h = '<div class="aicard"><h3>Second look at ' + plural(d.length, 'disagreement') + '</h3><p class="muted">Claude labels these points again without seeing anyone\'s labels. You still make every decision.</p>';
     if (!ready()) return h + '<div class="note">' + (fromCatalogue() ? 'Load the project image' : 'Open the raster') + ' in Resolve disagreements first, so Claude sees the points as the interpreters did.</div>' + (J.open ? '' : '<button class="btn pri" id="ajOpen">Open Resolve disagreements</button>') + '</div>';
     const left = todo().length, same = sameModel();
-    if (same.length) h += '<div class="note warn">' + esc(same.join(', ')) + (same.length === 1 ? ' is' : ' are') + ' this same model. Choose another model or a higher effort under Change.</div>';
+    if (same.length) h += '<div class="note warn">Same model as ' + esc(same.join(', ')) + '. A model tends to side with its own labels; choose another model under Change.</div>';
     if (left) {
       const P = params(), e = estimate(left);
       h += '<p class="aiest">' + esc(AI().model(P.model).name) + ', ' + P.effort + ' effort. About <b>' + AI().money(e.usd) + '</b> for ' + plural(left, 'point') + ' (up to ' + AI().money(e.upTo) + '). Cap: ' + AI().money(AI().settings.cap) + '.</p>' +

@@ -18,6 +18,8 @@ const ROOT = path.resolve(__dirname, '..').replace(/\\/g, '/'), DEMO = ROOT + '/
 const EDGE = process.env.PV_BROWSER || 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
 const CLS = DEMO + '/classes_demo.json';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/* the project file as an interpreter gets it: saved in another browser, whose mark differs from this one (0.4.2) */
+const asSent = (pr) => Object.assign({}, pr, { made_by: Object.assign({}, pr.made_by, { browser: 'f0f0f0f0f0f0f0f0' }) });
 let failures = 0;
 const check = (ok, msg) => { if (!ok) failures++; console.log((ok ? '   ok  ' : ' FAIL  ') + msg); };
 fs.mkdirSync(DIR, { recursive: true });
@@ -348,7 +350,7 @@ const PAGE_HELPERS = `(() => {
     await E(p, 'window.__dl = []; PV.download = (name, text) => window.__dl.push({name, text})');
     await p.click('#psave'); await sleep(200);
     const proj = JSON.parse(await E(p, 'window.__dl[0].text'));
-    fs.writeFileSync(DIR + '/project_mock.json', JSON.stringify(proj, null, 2));
+    fs.writeFileSync(DIR + '/project_mock.json', JSON.stringify(asSent(proj), null, 2));
     check(proj.raster.content_sha256 === R0.sha && proj.raster.source && proj.raster.fingerprint === R0.fp, 'project file with the source and the pixel checksum');
     await p.close();
 

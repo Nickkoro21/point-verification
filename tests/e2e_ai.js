@@ -199,7 +199,7 @@ async function attachMock(page) {
   await ip.close();
   await W(p, 'PV.aiInterp.state().prefixCounted', 10000);
   const est = await E(p, '(() => { const P = PV.aiInterp.params(); return { prefix: P.prefix, per: P.perPoint, lay: P.lay, text: document.getElementById("aiBody").innerText, pilot: document.getElementById("aiPilot").value, n: PV.aiInterp.counts().allLeft, money: PV.ai.money }; })()');
-  const usd5 = ((1884 * 5 + 4 * 1884 * 0.2 + 5 * est.per * 4 + 5 * 80 * 20) / 1e6) * 1.1;
+  const usd5 = ((1884 * 5 + 4 * 1884 * 0.2 + 5 * est.per * 4 + 5 * 135 * 20) / 1e6) * 1.03;      // Opus medium: 135 output tokens a point (pilot of 17/12), 3 % for retries and spare points
   const money = (u) => '$' + (u >= 0.995 ? u.toFixed(2) : u >= 0.01 ? u.toFixed(2) : u.toFixed(3));
   check(est.prefix === 1884 && est.per === est.lay.tokens + 90 && est.n === 34 && est.pilot === '25', 'estimate inputs: prefix 1884 tokens from count_tokens, ' + est.per + ' tokens per point (image ' + est.lay.w + ' x ' + est.lay.h + '), 34 points, pilot 25 by default');
   await p.$eval('#aiPilot', (el) => { el.value = '5'; el.dispatchEvent(new Event('change')); }); await sleep(200);
@@ -352,9 +352,12 @@ async function attachMock(page) {
   check(!r7b.err && /from the record of/.test(r7b.from || ''), 'the raster opens; views, zoom levels and stretch come from a project record of step 2 ("' + r7b.from + '")');
   await W(c, '/About \\$/.test(document.getElementById("aiBody").innerText)', 10000);
   const j1 = await body(c);
-  check(/Claude Opus 5\.5, high effort\. About \$[\d.]+ for \d+ points/.test(j1) && /Claude Opus 5\.5 · High effort/.test(j1) && !/same model/.test(j1), 'the second look: Claude Opus 5.5 at high effort by default, with an estimate; no warning (the AI interpreter used medium)' + (process.env.PV_DEBUG ? ' [' + j1 + ']' : ''));
+  check(/Claude Opus 5\.5, high effort\. About \$[\d.]+ for \d+ points/.test(j1) && /Claude Opus 5\.5 · High effort/.test(j1) && /Same model as ai-opus-5-5\. A model tends to side with its own labels; choose another model under Change\./.test(j1), 'the second look: Claude Opus 5.5 at high effort by default, with an estimate, and one line that it is the model of ai-opus-5-5 (at another effort)' + (process.env.PV_DEBUG ? ' [' + j1 + ']' : ''));
   await E(c, 'PV.ai.setSettings({ effort: "medium" })'); await sleep(300);
-  check(/ai-opus-5-5 is this same model\. Choose another model or a higher effort under Change\./.test(await body(c)), 'at medium effort: "ai-opus-5-5 is this same model. Choose another model or a higher effort under Change."');
+  check(/Same model as ai-opus-5-5\./.test(await body(c)), 'at medium effort too: "Same model as ai-opus-5-5. A model tends to side with its own labels; choose another model under Change."');
+  await E(c, 'PV.ai.setSettings({ model: "claude-sonnet-5-5", effort: "" })'); await sleep(300);
+  check(!/Same model as/.test(await body(c)), 'with another model (Sonnet) the line goes');
+  await E(c, 'PV.ai.setSettings({ model: "claude-opus-5-5" })'); await sleep(300);
   await E(c, 'PV.ai.setSettings({ effort: "" })'); await sleep(300);
   const ansLab = {};
   disIds.forEach((id, k) => { ansLab[id] = CLASSES[(k + 2) % CLASSES.length]; M.answers[id] = [k === 1 ? { stop: 'refusal' } : { label: ansLab[id], conf: 'medium' }]; });

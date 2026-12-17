@@ -45,10 +45,32 @@
     ndwi: 'NDWI: brown (dry) through white to blue (water)',
     nbr: 'NBR: dark brown (low, burnt or bare) through pale cream to blue-green (high, vegetation)'
   };
+  const bandName = (r, b) => (r === 'Other' ? 'Band ' + (b + 1) : r);
+  const andList = (a) => (a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1]);
+  const dateText = (d) => { const t = new Date(String(d).slice(0, 10) + 'T00:00:00Z'); return isNaN(t) ? String(d) : t.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }); };
+  /* satellite bands added to the image (js/composite.js): where they come from, their pixel, the resampling and the scene
+     date, all from the project record (raster.composite); empty for an image on its own */
+  const RESAMPLED = { nearest: 'by nearest neighbour', bilinear: 'by bilinear interpolation', cubic: 'by cubic convolution' };
+  function satelliteText(v) {
+    const c = v.R && v.R.composite, s = c && c.satellite;
+    if (!s || !Array.isArray(s.bands)) return '';
+    const nb = c.base.bands, byPx = new Map();
+    s.bands.forEach((b, k) => { const r = v.roles[nb + k]; if (!r || r === 'Ignore') return; const px = +b.native_pixel || 0; if (!byPx.has(px)) byPx.set(px, []); byPx.get(px).push(bandName(r, nb + k)); });
+    if (!byPx.size) return '';
+    const deg = /^EPSG:(4326|4258|4269)$/.test(String(s.crs || '')), m = deg ? '°' : ' m', groups = Array.from(byPx.entries()).sort((a, b) => a[0] - b[0]);
+    const what = groups.length === 1 ? andList(groups[0][1]) + ' from ' : '';
+    const pix = groups.map(([px, n]) => (groups.length === 1 ? '' : andList(n) + ' ') + (px ? 'at ' + (+px.toPrecision(4)) + m : '')).filter(Boolean).join('; ');
+    const coarse = !deg && v.units !== 'degree' ? Math.round(groups[0][0] / v.R.px) : 0;      // satellite pixel over image pixel, both in metres
+    const scaled = s.bands.some((b) => b.scale != null);
+    return 'Satellite bands added to the image: ' + (what || '') + (s.platform || s.title || 'a satellite') + (s.datetime ? ', scene of ' + dateText(s.datetime) : '') +
+      (groups.length > 1 ? ' (' + pix + ')' : pix ? ', ' + pix : '') + ', resampled onto the image pixels ' + (RESAMPLED[c.resampling] || 'by ' + c.resampling) + '.' +
+      (coarse >= 2 ? ' One satellite pixel spans ' + (groups.length > 1 ? coarse + ' image pixels or more' : 'about ' + coarse + ' image pixels') + ', so these bands show only broad patterns.' : '') +
+      ' In the values at the point ' + (scaled ? 'they are reflectance (the provider\'s scale and offset applied)' : 'they are the values of the provider') + '; the other bands are the values stored in the image file.';
+  }
   /* the labelling protocol, made from the project: no coordinates, coordinate system, point ids or map classes */
   function protocolText(v) {
-    const bands = v.roles.map((r, b) => (r === 'Other' ? 'Band ' + (b + 1) : r)).filter((r) => r !== 'Ignore');
-    const L = ['Labelling protocol', '', 'Image: ' + bands.length + ' bands (' + bands.join(', ') + '), pixel ' + (v.units === 'degree' ? PV.fmtLen(v.R.px, v.units) : (+v.R.px.toPrecision(3)) + ' m') + '.', '', 'Views (rows of the grid, top to bottom):'];
+    const bands = v.roles.map((r, b) => bandName(r, b)).filter((r) => r !== 'Ignore'), sat = satelliteText(v);
+    const L = ['Labelling protocol', '', 'Image: ' + bands.length + ' bands (' + bands.join(', ') + '), pixel ' + (v.units === 'degree' ? PV.fmtLen(v.R.px, v.units) : (+v.R.px.toPrecision(3)) + ' m') + '.'].concat(sat ? [sat] : [], ['', 'Views (rows of the grid, top to bottom):']);
     v.views.forEach((k) => {
       const V = PV.views.byKey(k), rng = PV.views.rangeText(V, v.roles, v.stretch);
       L.push('- ' + (VIEW_TEXT[k] || V.name) + (rng ? '; stretch ' + rng + '.' : /\.$/.test(VIEW_TEXT[k] || '') ? '' : '.'));
@@ -100,7 +122,28 @@
   }
 
   /* ---------------- run state ---------------- */
-  const idOf = (modelId, effort, size) => 'ai-' + modelId.replace(/^claude-/, '') + (effort !== AI().model(modelId).effort ? '-' + effort : '') + (size === 'small' ? '-small' : '');
+  /* the id says what the AI saw: the model, an effort other than its default, small images, and satellite bands added to the
+     image (a short tag such as s2swir), so a run on the image alone and a run on the image with bands never share an id */
+  const GROUP = { rededge: 're', nirnarrow: 'nir' };
+  function imageTag(R) {
+    const c = R && R.composite, sb = c && c.satellite && c.satellite.bands;
+    if (!sb || !sb.length) return '';
+    const own = (c.bands || []).find((b) => b.from && b.from !== 'image'), pre = String((own && own.name) || 'sat').split(' ')[0].toLowerCase().replace(/[^a-z0-9]/g, '') || 'sat';
+    const groups = [];
+    sb.forEach((b) => { const g0 = String(b.name || '').toLowerCase().replace(/[^a-z]/g, ''), g = GROUP[g0] || g0; if (g && !groups.includes(g)) groups.push(g); });
+    return groups.length && groups.length <= 3 ? pre + groups.join('') : pre + '-' + sb.length + 'bands';
+  }
+  const idOf = (modelId, effort, size, tag) => 'ai-' + modelId.replace(/^claude-/, '') + (effort !== AI().model(modelId).effort ? '-' + effort : '') + (size === 'small' ? '-small' : '') + (tag ? '-' + tag : '');
+  /* labels of an AI run on satellite bands made before 0.4.2, when the id had no tag: moved to the new id in this browser */
+  function moveLegacy(key, id, legacy) {
+    const old = key.slice(0, key.length - id.length) + legacy;
+    try {
+      if (localStorage.getItem(key) != null || localStorage.getItem(old) == null) return false;
+      for (const x of ['', ':repl', ':zoom', ':ai']) { const v = localStorage.getItem(old + x); if (v != null) { localStorage.setItem(key + x, v); localStorage.removeItem(old + x); } }
+      const t = localStorage.getItem('pv1:aitrace:' + old.slice(7)); if (t != null) { localStorage.setItem('pv1:aitrace:' + key.slice(7), t); localStorage.removeItem('pv1:aitrace:' + old.slice(7)); }
+      return true;
+    } catch (e) { return false; }
+  }
   let ctx = null, P = null, run = null, statsKey = '';
   const listeners = [];
   const changed = () => listeners.forEach((fn) => { try { fn(); } catch (e) { console.error(e); } });
@@ -117,8 +160,9 @@
     const ok = await H().prepare();
     if (!ok) return null;
     const s = AI().settings, v = H().view(), effort = AI().effortOf();
-    const id = idOf(s.model, effort, s.image);
+    const id = idOf(s.model, effort, s.image, imageTag(v.R)), legacy = idOf(s.model, effort, s.image, '');
     ctx = await H().session(id);
+    if (id !== legacy && moveLegacy(ctx.storeKey, id, legacy)) ctx = await H().session(id);
     statsKey = ctx.storeKey + ':ai';
     loadStats();
     AI().bindTrace(ctx.storeKey.slice(7));
@@ -298,6 +342,6 @@
     params: () => P,
     /* the same prompt, protocol, schema and answer reading for the AI second look of compare.html (js/ai_judge.js) */
     prompt: { systemText, protocolText, schemaOf, requestBody, readAnswer, MAX_TOKENS },
-    _test: { systemText, protocolText, schemaOf, requestBody, readAnswer, idOf, ctx: () => ctx }
+    _test: { systemText, protocolText, schemaOf, requestBody, readAnswer, idOf, imageTag, ctx: () => ctx }
   };
 })();
