@@ -190,7 +190,8 @@
     const names = [inp.map.name].concat(inp.labels.map((L) => (L.record ? L.record.obj.project.raster.name : '')));
     const creditKey = (t) => String(t).replace(/^(\(c\)|©)\s*/i, '').replace(/\s*\(from the metadata of the file\)$/, '').toLowerCase();
     if (inp.map.fileCredit) credits.push({ what: inp.map.name, text: inp.map.fileCredit + ' (from the metadata of the file)' });
-    for (const nm of names) for (const [re, text] of CREDITS) if (nm && re.test(nm) && !credits.some((c) => creditKey(c.text) === creditKey(text))) credits.push({ what: nm, text });
+    if (inp.map.sourceCredit) credits.push({ what: inp.map.name, text: inp.map.sourceCredit });   // a ready land cover map (js/landcover.js)
+    for (const nm of names) for (const [re, text] of CREDITS) if (nm && !(nm === inp.map.name && inp.map.sourceCredit) && re.test(nm) && !credits.some((c) => creditKey(c.text) === creditKey(text))) credits.push({ what: nm, text });
     /* an image found with "Find imagery" carries its own credit line, and a checksum of its pixels: interpreters who saw
        different pixels for the same project are named in the notes */
     const srcs = inp.labels.map((L) => (L.record && L.record.obj.project && L.record.obj.project.raster ? L.record.obj.project.raster : null));
@@ -780,7 +781,7 @@
     /* ---- 5 data and provenance ---- */
     h += open(M, 'sec-provenance', 'Data and provenance') + '<p>Every file that went into this report. The SHA-256 is the fingerprint of the file: the same file always gives the same value, so a reader can check they hold the same inputs.</p>' +
       '<table><thead><tr><th>Role</th><th>File</th><th class="r">Size</th><th>SHA-256</th></tr></thead><tbody>' +
-      '<tr><td class="k">Classified map</td><td>' + esc(M.map.name) + '</td><td class="r">' + sizeText(M.map.size) + '</td><td>' + (M.map.sha256 ? sha(M.map.sha256) : '<span class="na">not computed: the file is larger than ' + Math.round(M.map.hashLimit / 1048576) + ' MB</span>') + '</td></tr>' +
+      '<tr><td class="k">Classified map</td><td>' + esc(M.map.name) + '</td><td class="r">' + sizeText(M.map.size) + '</td><td>' + (M.map.sha256 ? sha(M.map.sha256) : M.map.contentSha ? 'pixels: ' + sha(M.map.contentSha) : '<span class="na">not computed: the file is larger than ' + Math.round(M.map.hashLimit / 1048576) + ' MB</span>') + '</td></tr>' +
       I.map((x) => '<tr><td class="k">Labels, ' + esc(x.id) + '</td><td>' + esc(x.file.name) + '</td><td class="r">' + sizeText(x.file.size) + '</td><td>' + sha(x.file.sha256) + '</td></tr>' +
         (x.record ? '<tr><td class="k">Project record, ' + esc(x.id) + '</td><td>' + esc(x.record.name) + '</td><td class="r">' + sizeText(x.record.size) + '</td><td>' + sha(x.record.sha256) + '</td></tr>' : '<tr><td class="k">Project record, ' + esc(x.id) + '</td><td colspan="3"><span class="na">not given, so the seed and the project settings of this interpreter are unknown here</span></td></tr>')).join('') +
       (M.sampling ? '<tr><td class="k">Sampling record</td><td>' + esc(M.sampling.file.name) + '</td><td class="r">' + sizeText(M.sampling.file.size) + '</td><td>' + sha(M.sampling.file.sha256) + '</td></tr>' +
@@ -837,7 +838,7 @@
       '<tr><td>Points a map class needs for a confidence interval</td><td class="num">' + A.MIN_STRATUM_N + '</td></tr>' +
       '<tr><td>Confused pairs shown in the summary</td><td class="num">' + TOP_CONFUSED + '</td></tr>' +
       '<tr><td>Largest raster counted at full resolution</td><td class="num">' + (PV.mapclass.AREA_MAX_PIXELS / 1e6) + ' million pixels; above that an overview is counted</td></tr>' +
-      '<tr><td>Pixel area on a grid in degrees</td><td class="num">sphere of radius ' + PV.mapclass.AUTHALIC_RADIUS_M + ' m</td></tr>' +
+      '<tr><td>Pixel area on a grid in degrees</td><td class="num">exact area on the WGS 84 ellipsoid</td></tr>' +
       (M.figure ? '<tr><td>Interpreter panels in the map figure</td><td class="num">' + FIG.maxInterp + ' at most; the map behind them is faded to ' + Math.round(100 * FIG.fade) + ' %</td></tr>' +
         '<tr><td>Picture of the map in the figure</td><td class="num">' + (M.figure.px ? M.figure.px[0] + ' × ' + M.figure.px[1] + ' px, ' : '') + esc(M.figure.source || 'not drawn') + '</td></tr>' : '') +
       '<tr><td>Draft watermark</td><td>the word "' + DRAFT_WORD + '" on every page while a warning of the checks has not been accepted by the user, and "' + INCOMPLETE_WORD + '" while an interpreter has points without a label, whatever was accepted' + (M.meta.incomplete.length ? ' (this report is incomplete)' : M.meta.draft ? ' (this report is a draft)' : '') + '</td></tr>' +

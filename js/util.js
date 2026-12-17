@@ -3,7 +3,7 @@
   'use strict';
   const PV = (window.PV = window.PV || {});
 
-  PV.VERSION = '0.4.0';
+  PV.VERSION = '0.4.1';
   PV.APP = 'Point Verification';
   PV.REPO = 'https://github.com/Nickkoro21/point-verification';
 
@@ -88,6 +88,16 @@
     return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f];
   };
   PV.rampCss = (stops) => 'linear-gradient(90deg,' + stops.map((c) => 'rgb(' + c.join(',') + ')').join(',') + ')';
+
+  /* A longitude/latitude box [w, s, e, n] drawn on a copy of the world (the web map gives longitudes past ±180 there)
+     moved by whole turns, so that its centre lies between -180 and 180. A box still past ±180 crosses the 180° meridian. */
+  PV.wrapLonBox = function (a) {
+    if (!a) return a;
+    if (a[2] - a[0] >= 360) return [-180, a[1], 180, a[3]];
+    const k = Math.round((a[0] + a[2]) / 720);
+    return [a[0] - 360 * k, a[1], a[2] - 360 * k, a[3]];
+  };
+  PV.crossesAntimeridian = (a) => !!a && (a[0] < -180 || a[2] > 180 || a[2] <= a[0]);
 
   PV.readFileText = (file) => file.text();
   PV.readFileBuf = (file) => file.arrayBuffer();

@@ -5,7 +5,9 @@
   const PV = (window.PV = window.PV || {});
 
   const AREA_MAX_PIXELS = 40e6;          // count class areas on the first raster level with at most this many pixels
-  const AUTHALIC_RADIUS_M = 6371007.181; // sphere with the surface area of the WGS 84 ellipsoid, for pixel areas in degrees
+  const AUTHALIC_RADIUS_M = 6371007.181; // sphere with the surface area of the WGS 84 ellipsoid (pixel areas in degrees up to 0.4.0)
+  const WGS84_A = 6378137, WGS84_F = 1 / 298.257223563;   // pixel areas in degrees from 0.4.1: the WGS 84 ellipsoid
+  const DEG_AREA_TEXT = 'each row weighted by its exact pixel area on the WGS 84 ellipsoid, because the grid is in degrees';
   const HASH_MAX_BYTES = 256 * 1024 * 1024;
 
   /* names and colours of ESA WorldCover (v100 and v200), from the product user manual */
@@ -53,12 +55,21 @@
     }
   }
 
-  /* area of one pixel row: square metres for a projected grid, the sphere formula for a grid in degrees */
+  /* Area of the zone of the WGS 84 ellipsoid between latitudes p1 and p2 (radians), dlon radians wide:
+     (b²/2)·dlon·|q(p1) - q(p2)|, q(p) = sin p/(1 - e² sin² p) + atanh(e sin p)/e. The difference of q is taken in a
+     form without cancellation, so a row of 10 m pixels keeps full precision. */
+  function zoneArea(p1, p2, dlon) {
+    const e2 = WGS84_F * (2 - WGS84_F), e = Math.sqrt(e2), b2 = WGS84_A * WGS84_A * (1 - e2);
+    const s1 = Math.sin(p1), s2 = Math.sin(p2), ds = 2 * Math.cos((p1 + p2) / 2) * Math.sin((p1 - p2) / 2);
+    const dq = ds * (1 + e2 * s1 * s2) / ((1 - e2 * s1 * s1) * (1 - e2 * s2 * s2)) + Math.atanh(e * ds / (1 - e2 * s1 * s2)) / e;
+    return b2 / 2 * dlon * Math.abs(dq);
+  }
+  /* area of one pixel row: square metres for a projected grid, the zone of the WGS 84 ellipsoid for a grid in degrees */
   function rowAreaFn(R, crs, factor) {
     const dx = Math.abs(R.res[0]) * factor, dy = Math.abs(R.res[1]) * factor;
     if (crs && crs.units === 'degree') {
-      const rad = Math.PI / 180, top = R.origin[1], k = AUTHALIC_RADIUS_M * AUTHALIC_RADIUS_M * dx * rad;
-      return (row) => k * Math.abs(Math.sin((top - row * dy) * rad) - Math.sin((top - (row + 1) * dy) * rad));
+      const rad = Math.PI / 180, top = R.origin[1];
+      return (row) => zoneArea((top - row * dy) * rad, (top - (row + 1) * dy) * rad, dx * rad);
     }
     const a = dx * dy;
     return () => a;
@@ -102,7 +113,7 @@
       byCode, pixels, unit: 'm2', approximate: f !== 1,
       level: f === 1 ? 'full resolution' : 'overview 1/' + Math.round(f),
       how: 'Pixels counted at ' + (f === 1 ? 'full resolution' : 'overview 1/' + Math.round(f) + ' (' + w + ' × ' + h + ' px), an approximation') +
-        (geo ? '; each row weighted by its pixel area on a sphere of radius ' + AUTHALIC_RADIUS_M + ' m, because the grid is in degrees' : '; pixel area ' + PV.fmt(Math.abs(R.res[0] * R.res[1])) + ' m²') + '.'
+        (geo ? '; ' + DEG_AREA_TEXT : '; pixel area ' + PV.fmt(Math.abs(R.res[0] * R.res[1])) + ' m²') + '.'
     };
   }
 
@@ -348,7 +359,7 @@
       level: f === 1 ? 'full resolution' : 'overview 1/' + Math.round(f) };
   }
 
-  PV.mapclass = { pixelText, AREA_MAX_PIXELS, AUTHALIC_RADIUS_M, HASH_MAX_BYTES, WORLDCOVER, hashFile, openRaster, sampleRaster, rasterAreas, openVector, sampleVector, vectorAreas, overlapProbe, OVERLAP_PROBE_N,
+  PV.mapclass = { pixelText, AREA_MAX_PIXELS, AUTHALIC_RADIUS_M, DEG_AREA_TEXT, zoneArea, HASH_MAX_BYTES, WORLDCOVER, hashFile, openRaster, sampleRaster, rasterAreas, openVector, sampleVector, vectorAreas, overlapProbe, OVERLAP_PROBE_N,
     /* added for sample.html */
     classGrid, rowAreaFn, inRing, inPolys, ringArea, geojsonPolygons };
 })();

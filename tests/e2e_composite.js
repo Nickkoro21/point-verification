@@ -132,10 +132,11 @@ const show = (x) => (Number.isNaN(x) ? 'NaN' : +x.toFixed(4));
     check(fs.existsSync(BASE35) && fs.existsSync(BASE34), 'the two own images: ' + BASES);
   }
   /* no --allow-file-access-from-files (see tests/e2e_stac.js): with it a file:// page sends "Origin: file://" */
-  const browser = await puppeteer.launch({ executablePath: EDGE, headless: 'new', args: [], defaultViewport: { width: 1440, height: 1000 }, protocolTimeout: 900000 });
+  const browser = await puppeteer.launch({ executablePath: EDGE, headless: 'new', args: [], defaultViewport: { width: 1440, height: 1000 }, protocolTimeout: 900000, timeout: 180000 });   // a loaded machine starts the browser slowly
   const errs = [];
   async function openPage(file, mocked) {
     const p = await browser.newPage();
+    p.setDefaultNavigationTimeout(120000);
     p.on('pageerror', (e) => errs.push('pageerror: ' + e.message));
     p.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource|net::ERR_/.test(m.text())) errs.push('console: ' + m.text()); });
     if (mocked) { await p.setRequestInterception(true); p.on('request', (r) => handle(r).catch((e) => console.log('mock error', e.message))); }

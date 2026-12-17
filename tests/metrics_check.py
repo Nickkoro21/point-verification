@@ -29,8 +29,19 @@ os.environ.setdefault("GDAL_PAM_ENABLED", "NO")   # reading the demo files must 
 import numpy as np
 
 Z95 = 1.959963984540054
-AUTHALIC_RADIUS_M = 6371007.181
+WGS84_A, WGS84_F = 6378137.0, 1 / 298.257223563   # pixel areas of a grid in degrees: the WGS 84 ellipsoid, as the page (0.4.1)
 UNCLEAR = "unclear"
+
+
+def row_areas_deg(top, bot, dlon_deg):
+    """Ground area of pixel rows of a grid in degrees between latitudes top and bot (degrees), dlon_deg wide, on the
+    WGS 84 ellipsoid: Gauss-Legendre quadrature (5 points per row) of a^2 (1 - e^2) cos(p) / (1 - e^2 sin^2 p)^2."""
+    e2 = WGS84_F * (2 - WGS84_F)
+    x, w = np.polynomial.legendre.leggauss(5)
+    p1, p2 = np.radians(np.asarray(top, float)), np.radians(np.asarray(bot, float))
+    mid, half = (p1 + p2) / 2, (p1 - p2) / 2
+    acc = sum(wi * np.cos(mid + half * xi) / (1 - e2 * np.sin(mid + half * xi) ** 2) ** 2 for xi, wi in zip(x, w))
+    return WGS84_A ** 2 * (1 - e2) * math.radians(abs(dlon_deg)) * np.abs(acc * half)
 
 
 # ------------------------------------------------------------------ estimators
@@ -198,8 +209,8 @@ def sample_map(path, pts, crs_label, layer=None, field=None):
             else:
                 res[pid] = ("ok", str(int(arr[r, c])))
         if dst.IsGeographic():
-            rad = math.pi / 180; rws = np.arange(H)
-            row_area = AUTHALIC_RADIUS_M ** 2 * abs(gt[1]) * rad * np.abs(np.sin((gt[3] - rws * abs(gt[5])) * rad) - np.sin((gt[3] - (rws + 1) * abs(gt[5])) * rad))
+            rws = np.arange(H)
+            row_area = row_areas_deg(gt[3] - rws * abs(gt[5]), gt[3] - (rws + 1) * abs(gt[5]), gt[1])
         else:
             row_area = np.full(H, abs(gt[1] * gt[5]))
         for v in np.unique(arr):

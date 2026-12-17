@@ -114,10 +114,11 @@ async function attachMock(page) {
 }
 
 (async () => {
-  const browser = await puppeteer.launch({ executablePath: EDGE, headless: 'new', args: ['--allow-file-access-from-files'], defaultViewport: { width: 1440, height: 1000 } });
+  const browser = await puppeteer.launch({ executablePath: EDGE, headless: 'new', args: ['--allow-file-access-from-files'], defaultViewport: { width: 1440, height: 1000 }, timeout: 180000, protocolTimeout: 600000 });   // a loaded machine starts the browser slowly
   const errs = [];
   async function openPage(url) {
     const p = await browser.newPage();
+    p.setDefaultNavigationTimeout(120000);
     p.on('pageerror', (e) => errs.push('pageerror: ' + e.message));
     p.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource|ERR_INTERNET_DISCONNECTED/.test(m.text())) errs.push('console: ' + m.text()); });
     await attachMock(p);
@@ -507,6 +508,7 @@ async function attachMock(page) {
 
   /* a browser without folder access: no folder tools; explain_step on sample.html */
   const sp = await browser.newPage();
+  sp.setDefaultNavigationTimeout(120000);
   sp.on('pageerror', (e) => errs.push('pageerror: ' + e.message));
   await sp.evaluateOnNewDocument(() => { try { Object.defineProperty(window, 'showDirectoryPicker', { value: undefined, configurable: true }); } catch (e) { /* ignore */ } });
   await attachMock(sp);

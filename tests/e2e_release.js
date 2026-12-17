@@ -75,10 +75,11 @@ async function deferredRun() {
 (async () => {
   await deferredRun();
   if (!fs.existsSync(AI + '/ai_points_interp-h_record.json')) { console.log(' FAIL  run tests/e2e_ai.js first: its files in tests/_shots/ai are missing'); process.exit(1); }
-  const browser = await puppeteer.launch({ executablePath: EDGE, headless: 'new', args: ['--allow-file-access-from-files'], defaultViewport: { width: 1440, height: 1000 } });
+  const browser = await puppeteer.launch({ executablePath: EDGE, headless: 'new', args: ['--allow-file-access-from-files'], defaultViewport: { width: 1440, height: 1000 }, timeout: 180000, protocolTimeout: 600000 });   // a loaded machine starts the browser slowly
   const errs = [];
   const open = async (url) => {
     const p = await browser.newPage();
+    p.setDefaultNavigationTimeout(120000);
     p.on('pageerror', (e) => errs.push(url + ' pageerror: ' + e.message));
     p.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) errs.push(url + ' console: ' + m.text()); });
     await p.evaluateOnNewDocument(FETCH_MOCK);
@@ -92,7 +93,7 @@ async function deferredRun() {
 
   /* ---------- 1. the assistant: broken and stopped answers are billed, so they count ---------- */
   let p = await open('sample.html');
-  check(await E(p, 'PV.VERSION') === '0.4.0', 'PV.VERSION is 0.4.0');
+  check(await E(p, 'PV.VERSION') === '0.4.1', 'PV.VERSION is 0.4.1');
   await connect(p);
   const ask = async (mode, stopIt) => {
     await E(p, 'window.__streamMode = ' + JSON.stringify(mode));

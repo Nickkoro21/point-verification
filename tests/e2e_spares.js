@@ -29,10 +29,11 @@ const classes = JSON.parse(fs.readFileSync(DEMO + '/classes_demo.json', 'utf8'))
 fs.writeFileSync(DIR + '/classes_other.json', JSON.stringify({ classes }));
 
 (async () => {
-  const browser = await puppeteer.launch({ executablePath: EDGE, headless: 'new', args: ['--allow-file-access-from-files'], defaultViewport: { width: 1440, height: 1000 } });
+  const browser = await puppeteer.launch({ executablePath: EDGE, headless: 'new', args: ['--allow-file-access-from-files'], defaultViewport: { width: 1440, height: 1000 }, timeout: 180000, protocolTimeout: 600000 });   // a loaded machine starts the browser slowly
   const errs = [];
   async function openPage() {
     const p = await browser.newPage();
+    p.setDefaultNavigationTimeout(120000);
     p.on('pageerror', (e) => errs.push('pageerror: ' + e.message));
     p.on('console', (m) => { if (m.type() === 'error') errs.push('console: ' + m.text()); });
     await p.goto('file:///' + ROOT + '/index.html');

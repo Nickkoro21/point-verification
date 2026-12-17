@@ -70,6 +70,17 @@ The files:
 
 The CSV files open in step 3 of the labelling page as they are (their `crs` column names the coordinate system; for a map without an EPSG code it says `custom`, and step 3 asks which system to use), and so does the GeoJSON. The same seed and the same inputs always give the same points. `tests/sampling_check.py` checks the files of a run independently; see `tests/README.md`.
 
+### Ready land cover maps
+
+No classified map of your own? In step 1, "use a ready land cover map" reads a free global map for your area from Microsoft Planetary Computer, without an account:
+
+| Map | Grid | Licence and credit |
+|---|---|---|
+| ESA WorldCover 2021 v200 (the default) and 2020 v100, 11 classes | 10 m, kept in longitude and latitude | CC BY 4.0. © ESA WorldCover project / Contains modified Copernicus Sentinel data processed by ESA WorldCover consortium (doi:10.5281/zenodo.7254221 for 2021, 10.5281/zenodo.5571936 for 2020) |
+| Esri 10 m annual land use and land cover, 2017 to 2023, 9 classes | 10 m, UTM zones | CC BY 4.0. Impact Observatory, Microsoft and Esri |
+
+Draw your area, take the map view, or open an area file (its polygons also become the area of interest). Up to 40 million pixels are read once into the page (about 50 × 50 km of WorldCover). The map keeps its own grid, so the pixels you sample are those of the product; rows in degrees are weighted by their exact area on the WGS 84 ellipsoid. Only an Esri area across two UTM zones is fitted onto the zone of its centre, by nearest neighbour. Class names and colours come from the map; Clouds of the Esri map is left out by default. The sampling record keeps the tiles (never an access token), the grid, a checksum of the pixels and the credit. "Save a copy as GeoTIFF" keeps the map for offline use or a GIS. On the compare page, "Load the map of the sampling record" builds it again and checks its pixels; the GeoTIFF copy is accepted instead.
+
 ## How to use it
 
 The six setup steps of `index.html`:
@@ -146,7 +157,7 @@ The logo in the report comes from `js/brand.js`, which holds `assets/rsgis_logo.
 
 Your files stay on your computer: nothing is uploaded, and the report is computed in the browser. Labels are kept in your browser's local storage until you export them; clearing the browser data removes them, so export your work.
 
-The only requests to the internet are a raster you choose to open by URL, a satellite image you search for with "find free satellite imagery" (the search sends your area and dates to the catalogue, Element 84 or Microsoft; your points file is not sent), the optional AI features once you connect your own Anthropic key (see below), and the background map in setup. Its tiles come from Esri (World Imagery, Light and Dark Gray Canvas) or OpenStreetMap, who see which area you view, never your files. Set the background to None and the page asks for no tiles at all.
+The only requests to the internet are a raster you choose to open by URL, a satellite image you search for with "find free satellite imagery" (the search sends your area and dates to the catalogue, Element 84 or Microsoft; your points file is not sent), a ready land cover map on the sample page (your area goes to Microsoft Planetary Computer), the optional AI features once you connect your own Anthropic key (see below), and the background map in setup. Its tiles come from Esri (World Imagery, Light and Dark Gray Canvas) or OpenStreetMap, who see which area you view, never your files. Set the background to None and the page asks for no tiles at all.
 
 ## AI interpreter (optional, your own key)
 

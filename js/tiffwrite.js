@@ -89,9 +89,10 @@
       if (v == null || v === '') return;
       items.push('<Item name="' + name + '"' + (b != null ? ' sample="' + b + '" role="' + role + '"' : '') + '>' + xmlEsc(v) + '</Item>');
     };
-    item('PROVIDER', s.provider); item('COLLECTION', s.collection); item('ITEM', s.item); item('DATETIME', s.datetime);
+    item('PROVIDER', s.provider); item('COLLECTION', s.collection); item('ITEM', s.item || (Array.isArray(s.items) ? s.items.map((x) => x.id).join(', ') : null)); item('DATETIME', s.datetime);
     item('CREDIT', s.credit); item('LICENCE', typeof s.licence === 'string' ? s.licence : null);
     item('PV_CONTENT_SHA256', R.contentSha);
+    if (s.kind === 'landcover' && Array.isArray(s.classes)) item('PV_CLASSES', JSON.stringify(s.classes.map((c) => ({ code: c.code, name: c.name, colour: c.colour, include: c.include !== false }))));   // a ready land cover map (js/landcover.js)
     const bands = R.source ? s.bands || [] : R.composite ? new Array(R.composite.base.bands).fill({}).concat(s.bands || []) : [];
     for (let b = 0; b < R.nb; b++) {
       item('DESCRIPTION', (R.names && R.names[b]) || '', b, 'description');
@@ -103,12 +104,13 @@
   }
   const nodataStr = (v, dtype) => (v !== v ? 'nan' : PV.raster && PV.raster.nodataText ? PV.raster.nodataText(v, dtype) : String(v));
 
-  /* a file name from the collection, the date and the grid: sentinel-2-c1-l2a_2025-10-10_epsg32635_457960_4336040_10m_400x450.tif */
+  /* a file name from the collection, the date and the grid: sentinel-2-c1-l2a_2025-10-10_epsg32635_457960_4336040_10m_400x450.tif;
+     an annual land cover map takes its year, and the origin in degrees to about 100 m: esa-worldcover_2021_epsg4326_26.319_39.013_… */
   function fileName(R, crs) {
-    const s = sourceOf(R), g = epsgOf(R, crs), deg = g && g.geographic;
-    const num = (v) => (deg ? (+v.toFixed(6)).toString() : String(Math.round(v)));
+    const s = sourceOf(R), g = epsgOf(R, crs), deg = g && g.geographic, lc = s.kind === 'landcover';
+    const num = (v) => (deg ? (+v.toFixed(lc ? 3 : 6)).toString() : String(Math.round(v)));
     const px = deg ? (+R.px.toPrecision(4)) + 'deg' : (+R.px.toPrecision(6)) + 'm';
-    const date = s.datetime ? String(s.datetime).slice(0, 10) : s.date_from && s.date_to ? s.date_from + '_' + s.date_to : '';
+    const date = lc && s.year ? String(s.year) : s.datetime ? String(s.datetime).slice(0, 10) : s.date_from && s.date_to ? s.date_from + '_' + s.date_to : '';
     const what = R.composite ? String(R.composite.base.name || 'image').replace(/\.[^.]+$/, '') + '_plus_' + (s.collection || 'satellite') : s.collection || s.kind || 'image';
     const parts = [what, date, g ? 'epsg' + g.code : '', num(R.origin[0]), num(R.origin[1]), px, R.W + 'x' + R.H];
     return parts.filter(Boolean).join('_').replace(/[^A-Za-z0-9._-]+/g, '-') + '.tif';
@@ -181,10 +183,14 @@
     /* directories first (their size does not depend on the offsets), then the tiles in order */
     const meta = gdalMetadata(R), nd = R.nodata != null ? nodataStr(R.nodata, R.dtype) : null;
     const keys = [1, 1, 0, 3, 1024, 0, 1, geo.geographic ? 2 : 1, 1025, 0, 1, 1, geo.geographic ? 2048 : 3072, 0, 1, geo.code];
+    /* a colour table for one band of 8-bit class codes (a ready land cover map): R.palette[v] = [r, g, b] or null */
+    const pal = Array.isArray(R.palette) && nb === 1 && R.dtype === 'UInt8' ? R.palette : null;
+    const cmap = pal ? [0, 1, 2].reduce((a, ch) => a.concat(Array.from({ length: 256 }, (_, v) => (pal[v] ? pal[v][ch] : 0) * 257)), []) : null;
     const entriesOf = (l, k, offs, counts) => {
-      const e = [[254, 4, [k ? 1 : 0]], [256, 4, [l.w]], [257, 4, [l.h]], [258, 3, new Array(nb).fill(bits)], [259, 3, [deflate ? 8 : 1]], [262, 3, [1]], [277, 3, [nb]], [284, 3, [1]]];
+      const e = [[254, 4, [k ? 1 : 0]], [256, 4, [l.w]], [257, 4, [l.h]], [258, 3, new Array(nb).fill(bits)], [259, 3, [deflate ? 8 : 1]], [262, 3, [pal ? 3 : 1]], [277, 3, [nb]], [284, 3, [1]]];
       if (!k) e.push([305, 2, ascii((PV.APP || 'Point Verification') + ' ' + (PV.VERSION || ''))]);
       if (predictor) e.push([317, 3, [2]]);
+      if (pal) e.push([320, 3, cmap]);
       e.push([322, 3, [TILE]], [323, 3, [TILE]], [324, 4, offs], [325, 4, counts]);
       if (nb > 1) e.push([338, 3, new Array(nb - 1).fill(0)]);
       e.push([339, 3, new Array(nb).fill(fmt)]);

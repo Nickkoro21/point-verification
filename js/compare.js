@@ -205,16 +205,34 @@
 
   /* ---------------------------------------------- loading ---------------------------------------------- */
   async function openMap(file, opts) {
-    S.mapErr = ''; S.mapBusy = true; rerender();
+    S.mapErr = ''; S.mapBusy = true; if (PV.lcpanel) PV.lcpanel.clearCompare(); rerender();
     try {
       const isTif = /\.tiff?$/i.test(file.name);
       const M = isTif ? await MC.openRaster(file) : await MC.openVector(file, opts);
       M.file = file;
-      S.map = M; S.mapSeq++; S.mapCrs = M.crs && !M.crs.missingDef ? M.crs : M.crs || null;
-      S.codeNames = {}; S.nameSrc = {}; S.namesFrom = ''; S.presetOn = false; S.mapping = {}; S.mapHow = {}; S.reviewed = {}; S.overlapShare = 0; S.recNames = 'auto';
-      invalidateSample(); invalidateAreas();
+      setMap(M);
     } catch (e) { S.map = null; S.mapCrs = null; S.mapErr = e.message || String(e); }
     S.mapBusy = false; rerender();
+    ensureContentSha();
+  }
+  function setMap(M) {
+    S.map = M; S.mapSeq++; S.mapCrs = M.crs && !M.crs.missingDef ? M.crs : M.crs || null;
+    S.codeNames = {}; S.nameSrc = {}; S.namesFrom = ''; S.presetOn = false; S.mapping = {}; S.mapHow = {}; S.reviewed = {}; S.overlapShare = 0; S.recNames = 'auto';
+    invalidateSample(); invalidateAreas();
+  }
+  /* a ready land cover map built again from the sampling record (js/lcpanel.js) */
+  function useMap(M) { S.mapErr = ''; setMap(M); rerender(); }
+  /* the sampling record names a ready land cover map by the checksum of its pixels: a GeoTIFF opened here (a copy of
+     that map, saved with "Save a copy as GeoTIFF") is checked by the same checksum */
+  async function ensureContentSha() {
+    const M = S.map, rec = S.sampling && S.sampling.obj && S.sampling.obj.map;
+    if (!M || M.kind !== 'raster' || M.contentSha || M.shaBusy || !rec || !rec.content_sha256 || !PV.tiffwrite) return;
+    const R = M.R;
+    if (R.nb !== 1 || R.W * R.H > 60e6) { M.contentSha = 'not computed'; rerender(); return; }
+    M.shaBusy = true;
+    try { M.contentSha = await PV.tiffwrite.contentSha(R); } catch (e) { M.contentSha = 'unreadable'; }
+    M.shaBusy = false;
+    if (S.map === M) { applyRecordNames(false); rematch(); rerender(); }
   }
   const num = (v) => parseFloat(String(v).replace(',', '.'));
   async function addLabelFiles(files) {
@@ -277,6 +295,7 @@
     if (labelsChanged) derive();
     else if (samplingSet) rematch();
     rerender();
+    if (samplingSet) ensureContentSha();                // a record of a ready land cover map: check the pixels of the map opened here
   }
   /* a sampling record (shared format with sample.html). It sets the design and offers its class areas; the user can change both */
   function setSampling(file, sha, obj) {
@@ -321,6 +340,10 @@
     const R = S.sampling; if (!R) return null;
     const o = R.obj, ours = S.map && S.map.sha256 && S.map.sha256 !== 'unavailable' ? S.map.sha256 : '', theirs = o.map && typeof o.map.sha256 === 'string' && o.map.sha256 !== 'unavailable' ? o.map.sha256 : '';
     const out = { mapMatch: !S.map ? 'nomap' : ours && theirs ? (ours.toLowerCase() === theirs.toLowerCase() ? 'same' : 'different') : 'unknown', ids: null, strataMismatch: 0 };
+    /* a ready land cover map (js/landcover.js) has no file: the checksum of its pixels stands for it, also in a GeoTIFF copy */
+    const hex = (v) => (typeof v === 'string' && /^[0-9a-f]{64}$/i.test(v) ? v.toLowerCase() : '');
+    const oursC = S.map ? hex(S.map.contentSha) : '', theirsC = o.map ? hex(o.map.content_sha256) : '';
+    if (S.map && theirsC) { out.byPixels = true; out.mapMatch = oursC ? (oursC === theirsC ? 'same' : 'different') : 'unknown'; }
     const P = S.samplingPts;
     /* SHA-256 checks of the points files. The sample points file opened here is compared with the file of its format in the
        record (CSV: points_file, GeoJSON: points_geojson). The points file each interpreter labelled (project.points.sha256 of
@@ -440,7 +463,8 @@
     if (!M) add('Map', S.mapErr ? 'fail' : 'pend', S.mapErr ? 'Map not readable' : 'Open a classified map', S.mapErr);
     else if (M.kind === 'raster') {
       const R = M.R;
-      add('Map', 'pass', 'GeoTIFF readable', R.W + ' × ' + R.H + ' px, ' + R.dtype + (R.nb > 1 ? ', ' + R.nb + ' bands' : ''));
+      if (M.source) add('Map', 'pass', M.source.title + ' from Planetary Computer', R.W + ' × ' + R.H + ' px, held in memory, built again from the sampling record. ' + M.source.licence + '.');   // a ready land cover map
+      else add('Map', 'pass', 'GeoTIFF readable', R.W + ' × ' + R.H + ' px, ' + R.dtype + (R.nb > 1 ? ', ' + R.nb + ' bands' : ''));
       if (R.nb > 1) add('Map', 'warn', 'More than one band', 'Band 1 is read as the class code.');
       const frac = R.isFloat && S.sample.state === 'done' ? S.sample.pts.find((p) => p.status === 'ok' && Number.isFinite(+p.code) && !Number.isInteger(+p.code)) : null;
       if (R.isFloat && R.nb > 1) add('Map', 'fail', 'This looks like an image, not a classified map', R.nb + ' bands of decimal values. Open a map with one band of whole-number class codes.');
@@ -457,7 +481,7 @@
       if (!S.mapCrs) add('Map', 'fail', 'No coordinate system', 'Set it in step 1 (EPSG code, WKT or PROJ).');
       else if (S.mapCrs.missingDef) add('Map', 'fail', 'EPSG:' + S.mapCrs.code + ' not built in', 'Paste its WKT or PROJ text in step 1.');
       else add('Map', 'pass', crsLong(S.mapCrs), S.mapCrs.source);
-      if (M.sha256 == null) add('Map', 'warn', 'SHA-256 not computed', 'The file is larger than ' + Math.round(MC.HASH_MAX_BYTES / 1048576) + ' MB. The report says so.');
+      if (M.sha256 == null && !M.source) add('Map', 'warn', 'SHA-256 not computed', 'The file is larger than ' + Math.round(MC.HASH_MAX_BYTES / 1048576) + ' MB. The report says so.');
     }
 
     const I = S.issues;
@@ -510,7 +534,11 @@
       const G = 'Sampling record', R = S.sampling, o = R.obj, d = o.design, tn = DESIGN_TEXT[d.type], fit = samplingFit();
       add(G, tn ? 'pass' : 'warn', tn ? 'Design: ' + tn + (d.allocation ? ', ' + d.allocation + ' allocation' : '') : 'Design "' + d.type + '" not known to this page',
         tn ? R.name + (o.seed != null ? ', seed ' + o.seed : '') + (d.n_total != null ? ', ' + d.n_total + ' points planned' : '') : 'Choose the sampling design yourself in step 5.');
-      if (fit.mapMatch === 'same') add(G, 'pass', 'Made from this map', 'The SHA-256 of the map in the record is the one of the map opened here.');
+      if (fit.byPixels) {   // a ready land cover map: compared by the checksum of its pixels (js/landcover.js)
+        if (fit.mapMatch === 'same') add(G, 'pass', 'Made from this map', 'The checksum of the pixels of the ready map in the record is the one of the map opened here' + (S.map.source ? ', built again from the record.' : ' (' + S.map.name + ').'));
+        else if (fit.mapMatch === 'different') add(G, 'warn', 'Not the map of the sampling record', (S.map.source ? 'The map built now has other pixels than the one the sample was drawn on: the provider changed the files.' : S.map.name + ' has other pixels than the ready map of the record (' + ((o.map.source && o.map.source.title) || 'a land cover map') + ').') + ' The strata and class areas of the record may not fit it. Open the GeoTIFF copy saved with the sample, if there is one.');
+        else add(G, S.map.shaBusy ? 'pend' : 'warn', S.map.shaBusy ? 'Checking the pixels of the map' : 'Map of the sampling record not checked', S.map.shaBusy ? '' : 'The page could not compute the checksum of the pixels of ' + S.map.name + ' (one band and at most 60 million pixels are needed).');
+      } else if (fit.mapMatch === 'same') add(G, 'pass', 'Made from this map', 'The SHA-256 of the map in the record is the one of the map opened here.');
       else if (fit.mapMatch === 'different') add(G, 'warn', 'The sampling record was made from another map file', 'The record names ' + ((o.map && o.map.name) || 'a map') + ' (SHA-256 ' + String(o.map.sha256).slice(0, 12) + '…); the map opened here is ' + S.map.name + ' (' + String(S.map.sha256).slice(0, 12) + '…). The strata and class areas of the record may not fit this map.');
       else if (fit.mapMatch === 'unknown') add(G, 'warn', 'Map of the sampling record not checked', 'A SHA-256 is missing in the record or for the map opened here, so the page cannot tell whether they are the same file.');
       const P = S.samplingPts, pf = o.points_file || {};
@@ -644,7 +672,8 @@
     }).join('');
     if ($('stepLegend')) $('stepLegend').innerHTML = PV.guide.legend();
     $('stepList').querySelectorAll('[data-step]').forEach((b) => (b.onclick = () => { S.step = +b.dataset.step; renderStep(); }));
-    $('stepBody').innerHTML = BODY[S.step]() + '<div class="foot">' + (S.step > 0 ? '<button class="btn" id="bk">Back</button>' : '') + (S.step < 5 ? '<button class="btn pri" id="fw">Continue</button>' : '') + '</div>';
+    const fwPlain = S.step === 0 && (!S.map || (PV.lcpanel && PV.lcpanel.cardShown(S)));   // step 1: plain until a map is open, and while the card of a ready map asks to load it
+    $('stepBody').innerHTML = BODY[S.step]() + '<div class="foot">' + (S.step > 0 ? '<button class="btn" id="bk">Back</button>' : '') + (S.step < 5 ? '<button class="btn' + (fwPlain ? '' : ' pri') + '" id="fw">Continue</button>' : '') + '</div>';
     if ($('bk')) $('bk').onclick = () => { S.step--; renderStep(); };
     if ($('fw')) $('fw').onclick = () => { S.step++; renderStep(); };
     /* the "What goes here" box opens the step, under its heading and introduction */
@@ -657,9 +686,10 @@
   const rerender = () => renderStep();
   /* cands (optional): systems to pick from a drop-down, from PV.crs.candidates. With them, an unknown system opens the
      edit box at once, as step 3 of index.html does for points that do not state their system. */
-  function crsRow(c, id, cands) {
+  function crsRow(c, id, cands, fixed) {   // fixed: the system of a ready land cover map comes with the map, so it cannot be changed
     const head = !c ? '<div class="crsrow"><b>not set</b> <span class="src assumed">unknown</span><button class="btn sm" data-chg="' + id + '">Set</button></div>'
-      : '<div class="crsrow"><b>' + esc(c.code ? PV.crs.label(c) : c.name) + '</b> ' + (c.code ? esc(c.name) : '') + ' <span class="src' + (/set by you/.test(c.source) ? ' assumed' : '') + '">' + esc(c.source) + '</span><button class="btn sm" data-chg="' + id + '">Change</button></div>';
+      : '<div class="crsrow"><b>' + esc(c.code ? PV.crs.label(c) : c.name) + '</b> ' + (c.code ? esc(c.name) : '') + ' <span class="src' + (/set by you/.test(c.source) ? ' assumed' : '') + '">' + esc(c.source) + '</span>' + (fixed ? '' : '<button class="btn sm" data-chg="' + id + '">Change</button>') + '</div>';
+    if (c && fixed) return head;
     const pick = cands && cands.length ? '<div class="row" style="margin-top:6px"><label class="muted" for="pk-' + id + '">Same as the map</label><select class="inp" style="flex:1" id="pk-' + id + '"><option value="">Choose a coordinate system</option>' +
       cands.map((e, i) => '<option value="' + i + '">' + esc(e.text) + '</option>').join('') + '</select></div>' : '';
     return head + '<div class="edit' + (pick && !c ? '' : ' hidden') + '" id="ed-' + id + '">' + pick + '<div class="muted"' + (pick ? ' style="margin-top:6px"' : '') + '>EPSG code, WKT or PROJ text. The text of a .prj file works too.</div>' +
@@ -688,9 +718,11 @@
     /* 1 map */
     () => {
       const M = S.map;
+      const LP = PV.lcpanel;                              // the ready land cover map of a sampling record (js/lcpanel.js)
       let h = '<h2>Classified map</h2><p class="sub muted">The map you want to assess: a GeoTIFF whose pixel values are class codes, or polygons with a class field (GeoJSON, zipped Shapefile, GeoPackage). It stays on your computer.</p>' +
-        '<div class="drop" id="mdrop"><label class="btn pri" for="mfile">Choose the map</label><input type="file" id="mfile" accept=".tif,.tiff,.geojson,.json,.zip,.gpkg" hidden>' +
-        '<span class="muted">or drop the file here</span>' + (M ? '<span class="fn">' + esc(M.name) + '</span>' : '') + '</div>';
+        (LP ? LP.compareTop(S) : '') +
+        '<div class="drop" id="mdrop"><label class="btn' + (M || (LP && LP.cardShown(S)) ? '' : ' pri') + '" for="mfile">Choose the map</label><input type="file" id="mfile" accept=".tif,.tiff,.geojson,.json,.zip,.gpkg" hidden>' +
+        '<span class="muted">or drop the file here</span>' + (M ? '<span class="fn">' + esc(M.name) + '</span>' : '') + '</div>' + (LP ? LP.compareEntry(S) : '');
       if (S.mapBusy) h += '<div class="note">Reading the map…</div>';
       if (S.mapErr) h += '<div class="err">' + esc(S.mapErr) + '</div>';
       if (!M) return h;
@@ -708,8 +740,9 @@
         else if (M.layer) h += '<tr><td class="k">Layer</td><td>' + esc(M.layer) + '</td></tr>';
         h += '<tr><td class="k">Class field</td><td><select class="inp" id="mfield"><option value="">choose…</option>' + M.fields.map((f) => '<option' + (f === M.classField ? ' selected' : '') + '>' + esc(f) + '</option>').join('') + '</select> <span class="muted">the field that holds the class of each polygon</span></td></tr>';
       }
-      h += '<tr><td class="k">File</td><td>' + esc(M.name) + ', ' + sizeText(M.size) + '</td></tr>' +
-        '<tr><td class="k">Coordinate system</td><td>' + crsRow(S.mapCrs, 'm1') + '</td></tr></tbody></table>';
+      h += (M.source ? '<tr><td class="k">Source</td><td>' + esc(PV.landcover.summary(M.source)) + ', held in memory</td></tr><tr><td class="k">Licence</td><td>' + esc(PV.landcover.creditLine(M.source)) + '</td></tr>'
+        : '<tr><td class="k">File</td><td>' + esc(M.name) + ', ' + sizeText(M.size) + '</td></tr>') +
+        '<tr><td class="k">Coordinate system</td><td>' + crsRow(S.mapCrs, 'm1', null, !!M.source) + '</td></tr></tbody></table>';
       return h;
     },
     /* 2 labels */
@@ -856,6 +889,7 @@
   const WIRE = [
     () => {
       dropZone('mdrop', 'mfile', (f) => openMap(f[0]));
+      if (PV.lcpanel) PV.lcpanel.wireCompare({ S, addFiles: addLabelFiles, useMap, rerender });   // "Load the map of the sampling record"
       wireCrs('m1', (c) => { S.mapCrs = c; invalidateSample(); invalidateAreas(); });
       if ($('mfield')) $('mfield').onchange = (e) => { S.map.classField = e.target.value; S.codeNames = {}; S.nameSrc = {}; S.namesFrom = ''; S.presetOn = false; S.mapping = {}; S.mapHow = {}; S.reviewed = {}; invalidateSample(); invalidateAreas(); rerender(); };
       if ($('mlayer')) $('mlayer').onchange = (e) => openMap(S.map.file, { layer: e.target.value });
@@ -913,7 +947,17 @@
   /* ---------------------------------------------- report ---------------------------------------------- */
   function mapInfo() {
     const M = S.map, out = [];
-    if (M.kind === 'raster') {
+    if (M.kind === 'raster' && M.source) {   // a ready land cover map, built again from the sampling record (js/landcover.js)
+      const R = M.R, B = M.source;
+      out.push(['Kind', 'Raster, ' + R.W + ' × ' + R.H + ' px, ' + R.dtype + ', a ready land cover map held in memory']);
+      out.push(['Pixel size', MC.pixelText(R.px, S.mapCrs)]);
+      out.push(['Source', B.title + ', ' + B.items.map((i) => i.id).join(', ') + ', from ' + B.provider + (B.doi ? ', doi:' + B.doi : '')]);
+      out.push(['Area', PV.landcover.sizeText(B.area_lonlat) + ' (' + B.area_lonlat.join(', ') + ', longitude and latitude)']);
+      out.push(['Grid', B.aligned ? 'the grid of the product (no resampling)' : 'the grid of ' + B.target_grid.crs + '; tiles of another system fitted by nearest neighbour']);
+      out.push(['Pixel checksum', R.contentSha]);
+      out.push(['Class under a point', 'value of the pixel that holds the point, no resampling']);
+      M.fileCredit = '';
+    } else if (M.kind === 'raster') {
       const R = M.R;
       out.push(['Kind', 'Raster (GeoTIFF), ' + R.W + ' × ' + R.H + ' px, ' + R.dtype + ', ' + R.compression]);
       out.push(['Pixel size', MC.pixelText(R.px, S.mapCrs)]);
@@ -922,7 +966,7 @@
       out.push(['Class under a point', 'value of the pixel that holds the point (band 1), no resampling']);
       let md = null; try { md = R.img.getGDALMetadata(); } catch (e) { md = null; }
       if (md) for (const k of ['SOURCE', 'ITEM', 'DATETIME']) if (md[k]) out.push(['File metadata ' + k.toLowerCase(), String(md[k])]);
-      M.fileCredit = md && md.LICENCE ? String(md.LICENCE) : '';
+      M.fileCredit = md && md.LICENCE ? (md.CREDIT ? String(md.CREDIT) + '. ' : '') + String(md.LICENCE) : '';   // CREDIT: a GeoTIFF copy written by js/tiffwrite.js
     } else {
       out.push(['Kind', 'Polygons (' + M.format + ')' + (M.layer ? ', layer ' + M.layer : '') + ', ' + M.feats.length + ' features']);
       out.push(['Class field', M.classField]);
@@ -1037,7 +1081,8 @@
     const info = mapInfo();
     S.model = RP.build({
       now: new Date(),
-      map: { kind: S.map.kind, name: S.map.name, size: S.map.size, sha256: S.map.sha256, hashLimit: MC.HASH_MAX_BYTES, crs: S.mapCrs, info, fileCredit: S.map.fileCredit || '', palette: S.map.palette || {} },
+      map: { kind: S.map.kind, name: S.map.name, size: S.map.size, sha256: S.map.sha256, hashLimit: MC.HASH_MAX_BYTES, crs: S.mapCrs, info, fileCredit: S.map.fileCredit || '', palette: S.map.palette || {},
+        contentSha: /^[0-9a-f]{64}$/i.test(S.map.contentSha || '') ? S.map.contentSha : '', sourceCredit: S.map.source && PV.landcover ? PV.landcover.creditLine(S.map.source) : '' },
       labels: S.labels.map((L) => ({ interp: L.interp, file: { name: L.name, size: L.size, sha256: L.sha256 }, record: L.record, rows: L.rows, notUsed: L.notUsed || new Map(), hasReplace: !!L.hasReplace, isUnclear })),
       pointsCrs: S.pointsCrs, swap: S.swap, pts: S.sample.pts, overlaps: S.sample.overlaps || 0,
       codeNames: Object.assign({}, S.codeNames), namesFrom: S.namesFrom, mapping: Object.assign({}, S.mapping), mapHow: Object.assign({}, S.mapHow), nameSrc: Object.assign({}, S.nameSrc), reviewed: Object.assign({}, S.reviewed), overlapShare: S.overlapShare,

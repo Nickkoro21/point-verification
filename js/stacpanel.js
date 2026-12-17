@@ -53,10 +53,10 @@
     if (U.areaMode === 'image') { const b = PV.composite && PV.composite.imageBox(S); return b && b.box ? { box: b.box } : { why: (b && b.why) || 'Open your image in step 1 first, or draw the area.' }; }   // the footprint of the open image (js/composite.js)
     if (U.areaMode === 'view') {
       if (!U.mv) return { why: 'The map is not available. Choose Draw on the map.' };
-      const b = U.mv.map.getBounds();
-      return { box: [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()] };
+      const b = U.mv.map.getBounds(), v = PV.wrapLonBox([b.getWest(), b.getSouth(), b.getEast(), b.getNorth()]);   // a copy of the world gives longitudes past ±180
+      return { box: [Math.max(-180, v[0]), Math.max(-85, v[1]), Math.min(180, v[2]), Math.min(85, v[3])] };
     }
-    return U.box ? { box: U.box } : { why: 'Draw your area on the map first, or choose Around my points.' };
+    return U.box ? { box: PV.wrapLonBox(U.box) } : { why: 'Draw your area on the map first, or choose Around my points.' };
   }
   /* rough limits before a scene is chosen: the recommended bands at the finest pixel of the source */
   function roughFit(box) {
@@ -246,7 +246,10 @@
         if (!U.drawing || !U.dStart) return;
         const a = U.dStart, b = e.latlng; U.dStart = null;
         if (Math.abs(a.lat - b.lat) < 1e-6 || Math.abs(a.lng - b.lng) < 1e-6) return;     // a click, not a box
-        U.box = [Math.min(a.lng, b.lng), Math.min(a.lat, b.lat), Math.max(a.lng, b.lng), Math.max(a.lat, b.lat)];
+        const raw = [Math.min(a.lng, b.lng), Math.min(a.lat, b.lat), Math.max(a.lng, b.lng), Math.max(a.lat, b.lat)];
+        U.box = PV.wrapLonBox(raw);
+        const sh = U.box[0] - raw[0];
+        if (sh) { const c = map.getCenter(); map.setView([c.lat, c.lng + sh], map.getZoom(), { animate: false }); }   // drawn on a copy of the world: show the same place on the main copy
         stopDrawing(); setMsg(''); paint();
       });
     }
@@ -290,6 +293,7 @@
   async function find(append) {
     const a = append ? { box: U.res.area } : area(), s = src();
     if (!a.box) { setMsg(a.why); return; }
+    if (!append && PV.crossesAntimeridian(a.box)) { setMsg('Draw an area that does not cross the 180° meridian.'); return; }
     if (s.dates && U.to < U.from) { setMsg('The end date is before the start date.'); return; }
     if (!append) {
       const f = roughFit(a.box);

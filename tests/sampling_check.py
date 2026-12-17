@@ -3,12 +3,42 @@
 # Shares no code with the page. Reads the map with GDAL/OGR and recomputes with numpy what the page claims:
 #   python tests/sampling_check.py --map MAP --csv X_sample.csv --geojson X_sample.geojson --record X_sampling.json [--interpreters X_sample_interpreters.csv] [--aoi AOI] [--json OUT]
 #   python tests/sampling_check.py --selftest      (the sample-size example of Olofsson et al. 2014, section 5.1.1)
+#   A sample drawn on a ready land cover map (map.source in the record): leave out --map and give --rebuild OUT.tif. The map
+#   is then built again with GDAL from the tiles the record names (/vsicurl/, signed with an anonymous token of Planetary
+#   Computer, read only), warped onto the target grid of the record by nearest, written to OUT.tif, and its pixel checksum
+#   compared with the record; every other check then runs on it. With --map a GeoTIFF copy of that map is checked instead.
 # Needs numpy, GDAL, pyproj and scipy (the Python of ArcGIS Pro has them). Exit code 1 when a check fails.
 import argparse, csv, hashlib, json, math, re, sys
 import numpy as np
 
-R_AUTHALIC = 6371007.181      # sphere with the surface area of the WGS 84 ellipsoid, as the page states
+R_AUTHALIC = 6371007.181      # sphere with the surface area of the WGS 84 ellipsoid: pixel areas in degrees up to 0.4.0
+WGS84_A, WGS84_F = 6378137.0, 1 / 298.257223563   # from 0.4.1 the page uses the exact area on the WGS 84 ellipsoid
 FAILS, RESULTS = [], []
+
+
+def row_areas_deg(top, bot, dlon_deg, sphere=False):
+    """Ground area of pixel rows of a grid in degrees between latitudes top and bot (arrays, degrees), dlon_deg wide.
+    The WGS 84 ellipsoid by Gauss-Legendre quadrature (5 points per row, exact to rounding for rows this thin) of
+    dA = a^2 (1 - e^2) cos(p) / (1 - e^2 sin^2 p)^2 dp dlon, written independently of the closed form the page uses.
+    sphere=True: the authalic sphere of records made with 0.4.0 or earlier."""
+    top, bot, dl = np.asarray(top, float), np.asarray(bot, float), math.radians(abs(dlon_deg))
+    if sphere:
+        return R_AUTHALIC ** 2 * dl * np.abs(np.sin(np.radians(top)) - np.sin(np.radians(bot)))
+    e2 = WGS84_F * (2 - WGS84_F)
+    x, w = np.polynomial.legendre.leggauss(5)
+    p1, p2 = np.radians(top), np.radians(bot)
+    mid, half = (p1 + p2) / 2, (p1 - p2) / 2
+    acc = np.zeros_like(mid)
+    for xi, wi in zip(x, w):
+        p = mid + half * xi
+        acc += wi * np.cos(p) / (1 - e2 * np.sin(p) ** 2) ** 2
+    return WGS84_A ** 2 * (1 - e2) * dl * np.abs(acc * half)
+
+
+def old_sphere(rec):
+    """Records made with 0.4.0 or earlier weighted rows in degrees on the authalic sphere."""
+    m = re.match(r'(\d+)\.(\d+)\.(\d+)', str(rec.get('app_version', '')))
+    return bool(m) and tuple(int(g) for g in m.groups()) < (0, 4, 1)
 
 
 def check(ok, msg):
@@ -98,7 +128,57 @@ def selftest():
         a = allocate('compromise', 641, W, U, m)
         check(a[:2] == paper[:2] and sum(a) == 641 and max(abs(x - y) for x, y in zip(a, paper)) <= 3,
               'compromise with %d in the rare classes: paper %s, computed %s (the paper rounds the two large classes by hand)' % (m, paper, a))
+    e2 = WGS84_F * (2 - WGS84_F); e = math.sqrt(e2)
+    earth = 2 * math.pi * WGS84_A ** 2 * (1 + (1 - e2) / (2 * e) * math.log((1 + e) / (1 - e)))   # surface of the WGS 84 ellipsoid
+    tops = 90 - 0.1 * np.arange(1800)
+    got = float(row_areas_deg(tops, tops - 0.1, 360).sum())
+    check(abs(got - earth) <= 1e-12 * earth, 'pixel areas in degrees: 1800 rows of 0.1° around the globe sum to the surface of the WGS 84 ellipsoid, %.6f km2 (formula %.6f km2)' % (got / 1e6, earth / 1e6))
     return not FAILS
+
+
+# ------------------------------------------------------------------ a ready land cover map, built again with GDAL
+def content_sha(arr):
+    """The pixel checksum as the page computes it: SHA-256 of the bytes of the band, then of 'pv-content-1|' + that digest."""
+    one = hashlib.sha256(np.ascontiguousarray(arr, dtype=np.uint8).tobytes()).hexdigest()
+    return hashlib.sha256(('pv-content-1|' + one).encode('ascii')).hexdigest()
+
+
+def rebuild(src, out):
+    """Warp every tile of the record onto its target grid (nearest, exact transform), the first tile with a class wins,
+    as the page does; writes out (GeoTIFF) and returns (path, array)."""
+    import urllib.request
+    from osgeo import gdal, osr
+    gdal.UseExceptions()
+    gdal.SetConfigOption('GDAL_DISABLE_READDIR_ON_OPEN', 'EMPTY_DIR')
+    tokens = {}
+
+    def signed(href):
+        m = re.match(r'https://([a-z0-9]+)\.blob\.core\.windows\.net/([^/?#]+)/', href)
+        if not m or src.get('signing') != 'planetary-computer':
+            return href
+        key = m.group(1) + '/' + m.group(2)
+        if key not in tokens:
+            with urllib.request.urlopen('https://planetarycomputer.microsoft.com/api/sas/v1/token/' + key, timeout=60) as r:
+                tokens[key] = json.load(r)['token']
+        return href + '?' + tokens[key]
+    g = src['target_grid']
+    W, H = int(g['width']), int(g['height'])
+    gt = (g['origin'][0], g['pixel'][0], 0.0, g['origin'][1], 0.0, g['pixel'][1])
+    srs = osr.SpatialReference(); srs.ImportFromEPSG(int(str(g['crs']).split(':')[-1]))
+    acc = np.zeros((H, W), np.uint8)
+    for it in src['items']:
+        mem = gdal.GetDriverByName('MEM').Create('', W, H, 1, gdal.GDT_Byte)
+        mem.SetGeoTransform(gt); mem.SetProjection(srs.ExportToWkt())
+        b = mem.GetRasterBand(1); b.SetNoDataValue(0); b.Fill(0)
+        gdal.Warp(mem, '/vsicurl/' + signed(it['href']), resampleAlg='near', errorThreshold=0, srcNodata=0, dstNodata=0, multithread=False)
+        a = mem.GetRasterBand(1).ReadAsArray()
+        acc = np.where(acc == 0, a, acc)
+    drv = gdal.GetDriverByName('GTiff')
+    ds = drv.Create(out, W, H, 1, gdal.GDT_Byte, ['COMPRESS=DEFLATE', 'TILED=YES'])
+    ds.SetGeoTransform(gt); ds.SetProjection(srs.ExportToWkt())
+    ds.GetRasterBand(1).SetNoDataValue(0); ds.GetRasterBand(1).WriteArray(acc)
+    ds.FlushCache(); ds = None
+    return out, acc
 
 
 # ------------------------------------------------------------------ the files
@@ -114,6 +194,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--selftest', action='store_true')
     ap.add_argument('--map'); ap.add_argument('--csv'); ap.add_argument('--geojson'); ap.add_argument('--record'); ap.add_argument('--aoi'); ap.add_argument('--json'); ap.add_argument('--interpreters')
+    ap.add_argument('--rebuild', help='a ready land cover map: write the map built again with GDAL here (and check it)')
     a = ap.parse_args()
     if a.selftest:
         ok = selftest()
@@ -135,7 +216,32 @@ def main():
     check(head == ['point_id', 'x', 'y', 'crs', 'stratum_code', 'stratum_name', 'backup', 'order', 'group'], 'CSV columns: ' + ','.join(head))
     check(sha256(a.csv) == rec['points_file']['sha256'], 'SHA-256 of the points CSV equals the record')
     check(sha256(a.geojson) == rec['points_geojson']['sha256'], 'SHA-256 of the points GeoJSON equals the record')
-    check(rec['map']['sha256'] is None or sha256(a.map) == rec['map']['sha256'], 'SHA-256 of the map equals the record' + (' (not computed by the page: large file)' if rec['map']['sha256'] is None else ''))
+    lc = rec['map'].get('source')
+    if lc:
+        # ---- 0. a ready land cover map: plain addresses only, built again with GDAL (or a GeoTIFF copy given as --map)
+        text = json.dumps(rec)
+        check(lc.get('kind') == 'landcover' and lc.get('resampling') == 'nearest' and all('?' not in it['href'] for it in lc['items']) and 'sig=' not in text and 'skoid=' not in text,
+              'ready map %s (%s, %d tiles): nearest, plain addresses, no token anywhere in the record' % (lc.get('title'), lc.get('collection'), len(lc['items'])))
+        tg = lc['target_grid']
+        check(rec['map']['crs']['epsg'] == int(str(tg['crs']).split(':')[-1]) and abs(rec['map']['pixel_size'][0] - abs(tg['pixel'][0])) < 1e-15 and rec['map']['sha256'] is None,
+              'target grid %s %d x %d px of %.10g, as the map block of the record says' % (tg['crs'], tg['width'], tg['height'], abs(tg['pixel'][0])))
+        if not a.map:
+            if not a.rebuild:
+                check(False, 'a ready map needs --rebuild OUT.tif (or --map with a GeoTIFF copy)')
+                return 1
+            a.map, built = rebuild(lc, a.rebuild)
+            print('       map built again with GDAL: ' + a.map)
+            got = content_sha(built)
+            check(got == rec['map']['content_sha256'], 'pixel checksum of the map built again with GDAL (Warp, nearest, errorThreshold 0) equals the record: %s' % got)
+        else:
+            cds = gdal.Open(a.map); cb = cds.GetRasterBand(1).ReadAsArray()
+            got = content_sha(cb) if cb.dtype == np.uint8 else 'not 8-bit'
+            check(got == rec['map']['content_sha256'], 'pixel checksum of the GeoTIFF copy %s equals the record: %s' % (a.map.replace('\\', '/').split('/')[-1], got))
+            cds = None
+        codes_lc = set(str(c['code']) for c in lc.get('classes', []))
+        check(set(s['code'] for s in strata) <= codes_lc, 'every stratum is a class of the class table of the map (%s)' % ', '.join(sorted(codes_lc, key=lambda v: int(v))))
+    else:
+        check(rec['map']['sha256'] is None or sha256(a.map) == rec['map']['sha256'], 'SHA-256 of the map equals the record' + (' (not computed by the page: large file)' if rec['map']['sha256'] is None else ''))
     if a.aoi:
         check(rec['aoi'] is not None and sha256(a.aoi) == rec['aoi']['sha256'], 'SHA-256 of the area of interest equals the record')
     else:
@@ -379,7 +485,7 @@ def main():
                 keep &= mem.GetRasterBand(1).ReadAsArray() == 1
             if geographic:
                 top = gt[3] + np.arange(H_) * gt[5]; bot = top + gt[5]
-                roww = R_AUTHALIC ** 2 * math.radians(abs(gt[1])) * np.abs(np.sin(np.radians(top)) - np.sin(np.radians(bot)))
+                roww = row_areas_deg(top, bot, gt[1], old_sphere(rec))
             else:
                 roww = np.full(H_, abs(gt[1] * gt[5]))
             wgrid = np.broadcast_to(roww[:, None], A.shape)
@@ -394,7 +500,7 @@ def main():
                 S_ = band.ReadAsArray(0, r0, W_, min(2000, H_ - r0)).astype(np.int64)
                 if geographic:
                     top = gt[3] + (r0 + np.arange(S_.shape[0])) * gt[5]; bot = top + gt[5]
-                    rw = R_AUTHALIC ** 2 * math.radians(abs(gt[1])) * np.abs(np.sin(np.radians(top)) - np.sin(np.radians(bot)))
+                    rw = row_areas_deg(top, bot, gt[1], old_sphere(rec))
                     acc += np.bincount(S_.ravel(), weights=np.repeat(rw, W_), minlength=65536)
                 else:
                     acc += np.bincount(S_.ravel(), minlength=65536) * abs(gt[1] * gt[5])
@@ -425,6 +531,22 @@ def main():
             area[str(v)] = area.get(str(v), 0.0) + g.GetArea()
             en = g.GetEnvelope(); ext = (en[1] - en[0]) * (en[3] - en[2])
             feat_info[f.GetFID()] = (str(v), g.GetArea(), g.GetArea() / ext if ext > 0 else 1.0)
+    if is_raster and geographic and not old_sphere(rec):
+        # the row areas against GDAL: the geodesic area of the outline of the whole grid, its parallels densified
+        # (a parallel is not a geodesic; 2000 points per parallel leave an error far below 1e-7)
+        xa, xb, ya, yb = gt[0], gt[0] + W_ * gt[1], gt[3], gt[3] + H_ * gt[5]
+        ring = ogr.Geometry(ogr.wkbLinearRing)
+        for i in range(2001):
+            ring.AddPoint_2D(xa + (xb - xa) * i / 2000, yb)
+        for i in range(2001):
+            ring.AddPoint_2D(xb - (xb - xa) * i / 2000, ya)
+        ring.AddPoint_2D(xa, yb)
+        poly = ogr.Geometry(ogr.wkbPolygon); poly.AddGeometry(ring)
+        s84 = osr.SpatialReference(); s84.ImportFromEPSG(4326); s84.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER); poly.AssignSpatialReference(s84)
+        g_area = abs(poly.GeodesicArea())
+        tops = gt[3] + np.arange(H_) * gt[5]
+        r_area = float(row_areas_deg(tops, tops + gt[5], gt[1]).sum()) * W_
+        check(abs(r_area - g_area) <= 1e-7 * g_area, 'pixel areas of the grid in degrees: the rows sum to %.1f m2, GDAL GeodesicArea of the outline %.1f m2 (relative difference %.1e, allowed 1e-7)' % (r_area, g_area, abs(r_area - g_area) / g_area))
     listed = {s['code']: s['area_m2'] for s in strata}
     for e in rec.get('excluded', []):
         listed[e['code']] = e['area_m2']
