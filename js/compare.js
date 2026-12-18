@@ -223,15 +223,32 @@
   }
   /* a ready land cover map built again from the sampling record (js/lcpanel.js) */
   function useMap(M) { S.mapErr = ''; setMap(M); rerender(); }
+  /* "Build overviews" (js/overviews.js): offered for a raster map too large to count or draw as it is */
+  const needsOvr = () => { const M = S.map, R = M && M.kind === 'raster' ? M.R : null; return !!R && R.W * R.H > MC.AREA_MAX_PIXELS && !R.ovr.some((o) => o.img.getWidth() * o.img.getHeight() <= MC.AREA_MAX_PIXELS); };
+  const canOvr = () => !!(PV.overviews && S.map && S.map.kind === 'raster' && PV.overviews.can(S.map.R));
+  /* the copy has the same grid and pixels: it takes the place of the file, and the names, the mapping and the class under
+     each point stay as they are */
+  const ovrHost = { kind: 'map', current: () => (S.map && S.map.kind === 'raster' ? S.map.R : null),
+    use: async (file, out, R0) => {
+      const M0 = S.map, C = await MC.openRaster(file);
+      if (S.map !== M0 || M0.R !== R0 || C.R.fingerprint !== R0.fingerprint) return false;
+      const measure = S.areasState === 'toolarge';
+      Object.assign(M0, { R: C.R, name: C.name, size: C.size, sha256: C.sha256, file, contentSha: out.contentSha, builtFrom: R0.name });
+      S.mapSeq++; invalidateAreas();
+      if (measure && S.design === 'strat') { S.areaSource = 'computed'; computeAreas(); } else rerender();
+      return true;
+    } };
   /* the sampling record names a ready land cover map by the checksum of its pixels: a GeoTIFF opened here (a copy of
      that map, saved with "Save a copy as GeoTIFF") is checked by the same checksum */
   async function ensureContentSha() {
     const M = S.map, rec = S.sampling && S.sampling.obj && S.sampling.obj.map;
     if (!M || M.kind !== 'raster' || M.contentSha || M.shaBusy || !rec || !rec.content_sha256 || !PV.tiffwrite) return;
-    const R = M.R;
-    if (R.nb !== 1 || R.W * R.H > 60e6) { M.contentSha = 'not computed'; rerender(); return; }
-    M.shaBusy = true;
-    try { M.contentSha = await PV.tiffwrite.contentSha(R); } catch (e) { M.contentSha = 'unreadable'; }
+    if (M.sha256 && typeof rec.sha256 === 'string' && M.sha256.toLowerCase() === rec.sha256.toLowerCase()) return;   // the same file: nothing to read
+    const R = M.R, big = R.nb !== 1 || R.W * R.H > 60e6;
+    /* a larger raster is read a strip at a time (js/overviews.js), up to the size the page can copy */
+    if (big && !(PV.overviews && R.img && PV.tiffwrite.TYPES[R.dtype] && R.W * R.H * R.nb * (PV.tiffwrite.TYPES[R.dtype][0] / 8) <= PV.tiffwrite.LIMIT)) { M.contentSha = 'not computed'; rerender(); return; }
+    M.shaBusy = true; if (big) rerender();
+    try { M.contentSha = big ? await PV.overviews.contentSha(R) : await PV.tiffwrite.contentSha(R); } catch (e) { M.contentSha = 'unreadable'; }
     M.shaBusy = false;
     if (S.map === M) { applyRecordNames(false); rematch(); rerender(); }
   }
@@ -390,7 +407,7 @@
     /* a ready land cover map (js/landcover.js) has no file: the checksum of its pixels stands for it, also in a GeoTIFF copy */
     const hex = (v) => (typeof v === 'string' && /^[0-9a-f]{64}$/i.test(v) ? v.toLowerCase() : '');
     const oursC = S.map ? hex(S.map.contentSha) : '', theirsC = o.map ? hex(o.map.content_sha256) : '';
-    if (S.map && theirsC) { out.byPixels = true; out.mapMatch = oursC ? (oursC === theirsC ? 'same' : 'different') : 'unknown'; }
+    if (S.map && theirsC && out.mapMatch !== 'same') { out.byPixels = true; out.mapMatch = oursC ? (oursC === theirsC ? 'same' : 'different') : 'unknown'; }   // the same file needs no second check
     const P = S.samplingPts;
     /* SHA-256 checks of the points files. The sample points file opened here is compared with the file of its format in the
        record (CSV: points_file, GeoJSON: points_geojson). The points file each interpreter labelled (project.points.sha256 of
@@ -581,10 +598,14 @@
       const G = 'Sampling record', R = S.sampling, o = R.obj, d = o.design, tn = DESIGN_TEXT[d.type], fit = samplingFit();
       add(G, tn ? 'pass' : 'warn', tn ? 'Design: ' + tn + (d.allocation ? ', ' + d.allocation + ' allocation' : '') : 'Design "' + d.type + '" not known to this page',
         tn ? R.name + (o.seed != null ? ', seed ' + o.seed : '') + (d.n_total != null ? ', ' + d.n_total + ' points planned' : '') : 'Choose the sampling design yourself in step 5.');
-      if (fit.byPixels) {   // a ready land cover map: compared by the checksum of its pixels (js/landcover.js)
+      if (fit.byPixels && !(o.map && o.map.source)) {   // a map file whose record holds the checksum of its pixels: a copy with overviews is the same map (js/overviews.js)
+        if (fit.mapMatch === 'same') add(G, 'pass', 'Made from this map', 'The map opened here (' + S.map.name + ') has the pixels of the map in the record, in another file: the same pixel checksum.');
+        else if (fit.mapMatch === 'different') add(G, 'warn', 'The sampling record was made from another map', S.map.name + ' has other pixels than the map of the record (' + ((o.map && o.map.name) || 'a map') + '). The strata and class areas of the record may not fit this map.');
+        else add(G, S.map.shaBusy ? 'pend' : 'warn', S.map.shaBusy ? 'Checking the pixels of the map' : 'Map of the sampling record not checked', S.map.shaBusy ? '' : 'The page could not compute the checksum of the pixels of ' + S.map.name + '.');
+      } else if (fit.byPixels) {   // a ready land cover map: compared by the checksum of its pixels (js/landcover.js)
         if (fit.mapMatch === 'same') add(G, 'pass', 'Made from this map', 'The checksum of the pixels of the ready map in the record is the one of the map opened here' + (S.map.source ? ', built again from the record.' : ' (' + S.map.name + ').'));
         else if (fit.mapMatch === 'different') add(G, 'warn', 'Not the map of the sampling record', (S.map.source ? 'The map built now has other pixels than the one the sample was drawn on: the provider changed the files.' : S.map.name + ' has other pixels than the ready map of the record (' + ((o.map.source && o.map.source.title) || 'a land cover map') + ').') + ' The strata and class areas of the record may not fit it. Open the GeoTIFF copy saved with the sample, if there is one.');
-        else add(G, S.map.shaBusy ? 'pend' : 'warn', S.map.shaBusy ? 'Checking the pixels of the map' : 'Map of the sampling record not checked', S.map.shaBusy ? '' : 'The page could not compute the checksum of the pixels of ' + S.map.name + ' (one band and at most 60 million pixels are needed).');
+        else add(G, S.map.shaBusy ? 'pend' : 'warn', S.map.shaBusy ? 'Checking the pixels of the map' : 'Map of the sampling record not checked', S.map.shaBusy ? '' : 'The page could not compute the checksum of the pixels of ' + S.map.name + '.');
       } else if (fit.mapMatch === 'same') add(G, 'pass', 'Made from this map', 'The SHA-256 of the map in the record is the one of the map opened here.');
       else if (fit.mapMatch === 'different') add(G, 'warn', 'The sampling record was made from another map file', 'The record names ' + ((o.map && o.map.name) || 'a map') + ' (SHA-256 ' + String(o.map.sha256).slice(0, 12) + '…); the map opened here is ' + S.map.name + ' (' + String(S.map.sha256).slice(0, 12) + '…). The strata and class areas of the record may not fit this map.');
       else if (fit.mapMatch === 'unknown') add(G, 'warn', 'Map of the sampling record not checked', 'A SHA-256 is missing in the record or for the map opened here, so the page cannot tell whether they are the same file.');
@@ -675,7 +696,7 @@
       const A = effectiveAreas(), at = codesAtPoints();
       const need = Object.keys(at).filter((c) => S.mapping[c] !== EXCLUDE);
       if (S.areasState === 'running') add('Sampling design', 'pend', 'Measuring the class areas', '');
-      else if (!A) add('Sampling design', 'fail', S.areasState === 'toolarge' ? 'Map too large to count, type the areas' : S.areasState === 'error' ? 'Class areas failed' : 'Class areas missing', S.areasState === 'error' ? S.areasMsg : S.areaSource === 'typed' ? 'Type the area of each map class in step 5.' : S.areaSource === 'record' ? 'The sampling record holds no class areas. Measure or type them in step 5.' : 'Measure them in step 5.');
+      else if (!A) add('Sampling design', 'fail', S.areasState === 'toolarge' ? 'Map too large to count, type the areas' : S.areasState === 'error' ? 'Class areas failed' : 'Class areas missing', S.areasState === 'error' ? S.areasMsg : S.areaSource === 'typed' ? 'Type the area of each map class in step 5' + (S.areasState === 'toolarge' && canOvr() ? ', or build overviews there and measure them.' : '.') : S.areaSource === 'record' ? 'The sampling record holds no class areas. Measure or type them in step 5.' : 'Measure them in step 5.');
       else {
         const miss = need.filter((c) => !(A.byCode[c] > 0));
         add('Sampling design', miss.length ? 'fail' : A.approximate ? 'warn' : 'pass', miss.length ? 'No area for ' + sortCodes(miss).map(showCode).join(', ') : 'Class areas: ' + A.level, miss.length ? 'Every map class with points needs an area.' + (A.fromRecord ? ' The sampling record has no stratum with this code: measure the areas on the map instead (step 5).' : '') : A.fromRecord ? (A.approximate ? 'From the sampling record, which marks them as an approximation.' : 'From the sampling record. You can measure or type them instead in step 5.') : A.approximate ? 'An approximation: the classes were counted on a reduced copy of the map.' : A.unit === 'typed' ? 'Typed by you.' : '');
@@ -791,8 +812,13 @@
         h += '<tr><td class="k">Class field</td><td><select class="inp" id="mfield" aria-label="Class field"><option value="">choose…</option>' + M.fields.map((f) => '<option' + (f === M.classField ? ' selected' : '') + '>' + esc(f) + '</option>').join('') + '</select> <span class="muted">the field that holds the class of each polygon</span></td></tr>';
       }
       h += (M.source ? '<tr><td class="k">Source</td><td>' + esc(PV.landcover.summary(M.source)) + ', held in memory</td></tr><tr><td class="k">Licence</td><td>' + esc(PV.landcover.creditLine(M.source)) + '</td></tr>'
-        : '<tr><td class="k">File</td><td>' + esc(M.name) + ', ' + sizeText(M.size) + '</td></tr>') +
+        : '<tr><td class="k">File</td><td>' + esc(M.name) + ', ' + sizeText(M.size) + (M.builtFrom ? ' <span class="muted">(' + esc(PV.overviews.copyLine(M)) + ')</span>' : '') + '</td></tr>') +
         '<tr><td class="k">Coordinate system</td><td>' + crsRow(S.mapCrs, 'm1', null, !!M.source) + '</td></tr></tbody></table>';
+      /* a large raster without overviews: its classes cannot be counted and the report has no map figure (js/overviews.js) */
+      if (needsOvr() && canOvr()) h += '<div class="note" id="ovrNote">This map is too large to count or draw without overviews. ' + PV.overviews.linkHtml('map', true) + '</div>';
+      else if (needsOvr()) h += M.R.ovr.length   // a file the page cannot copy: the commands that keep the overviews inside the file
+        ? '<div class="note" id="ovrNote">This map is too large to count or draw, and so are its overviews. Remove them and add new ones inside the file, then open it again:<div class="pvmap-cmd"><code>' + esc(PV.raster.OVR_CMD.clean) + '</code></div><div class="pvmap-cmd"><code>' + esc(PV.raster.OVR_CMD.map) + '</code></div></div>'
+        : '<div class="note" id="ovrNote">This map is too large to count or draw without overviews. Add them inside the file, then open it again:<div class="pvmap-cmd"><code>' + esc(PV.raster.OVR_CMD.map) + '</code></div></div>';
       return h;
     },
     /* 2 labels */
@@ -905,7 +931,8 @@
             codes.map((c) => '<tr><td>' + swatch(c) + esc(showCode(c)) + (S.mapping[c] === EXCLUDE ? ' <span class="muted">excluded</span>' : '') + '</td><td class="r num">' + (A.byCode[c] / 1e4).toFixed(2) + '</td><td class="r num">' + (S.mapping[c] === EXCLUDE ? '' : (100 * A.byCode[c] / tot).toFixed(2) + ' %') + '</td><td class="r num">' + (at[c] || 0) + '</td></tr>').join('') + '</tbody></table>';
         }
       } else {
-        h += '<p class="muted">Type the mapped area of each class, all in the same unit (hectares, km², pixels or shares). Only their proportions matter for the accuracy; the area estimates in the report come out in the unit you type.</p>' +
+        h += (S.areasState === 'toolarge' && canOvr() ? '<p class="muted" id="ovrAreas">To measure the areas instead: ' + PV.overviews.linkHtml('map', true) + '</p>' : '') +
+          '<p class="muted">Type the mapped area of each class, all in the same unit (hectares, km², pixels or shares). Only their proportions matter for the accuracy; the area estimates in the report come out in the unit you type.</p>' +
           '<table class="kv"><thead><tr><th>Map class</th><th>Area</th><th class="r">Points</th></tr></thead><tbody>' + sortCodes(Object.keys(at)).filter((c) => S.mapping[c] !== EXCLUDE).map((c) => '<tr><td>' + swatch(c) + esc(showCode(c)) + '</td><td><input class="inp n" data-area="' + esc(c) + '" value="' + esc(S.typed[c] || '') + '" inputmode="decimal"></td><td class="r num">' + at[c] + '</td></tr>').join('') + '</tbody></table>';
       }
       return h;
@@ -1047,7 +1074,7 @@
     let pick = levels[0];
     for (const L of levels) if (Math.max(L.w, L.h) >= FIG_PX) pick = L;          // the coarsest level that still fills the picture
     if (pick.w * pick.h > MC.AREA_MAX_PIXELS) pick = levels.find((L) => L.w * L.h <= MC.AREA_MAX_PIXELS) || null;
-    if (!pick) return { png: null, why: 'the raster is larger than ' + (MC.AREA_MAX_PIXELS / 1e6) + ' million pixels and has no overviews. Add overviews inside the file (' + PV.raster.OVR_CMD.map + ') to see it here.' };
+    if (!pick) return { png: null, why: 'the raster is larger than ' + (MC.AREA_MAX_PIXELS / 1e6) + ' million pixels and has no overviews. ' + (canOvr() ? 'Press Build overviews in step 1' : 'Add overviews inside the file (' + PV.raster.OVR_CMD.map + ')') + ' to see it here.' };
     const w = pick.w, h = pick.h, k = Math.min(1, FIG_PX / Math.max(w, h)), ow = Math.max(1, Math.round(w * k)), oh = Math.max(1, Math.round(h * k));
     const vals = new Float64Array(ow * oh), cols = new Int32Array(ow);
     for (let i = 0; i < ow; i++) cols[i] = Math.min(w - 1, Math.floor((i + 0.5) * w / ow));
@@ -1131,7 +1158,7 @@
     const info = mapInfo();
     S.model = RP.build({
       now: new Date(),
-      map: { kind: S.map.kind, name: S.map.name, size: S.map.size, sha256: S.map.sha256, hashLimit: MC.HASH_MAX_BYTES, crs: S.mapCrs, info, fileCredit: S.map.fileCredit || '', palette: S.map.palette || {},
+      map: { kind: S.map.kind, name: S.map.name, stem: S.map.stem || '', size: S.map.size, sha256: S.map.sha256, hashLimit: MC.HASH_MAX_BYTES, crs: S.mapCrs, info, fileCredit: S.map.fileCredit || '', palette: S.map.palette || {},
         contentSha: /^[0-9a-f]{64}$/i.test(S.map.contentSha || '') ? S.map.contentSha : '', sourceCredit: S.map.source && PV.landcover ? PV.landcover.creditLine(S.map.source) : '' },
       labels: S.labels.map((L) => ({ interp: L.interp, file: { name: L.name, size: L.size, sha256: L.sha256 }, record: L.record, rows: L.rows, notUsed: L.notUsed || new Map(), hasReplace: !!L.hasReplace, isUnclear })),
       pointsCrs: S.pointsCrs, swap: S.swap, pts: S.sample.pts, overlaps: S.sample.overlaps || 0,
@@ -1157,7 +1184,7 @@
         accepts: ['GeoTIFF whose pixel values are class codes (.tif, .tiff)', 'polygons with a class field: GeoJSON (.geojson, .json), Shapefile zipped into one file (.zip) or GeoPackage (.gpkg)'],
         needs: ['raster: whole-number class codes in band 1, on a north-up grid', 'polygons: one field that holds the class of each polygon', 'a coordinate system; if the file has none you can set it here (EPSG code, WKT or PROJ text)'],
         tryWith: [{ file: 'worldcover_2021_v200_lesvos_demo.tif', note: 'raster, class codes 10 to 100' }, { file: 'worldcover_demo.gpkg', note: 'the same map as polygons' }],
-        limits: ['A raster above ' + (MC.AREA_MAX_PIXELS / 1e6) + ' million pixels needs overviews inside the file (' + PV.raster.OVR_CMD.map + ', or a Cloud-Optimised GeoTIFF; see "Prepare your files" on the start page) for the class areas and for the map figure of the report.', 'A file above ' + Math.round(MC.HASH_MAX_BYTES / 1048576) + ' MB gets no SHA-256 fingerprint; the report says so.', 'A colour table in the GeoTIFF gives the class colours of the map figure.'] },
+        limits: ['A raster above ' + (MC.AREA_MAX_PIXELS / 1e6) + ' million pixels needs overviews inside the file for the class areas and for the map figure of the report. If it has none, "Build overviews" here saves a copy that has them; for a file too large for that: ' + PV.raster.OVR_CMD.map + ' (see "Prepare your files" on the start page).', 'A file above ' + Math.round(MC.HASH_MAX_BYTES / 1048576) + ' MB gets no SHA-256 fingerprint; the report says so.', 'A colour table in the GeoTIFF gives the class colours of the map figure.'] },
       { status: 'required',
         purpose: 'The labels each interpreter gave to the reference points. Only the labels CSV is required; the other files add checks and provenance.',
         accepts: ['required: the labels CSV of each interpreter (*_labels.csv)', 'optional: the project record of each interpreter (*_record.json)', 'optional: the sampling record of "Design a sample" (*_sampling.json), and its full points file (*_sample.csv or *_sample.geojson, not the file for interpreters) to check the point ids'],
@@ -1189,6 +1216,7 @@
     $('vtag').textContent = 'v' + PV.VERSION;
     $('src').href = PV.REPO;
     $('issue').href = PV.REPO + '/issues/new?template=bug_report.yml&version=' + encodeURIComponent(PV.VERSION);
+    if (PV.overviews) PV.overviews.host('map', ovrHost);    // js/overviews.js is loaded after this file
     renderStep();
     PV.guide.history();                                   // Back and Forward of the browser move between the steps
   }

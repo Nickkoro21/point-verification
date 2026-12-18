@@ -150,7 +150,7 @@ const canonSha = (polys) => sha(Buffer.from(canonText(polys), 'utf8'));
   const full = await E(p, 'PV.smpState.classes.reduce((a, c) => a + c.area, 0)');
   await p.click('#adOpen'); await W(p, '!!document.getElementById("adPanel") && !!PV._smp.drawTool()'); await sleep(300);
   check(JSON.stringify(await visPri(p)) === '["Continue"]' && await E(p, '!document.querySelector("#adPanel .btn.pri")'), 'with the panel open Continue is the one primary button (Choose the polygons is plain, no primary button in the panel): ' + JSON.stringify(await visPri(p)));
-  check(await E(p, 'document.getElementById("adDraw").textContent === "Draw a polygon" && document.getElementById("adHint").textContent === "Press Draw a polygon, then click on the map. Zoom to your place first." && !!document.querySelector("#maphost .leaflet-top.leaflet-right .ad-tip #adHint") && !document.getElementById("adList") && !document.getElementById("adGj")'),
+  check(await E(p, 'document.getElementById("adDraw").textContent === "Draw a polygon" && document.getElementById("adHint").textContent === "Press Draw a polygon, then click on the map. Zoom to your place first." && !!document.querySelector("#maphost .leaflet-top.leaflet-right .ad-tip #adHint") && !document.getElementById("adList") && !document.getElementById("adSave")'),
     'the panel: Draw a polygon, one line on the map that says what to do, no list and no save buttons before a polygon exists');
   check(await E(p, '!!document.querySelector("#adPanel [data-mv=base]") && !document.querySelector("#adPanel [data-mv=show]").disabled && PV._smp.mapStatus().overlay'), 'the map of the step is inside the panel, with its background list and the classified map on it');
   const view = await E(p, '(() => { const m = document.querySelector("#maphost .pvmap-map").getBoundingClientRect(), l = document.querySelector("#adPanel > .legend, #adPanel .pvmap-key:not(.hidden)"), d = document.getElementById("adDraw").getBoundingClientRect(), c = document.getElementById("adClose").getBoundingClientRect(); return { top: m.top, bottom: m.bottom, h: innerHeight, gap: l ? l.getBoundingClientRect().top - m.bottom : 0, row: Math.abs(d.top - c.top) < 2 }; })()');
@@ -276,11 +276,16 @@ const canonSha = (polys) => sha(Buffer.from(canonText(polys), 'utf8'));
   check(JSON.stringify(await visPri(p)) === '["Continue"]', 'still one primary button: ' + JSON.stringify(await visPri(p)));
   await E(p, 'document.getElementById("adPanel").scrollIntoView({ block: "start" })'); await sleep(200); await shot(p, '3_panel');
 
-  /* the two files */
-  const gjFile = await download(p, '#adGj', STEM + '_aoi.geojson');
+  /* the two files: one button, "Save the polygons", writes both */
+  check(await E(p, 'document.querySelectorAll(".adsave button").length === 1 && document.getElementById("adSave").textContent === "Save the polygons" && !document.getElementById("adSave").classList.contains("pri")'), 'one save button, "Save the polygons", not a primary button');
+  const gpName = DIR + '/' + STEM + '_aoi.gpkg';
+  if (fs.existsSync(gpName)) fs.unlinkSync(gpName);
+  const gjFile = await download(p, '#adSave', STEM + '_aoi.geojson');
+  for (let i = 0; i < 300 && !fs.existsSync(gpName); i++) await sleep(100);
+  await sleep(300);
+  const gpFile = fs.existsSync(gpName) ? gpName : null;
   const toast1 = await E(p, 'document.getElementById("toast").textContent');
-  const gpFile = await download(p, '#adGp', STEM + '_aoi.gpkg');
-  check(!!gjFile && !!gpFile && toast1 === 'Saved: ' + STEM + '_aoi.geojson. It opens here again with Choose the polygons.', 'Save as GeoJSON and Save as GeoPackage write ' + STEM + '_aoi.geojson and .gpkg; toast "' + toast1 + '"');
+  check(!!gjFile && !!gpFile && toast1 === 'Saved: ' + STEM + '_aoi.geojson and ' + STEM + '_aoi.gpkg. Either opens here again with Choose the polygons.', 'Save the polygons writes ' + STEM + '_aoi.geojson and .gpkg with one click; toast "' + toast1 + '"');
   const sum = await E(p, 'PV.smpState.drawn.sum'), ver = await E(p, 'PV.VERSION');
   const gjText = fs.readFileSync(gjFile, 'utf8'), gj = JSON.parse(gjText), md = gj.metadata || {};
   check(gj.type === 'FeatureCollection' && !('crs' in gj) && gj.features.length === 3 && gj.features.every((f, i) => f.type === 'Feature' && f.geometry.type === 'Polygon' && f.geometry.coordinates.length === 1 &&
@@ -320,7 +325,7 @@ const canonSha = (polys) => sha(Buffer.from(canonText(polys), 'utf8'));
   check(rd.geojson && JSON.stringify(rd.geojson.features) === JSON.stringify(gj.features) && rd.geojson.metadata.geometry_sha256 === sum && rd.geojson.metadata.created_utc === rec.created_utc && !('crs' in rd.geojson),
     'record: the polygons are held inline as the same GeoJSON features as the saved file (names, notes, areas)');
   const anote = rec.notes.find((n) => /area of interest/.test(n)) || '';
-  check(/^Points were drawn only inside the area of interest: 3 polygons drawn on the map, [\d,.]+ ha \(geodesic area on the WGS 84 ellipsoid\); the class areas are those inside it\. The sampling record holds the polygons and a checksum of their geometry\.$/.test(anote) && rec.notes.filter((n) => /area of interest/.test(n)).length === 1,
+  check(/^Points were drawn only inside the area of interest: 3 polygons drawn on the map, [\d,.]+ ha \(geodesic, WGS 84\)\.$/.test(anote) && rec.notes.filter((n) => /area of interest/.test(n)).length === 1,
     'record note: "' + anote + '"');
   const csv1 = fs.readFileSync(f1.csv, 'utf8'), pts = csv1.trim().split('\n').slice(1).map((l) => l.split(',')), pip = (r, x, y) => { let c = false; for (let i = 0, j = r.length - 1; i < r.length; j = i++) if ((r[i][1] > y) !== (r[j][1] > y) && x < (r[j][0] - r[i][0]) * (y - r[i][1]) / (r[j][1] - r[i][1]) + r[i][0]) c = !c; return c; };
   const per = polys.map((q) => pts.filter((c) => pip(q.ring, +c[1], +c[2])).length);

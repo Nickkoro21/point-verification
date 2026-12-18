@@ -81,7 +81,7 @@
     /* the date in the head and in the file names is the date on the user's clock; the exact moment is given in UTC next to it */
     const dateText = now.getDate() + ' ' + MONTHS[now.getMonth()][0] + MONTHS[now.getMonth()].slice(1).toLowerCase() + ' ' + now.getFullYear();
     const localIso = now.getFullYear() + '-' + p2(now.getMonth() + 1) + '-' + p2(now.getDate()), stampText = iso.slice(0, 10) + ' ' + iso.slice(11, 16) + ' UTC';
-    const base = safeName(inp.map.name.replace(/\.[^.]+$/, ''));
+    const base = safeName(inp.map.stem || inp.map.name.replace(/\.[^.]+$/, ''));   // stem: a ready land cover map has no file name (the one of sample.html)
     const stem = (inp.synthetic ? 'SYNTHETIC_' : '') + (base ? base + '_' + localIso
       : 'POINT_VERIFICATION_' + iso.slice(0, 10) + '_' + iso.slice(11, 13) + iso.slice(14, 16));
 

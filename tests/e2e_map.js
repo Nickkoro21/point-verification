@@ -76,8 +76,8 @@ const check = (ok, what) => { console.log((ok ? '  ok    ' : '  FAIL  ') + what)
     /* the reads stop after 12 s: a preview from the tiles read so far, or (first pass not finished) the outline */
     const cs = await S('(async () => { const R = PV.state.R, k = Object.keys(R._coarse || {})[0], c = k ? await R._coarse[k] : null; return c ? { ms: Math.round(c.ms), reads: c.reads, complete: c.complete, how: c.how } : null; })()');
     lap('coarse preview: ' + JSON.stringify(cs));
-    check(cs ? st.overlay === 'ready' && /coarse preview/.test(st.overlayHow) && cs.ms < 15000 : st.overlay === 'none' && /took too long/.test(st.note) && /TIFF_USE_OVR NO/.test(st.note),
-      cs ? 'no overviews, tiled and uncompressed: coarse preview from ' + cs.reads + ' small reads in ' + (cs.ms / 1000).toFixed(1) + ' s (' + cs.how + ')' : 'first pass of the coarse preview not done in 12 s: outline only, with the note and the gdaladdo command');
+    check(cs ? st.overlay === 'ready' && /coarse preview/.test(st.overlayHow) && cs.ms < 15000 : st.overlay === 'none' && /took too long/.test(st.note) && /TIFF_USE_OVR NO|Build overviews/.test(st.note),
+      cs ? 'no overviews, tiled and uncompressed: coarse preview from ' + cs.reads + ' small reads in ' + (cs.ms / 1000).toFixed(1) + ' s (' + cs.how + ')' : 'first pass of the coarse preview not done in 12 s: outline only, with the note and "Build overviews" (or the gdaladdo command for a file the page cannot copy)');
     check(tAll < 25000, 'step 4 ready in under 25 s with a coarse preview (' + (tAll / 1000).toFixed(1) + ' s)');
   } else check(tAll < 10000, 'step 4 ready in under 10 s (' + (tAll / 1000).toFixed(1) + ' s)');
   if (hasSrc) {
@@ -86,7 +86,8 @@ const check = (ok, what) => { console.log((ok ? '  ok    ' : '  FAIL  ') + what)
     lap('overlay image ' + JSON.stringify(g));
     check(g.opaque > 0.5 && g.opaque <= 1, 'preview has data (' + (100 * g.opaque).toFixed(1) + ' % opaque pixels)');
   } else {
-    if (!coarse) check(st.overlay === 'none' && /needs overviews/.test(st.note) && /gdaladdo --config TIFF_USE_OVR NO -r average/.test(st.note), 'no overviews: outline only, with the note and a gdaladdo command that keeps the overviews inside the file');
+    if (!coarse) check(st.overlay === 'none' && /needs overviews/.test(st.note) && (await S('PV.overviews.can(PV.state.R)') ? /Build overviews/.test(st.note) && !/gdaladdo/.test(st.note) : /gdaladdo --config TIFF_USE_OVR NO -r average/.test(st.note)),
+      'no overviews: outline only, with the note and "Build overviews", or for a file the page cannot copy a gdaladdo command that keeps the overviews inside the file');
     check(await S('document.querySelector(\'[data-mv="show"]\').disabled'), 'raster toggle disabled without a preview');
     check(!(await S('!!PV.state.thumb')), 'no thumbnail was read from the file');
   }
@@ -239,7 +240,24 @@ const check = (ok, what) => { console.log((ok ? '  ok    ' : '  FAIL  ') + what)
       const c = await p.evaluate('(async () => { const R = PV.state.R, s = PV.state.map.status(), k = Object.keys(R._coarse || {})[0], c = k ? await R._coarse[k] : null; return { ovr: R.ovr.length, tiled: R.tiled, comp: R.compression, pick: !!PV.mapview.pickSource(R), can: PV.raster.canCoarse(R), overlay: s.overlay, how: s.overlayHow, note: s.note, reads: c && c.reads, complete: c && c.complete, cms: c && Math.round(c.ms) }; })()');
       lap('coarse test raster: ' + JSON.stringify(c));
       check(!c.pick && c.can && c.ovr === 0 && c.overlay === 'ready' && /one pixel per tile \(13 × 13 px\), a coarse preview/.test(c.how) && c.complete && c.reads === 169, 'tiled uncompressed raster without overviews: coarse preview from one pixel of each of its 169 tiles in ' + (c.cms / 1000).toFixed(1) + ' s (' + c.how + ')');
-      check(/gdaladdo --config TIFF_USE_OVR NO -r average/.test(c.note), 'coarse preview: the note gives the command for real overviews');
+      check(/Build overviews/.test(c.note) && !/gdaladdo/.test(c.note) && (await p.evaluate('document.querySelectorAll(".pvmap-note [data-pv-ovr]").length')) === 1, 'coarse preview: the note offers "Build overviews" for real overviews (0.4.4)');
+      /* a file above the size the page can copy keeps the command */
+      {
+        const q = await browser.newPage();
+        await q.goto('file:///' + path.resolve(__dirname, '..', 'index.html').replace(/\\/g, '/'));
+        await q.evaluate('PV.tiffwrite.LIMIT = 1e6');
+        await q.click('#pathCoord');
+        await (await q.$('#rfile')).uploadFile(COARSE);
+        await q.waitForFunction('PV.state.R || PV.state.rasterErr', { timeout: 60000 });
+        await q.click('[data-step="2"]'); await sleep(150);
+        await (await q.$('#pfile')).uploadFile(points);
+        await q.waitForFunction('PV.state.built || PV.state.pointsErr', { timeout: 60000 });
+        await q.click('[data-step="3"]');
+        await q.waitForFunction('PV.state.map && PV.state.map.status().overlay !== "building" && PV.state.map.status().overlay !== "none"', { timeout: 60000 }).catch(() => {});
+        const n = await q.evaluate('PV.state.map.status().note');
+        check(/gdaladdo --config TIFF_USE_OVR NO -r average/.test(n) && !/Build overviews/.test(n), 'coarse preview of a file above the size limit: the note gives the gdaladdo command, as before');
+        await q.close();
+      }
       /* the pixel read for a tile is the pixel in the middle of that tile */
       const same = await p.evaluate('(async () => { const R = PV.state.R, k = Object.keys(R._coarse)[0], c = await R._coarse[k], d = await c.img.readRasters(), bands = k.split(",").map(Number); let bad = 0; for (const [i, j] of [[0, 0], [5, 7], [12, 12]]) { const v = await PV.raster.readPixel(R, Math.min(i * 128 + 64, R.W - 1), Math.min(j * 128 + 64, R.H - 1)); bands.forEach((b, q) => { if (Math.fround(v[b]) !== Math.fround(d[q][j * 13 + i])) bad++; }); } return bad; })()');
       check(same === 0, 'coarse preview: the value of a tile is the pixel in its middle, read the usual way');

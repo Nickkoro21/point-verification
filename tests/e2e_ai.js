@@ -220,6 +220,8 @@ async function attachMock(page) {
   M.answers[pilot[4]] = [{ text: 'not json at all' }, { text: answer('Lava field') }];
   M.answers[spareFor] = [{ label: 'Cropland' }];
   const nb0 = M.bodies.length;
+  const dp = await E(p, '[...document.querySelectorAll("#aiDrawer .btn.pri")].filter((b) => b.offsetParent && !b.disabled).map((b) => b.textContent.trim())');
+  check(JSON.stringify(dp) === '["Start"]' && (await E(p, '!!document.getElementById("acSend") && !!document.getElementById("acSend").offsetParent')), 'the AI drawer has one primary button (Start); Ask stays plain beside it (D-05 of the 0.4.3 dry run): ' + JSON.stringify(dp));
   await p.click('#aiStart');
   await W(p, '["done","paused","capped"].includes(PV.aiInterp.state().phase)', 60000); await sleep(200);
   const r3 = await E(p, '(() => { const c = PV.aiInterp._test.ctx(); return { st: PV.aiInterp.state(), labels: c.labels, order: c.order.slice(), text: document.getElementById("aiBody").innerText }; })()');

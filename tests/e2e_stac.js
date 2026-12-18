@@ -253,6 +253,7 @@ async function handle(req) {
     /* 3. search errors */
     p = await coordinator(null, true, PTS_MOCK.file);
     await openPanel(p);
+    check(await E(p, 'document.querySelector("input[name=stacArea][value=points]").checked'), 'points open and no area drawn: the panel opens on Around my points (D-04)');
     const setDates = (pg) => pg.evaluate(() => { const a = document.getElementById('stacFrom'); a.value = '2025-07-01'; a.dispatchEvent(new Event('change')); const b = document.getElementById('stacTo'); b.value = '2025-10-15'; b.dispatchEvent(new Event('change')); });
     await setDates(p);
     await p.click('input[name=stacArea][value=points]'); await sleep(150);
@@ -338,6 +339,8 @@ async function handle(req) {
     await p.click('#psave'); await sleep(200);
     const proj = JSON.parse(await E(p, 'window.__dl[0].text'));
     const s = proj.raster.source;
+    const tag2 = await E(p, '({ name: window.__dl[0].name, tag: PV.aiInterp._test.imageTag(PV.state.R) })');
+    check(tag2.name === PTS_MOCK.file.split(/[\\/]/).pop().replace(/\.[^.]+$/, '') + '_s2_project.json' && tag2.tag === 's2', 'the project file and the AI id name the sensor of the image (D-02): ' + tag2.name + ', AI id tag "' + tag2.tag + '"');
     check(s && s.kind === 'stac' && s.collection === 'sentinel-2-c1-l2a' && s.item === 'S2A_T35SMD_20251010T090719_L2A' && s.bands.length === 10 && s.bands.every((b) => b.href && !b.href.includes('?')) && s.grid.pixel === 10 && s.resampling === 'nearest' && /^[0-9a-f]{64}$/.test(proj.raster.content_sha256),
       'project file: source block with plain addresses, grid, resampling and pixel checksum');
     check(s && s.credit === 'Contains modified Copernicus Sentinel data 2025' && s.bands[3].scale === 0.0001 && s.bands[3].offset === -0.1 && s.bands[3].native_pixel === 20, 'credit, scale, offset and native pixel of every band');
@@ -412,6 +415,7 @@ async function handle(req) {
     await useImage(p);
     const L = await E(p, '(() => { const R = PV.state.R; return R && {name: R.name, W: R.W, px: R.px, hrefs: R.source.bands.map((b) => b.href), signing: R.source.signing}; })()');
     const tokReq = mock.log.filter((l) => /sas\/v1\/token\/landsateuwest\/landsat-c2/.test(l)).length;
+    check((await E(p, 'PV.aiInterp._test.imageTag(PV.state.R)')) === 'l89', 'Landsat: the AI id and the project file name take the tag l89 (D-02)');
     check(!!L && L.name === 'Landsat 9 2025-10-02 (6 bands)' && L.px === 30 && L.signing === 'planetary-computer' && L.hrefs.every((h) => !h.includes('?')), 'Landsat opens: ' + (L && L.name) + '; the source keeps plain addresses');
     check(tokReq === 2 && mock.tokenCount === 2, 'token asked for by storage account and container, and once more after a 409 (' + tokReq + ' token requests)');
     check(await E(p, '!JSON.stringify(localStorage).includes("sig=")'), 'no token in the storage of the browser');

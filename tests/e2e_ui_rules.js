@@ -52,7 +52,9 @@ const AUDIT = () => {
   }
   const foc = (p) => p.evaluate(() => { const a = document.activeElement; return { tag: a.tagName, f: a.getAttribute('for') || '', role: a.getAttribute('role') || '', text: (a.textContent || '').trim().slice(0, 30), ring: getComputedStyle(a).outlineStyle }; });
   async function tabTo(p, test, max) { for (let i = 0; i < (max || 80); i++) { await p.keyboard.press('Tab'); const a = await foc(p); if (test(a)) return a; } return null; }
-  async function opens(p, key) { const [fc] = await Promise.all([p.waitForFileChooser({ timeout: 5000 }).catch(() => null), p.keyboard.press(key)]); return fc; }
+  /* the first wait on a page switches on the interception of the file dialog: it gets a moment before the key is pressed,
+     or on a loaded machine the dialog opens before the test can see it */
+  async function opens(p, key) { const w = p.waitForFileChooser({ timeout: 10000 }).catch(() => null); await sleep(250); await p.keyboard.press(key); return w; }
 
   /* ---------- sample.html ---------- */
   console.log('sample.html');

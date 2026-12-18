@@ -1,4 +1,4 @@
-# Point Verification: the two files of "Save as GeoJSON" and "Save as GeoPackage" (sample.html, step 2) opened with GDAL/OGR.
+# Point Verification: the two files of "Save the polygons" (sample.html, step 2) opened with GDAL/OGR.
 # AGPL-3.0-or-later
 #
 # Shares no code with the page. Run after tests/e2e_aoi_draw.js, which writes the manifest:

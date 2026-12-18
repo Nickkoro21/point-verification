@@ -404,6 +404,38 @@ function expectIo(tg) {
     check(A.aoi === 'lc_area.geojson' && A.inside && A.from === 'file:lc_area.geojson' && JSON.stringify(A.box) === JSON.stringify([26.335, 38.98, 26.39, 39.03]), 'the map is read for the box of the polygons, which become the area of interest (class areas inside them)');
     await p.close();
 
+    /* 4b. (0.4.4, D-01 of the scenario dry run) a ready map and two polygons drawn on the map, both partly outside it, with a
+       sample size set by the user: the sampling plan prints on one A4 page, and the licence appears once */
+    p = await openPage('sample.html', true);
+    const DRAWN = DIR + '/lc_drawn_aoi.geojson';
+    fs.writeFileSync(DRAWN, JSON.stringify({ type: 'FeatureCollection', name: 'area_of_interest', features: [
+      { type: 'Feature', properties: { id: 1, name: 'West', note: 'hills', area_ha: 475.6249 }, geometry: { type: 'Polygon', coordinates: [[[26.3350868, 38.9932906], [26.3596344, 38.9979601], [26.3546562, 39.0139675], [26.3253021, 39.0122335], [26.3350868, 38.9932906]]] } },
+      { type: 'Feature', properties: { id: 2, name: 'East', note: 'near the coast', area_ha: 469.1163 }, geometry: { type: 'Polygon', coordinates: [[[26.3718224, 38.9818157], [26.3963699, 38.9852851], [26.3937950, 39.0024959], [26.3656425, 39.0007617], [26.3718224, 38.9818157]]] } }] }));
+    await openPanel(p); await setBox(p, [26.33, 38.975, 26.39, 39.02]); await getMap(p); await W(p, 'PV.smpState.areaState === "done"');
+    await step(p, 1); await (await p.$('#afile')).uploadFile(DRAWN);
+    await W(p, '!!(PV.smpState.aoi && PV.smpState.aoi.drawn) && PV.smpState.areaState === "done"', 120000).catch(() => {});
+    await step(p, 3); await setVal(p, '#ntot', 40);
+    await step(p, 5); await setVal(p, '#seed', 20261219); await p.click('#draw');
+    await W(p, 'PV.smpState.draw.state === "done" || PV.smpState.draw.state === "error"', 300000);
+    if (await p.$('#sfew')) await p.click('#sfew');
+    await W(p, 'PV._smp.exportReady()', 120000).catch(() => {});
+    const r4b = await E(p, '({ html: PV.smpState.out && PV.smpState.out.html, notes: PV.smpState.out ? JSON.parse(PV.smpState.out.json).notes : [], drawn: !!(PV.smpState.aoi && PV.smpState.aoi.drawn) })');
+    if (r4b.html) {
+      fs.writeFileSync(DIR + '/mock_plan_drawn_aoi.html', r4b.html); r4b.notes.forEach((n) => console.log('         note: ' + n));
+      const pf = await browser.newPage();
+      await pf.goto('file:///' + ROOT + '/sample.html'); await pf.setContent(r4b.html.replace('<head>', '<head><base href="file:///' + ROOT + '/">'), { waitUntil: 'load' });
+      const pl = await pf.evaluate(() => { const sh = document.querySelector('.sheet'), mm = sh.offsetWidth / 210, k = Array.from(sh.children); return { used: (k[k.length - 1].getBoundingClientRect().bottom - sh.getBoundingClientRect().top) / mm + 14, text: document.body.innerText, notes: [...document.querySelectorAll('ul li')].map((li) => li.textContent) }; });
+      const pdf = await pf.pdf({ path: DIR + '/mock_plan_drawn_aoi.pdf', format: 'A4', printBackground: true, preferCSSPageSize: true });
+      const pages = (Buffer.from(pdf).toString('latin1').match(/\/Type\s*\/Page[^s]/g) || []).length;
+      await pf.close();
+      const lic = (pl.text.match(/© ESA WorldCover project 2021/g) || []).length;
+      check(r4b.drawn && r4b.notes.some((n) => /^Points were drawn only inside the area of interest( \([^)]*\))?: 2 polygons drawn on the map, [\d,.]+ ha \(geodesic, WGS 84\)\.$/.test(n)) && r4b.notes.some((n) => /^Polygons 1 and 2 lie partly outside the map\./.test(n)) && r4b.notes.some((n) => /set by the user to 40/.test(n)),
+        'a ready map with 2 drawn polygons partly outside it and n = 40: the notes say so in short sentences');
+      check(lic === 1 && r4b.notes.some((n) => /^Map source and licence: /.test(n)) && !pl.notes.some((n) => /^Map source and licence: /.test(n)), 'the licence appears once in the plan (its row), and stays in the notes of the record');
+      check(pages === 1 && pl.used <= 287, 'the sampling plan of this case prints on ' + pages + ' A4 page (' + pl.used.toFixed(1) + ' mm of 297 used, at most 287; 311.6 mm in the dry run of 0.4.3)');
+    } else check(false, 'the sample of a ready map with drawn polygons was drawn (' + (await E(p, 'PV.smpState.draw.state + " " + (PV.smpState.draw.msg || "")')) + ')');
+    await p.close();
+
     /* 5. Esri land cover across two UTM zones: the grid of zone 35 (the area centre), tile 34 fitted by nearest */
     p = await openPage('sample.html', true);
     await openPanel(p);
@@ -462,6 +494,8 @@ function expectIo(tg) {
     const nCred = (rep.match(/© ESA WorldCover project 2021 \/ Contains modified Copernicus Sentinel data \(2021\) processed by ESA WorldCover consortium/g) || []).length;
     check(rep.includes('pixels: ') && rep.includes(M1.sha) && nCred >= 1 && !/© ESA WorldCover project \/ Contains modified Copernicus Sentinel data \(2021\) processed by ESA WorldCover consortium \(CC BY 4\.0\)/.test(rep),
       'report: the pixel checksum in the row of the classified map, and the credit of the source (not the generic WorldCover line)');
+    const stem6 = await E(C1, 'PV.cmpState.model.meta.stem');
+    check(stem6.startsWith(M1.stem + '_') && /^[A-Za-z0-9._-]+$/.test(stem6) && /^esa-worldcover-2021_\d+\.\d{2}N_\d+\.\d{2}E_\d{4}-\d{2}-\d{2}$/.test(stem6), 'report file names use the stem of sample.html, with no spaces or commas (D-03): ' + stem6 + '_ACCURACY_REPORT.html');
     await C1.close();
     mock.changed = true;
     const C2 = await openPage('compare.html', true);

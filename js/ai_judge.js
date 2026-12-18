@@ -91,6 +91,17 @@
     render(); changed();
     if (ready()) buildImages();
   }
+  /* "Build overviews" (js/overviews.js) for the raster opened here: the copy takes its place and is checked like any raster */
+  if (PV.overviews) PV.overviews.host('resolve', { kind: 'image', current: () => J.R,
+    use: async (file, out, R0) => {
+      const R = await PV.raster.open(file);
+      if (J.R !== R0 || R.fingerprint !== R0.fingerprint) return false;
+      R.builtFrom = R0.name; J.R = R; J.imgs = {}; J.P = null; J.fileErr = '';
+      await verify();
+      render(); changed();
+      if (ready()) buildImages();
+      return J.R === R;
+    } });
   /* the raster against the project, in whichever order they came: after files are opened here, and again when the
      project arrives later (a project record added in step 2 after the raster was opened; sync() calls checkLater) */
   const unchecked = () => { const pr = project(); return !!(pr && J.R && !J.fileErr && !J.verifying && (J.okR !== J.R || J.okPr !== pr)); };
@@ -427,6 +438,7 @@
           (J.R ? '<span class="fn">' + esc(J.R.name) + '</span>' : '<span class="muted">to see each point as the interpreters did (optional)</span>') + '</div>') +
       (J.R && !pr ? '<div class="note warn">Add a project record in step 2, or drop the project file here, to draw the points.</div>' : '') +
       (pr && J.R && !J.fileErr ? '<div class="muted rsfrom">Views, zoom levels and stretch from ' + esc(J.projFrom) + '.</div>' : '') +
+      (J.R && !J.loading && PV.overviews && PV.overviews.can(J.R) ? '<div class="muted" id="rsOvr">This raster has no overviews, so the wide views read more data. ' + PV.overviews.linkHtml('resolve', true) + '</div>' : '') +
       (J.loading ? '<div class="note" id="rsLoadMsg">' + esc(J.loadMsg || 'Reading the raster…') + '</div>' : '') + (J.fileErr ? '<div class="err" role="alert">' + esc(J.fileErr) + '</div>' : '') + '</div>';
     h += '<div id="rsProg"></div><div id="rsCards">' + d.map((p) => '<div class="rscard" id="rc-' + esc(p.id) + '"></div>').join('') + '</div>';
     if (d.length) h += '<div class="foot"><button class="btn pri" id="rsUse">Use the decided labels in this comparison</button><button class="btn" id="rsDlL">Download decided labels</button><button class="btn" id="rsDlD">Download decisions</button></div><div id="rsLeft"></div>';

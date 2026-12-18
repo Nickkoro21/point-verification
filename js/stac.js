@@ -233,6 +233,15 @@
     return href.split('?')[0] + '?' + t;
   }
 
-  PV.stac = { SOURCES, source, sourceOf, search, more, dedupe, coverage, sizeKm, sizeText, kmText, epsgOf, crsFor, nativePixel, bytesOf, rasterBand, sign, blobKey,
+  /* a short tag of the sensor of an image found here, for file names and the AI id (s2, l89, naip, dem): two runs or two
+     projects on the same points with images of two sensors never share a name. '' for anything else */
+  const SENSOR_TAGS = [[/^sentinel-2/, 's2'], [/^landsat/, 'l89'], [/^naip$/, 'naip'], [/^cop-dem/, 'dem']];
+  function sensorTag(src) {
+    if (!src || src.kind !== 'stac') return '';
+    const c = String(src.collection || '').toLowerCase(), t = SENSOR_TAGS.find((x) => x[0].test(c));
+    return t ? t[1] : c.replace(/[^a-z0-9]/g, '').slice(0, 8);
+  }
+
+  PV.stac = { SOURCES, source, sourceOf, search, more, dedupe, coverage, sizeKm, sizeText, kmText, epsgOf, crsFor, nativePixel, bytesOf, rasterBand, sign, blobKey, sensorTag,
     searchBody, fail, _tokens: tokens, ES, PC, PC_SAS };
 })();

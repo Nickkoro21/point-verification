@@ -122,12 +122,14 @@
   }
 
   /* ---------------- run state ---------------- */
-  /* the id says what the AI saw: the model, an effort other than its default, small images, and satellite bands added to the
-     image (a short tag such as s2swir), so a run on the image alone and a run on the image with bands never share an id */
+  /* the id says what the AI saw: the model, an effort other than its default, small images, satellite bands added to the
+     image (a short tag such as s2swir), so a run on the image alone and a run on the image with bands never share an id,
+     and the sensor of an image from Find imagery or its GeoTIFF copy (s2, l89: js/stac.js), so runs on a Sentinel-2 and a
+     Landsat image of the same points do not either */
   const GROUP = { rededge: 're', nirnarrow: 'nir' };
   function imageTag(R) {
     const c = R && R.composite, sb = c && c.satellite && c.satellite.bands;
-    if (!sb || !sb.length) return '';
+    if (!sb || !sb.length) return R && !c && R.source && PV.stac && PV.stac.sensorTag ? PV.stac.sensorTag(R.source) : '';
     const own = (c.bands || []).find((b) => b.from && b.from !== 'image'), pre = String((own && own.name) || 'sat').split(' ')[0].toLowerCase().replace(/[^a-z0-9]/g, '') || 'sat';
     const groups = [];
     sb.forEach((b) => { const g0 = String(b.name || '').toLowerCase().replace(/[^a-z]/g, ''), g = GROUP[g0] || g0; if (g && !groups.includes(g)) groups.push(g); });

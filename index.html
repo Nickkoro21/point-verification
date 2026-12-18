@@ -91,6 +91,8 @@
       <div class="prep-b"><dl>
         <dt>Large rasters</dt>
         <dd><p>Save them as a Cloud-Optimised GeoTIFF (COG): tiled, with overviews inside the file. The page reads only the .tif, so it cannot see a separate .ovr file. Without overviews the map preview is coarse or shows only the outline, and "Design a sample" cannot count the classes of a large map.</p></dd>
+        <dt>In this app</dt>
+        <dd><p>Where a GeoTIFF on your computer has no overviews, "Build overviews" saves a copy that has them, with band statistics. Your file stays as it is. It works for files up to about 1 GB of pixels; larger files, and images with a transparency band or JPEG inside, need one of the ways below.</p></dd>
         <dt>With GDAL</dt>
         <dd><p>In ArcGIS Pro, open its Python Command Prompt first.</p>
           <p>Image: <code>gdal_translate -of COG -co RESAMPLING=AVERAGE image.tif image_cog.tif</code></p>
@@ -228,6 +230,7 @@
 <script src="js/stac.js"></script>
 <script src="js/vraster.js"></script>
 <script src="js/tiffwrite.js"></script>
+<script src="js/overviews.js"></script>
 <script src="js/stacpanel.js"></script>
 <script src="js/composite.js"></script>
 <script src="js/app.js"></script>

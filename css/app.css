@@ -1,6 +1,6 @@
 /* Point Verification: styles. Palette from the Remote Sensing & GIS research group site. AGPL-3.0-or-later */
 :root{
-  --ink:#192a3d; --slate:#3A4F66; --muted:#5f7186; --aegean:#2872fa; --deep:#1559ed;
+  --ink:#192a3d; --slate:#3A4F66; --muted:#5f7186; --aegean:#2872fa; --deep:#1559ed; --deeper:#0f45c6;   /* aegean: logo and decorative accents; deep: buttons and links (white text on it 5.3:1); deeper: their hover */
   --mist:#e1e8ed; --haze:#f2f5f7; --paper:#FAFBFC; --white:#fff;
   --pass:#16794f; --passbg:#e6f4ee; --warn:#975500; --warnbg:#fff4e0; --fail:#b3261e; --failbg:#fdeceb;
   --r:4px;
@@ -13,7 +13,7 @@ h1,h2,h3{color:var(--ink);line-height:1.2;margin:0}
 h2{font-size:22px;font-weight:650}
 h3{font-size:16px;font-weight:650}
 p{margin:0 0 10px}
-a{color:var(--aegean)}a:hover{color:var(--deep)}
+a{color:var(--deep)}a:hover{color:var(--deeper)}
 button,input,select,textarea{font:inherit;color:inherit}
 :focus-visible{outline:3px solid var(--aegean);outline-offset:2px}
 .num{font-variant-numeric:tabular-nums}
@@ -40,9 +40,9 @@ footer.app .sp{margin-left:auto}
 .path{background:var(--white);border:1px solid var(--mist);border-radius:var(--r);padding:22px;text-align:left;cursor:pointer;display:flex;flex-direction:column;gap:8px}
 .path:hover{border-color:var(--aegean)}
 a.path,a.path:hover{color:inherit;text-decoration:none}
-.path h3{font-size:18px}.path .go{margin-top:auto;color:var(--aegean);font-weight:600}
+.path h3{font-size:18px}.path .go{margin-top:auto;color:var(--deep);font-weight:600}
 .path .when{font-size:12.5px;color:var(--muted);display:flex;gap:8px;align-items:center}
-.path .pn{flex:none;width:24px;height:24px;border-radius:50%;border:1.5px solid var(--aegean);color:var(--aegean);display:grid;place-items:center;font-size:12.5px;font-weight:650}
+.path .pn{flex:none;width:24px;height:24px;border-radius:50%;border:1.5px solid var(--aegean);color:var(--deep);display:grid;place-items:center;font-size:12.5px;font-weight:650}
 /* "Prepare your files" on the start page: closed until asked for */
 .prep{margin-top:28px;background:var(--white);border:1px solid var(--mist);border-left:3px solid var(--aegean);border-radius:var(--r);font-size:14px}
 .prep>summary{cursor:pointer;padding:10px 14px;color:var(--ink);font-weight:650}
@@ -84,7 +84,7 @@ table.needs code,.gbox code{font:inherit;font-size:.95em;color:var(--ink)}
 .steps li button{width:100%;display:flex;gap:10px;align-items:center;padding:9px 16px;border:0;background:none;text-align:left;cursor:pointer;color:var(--slate)}
 .steps li button::before{counter-increment:s;content:counter(s);flex:none;width:24px;height:24px;border-radius:50%;border:1.5px solid var(--mist);display:grid;place-items:center;font-size:12.5px;font-weight:650}
 .steps li button.cur{background:var(--haze);color:var(--ink);font-weight:650;box-shadow:inset 3px 0 0 var(--aegean)}
-.steps li button.cur::before{border-color:var(--aegean);color:var(--aegean)}
+.steps li button.cur::before{border-color:var(--aegean);color:var(--deep)}
 .steps li button.done::before{background:var(--ink);border-color:var(--ink);color:#fff}
 .steps li button .lk{margin-left:auto;font-size:11.5px;color:var(--muted)}
 .content{padding:24px 30px 40px;max-width:920px}
@@ -92,13 +92,14 @@ table.needs code,.gbox code{font:inherit;font-size:.95em;color:var(--ink)}
 .foot{display:flex;gap:10px;margin-top:24px;flex-wrap:wrap;align-items:center}
 .btn{border:1px solid var(--mist);background:var(--white);border-radius:var(--r);padding:8px 16px;cursor:pointer}
 .btn:hover{border-color:var(--aegean)}
-.btn.pri{background:var(--aegean);border-color:var(--aegean);color:#fff;font-weight:600}
-.btn.pri:hover{background:var(--deep)}
+.btn.pri{background:var(--deep);border-color:var(--deep);color:#fff;font-weight:600}
+.btn.pri:hover{background:var(--deeper);border-color:var(--deeper)}
 .btn.sm{padding:3px 10px}
 .btn:disabled{opacity:.45;cursor:not-allowed}
 .drop{border:1.5px dashed #b9c6d2;border-radius:var(--r);padding:16px 18px;background:var(--white);display:flex;gap:14px;align-items:center;flex-wrap:wrap}
 .drop.over{border-color:var(--aegean);background:#f3f7ff}
 .drop .fn{font-weight:650;color:var(--ink)}
+#rdrop>div{flex:1 1 220px;min-width:0}   /* a long line under the file name wraps inside, beside the button */
 .or{display:flex;gap:8px;align-items:center;margin-top:10px}
 table.kv{border-collapse:collapse;width:100%;margin-top:14px;background:var(--white);border:1px solid var(--mist)}
 table.kv td,table.kv th{padding:7px 12px;border-bottom:1px solid var(--mist);text-align:left;vertical-align:middle}
@@ -133,9 +134,12 @@ input.inp.w,textarea.inp.w{width:100%}
 .pvmap-note{min-height:38px}
 .pvmap-key{margin-top:0}
 .pvmap-cmd{margin-top:4px}
+/* "Build overviews" (js/overviews.js): a failed copy says so under the link, with the command to use instead */
+.pv-ovr-err{display:block;margin:6px 0 0}
+.pv-ovr-err .pvmap-cmd{display:block}
 .pvmap-cmd code,.prep code{font:12.5px/1.5 ui-monospace,Consolas,"Courier New",monospace;color:var(--ink);background:var(--haze);border:1px solid var(--mist);border-radius:3px;padding:0 5px;user-select:all;overflow-wrap:anywhere}
 .pvmap .leaflet-container{background:#fff;font:inherit;font-size:12px}
-.pvmap .leaflet-container a{color:var(--aegean)}
+.pvmap .leaflet-container a{color:var(--deep)}
 .pvmap .leaflet-control-attribution{font-size:11px;color:var(--slate)}
 .pvmap-ovl{image-rendering:pixelated}
 .legend i.outl{background:none;border:1.5px dashed var(--ink);border-radius:2px}
@@ -234,7 +238,7 @@ input.inp.w,textarea.inp.w{width:100%}
 .cb{display:flex;gap:8px;align-items:center;padding:8px 9px;border:1px solid var(--mist);border-radius:var(--r);background:var(--haze);cursor:pointer;text-align:left}
 .cb:hover{border-color:var(--aegean)}
 .cb .k{font-size:12px;color:var(--muted);min-width:12px}
-.cb.sel{background:var(--aegean);border-color:var(--aegean);color:#fff}.cb.sel .k{color:#dce8ff}
+.cb.sel{background:var(--deep);border-color:var(--deep);color:#fff}.cb.sel .k{color:#dce8ff}
 .conf{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
 .conf .cb{justify-content:center;flex-direction:column;gap:0;text-align:center}
 .conf.dis{opacity:.4;pointer-events:none}
@@ -255,7 +259,7 @@ kbd{font:12px/1 inherit;border:1px solid var(--mist);border-bottom-width:2px;bor
 .zt.chg b,.colh .zt.chg{color:var(--deep);font-weight:650}
 .zt.chg .muted{color:var(--deep)}
 .zb{width:22px;height:22px;flex:none;display:grid;place-items:center;padding:0;border:1px solid var(--mist);border-radius:50%;background:var(--white);color:var(--slate);font-size:14px;line-height:1;cursor:pointer}
-.zb:hover{border-color:var(--aegean);color:var(--aegean)}
+.zb:hover{border-color:var(--aegean);color:var(--deep)}
 .zb:disabled{opacity:.35;cursor:default;border-color:var(--mist);color:var(--slate)}
 .zcorner{align-self:end;justify-self:start}
 .lexp{border:0;background:none;padding:0;font-size:12.5px;color:var(--muted);cursor:pointer}
@@ -272,7 +276,7 @@ kbd{font:12px/1 inherit;border:1px solid var(--mist);border-bottom-width:2px;bor
 .rprog{flex:none;width:100%;max-width:260px;margin-top:4px}
 details.savedlist{margin-top:8px;font-size:13.5px}
 details.savedlist summary{cursor:pointer;color:var(--muted);width:max-content}
-details.savedlist summary:hover{color:var(--aegean)}
+details.savedlist summary:hover{color:var(--deep)}
 details.savedlist>p{margin:8px 0}
 .slist{list-style:none;margin:0;padding:0;background:var(--white);border:1px solid var(--mist);border-radius:var(--r)}
 .slist li{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--haze)}
@@ -305,8 +309,8 @@ pre.csv{background:var(--white);border:1px solid var(--mist);border-radius:var(-
 .toast.on{display:block}
 
 /* setup step 1: "find free satellite imagery" (js/stacpanel.js). One panel, one stage at a time, in the style of "Prepare your files" */
-.lnk{border:0;background:none;padding:0;color:var(--aegean);cursor:pointer;font-size:13.5px}
-.lnk:hover{color:var(--deep);text-decoration:underline}
+.lnk{border:0;background:none;padding:0;color:var(--deep);cursor:pointer;font-size:13.5px}
+.lnk:hover{color:var(--deeper);text-decoration:underline}
 .stac-or{margin-top:8px}
 .stac{margin-top:10px;background:var(--white);border:1px solid var(--mist);border-left:3px solid var(--aegean);border-radius:var(--r);padding:12px 14px;font-size:14px}
 .stac-h{display:flex;gap:12px;align-items:flex-start;justify-content:space-between;margin-bottom:10px}

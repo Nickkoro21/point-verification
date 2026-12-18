@@ -81,7 +81,10 @@
       else add('Raster', S.rasterCrs.units === 'degree' ? 'warn' : 'pass', PV.crs.label(S.rasterCrs) + ' ' + S.rasterCrs.name, S.rasterCrs.source + (S.rasterCrs.units === 'degree' ? '. Geographic: sizes in metres are approximate.' : ''));
       add('Raster', 'pass', 'Pixel size ' + PV.fmt(R.px) + (S.rasterCrs && S.rasterCrs.units === 'degree' ? '°' : ' m'), 'Zoom levels follow it.');
       add('Raster', R.nodata != null ? 'pass' : 'warn', R.nodata != null ? 'NoData ' + PV.raster.nodataText(R.nodata, R.dtype) : 'No NoData value declared', R.nodata != null ? '' : (R.isFloat ? 'Only NaN counts as NoData.' : 'Every value counts as data, also 0.'));
-      add('Raster', R.ovr.length ? 'pass' : 'warn', R.ovr.length ? R.ovr.length + ' overview level' + (R.ovr.length > 1 ? 's' : '') : 'No overviews', R.ovr.length ? '' : 'The stretch comes from a fixed sample of tiles; the context view reads more data.');
+      /* where to get overviews: "Build overviews" in step 1 (js/overviews.js), or the gdaladdo command for a file the page cannot copy */
+      const oh = !R.ovr.length && PV.overviews ? PV.overviews.checkHint(R) : null;
+      add('Raster', R.ovr.length ? 'pass' : 'warn', R.ovr.length ? R.ovr.length + ' overview level' + (R.ovr.length > 1 ? 's' : '') : 'No overviews', R.ovr.length ? '' : 'The stretch comes from a fixed sample of tiles; the context view reads more data.',
+        oh ? '<div class="d">' + esc(oh.text) + (oh.cmd ? '<div class="pvmap-cmd"><code>' + esc(oh.cmd) + '</code></div>' : '') + '</div>' : '');
       if (S.project && R.fingerprint !== S.project.raster.fingerprint && !(PV.composite && PV.composite.isBaseOf(R, S.project.raster))) add('Raster', 'fail', 'Not the project raster', 'Size, bands or position differ from the raster in the project file.');   // the user's image of a composite: js/composite.js says what to do
       if (PV.stacpanel) PV.stacpanel.checks(S).forEach((c) => add('Raster', c.st, c.t, c.d, c.a));   // an image found with "Find imagery" (js/stacpanel.js)
     }
@@ -209,7 +212,7 @@
         accepts: ['GeoTIFF (.tif, .tiff) from your computer, any size', 'or the URL of a Cloud-Optimised GeoTIFF'].concat(interp ? [] : ['or a free satellite image found here (Sentinel-2, Landsat)']),
         needs: ['georeferencing on a north-up grid (rotated or sheared grids are not supported)', 'a coordinate system; if the file has none you can set it here (EPSG code, WKT or PROJ text)', 'bands the app can show: red, green and blue, or one thermal, nDSM or DEM band'],
         tryWith: [{ file: 'sentinel2_l2a_lesvos_demo.tif', note: '7 bands, 10 m' }, { file: 'landsat9_c2l2_lesvos_demo.tif', note: '7 bands, 30 m' }],
-        limits: ['Large files should be tiled inside (a Cloud-Optimised GeoTIFF is). Stripped files work but get slow above about 300 MB.', 'The preview on the map of step 4 needs overviews inside the file, unless the image is small (about 2 million pixels); a tiled, uncompressed file without them gets a coarse preview. See "Prepare your files" on the start page.', 'A URL works only if the server allows range requests and CORS.', 'A satellite image found here is one scene, read once into the page: an area up to about 28 × 28 km with 10 Sentinel-2 bands, larger with fewer bands or Landsat.','Band names in the file let the app suggest the band roles in step 2.'] },
+        limits: ['Large files should be tiled inside (a Cloud-Optimised GeoTIFF is). Stripped files work but get slow above about 300 MB.', 'The preview on the map of step 4 needs overviews inside the file, unless the image is small (about 2 million pixels); a tiled, uncompressed file without them gets a coarse preview. For a file without them, "Build overviews" here saves a copy that has them; for a file too large for that, see "Prepare your files" on the start page.', 'A URL works only if the server allows range requests and CORS.', 'A satellite image found here is one scene, read once into the page: an area up to about 28 × 28 km with 10 Sentinel-2 bands, larger with fewer bands or Landsat.','Band names in the file let the app suggest the band roles in step 2.'] },
       { status: 'check',
         purpose: interp ? 'What each band is. This comes from the project file and is locked.' : 'What each band is, so the app can offer the right views.',
         todo: interp ? 'Nothing to change. Look at it if you want to know which band feeds which view.' : ['The roles are suggested from the band names in the file. Correct any that is wrong.', 'Each role can be used once. Give "Other" to bands you only want as values, "Ignore" to bands you do not want at all.'],
@@ -329,7 +332,7 @@
       let h = '<h2>Raster</h2><p class="sub muted">A GeoTIFF on your computer, or a Cloud-Optimised GeoTIFF on the web. Only small windows around the points are read; nothing is uploaded.</p>';
       h += PV.stacpanel ? PV.stacpanel.top(S) : '';                       // a project whose image came from "Find imagery": one Load button
       h += '<div class="drop" id="rdrop"><svg width="30" height="30" viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="#3A4F66" stroke-width="1.6" d="M4 5h16v14H4zM4 15l5-5 4 4 3-3 4 4"/></svg>' +
-        '<div>' + (R ? '<div class="fn">' + esc(R.name) + '</div><div class="muted">' + (R.composite ? esc(R.where) : R.virtual ? 'from ' + esc(R.source.provider) + ', held in this tab; the project file loads it again' : R.isFile ? (R.size / 1e6).toFixed(1) + ' MB, read from disk, not uploaded' : 'read from the web with range requests') + '</div>' : '<div class="fn">Drop a GeoTIFF here</div><div class="muted">.tif or .tiff, any size</div>') + '</div>' +
+        '<div>' + (R ? '<div class="fn">' + esc(R.name) + '</div><div class="muted">' + (R.composite ? esc(R.where) : R.virtual ? 'from ' + esc(R.source.provider) + ', held in this tab; the project file loads it again' : R.builtFrom ? esc(PV.overviews.copyLine(R)) : R.isFile ? (R.size / 1e6).toFixed(1) + ' MB, read from disk, not uploaded' : 'read from the web with range requests') + '</div>' : '<div class="fn">Drop a GeoTIFF here</div><div class="muted">.tif or .tiff, any size</div>') + '</div>' +
         '<label class="btn" style="margin-left:auto">Choose file<input type="file" id="rfile" accept=".tif,.tiff,image/tiff" hidden></label></div>' +
         '<div class="or"><span class="muted">or URL</span><input class="inp" style="flex:1" id="rurl" aria-label="URL of a Cloud-Optimised GeoTIFF" placeholder="https://…/image.tif (server must allow range requests and CORS)"><button class="btn sm" id="rurlgo">Open</button></div>' +
         (PV.stacpanel ? PV.stacpanel.entry(S) : '') +
@@ -341,6 +344,7 @@
           '<tr><td class="k">Pixel size</td><td>' + PV.fmt(R.px) + ' × ' + PV.fmt(R.py) + '</td></tr>' +
           '<tr><td class="k">NoData</td><td>' + PV.raster.nodataText(R.nodata, R.dtype) + '</td></tr>' +
           '<tr><td class="k">Coordinate system</td><td>' + crsRow(S.rasterCrs, 'r', S.role === 'coord') + '</td></tr></table>';
+        if (!R.ovr.length && PV.overviews && PV.overviews.can(R)) h += '<div class="or stac-or">' + PV.overviews.linkHtml('image', true) + '</div>';   // js/overviews.js
       }
       return h;
     },
@@ -572,7 +576,8 @@
   }
 
   /* ---------------- raster ---------------- */
-  async function openRaster(src) {
+  /* keep: the raster that was open, when src is its copy with overviews (js/overviews.js) */
+  async function openRaster(src, keep) {
     S.rasterErr = ''; $('rstat') && ($('rstat').textContent = 'Opening…');
     try {
       const R = src && src.virtual ? src : await PV.raster.open(src);   // a satellite image already read into memory (js/vraster.js)
@@ -590,6 +595,8 @@
         S.roles = S.roles.map((r) => { if (r !== 'Other' && used.has(r)) return 'Other'; used.add(r); return r; });
         if (!S.viewsTouched) S.views = PV.views.defaults(S.roles);
       }
+      /* the same grid and pixels: the band roles, the coordinate system and the views chosen so far stay */
+      if (keep && R.fingerprint === keep.fingerprint) { R.builtFrom = keep.name; if (!pr) { S.roles = keep.roles; S.rasterCrs = keep.crs; S.views = keep.views; } }
       invalidateCheck();
       resumeAdvance();
     } catch (e) {
@@ -598,6 +605,15 @@
     }
     rerender();
   }
+
+  /* "Build overviews": the page goes on with the copy in place of the file */
+  if (PV.overviews) PV.overviews.host('image', { kind: 'image', current: () => S.R,
+    use: async (file, out, R0) => {
+      const keep = { fingerprint: R0.fingerprint, name: R0.name, roles: S.roles.slice(), crs: S.rasterCrs, views: S.views.slice() };
+      S.handles.raster = null;
+      await openRaster(file, keep);
+      return !!(S.R && S.R.builtFrom);
+    } });
 
   /* ---------------- points ---------------- */
   function csvCrs() {
@@ -704,7 +720,7 @@
       if (!S.map) S.map = PV.mapview.create();
       host.insertBefore(S.map.el, host.firstChild);
       S.map.attached();
-      S.map.setRaster(S.R, S.rasterCrs, { roles: S.roles, stretch: S.stretch && S.stretchKey === stretchKey() ? S.stretch : null });
+      S.map.setRaster(S.R, S.rasterCrs, { roles: S.roles, stretch: S.stretch && S.stretchKey === stretchKey() ? S.stretch : null, ovr: 'image' });
       const K = S.check;
       if (K.state === 'done' && S.pointsCrs && !S.pointsCrs.missingDef) {
         if (!K.ll) {
@@ -828,7 +844,9 @@
     if (!S.pointsCrs || S.pointsCrs.missingDef || !S.crsConfirmed) { PV.toast('Choose the points coordinate system in step 3 first.'); return; }
     const pr = Object.assign(projectObject(), { for_role: 'interpreter', made_by: { role: 'coordinator', browser: browserMark() } });
     try { localStorage.setItem('pv1:lastProject', JSON.stringify(pr)); } catch (e) { /* storage full: the file is what counts */ }
-    PV.download(S.P.name.replace(/\.[^.]+$/, '') + '_project.json', JSON.stringify(pr, null, 2), 'application/json');
+    /* an image from Find imagery names its sensor in the file name (js/stac.js), so two projects on the same points do not share it */
+    const tag = S.R.source && PV.stac && PV.stac.sensorTag ? PV.stac.sensorTag(S.R.source) : '';
+    PV.download(S.P.name.replace(/\.[^.]+$/, '') + (tag ? '_' + tag : '') + '_project.json', JSON.stringify(pr, null, 2), 'application/json');
   }
   function applyProject(pr) {
     if (!pr || pr.kind !== 'point-verification-project') throw new Error('This is not a Point Verification project file.');

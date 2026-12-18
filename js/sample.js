@@ -216,19 +216,27 @@
   /* ---------------------------------------------- loading ---------------------------------------------- */
   async function openMap(file, opts) {
     if (PV.lcpanel) PV.lcpanel.stopBuild();   // a ready map still being built never replaces the file opened here
-    gridCache = { M: null, g: null }; seen = {};
+    const built = !!(opts && opts.built);      // the copy with overviews of the map that was open: what the user set stays
+    gridCache = { M: null, g: null }; if (!built) seen = {};
     S.mapErr = ''; S.mapBusy = true; rerender();
     try {
       const isTif = /\.tiff?$/i.test(file.name);
       const M = isTif ? await MC.openRaster(file) : await MC.openVector(file, opts);
       M.file = file;
       S.map = M; S.mapCrs = M.crs || null;
-      S.classes = []; S.preset = false; S.classList = null; S.design.custom = {}; S.design.nUser = null; S.design.mUser = null; S.carry = [];
+      /* the copy with overviews of the map that was open (js/overviews.js): the same pixels, so the coordinate system set here stays */
+      if (built && M.kind === 'raster') { M.contentSha = opts.built.sha; M.builtFrom = opts.built.from; if (opts.built.crs) S.mapCrs = opts.built.crs; }
+      if (!(built && M.kind === 'raster')) { S.classes = []; S.preset = false; S.classList = null; S.design.custom = {}; S.design.nUser = null; S.design.mUser = null; S.carry = []; }
       invalidateAreas();
     } catch (e) { S.map = null; S.mapCrs = null; S.mapErr = e.message || String(e); invalidateAreas(); }
     S.mapBusy = false; rerender();
     measure();
   }
+  /* "Build overviews" for a raster map too large to read whole: the page goes on with the copy */
+  const canOvr = () => !!(PV.overviews && S.map && S.map.kind === 'raster' && PV.overviews.can(S.map.R));
+  const someOvr = () => !!(S.map && S.map.kind === 'raster' && S.map.R.ovr && S.map.R.ovr.length);   // overviews, but none small enough to read
+  if (PV.overviews) PV.overviews.host('map', { kind: 'map', current: () => (S.map && S.map.kind === 'raster' ? S.map.R : null),
+    use: async (file, out, R0) => { await openMap(file, { built: { sha: out.contentSha, from: R0.name, crs: S.mapCrs } }); return !!(S.map && S.map.builtFrom); } });
   /* a ready land cover map (js/lcpanel.js): taken like an opened file; an area file becomes the area of interest too */
   async function useReadyMap(M, aoiFile, keepAoi) {
     gridCache = { M: null, g: null }; seen = {};
@@ -336,14 +344,19 @@
     if (m) { m.className = S.drawn.err ? 'note fail' : 'hidden'; m.textContent = S.drawn.err; }
     document.querySelectorAll('#adList tr[data-ad]').forEach((tr) => tr.classList.toggle('sel', +tr.dataset.ad === T.sel));
   }
+  /* "Save the polygons" writes both files, GeoJSON then GeoPackage (kind 'geojson' or 'gpkg' writes one). Both are made
+     before either is downloaded, so an error leaves no half-saved pair. The browser may ask once to allow several downloads. */
   async function saveDrawn(kind) {
     const D = S.drawn; if (!D.polys.length) return;
     try {
-      const meta = AD.metadata(D.polys, await AD.checksum(D.polys)), name = stem() + '_aoi.' + (kind === 'gpkg' ? 'gpkg' : 'geojson');
-      if (kind === 'gpkg') PV.download(name, AD.toGpkg(await MC.loadSql(), D.polys, meta), 'application/geopackage+sqlite3');
-      else PV.download(name, AD.toGeojson(D.polys, meta), 'application/geo+json;charset=utf-8');
-      D.err = ''; D.dirty = false; PV.toast('Saved: ' + name + '. It opens here again with Choose the polygons.', 6000);
-    } catch (e) { D.err = 'The file could not be written: ' + (e.message || e) + '.'; }
+      const meta = AD.metadata(D.polys, await AD.checksum(D.polys)), files = [];
+      if (kind !== 'gpkg') files.push([stem() + '_aoi.geojson', AD.toGeojson(D.polys, meta), 'application/geo+json;charset=utf-8']);
+      if (kind !== 'geojson') files.push([stem() + '_aoi.gpkg', AD.toGpkg(await MC.loadSql(), D.polys, meta), 'application/geopackage+sqlite3']);
+      files.forEach((f) => PV.download(f[0], f[1], f[2]));
+      const names = files.map((f) => f[0]);
+      D.err = ''; D.dirty = false;
+      PV.toast('Saved: ' + names.join(' and ') + '. ' + (names.length > 1 ? 'Either opens' : 'It opens') + ' here again with Choose the polygons.', 6000);
+    } catch (e) { D.err = 'The polygons could not be saved: ' + (e.message || e) + '.'; }
     syncDrawBar();
   }
   const aoiCrs = () => (S.aoi ? S.aoi.crs || (S.mapCrs ? Object.assign({}, S.mapCrs, { source: 'assumed: same as the map' }) : null) : null);
@@ -693,14 +706,14 @@
     const D = S.draw, P = D.P, out = S.carry.slice(), M = S.map;
     if (M.source) {   // a ready land cover map (js/landcover.js)
       const B = M.source, n = B.items.length;
-      out.push('The map is ' + B.title + ', read from ' + B.provider + ' (' + n + (n === 1 ? ' tile' : ' tiles') + ') for an area of ' + PV.landcover.sizeText(B.area_lonlat) + '. ' +
-        (B.aligned ? 'It keeps its own grid: the pixels are those of the product, not resampled.' : 'Tiles of another coordinate system were fitted onto the grid of ' + B.target_grid.crs + ' by nearest neighbour, which never makes new class values.') +
-        ' The sampling record holds the addresses of the tiles and a checksum of the pixels, so Compare can build the same map again.');
+      out.push('The map is ' + B.title + ', read from ' + B.provider + ' (' + n + (n === 1 ? ' tile' : ' tiles') + ') for an area of ' + PV.landcover.sizeText(B.area_lonlat) + ', ' +
+        (B.aligned ? 'on its own grid, not resampled.' : 'with tiles of another coordinate system fitted onto the grid of ' + B.target_grid.crs + ' by nearest neighbour, which never makes new class values.') +
+        ' The record holds the tile addresses and a pixel checksum, so Compare can build the same map again.');
       out.push('Map source and licence: ' + PV.landcover.creditLine(B) + '.');
     }
     if (M.kind === 'raster') {
       out.push('Every point sits on the centre of a map pixel, and no pixel is used twice.');
-      if (isDeg()) out.push('The map grid is in degrees, so pixels were chosen with a chance proportional to their ground area, and distances were measured on the WGS 84 ellipsoid.');
+      if (isDeg()) out.push('The map grid is in degrees: pixels were chosen in proportion to their ground area, and distances measured on the WGS 84 ellipsoid.');
       if (!D.exact) {
         out.push('The map is too large to read whole. Class areas were counted, and places were proposed, on ' + D.level + ' of the file; the class of every proposed place was then read at full resolution.');
         if (D.all.read > 0) out.push(int(D.all.rejClass) + ' of ' + int(D.all.read) + ' places read at full resolution (' + pct(D.all.rejClass / D.all.read, 1) + ') were dropped because the class there differed from the overview or was NoData.');
@@ -715,7 +728,7 @@
     if (ex.length) out.push('Left out of the sample' + (ex.every((c) => c.auto) ? ' (not land cover, left out by default): ' : ' by the user: ') + ex.map((c) => (c.name === c.code ? c.code : c.code + ' ' + c.name)).join(', ') + '. Shares and numbers of points refer to the other classes only.');
     if (S.areas.aoi && S.aoi.drawn) {
       out.push('Points were drawn only inside the area of interest' + (S.aoi.name === 'drawn on the map' ? '' : ' (' + S.aoi.name + ')') + ': ' + plural(S.aoi.nPolys, 'polygon') + ' drawn on the map, ' + ha(AD.totalArea(S.drawn.polys)) +
-        ' ha (geodesic area on the WGS 84 ellipsoid); the class areas are those inside it. The sampling record holds the polygons and a checksum of their geometry.');
+        ' ha (geodesic, WGS 84).');   // the class areas inside it: the row "Class areas" of the plan
       /* overlaps and parts outside the map: the total of the polygons is then not the ground that was sampled */
       const ov = S.drawn.over, pl = drawnPlace(), bits = [];
       if (ov.length) bits.push((ov.length === 1 ? 'polygons ' : 'the pairs of polygons ') + ov.map((q) => (q[0] + 1) + ' and ' + (q[1] + 1)).join(', ') + ' overlap, so that total counts the shared ground twice');
@@ -738,7 +751,7 @@
     return out;
   }
   /* the area of interest in the record. Polygons drawn on the map are held inline (aoi.drawn), as the GeoJSON that
-     "Save as GeoJSON" writes, with the checksum of their geometry: the sample can be made again without a file. sha256
+     "Save the polygons" writes, with the checksum of their geometry: the sample can be made again without a file. sha256
      is that of a file, so it is null unless the polygons were opened from a file and not changed since. */
   function aoiRecord(when) {
     const c = aoiCrs(), A = S.aoi, fromFile = !A.drawn || !!(S.drawn.src && S.drawn.src.kind === 'file');
@@ -779,6 +792,8 @@
     };
     /* a ready land cover map: the checksum of its pixels and everything needed to build it again (js/landcover.js) */
     if (M.source) { rec.map.content_sha256 = M.contentSha; rec.map.source = PV.landcover.recordSource(M); }
+    /* a copy with overviews built here: the checksum of its pixels, which are those of the file it was made from */
+    else if (M.kind === 'raster' && /^[0-9a-f]{64}$/.test(M.contentSha || '')) rec.map.content_sha256 = M.contentSha;
     S.out = { name, csvName, gjName, intName, intCsv, jsonName: name + '_sampling.json', csv, geojson, rec, json: JSON.stringify(rec, null, 2) + '\n', html: planHtml(rec) };
   }
   /* what the user decides when a class did not reach its number */
@@ -880,12 +895,12 @@
       '<tr>' + fname(rec.points_file.name) + '<td>' + int(rec.points_file.rows) + ' points, x and y in ' + esc(crsLong(S.mapCrs)) + '</td><td class="sha">' + esc(rec.points_file.sha256) + '</td></tr>' +
       '<tr>' + fname(rec.points_geojson.name) + '<td>the same points in longitude and latitude (WGS 84)</td><td class="sha">' + esc(rec.points_geojson.sha256) + '</td></tr>' +
       '<tr>' + fname(rec.points_interpreters.name) + '<td>for interpreters: ids and coordinates, no map class</td><td class="sha">' + esc(rec.points_interpreters.sha256) + '</td></tr>' +
-      (M.source ? '<tr>' + fname(M.name) + '<td>the map, built from ' + M.source.items.length + (M.source.items.length === 1 ? ' tile' : ' tiles') + ' of ' + esc(M.source.collection) + ' (checksum of the pixels; the sampling record holds the addresses)</td><td class="sha">' + esc(M.contentSha) + '</td></tr>'
+      (M.source ? '<tr>' + fname(M.name) + '<td>the map, built from ' + M.source.items.length + (M.source.items.length === 1 ? ' tile' : ' tiles') + ' of ' + esc(M.source.collection) + ' (pixel checksum)</td><td class="sha">' + esc(M.contentSha) + '</td></tr>'
         : '<tr>' + fname(M.name) + '<td>the map, ' + sizeText(M.size) + '</td><td class="sha">' + esc(rec.map.sha256 || 'not computed') + '</td></tr>') +
       (rec.aoi ? (rec.aoi.sha256 ? '<tr>' + fname(rec.aoi.name) + '<td>the area of interest</td><td class="sha">' + esc(rec.aoi.sha256) + '</td></tr>'
         : '<tr><td>' + esc(rec.aoi.name) + '</td><td>the area of interest (checksum of its geometry)</td><td class="sha">' + esc(rec.aoi.drawn.geometry_sha256) + '</td></tr>') : '') + '</tbody></table>' +
       (cut ? '<p class="muted cut">Long file names are shortened in this table (…). The sampling record holds them in full.</p>' : '') +
-      '<h2>Notes</h2><ul>' + rec.notes.map((n) => '<li>' + esc(n) + '</li>').join('') + '</ul>' +
+      '<h2>Notes</h2><ul>' + rec.notes.filter((n) => !(lic && /^Map source and licence: /.test(n))).map((n) => '<li>' + esc(n) + '</li>').join('') + '</ul>' +   // the licence has its row above
       '<h2>References</h2><ol>' + REFS.slice(0, P.strat ? 2 : 3).map((r) => '<li>' + r + '</li>').join('') + '</ol>' +
       '<div class="foot">Made with ' + esc(PV.APP) + ' ' + esc(PV.VERSION) + ', free software (AGPL-3.0-or-later), ' + esc(PV.REPO) + '. Remote Sensing and GIS research group, Department of Geography, University of the Aegean. The map stayed on the computer of the user; this plan was built in the browser.</div>' +
       '</div></body></html>';
@@ -942,7 +957,7 @@
     const inc = included();
     if (S.areaState === 'running') add('Classes', 'pend', 'Measuring the class areas', '');
     else if (S.areaState === 'error') add('Classes', 'fail', 'Class areas could not be measured', S.areaMsg);
-    else if (S.areaState === 'toolarge') add('Classes', 'fail', 'The map is too large to read and has no overviews', 'Add overviews inside the file, then open it again: ' + PV.raster.OVR_CMD.map + '. See "Prepare your files" on the start page.');
+    else if (S.areaState === 'toolarge') add('Classes', 'fail', someOvr() ? 'The map is too large to read, and so are its overviews' : 'The map is too large to read and has no overviews', canOvr() ? 'Press Build overviews in step 1.' : someOvr() ? 'Remove them and add new ones inside the file, then open it again: ' + PV.raster.OVR_CMD.clean + ', then ' + PV.raster.OVR_CMD.map + '.' : 'Add overviews inside the file, then open it again: ' + PV.raster.OVR_CMD.map + '. See "Prepare your files" on the start page.');
     else if (S.areaState === 'done') {
       add('Classes', S.areas.approximate ? 'warn' : 'pass', 'Class areas measured', S.areas.how);
       if (S.grid && !S.grid.exact && M.kind === 'raster') add('Classes', 'warn', 'Small patches may be missed', 'One cell of ' + S.grid.level + ' covers ' + cellText(S.grid) + ' pixels. A class made of patches smaller than that can lose half of its area or more here, and only the patches the overview shows can receive points. If such a class matters, build the overviews with nearest-neighbour resampling (gdaladdo --config TIFF_USE_OVR NO -r nearest) or use a smaller map.');
@@ -1186,6 +1201,8 @@
   const classLegend = (spare) => (S.classes.length ? '<div class="legend">' + S.classes.filter((c) => c.include).map((c) => '<span>' + sw(c.colour) + esc(c.name) + '</span>').join('') +
     (S.aoi ? '<span><i class="sw" style="background:none;border:2px solid #2872fa"></i>Area of interest</span>' : '') + (spare ? '<span><i class="sw" style="background:#fff;border:2px solid #5f7186;border-radius:50%"></i>Spare point</span>' : '') + '</div>' : '');
   const areaBusy = () => (S.areaState === 'running' ? '<div class="note">Measuring the class areas…<div class="prog"><i id="aprog"></i></div></div>' : S.areaState === 'error' ? '<div class="err">' + esc(S.areaMsg) + '</div>'
+    : S.areaState === 'toolarge' && canOvr() ? '<div class="note fail" id="ovrNote">The map is too large to read whole and has no overviews. ' + PV.overviews.linkHtml('map', true) + '</div>'
+    : S.areaState === 'toolarge' && someOvr() ? '<div class="note fail">The map is too large to read whole, and so are its overviews. Remove them and add new ones inside the file, then open it again:<div class="pvmap-cmd"><code>' + esc(PV.raster.OVR_CMD.clean) + '</code></div><div class="pvmap-cmd"><code>' + esc(PV.raster.OVR_CMD.map) + '</code></div></div>'
     : S.areaState === 'toolarge' ? '<div class="note fail">The map is too large to read whole and has no overviews. Add overviews inside the file, then open it again:<div class="pvmap-cmd"><code>' + esc(PV.raster.OVR_CMD.map) + '</code> <span>(see "Prepare your files" on the <a href="index.html#prepare" target="_blank" rel="noopener">start page</a>)</span></div></div>' : '');
   const needMap = () => '<div class="note">Open the classified map in step 1 first.</div>';
   /* what "Load names from a class list" did, in one or two short lines */
@@ -1221,7 +1238,7 @@
       : '<div class="note warn" id="adSrc">The polygons of ' + esc(src.name) + ' were changed after they were saved: the checksum in the file is not theirs now. They are used as they are.</div>';
     if (S.areaState === 'done' && S.areas.aoi && S.aoi && S.aoi.drawn) h += S.classes.length ? '<p class="muted" id="adInside">' + insideLabel() + ': ' + ha(S.classes.reduce((a, c) => a + c.area, 0)) + ' ha in ' + plural(S.classes.length, 'class', 'classes') + '.</p>'
       : '<div class="note warn" id="adInside">These polygons do not overlap the map.</div>';
-    return h + '<div class="row adsave"><button type="button" class="btn sm" id="adGj">Save as GeoJSON</button><button type="button" class="btn sm" id="adGp">Save as GeoPackage</button><span class="muted">Both keep the names, notes, areas and a checksum, and open here again.</span></div><div id="adErr" class="hidden" role="status"></div></section>';
+    return h + '<div class="row adsave"><button type="button" class="btn sm" id="adSave">Save the polygons</button><span class="muted">Saves a GeoJSON and a GeoPackage with the names, notes, areas and a checksum. Either opens here again.</span></div><div id="adErr" class="hidden" role="status"></div></section>';
   }
 
   const GUIDE = [
@@ -1229,7 +1246,7 @@
       accepts: ['GeoTIFF of class codes (.tif, .tiff)', 'GeoJSON polygons (.geojson, .json)', 'zipped Shapefile (.zip)', 'GeoPackage (.gpkg)', 'or a free global land cover map found here (ESA WorldCover, Esri land cover)'],
       needs: ['A raster: one band of whole-number class codes. A colour table in the file is used for the class colours.', 'Polygons: one field that holds the class of each polygon.'],
       tryWith: [{ file: 'worldcover_2021_v200_lesvos_demo.tif', note: 'ESA WorldCover 2021, CC BY 4.0' }, { file: 'worldcover_demo.gpkg', note: 'the same ESA WorldCover map as polygons, CC BY 4.0' }],
-      limits: ['The file stays on your computer. Only background map tiles come from the network.', 'A raster above 40 million pixels needs overviews inside the file (' + PV.raster.OVR_CMD.map + ', or a Cloud-Optimised GeoTIFF): the classes are then counted on an overview, and each point is checked at full resolution.', 'A zipped Shapefile should hold the .shp, .dbf and .prj.', 'A ready land cover map is read for your area only, up to 40 million pixels (about 50 × 50 km), on its own grid; the sampling record keeps where it came from.'] },
+      limits: ['The file stays on your computer. Only background map tiles come from the network.', 'A raster above 40 million pixels needs overviews inside the file: the classes are then counted on an overview, and each point is checked at full resolution. If it has none, "Build overviews" here saves a copy that has them; for a file too large for that: ' + PV.raster.OVR_CMD.map + '.', 'A zipped Shapefile should hold the .shp, .dbf and .prj.', 'A ready land cover map is read for your area only, up to 40 million pixels (about 50 × 50 km), on its own grid; the sampling record keeps where it came from.'] },
     { purpose: 'Polygons that limit where points may fall, for example a study area inside a larger map.',
       accepts: ['GeoJSON (.geojson, .json)', 'zipped Shapefile (.zip)', 'GeoPackage (.gpkg)', 'or polygons you draw on the map here'],
       needs: 'One or more polygons. Together they are the area of interest; attributes are not used, except the names and notes of polygons saved here.',
@@ -1277,7 +1294,7 @@
       }
       const lic = mapLicence();
       h += (M.source ? '<tr><td class="k">Source</td><td>' + esc(PV.landcover.summary(M.source)) + ', held in memory</td></tr><tr><td class="k">Licence</td><td>' + esc(lic) + '</td></tr>'
-        : '<tr><td class="k">File</td><td>' + esc(M.name) + ', ' + sizeText(M.size) + '</td></tr>' + (lic ? '<tr><td class="k">Source and licence</td><td>' + esc(lic) + ' <span class="muted">(from the file)</span></td></tr>' : '')) +
+        : '<tr><td class="k">File</td><td>' + esc(M.name) + ', ' + sizeText(M.size) + (M.builtFrom ? ' <span class="muted">(' + esc(PV.overviews.copyLine(M)) + ')</span>' : '') + '</td></tr>' + (lic ? '<tr><td class="k">Source and licence</td><td>' + esc(lic) + ' <span class="muted">(from the file)</span></td></tr>' : '')) +
         '<tr><td class="k">Coordinate system</td><td>' + crsRow(S.mapCrs, 'm1', !!M.source) + '</td></tr></tbody></table>' + areaBusy() + mapHost(classLegend());
       return h;
     },
@@ -1453,8 +1470,7 @@
       on('adRepl', () => answerPending(true));
       on('adKeepD', () => answerPending(false));
       on('adDraw', () => { const t = drawTool(); if (!t) return; if (t.T.drawing) t.stop(); else t.start(); });
-      on('adGj', () => saveDrawn('geojson'));
-      on('adGp', () => saveDrawn('gpkg'));
+      on('adSave', () => saveDrawn());
       on('adKeep', () => { D.ask = -1; rerender(); });
       all('[data-adsel]', (e) => (e.onclick = () => { const t = drawTool(); if (t) { t.select(+e.dataset.adsel); t.reveal(+e.dataset.adsel); } }));
       all('[data-addel]', (e) => (e.onclick = () => { D.ask = +e.dataset.addel; rerender(); }));
@@ -1548,7 +1564,7 @@
     if (on && S.aoi) { removeAoi(); return; }
     rerender();
   });
-  $('vtag').textContent = PV.VERSION;
+  $('vtag').textContent = 'v' + PV.VERSION;
   $('src').href = PV.REPO; $('issue').href = PV.REPO + '/issues/new';
   renderStep();
   PV.guide.history();                                     // Back and Forward of the browser move between the steps

@@ -122,10 +122,16 @@
     const d = await img.readRasters({ window: [x, y, x + TILE, y + TILE], interleave: false, fillValue: fill });
     const t = new T(TILE * TILE * nb);
     for (let b = 0; b < nb; b++) { const a = d[b]; for (let i = 0, j = b; i < TILE * TILE; i++, j += nb) t[j] = a[i]; }
-    if (predictor) {
-      const row = TILE * nb;
-      for (let r = 0; r < TILE; r++) { const s = r * row; for (let i = s + row - 1; i >= s + nb; i--) t[i] -= t[i - nb]; }   // wraps like the type, as the reader adds it back
-    }
+    return packTile(t, nb, predictor, deflate);
+  }
+  /* horizontal differencing of one tile, pixel interleaved, in place */
+  function predict(t, nb) {
+    const row = TILE * nb;
+    for (let r = 0; r < TILE; r++) { const s = r * row; for (let i = s + row - 1; i >= s + nb; i--) t[i] -= t[i - nb]; }   // wraps like the type, as the reader adds it back
+  }
+  /* t: one tile, pixel interleaved (it is changed in place) */
+  function packTile(t, nb, predictor, deflate) {
+    if (predictor) predict(t, nb);
     const bytes = new Uint8Array(t.buffer);
     if (!deflate) return new Blob([bytes]);
     return new Response(new Blob([bytes]).stream().pipeThrough(new CompressionStream('deflate'))).blob();
@@ -134,6 +140,47 @@
     let next = 0;
     const lane = async () => { while (next < n) { const i = next++; await fn(i); } };
     await Promise.all(Array.from({ length: Math.min(PARALLEL, n) }, lane));
+  }
+
+  /* ---------------- the file from its tiles ---------------- */
+  /* f: {nb, bits, fmt (SampleFormat), deflate, predictor, levels: [{w, h, parts: one Blob per tile}], nd (NoData as text, or
+     null), meta (GDAL_METADATA of the image, or ''), geo (the georeference entries of the image), cmap (ColorMap or null)},
+     and, for a copy of a file (js/overviews.js): photometric, extra (ExtraSamples), ovrMeta (GDAL_METADATA of every
+     overview), cog (the tiles of the smallest overview first and those of the image last, the order of a COG).
+     Directories first (their size does not depend on the offsets), then the tiles. */
+  function assemble(f) {
+    const nb = f.nb, levels = f.levels, photo = f.photometric != null ? f.photometric : f.cmap ? 3 : 1;
+    const extra = f.extra || (nb > 1 ? new Array(nb - 1).fill(0) : []);
+    const entriesOf = (l, k, offs, counts) => {
+      const e = [[254, 4, [k ? 1 : 0]], [256, 4, [l.w]], [257, 4, [l.h]], [258, 3, new Array(nb).fill(f.bits)], [259, 3, [f.deflate ? 8 : 1]], [262, 3, [photo]], [277, 3, [nb]], [284, 3, [1]]];
+      if (!k) e.push([305, 2, ascii((PV.APP || 'Point Verification') + ' ' + (PV.VERSION || ''))]);
+      if (f.predictor) e.push([317, 3, [2]]);
+      if (f.cmap) e.push([320, 3, f.cmap]);
+      e.push([322, 3, [TILE]], [323, 3, [TILE]], [324, 4, offs], [325, 4, counts]);
+      if (extra.length) e.push([338, 3, extra]);
+      e.push([339, 3, new Array(nb).fill(f.fmt)]);
+      if (!k) {
+        e.push.apply(e, f.geo);
+        if (f.meta) e.push([42112, 2, ascii(f.meta)]);
+      } else if (f.ovrMeta) e.push([42112, 2, ascii(f.ovrMeta)]);
+      if (f.nd != null) e.push([42113, 2, ascii(f.nd)]);
+      return e;
+    };
+    const zeros = (n) => new Array(n).fill(0);
+    const sizes = levels.map((l, k) => ifdSize(entriesOf(l, k, zeros(l.parts.length), zeros(l.parts.length))));
+    let at = 8 + sizes.reduce((a, b) => a + b, 0);
+    const ifdAt = []; let p = 8; for (const s of sizes) { ifdAt.push(p); p += s; }
+    const heads = [], tiles = [];
+    (f.cog ? levels.slice().reverse() : levels).forEach((l) => {
+      l.offs = l.parts.map((b) => { const v = at; at += b.size; return v; });
+      l.counts = l.parts.map((b) => b.size);
+      tiles.push.apply(tiles, l.parts);
+    });
+    if (at > U32) throw fail('This image is too large for a GeoTIFF the page can write (over 4 GB). Draw a smaller area or choose fewer bands.', 'big');
+    levels.forEach((l, k) => heads.push(ifdBytes(entriesOf(l, k, l.offs, l.counts), ifdAt[k], k + 1 < levels.length ? ifdAt[k + 1] : 0)));
+    const hdr = new DataView(new ArrayBuffer(8));
+    hdr.setUint8(0, 0x49); hdr.setUint8(1, 0x49); hdr.setUint16(2, 42, true); hdr.setUint32(4, 8, true);
+    return new Blob([hdr.buffer].concat(heads, tiles), { type: 'image/tiff' });
   }
 
   /* ---------------- the file ---------------- */
@@ -186,36 +233,7 @@
     /* a colour table for one band of 8-bit class codes (a ready land cover map): R.palette[v] = [r, g, b] or null */
     const pal = Array.isArray(R.palette) && nb === 1 && R.dtype === 'UInt8' ? R.palette : null;
     const cmap = pal ? [0, 1, 2].reduce((a, ch) => a.concat(Array.from({ length: 256 }, (_, v) => (pal[v] ? pal[v][ch] : 0) * 257)), []) : null;
-    const entriesOf = (l, k, offs, counts) => {
-      const e = [[254, 4, [k ? 1 : 0]], [256, 4, [l.w]], [257, 4, [l.h]], [258, 3, new Array(nb).fill(bits)], [259, 3, [deflate ? 8 : 1]], [262, 3, [pal ? 3 : 1]], [277, 3, [nb]], [284, 3, [1]]];
-      if (!k) e.push([305, 2, ascii((PV.APP || 'Point Verification') + ' ' + (PV.VERSION || ''))]);
-      if (predictor) e.push([317, 3, [2]]);
-      if (pal) e.push([320, 3, cmap]);
-      e.push([322, 3, [TILE]], [323, 3, [TILE]], [324, 4, offs], [325, 4, counts]);
-      if (nb > 1) e.push([338, 3, new Array(nb - 1).fill(0)]);
-      e.push([339, 3, new Array(nb).fill(fmt)]);
-      if (!k) {
-        e.push([33550, 12, [R.px, R.py || R.px, 0]], [33922, 12, [0, 0, 0, R.origin[0], R.origin[1], 0]], [34735, 3, keys]);
-        if (meta) e.push([42112, 2, ascii(meta)]);
-      }
-      if (nd != null) e.push([42113, 2, ascii(nd)]);
-      return e;
-    };
-    const zeros = (n) => new Array(n).fill(0);
-    const sizes = levels.map((l, k) => ifdSize(entriesOf(l, k, zeros(l.parts.length), zeros(l.parts.length))));
-    let at = 8 + sizes.reduce((a, b) => a + b, 0);
-    const ifdAt = []; let p = 8; for (const s of sizes) { ifdAt.push(p); p += s; }
-    const heads = [], tiles = [];
-    levels.forEach((l) => {
-      l.offs = l.parts.map((b) => { const v = at; at += b.size; return v; });
-      l.counts = l.parts.map((b) => b.size);
-      tiles.push.apply(tiles, l.parts);
-    });
-    if (at > U32) throw fail('This image is too large for a GeoTIFF the page can write (over 4 GB). Draw a smaller area or choose fewer bands.', 'big');
-    levels.forEach((l, k) => heads.push(ifdBytes(entriesOf(l, k, l.offs, l.counts), ifdAt[k], k + 1 < levels.length ? ifdAt[k + 1] : 0)));
-    const hdr = new DataView(new ArrayBuffer(8));
-    hdr.setUint8(0, 0x49); hdr.setUint8(1, 0x49); hdr.setUint16(2, 42, true); hdr.setUint32(4, 8, true);
-    const blob = new Blob([hdr.buffer].concat(heads, tiles), { type: 'image/tiff' });
+    const blob = assemble({ nb, bits, fmt, deflate, predictor, levels, nd, meta, cmap, geo: [[33550, 12, [R.px, R.py || R.px, 0]], [33922, 12, [0, 0, 0, R.origin[0], R.origin[1], 0]], [34735, 3, keys]] });
     levels.forEach((l) => { l.parts = null; });
     /* read the copy back and compare the pixel checksum */
     let checked = false;
@@ -269,5 +287,7 @@
     save(PV.tiffwrite.current ? PV.tiffwrite.current() : PV.state && PV.state.R);
   });
 
-  PV.tiffwrite = { write, contentSha, isCopyOf, fileName, canSave, linkHtml, save, current: null, canDeflate, LIMIT, _UI: UI };
+  PV.tiffwrite = { write, contentSha, isCopyOf, fileName, canSave, linkHtml, save, current: null, canDeflate, LIMIT, _UI: UI,
+    /* for js/overviews.js */
+    assemble, packTile, predict, download, ascii, TYPES, TILE, PARALLEL };
 })();

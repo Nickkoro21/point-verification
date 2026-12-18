@@ -169,7 +169,8 @@
       const n = el.querySelector('.pvmap-note');
       n.textContent = parts.join(' ');
       /* the command that adds overviews inside the file, on its own line so it can be copied */
-      if (st.cmd) n.insertAdjacentHTML('beforeend', '<div class="pvmap-cmd">To add overviews inside the file: <code>' + PV.esc(st.cmd) + '</code> <span>(see "Prepare your files" on the start page)</span></div>');
+      if (st.cmd) n.insertAdjacentHTML('beforeend', st.ovr ? '<div class="pvmap-cmd">' + PV.overviews.linkHtml(st.ovr, false) + '</div>'      // the page can build them (js/overviews.js)
+        : '<div class="pvmap-cmd">To add overviews inside the file: <code>' + PV.esc(st.cmd) + '</code> <span>(see "Prepare your files" on the start page)</span></div>');
     }
     /* the one-line key of the dashed outline; null hides it */
     function showKey(text) {
@@ -222,8 +223,10 @@
     q('fitr').onclick = () => fit(st.rasterBounds);
     q('fitp').onclick = () => fit(st.pointBounds);
 
-    /* R: PV.raster object, crs: its system, o: {roles, stretch (global stretch or null)} */
+    /* R: PV.raster object, crs: its system, o: {roles, stretch (global stretch or null), ovr (the name the page gave
+       js/overviews.js for this raster: the note then offers "Build overviews" in place of the command)} */
     function setRaster(R, crs, o) {
+      st.ovr = o && o.ovr && PV.overviews && PV.overviews.can(R) ? o.ovr : '';
       const usable = R && crs && crs.def && !crs.missingDef && !R.rotated;
       const geoKey = usable ? R.fingerprint + '|' + R.name + '|' + crs.def : '';
       if (geoKey !== st.geoKey) {

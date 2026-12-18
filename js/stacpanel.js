@@ -421,6 +421,7 @@
     if (b) b.onclick = () => {
       U.open = !U.open; if (!U.open) stopDrawing();
       if (U.open && U.stage === 1 && U.areaMode === 'draw' && !U.box && PV.composite && PV.composite.canAdd(ctx.S)) U.areaMode = 'image';   // an image is open: around it
+      else if (U.open && U.stage === 1 && U.areaMode === 'draw' && !U.box && pointsLL(ctx.S).list) U.areaMode = 'points';   // points are open: around them
       ctx.rerender(); if (U.open) { const p = $('stacPanel'); if (p) p.scrollIntoView({ block: 'nearest' }); }
     };
     if ($('stacPanel')) paint();

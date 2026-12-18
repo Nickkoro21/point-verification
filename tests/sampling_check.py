@@ -9,7 +9,7 @@
 #   compared with the record; every other check then runs on it. With --map a GeoTIFF copy of that map is checked instead.
 #   An area of interest drawn on the map (aoi.drawn in the record): the polygons are taken from the record itself, so --aoi
 #   is not needed. Their checksum is computed here from the canonical geometry "pv-aoi-1", their areas with pyproj Geod.
-#   With --aoi, a file saved by "Save as GeoJSON" or "Save as GeoPackage" must hold the same geometry (same checksum).
+#   With --aoi, a GeoJSON or GeoPackage saved by "Save the polygons" must hold the same geometry (same checksum).
 # Needs numpy, GDAL, pyproj and scipy (the Python of ArcGIS Pro has them). Exit code 1 when a check fails.
 import argparse, csv, hashlib, json, math, re, sys
 import numpy as np

@@ -430,7 +430,9 @@
   function refresh() {
     if (!root || !$('acSend')) return;
     $('acSend').textContent = chat.busy ? 'Stop' : 'Ask';
-    $('acSend').classList.toggle('pri', !chat.busy);
+    /* one primary button in the drawer: Ask is plain while the part above it has one (Start, Continue, Download labels) */
+    const main = document.getElementById('aiMain'), other = !!(main && main.querySelector('.btn.pri'));
+    $('acSend').classList.toggle('pri', !chat.busy && !other);
     $('acSugg').hidden = chat.log.length > 0;
     $('acNew').hidden = !chat.log.length || chat.busy;
   }
