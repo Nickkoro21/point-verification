@@ -11,7 +11,8 @@
      checksum    the pixel checksum of js/tiffwrite.js, computed while reading, and again from the finished copy
      transparency  an alpha band or a mask inside the file, as gdaladdo takes them (see transparency() below): the
                  average leaves out the transparent pixels, the alpha band and the mask are reduced as GDAL reduces
-                 them, and the statistics count the valid pixels only
+                 them, and the statistics count the valid pixels only. With NoData declared as well the page has a
+                 rule of its own: a pixel counts when it is valid and not NoData in its band
    Memory stays near two strips of 256 rows whatever the size of the file. A copy too large to hold in memory is
    written to a file the user chooses, a row of tiles at a time (js/tiffwrite.js, streamer). */
 (function () {
@@ -198,14 +199,15 @@
   /* ---------------- mode ---------------- */
   /* the value met most often in the window, read row by row; of several, the one that reached that count first.
      NaN counts as one value. (GDAL writes 0 where every pixel is NoData for Int16 with a negative NoData and for NaN as
-     NoData; this writes NoData there, as for every other type.) */
-  function mode(dtype, src, y0, X, Y, j0, j1, dst, nodata) {
+     NoData; this writes NoData there, as for every other type.) valid (optional): one byte per pixel of src, 0 where the
+     pixel does not count, in place of the NoData test. */
+  function mode(dtype, src, y0, X, Y, j0, j1, dst, nodata, valid) {
     const sw = X.n, dw = X.m, nd = noData(dtype, nodata), isND = ndTest(nd), ndv = nd ? nd.v : 0;
     const flt = dtype === 'Float32' || dtype === 'Float64', eq = flt ? (a, b) => a === b || (a !== a && b !== b) : (a, b) => a === b;
     const xa = X.a, xb = X.b, vals = new Float64Array(16), sums = new Int32Array(16);
     for (let j = j0; j < j1; j++) {
       const ya = Y.a[j], yb = Y.b[j], o0 = (j - j0) * dw, r0 = (ya - y0) * sw;
-      if (!nd && X.unit && yb === ya + 2) {
+      if (!nd && !valid && X.unit && yb === ya + 2) {
         const r1 = r0 + sw;
         for (let i = 0, s = r0, t = r1; i < dw; i++, s += 2, t += 2) {
           const a = src[s], b = src[s + 1], c = src[t], d = src[t + 1];
@@ -218,7 +220,7 @@
         let n = 0, best = -1;
         for (let y = ya, row = r0; y < yb; y++, row += sw) for (let x = x0; x < x1; x++) {
           const v = src[row + x];
-          if (isND(v)) continue;
+          if (valid ? !valid[row + x] : isND(v)) continue;
           let k = 0;
           for (; k < n; k++) if (eq(vals[k], v)) { if (++sums[k] > sums[best]) best = k; break; }
           if (k === n) { vals[n] = v; sums[n] = 1; if (best < 0) best = n; n++; }
@@ -248,6 +250,13 @@
   function nonZero(a, n, flt) {
     const out = new Uint8Array(n);
     if (flt) { for (let i = 0; i < n; i++) if (a[i] >= 0.5) out[i] = 1; } else for (let i = 0; i < n; i++) if (a[i] > 0) out[i] = 1;
+    return out;
+  }
+  /* which pixels of a band count under the rule for a file that declares NoData too: valid (the mask or the alpha band
+     says so) and not NoData in this band */
+  function counting(a, n, valid, dtype, nodata) {
+    const isND = ndTest(noData(dtype, nodata)), out = new Uint8Array(n);
+    for (let i = 0; i < n; i++) if (valid[i] && !isND(a[i])) out[i] = 1;
     return out;
   }
 
@@ -391,9 +400,17 @@
        src       what says which pixels of the other bands are valid: 'mask'; or 'alpha', which GDAL takes only when the
                  alpha band is the last of 2 or of 4 bands and holds 8 or 16 bits; or null: an alpha band in any other
                  place is a band like the others, and nothing is left out
-       why       why the page does not copy the file: NoData declared together with an alpha band or a mask (GDAL
-                 itself does not treat the three alike), a mask in a file with its bands stored one after the other
-                 (GDAL then builds every level from the full image), a mask the page cannot read
+       at        the alpha band that is asked (the last one of the file)
+       plain     the file declares NoData together with an alpha band or a mask. GDAL has no single rule there (its
+                 averages and its statistics leave out different pixels, and it damages the alpha band when NoData is not
+                 0), so the page keeps one of its own, for averages, for the most common value and for the statistics: a
+                 pixel counts when the mask, or else the alpha band wherever it stands, says it is valid AND it is not
+                 NoData in its band. With nothing to count, a pixel of an overview holds NoData (0 when the data type
+                 cannot hold the NoData value; the mask or the alpha band says there that it is transparent). The alpha
+                 band and the mask are reduced as without NoData, and NoData is never applied to them.
+       why       why the page does not copy the file: a mask the page cannot read
+     A mask in a file with its bands stored one after the other: GDAL then builds every level from the full image, the
+     page builds it from the level before, as for every other file.
      With src, an average leaves out the pixels that are not valid, and an alpha band is averaged over its own non-zero
      values; the mask of a level is valid where any pixel under it is. The most common value (mode, for class maps)
      ignores transparency, as GDAL's does, and reduces the mask like a band. Statistics: the valid pixels of every band
@@ -406,9 +423,9 @@
     const ph = fd.PhotometricInterpretation == null ? 1 : fd.PhotometricInterpretation;
     const nd = R.nodata != null || (typeof fd.GDAL_NODATA === 'string' && fd.GDAL_NODATA.replace(/\0+$/, '').trim() !== '');
     const mfd = R.mask && R.mask.fileDirectory;
-    const why = nd ? 'alpha' : R.hasMask && (!mfd || fd.PlanarConfiguration === 2 || !LOSSLESS[mfd.Compression || 1]) ? 'alpha' : any && ex.length !== nb - (ph === 2 ? 3 : 1) ? 'layout' : '';
-    const src = R.hasMask ? 'mask' : (nb === 2 || nb === 4) && alpha[nb - 1] && (R.dtype === 'UInt8' || R.dtype === 'UInt16') ? 'alpha' : null;
-    return { alpha, any, mask: !!R.hasMask, src, last: nb - 1, why, extra: ex };
+    const why = R.hasMask && (!mfd || !LOSSLESS[mfd.Compression || 1]) ? 'alpha' : any && ex.length !== nb - (ph === 2 ? 3 : 1) ? 'layout' : '';
+    const src = R.hasMask ? 'mask' : nd || ((nb === 2 || nb === 4) && alpha[nb - 1] && (R.dtype === 'UInt8' || R.dtype === 'UInt16')) ? 'alpha' : null;
+    return { alpha, any, mask: !!R.hasMask, src, at: alpha.lastIndexOf(true), plain: nd, why, extra: ex };
   }
   /* the copy is larger than the page holds in memory: it goes to a folder the user chooses, where the browser can do that */
   const toFile = (R) => rawBytes(R, [{ w: R.W, h: R.H }].concat(levels(R.W, R.H))) > PV.tiffwrite.streamFrom();
@@ -590,14 +607,18 @@
     const TW = PV.tiffwrite, why = refusal(R), prog = o.onProgress || (() => {}), t0 = now();
     if (why) throw fail(why === 'big' ? 'This file is too large for the page to copy.' : why === 'has' || why === 'small' ? 'This file needs no overviews.' : 'The page cannot copy this file as it is.', why);
     const fd = R.img.fileDirectory, [bits, fmt] = TW.TYPES[R.dtype], T = TY[R.dtype], nb = R.nb, W = R.W, H = R.H, px = (bits / 8) * nb;
-    const method = methodOf(R, o.kind), reduce = REDUCE[method], nodata = R.nodata, ndx = noData(R.dtype, nodata);
+    const method = methodOf(R, o.kind), reduce = REDUCE[method], tr = transparency(R), plain = !!(tr && tr.plain);
+    /* under the rule for NoData with transparency a pixel with nothing to count is written as NoData: a value beyond Float32, which
+       would be stored as infinity, is taken as one the data type cannot hold */
+    const nodata = plain && R.dtype === 'Float32' && Number.isFinite(R.nodata) && !Number.isFinite(fr(R.nodata)) ? null : R.nodata, ndx = noData(R.dtype, nodata);
     const deflate = TW.canDeflate(), predictor = deflate && fmt !== 3, fill = ndx ? ndx.v : fmt === 3 ? NaN : 0;
     const st = { t: now(), ctl: o.ctl || null };
     const lv = [{ w: W, h: H }].concat(levels(W, H));
     /* transparency (see transparency()): masked, the file has a mask to carry through the levels; byValid, the average
-       leaves out what is not valid; carry, the valid pixels of every level are passed on with its rows */
-    const tr = transparency(R), masked = !!(tr && tr.mask), byValid = !!(tr && tr.src && method === 'average'), carry = masked || byValid;
-    const flt = fmt === 3, own = (b) => byValid && tr.alpha[b] && !(tr.src === 'alpha' && b === tr.last);
+       leaves out what is not valid; carry, the valid pixels of every level are passed on with its rows; plain, the file
+       declares NoData too and the rule of the page holds */
+    const masked = !!(tr && tr.mask), byValid = !!(tr && tr.src && method === 'average'), carry = masked || byValid || plain;
+    const flt = fmt === 3, own = (b) => byValid && tr.alpha[b] && !(tr.src === 'alpha' && b === tr.at);
     /* each level is made from the one before it, as gdaladdo makes them; a level as wide as the one before (both 1 pixel,
        in a raster much taller than wide) gdaladdo 3.12 makes from the full image, and so does this. pend, py0 and pn:
        rows of the source level kept for the next call, where the windows of two calls overlap */
@@ -674,14 +695,16 @@
           out = [];
           for (let b = 0; b < nb; b++) {
             const d = new T((j1 - c.next) * c.w);
-            if (byValid) average(R.dtype, src[b], y0, c.X, c.Y, c.next, j1, d, nodata, own(b) ? nonZero(src[b], rows * w, flt) : vsrc);   // an alpha band over its own non-zero values
+            if (plain && tr.alpha[b]) reduce(R.dtype, src[b], y0, c.X, c.Y, c.next, j1, d, null, byValid ? nonZero(src[b], rows * w, flt) : null);   // the alpha band: its own values, no NoData
+            else if (plain) reduce(R.dtype, src[b], y0, c.X, c.Y, c.next, j1, d, nodata, counting(src[b], rows * w, vsrc, R.dtype, nodata));
+            else if (byValid) average(R.dtype, src[b], y0, c.X, c.Y, c.next, j1, d, nodata, own(b) ? nonZero(src[b], rows * w, flt) : vsrc);   // an alpha band over its own non-zero values
             else reduce(R.dtype, src[b], y0, c.X, c.Y, c.next, j1, d, nodata);
             out.push(d); await breathe(st);
           }
           /* the valid pixels of the new rows: of an average, where any pixel under them is valid (the mask), or where the
              new alpha is not zero; the most common value reduces the mask like a band */
           if (valid) {
-            if (!masked) vout = nonZero(out[tr.last], out[tr.last].length, false);
+            if (!masked) vout = nonZero(out[tr.at], out[tr.at].length, flt);
             else if (byValid) vout = anyValid(vsrc, y0, c.X, c.Y, c.next, j1);
             else { vout = new Uint8Array((j1 - c.next) * c.w); mode('UInt8', vsrc, y0, c.X, c.Y, c.next, j1, vout, null); }
           }
@@ -692,7 +715,7 @@
       }
     }
     const P = W * H * px > HELP_FROM ? await helpers(helperCount()) : null, tag = 'b' + (++tagSeq) + ':';   // a small file is done before workers have started
-    const hs = P ? null : Array.from({ length: nb }, () => new Sha256()), stats = Array.from({ length: nb }, () => new Stats(R.dtype, nodata));
+    const hs = P ? null : Array.from({ length: nb }, () => new Sha256()), stats = Array.from({ length: nb }, (_, b) => new Stats(R.dtype, plain && tr.alpha[b] ? null : nodata));
     const step = rowsAtOnce(R, px);
     prog(0, 'Building overviews');
     try {
@@ -704,9 +727,9 @@
         for (let r0 = 0; r0 < y1 - y0; r0 += TILE) {
           const n = Math.min(TILE, y1 - y0 - r0), part = step === TILE ? d : Array.from(d, (a) => a.subarray(r0 * W, (r0 + n) * W));
           /* which pixels are valid: the mask, or the alpha band where GDAL takes it for one */
-          const v0 = !tr || !tr.src ? null : masked ? (step === TILE ? dm : dm.subarray(r0 * W, (r0 + n) * W)) : nonZero(part[tr.last], n * W, false);
+          const v0 = !tr || !tr.src ? null : masked ? (step === TILE ? dm : dm.subarray(r0 * W, (r0 + n) * W)) : nonZero(part[tr.at], n * W, flt);
           for (let b = 0; b < nb; b++) {
-            const vs = v0 && !tr.alpha[b] ? v0 : null;       // the alpha band counts all its pixels
+            const vs = !v0 || tr.alpha[b] ? null : plain ? counting(part[b], n * W, v0, R.dtype, nodata) : v0;       // the alpha band counts all its pixels
             if (P) await P.hash(tag + b, part[b]); else await hashInto(hs[b], part[b], st);
             for (let r = 0; r < n; r += 32) { stats[b].add(part[b], r * W, Math.min(n, r + 32) * W, vs); await breathe(st); }
           }
@@ -860,5 +883,5 @@
 
   PV.overviews = { levels, axis, average, mode, REDUCE, noData, ndTest, replacement, Sha256, shaText, contentOf, bytesOf, Stats, statItems, gfmt, TY, TILE,
     validText, refusal, can, methodOf, contentSha, rowHasher, build, linkHtml, copyLine, checkHint, start, host: (name, h) => { HOSTS[name] = h; }, NOTE, _UI: UI,
-    transparency, anyValid, nonZero, toFile, whereText };
+    transparency, anyValid, nonZero, counting, toFile, whereText };
 })();

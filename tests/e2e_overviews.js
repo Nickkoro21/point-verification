@@ -514,6 +514,7 @@ async function main() {
     await (await p.$('#mfile')).uploadFile(b3.file); await W(p, 'PV.cmpState.map || PV.cmpState.mapErr', 180000);
     check(!(await E(p, '!!document.getElementById("ovrNote")')) && (await E(p, 'PV.cmpState.map.R.ovr.length')) === 5, 'the copy opened from disk: 5 overviews, no note');
     await step(p, 1); await (await p.$('#lfile')).uploadFile(REC, CSV); await sleep(1200);
+    for (let i = 0; i < 240 && !(await ledger(p)).some((l) => /^pass Sampling record: Made from this map/.test(l)); i++) await sleep(250);      // the checksum of the map takes longer on a busy machine
     led = await ledger(p);
     check(led.some((l) => /^pass Sampling record: Made from this map/.test(l)), 'the copy opened from disk is the map of the record');
     await step(p, 0);

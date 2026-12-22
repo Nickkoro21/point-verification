@@ -909,6 +909,9 @@
     '.sha{font:5.6pt/1.3 ui-monospace,Consolas,"Courier New",monospace;overflow-wrap:anywhere;width:45%}table.files td:first-child{width:31%}',
     'ul{margin:0;padding-left:4mm}li{margin-bottom:.5mm}ol{margin:0;padding-left:4.5mm}.cols{display:grid;grid-template-columns:1fr 1fr;gap:0 6mm}',
     '.foot{margin-top:2.2mm;padding-top:1mm;border-top:.4pt solid var(--rule);font-size:7.4pt;color:var(--muted)}',
+    /* a browser without page margin boxes (Firefox) prints a head of its own, with the title and "about:srcdoc", unless the page margin
+       is too small for it: the margin comes back as padding on every page (as in js/report.js) */
+    '@supports (not at-rule(@top-left)) and (box-decoration-break:clone){@page{margin:3mm 3mm 7mm}@media print{body{padding:11mm 12mm 7mm;box-decoration-break:clone}}}',
     '@media screen{html{background:#dfe5ea}body{padding:10px 0 30px}.sheet{background:#fff;width:210mm;min-height:297mm;margin:14px auto;padding:14mm 15mm;box-shadow:0 1px 6px rgba(25,42,61,.25)}}'
   ].join('\n');
   /* the sample size formula (#6) as MathML, which the browser draws itself: fraction, subscripts and root, on the screen

@@ -15,6 +15,10 @@
 #                  identical to the one gdaladdo writes
 #   statistics     stored in the copy, returned by GDAL without computing, equal to ComputeStatistics(False) of the file
 #                  (which counts the valid pixels only, and every pixel of an alpha band)
+#   the rule       a case marked "rule" is one where the page has a rule of its own (NoData declared together with an
+#                  alpha band or a mask) or another order of work than GDAL (a mask in a band-interleaved file): its
+#                  overviews, masks and statistics are computed here with numpy, from the rule as it is written in
+#                  js/overviews.js (transparency), and compared with the copy; how far gdaladdo lies from it is printed
 #   layout         a case marked "bigtiff" starts with the BigTIFF signature (43) and opens like any GeoTIFF; a case with
 #                  "same_as" has, in every band, level and mask, the pixels of the copy the page made in memory
 # What gdaladdo does with transparency was measured first (GDAL 3.12.2, see the notes in js/overviews.js, transparency):
@@ -22,7 +26,7 @@
 #   of 4 bands of 8 or 16 bits; an alpha band in any other place is averaged like the others and leaves nothing out;
 #   the alpha band is averaged over its own non-zero values; the mask of a level is valid where any pixel under it is;
 #   -r mode ignores transparency and reduces the mask like a band.
-import sys, os, json, shutil, subprocess, hashlib
+import sys, os, json, shutil, struct, subprocess, hashlib
 
 try:
     import numpy as np
@@ -147,8 +151,170 @@ def make(d):
     # (added last, so the files above keep their pixels)
     v = holes(rng, 400, 600); v2 = holes(rng, 400, 600); a = (rng.random((4, 400, 600)) * 100).astype('float32'); a[3] = alpha_of(rng, v2, 1, 'float32')
     out['mask_rgba_f32'] = write(j('mask_rgba_f32_600x400.tif'), a, alpha=3, mask=v, options=T + ['COMPRESS=DEFLATE'])
+    # ---- NoData together with an alpha band or a mask, as drone orthophotos have them (the rule of the page)
+    def patches(shape):                                       # where a band holds NoData: patches and single pixels, another set in every band
+        return np.stack([~holes(rng, shape[1], shape[2], p=0.12, cell=17) for _ in range(shape[0])])
+    def ortho(name, dtype, shape, nodata, top, alpha=True, mask=False, put=None, span=None, **kw):
+        nb, h, w = shape; v = holes(rng, h, w)
+        a = (rng.random((nb, h, w)) * (span or top)).astype(dtype) if np.dtype(dtype).kind == 'f' else rng.integers(np.iinfo(dtype).min, np.iinfo(dtype).max + 1, (nb, h, w)).astype(dtype)
+        if put is not None: a[patches(shape)] = put
+        if alpha: a[nb - 1] = alpha_of(rng, v, top, dtype)
+        out[name] = write(j(name + '_%dx%d.tif' % (w, h)), a, alpha=nb - 1 if alpha else None, mask=v if mask else None, nodata=nodata, **kw)
+    ortho('nd_rgba_u8_255', 'uint8', (4, 777, 1001), 255, 255, put=255, options=T + ['COMPRESS=DEFLATE'], photometric='RGB', names=['Red', 'Green', 'Blue', 'Alpha'])
+    ortho('nd_rgba_u8_m10000', 'uint8', (4, 403, 601), -10000, 255, options=T + ['COMPRESS=LZW'], photometric='RGB')
+    ortho('nd_ms7a_f32', 'float32', (8, 511, 613), -10000, 1, put=-10000, options=T + ['COMPRESS=DEFLATE'])
+    ortho('nd_ms5a_u16', 'uint16', (6, 400, 601), 65535, 65535, put=65535, options=T)
+    ortho('nd_rgba_f32_nan', 'float32', (4, 403, 601), float('nan'), 1, put=np.nan, options=T)
+    ortho('nd_rgba_f32_huge', 'float32', (4, 400, 600), None, 1, options=T)
+    ortho('nd_mask_i16', 'int16', (2, 403, 601), -32768, 0, alpha=False, mask=True, put=-32768, options=T)
+    ortho('nd_mask_f32_band', 'float32', (3, 511, 613), -9999, 1, alpha=False, mask=True, put=-9999, span=100, options=T + ['INTERLEAVE=BAND', 'COMPRESS=DEFLATE'])
+    ortho('nd_mask_rgba_u8', 'uint8', (4, 400, 600), 0, 255, mask=True, put=0, options=T + ['COMPRESS=DEFLATE'], photometric='RGB')
+    ortho('mask_band_u8', 'uint8', (3, 1555, 2003), None, 255, alpha=False, mask=True, options=T + ['INTERLEAVE=BAND', 'COMPRESS=DEFLATE'], photometric='RGB')
+    # a NoData value that Float32 cannot hold (the smallest Float64, which some programs write): GDAL does not write it, so it goes into the file as text
+    p = out['nd_rgba_f32_huge']; tag_nodata(p, '-1.7976931348623157e+308')
+    v = holes(rng, 500, 601, cell=31); a = (blobs(rng, 500, 601, 7, 9)).astype('uint8')[None]
+    out['map_u8_nd_mask'] = write(j('map_u8_nd_mask_601x500.tif'), a, mask=v, nodata=0, options=T + ['COMPRESS=DEFLATE'])
+    a = np.stack([(blobs(rng, 500, 600, 6, 7)).astype('uint8'), alpha_of(rng, v[:, :600], 255, 'uint8')])
+    out['map_u8_nd_alpha'] = write(j('map_u8_nd_alpha_600x500.tif'), a, alpha=1, nodata=0, options=T + ['COMPRESS=DEFLATE'])
+    # ---- a file the page still does not copy: JPEG inside, with a mask and NoData
+    a = rng.integers(1, 256, (3, 400, 600)).astype('uint8')
+    out['no_jpeg_mask'] = write(j('jpeg_mask_nodata_600x400.tif'), a, mask=holes(rng, 400, 600), nodata=0, options=T + ['COMPRESS=JPEG', 'PHOTOMETRIC=YCBCR'])
     for k, p in out.items(): print(k, os.path.basename(p), os.path.getsize(p))
     return out
+
+
+def tag_nodata(path, text):
+    """appends a directory with GDAL_NODATA to a small classic TIFF that has none (little-endian, one directory)"""
+    d = bytearray(open(path, 'rb').read())
+    if text.encode() in d: return
+    at = struct.unpack_from('<I', d, 4)[0]; n = struct.unpack_from('<H', d, at)[0]
+    es = [bytes(d[at + 2 + 12 * i: at + 14 + 12 * i]) for i in range(n)]; nxt = bytes(d[at + 2 + 12 * n: at + 6 + 12 * n])
+    t = text.encode() + b'\0'; d += b'\0' * (len(d) & 1); where = len(d); d += t + b'\0' * (len(t) & 1); new = len(d)
+    es.append(struct.pack('<HHII', 42113, 2, len(t), where)); es.sort(key=lambda e: struct.unpack_from('<H', e)[0])
+    d += struct.pack('<H', len(es)) + b''.join(es) + nxt
+    struct.pack_into('<I', d, 4, new); open(path, 'wb').write(d)
+
+
+# ------------------------------------------------------------------ the rule of the page, with numpy
+def weights(n, m):
+    """m x n: the share of every pixel that lies under each pixel of the level below"""
+    r = n / m; lo = np.arange(m) * r; hi = lo + r; i = np.arange(n)
+    w = np.minimum(hi[:, None], i + 1) - np.maximum(lo[:, None], i)
+    w[w < 1e-7] = 0
+    return w
+
+
+def reduce_mean(a, count, nd, dt):
+    """the mean of the pixels that count; nd (or 0) where none does; a mean equal to nd moves to the next value. Also: True
+    where the mean lies so near a half that the last digit of a sum decides the rounding"""
+    h, w = a.shape; y = weights(h, (h + 1) // 2); x = weights(w, (w + 1) // 2)
+    c = count.astype('float64'); den = y @ c @ x.T
+    num = y @ np.where(count, a, 0).astype('float64') @ x.T
+    none = ((y > 0).astype('float64') @ c @ (x > 0).astype('float64').T) == 0
+    with np.errstate(divide='ignore', invalid='ignore'): v = num / den
+    v[none] = 0; near = np.zeros(v.shape, dtype=bool)
+    if dt.kind != 'f':
+        near = np.abs(v - np.floor(v) - 0.5) < (1e-9 if dt.name in ('uint8', 'uint16') else 5e-3)
+        v = np.where(v >= 0, np.floor(v + 0.5), np.ceil(v - 0.5))
+        if nd is not None: v[v == nd] = nd - 1 if nd == np.iinfo(dt).max else nd + 1
+    else:
+        v = v.astype(dt)
+        if nd is not None and nd == nd: v[v == dt.type(nd)] = np.nextafter(dt.type(nd), dt.type(np.inf))
+    v[none] = 0 if nd is None else nd
+    return v.astype(dt), none, near & ~none
+
+
+def reduce_mode(a, count, nd):
+    """the value met most often among the pixels that count, read row by row; of several, the one that reached the count first"""
+    h, w = a.shape; H = (h + 1) // 2; Wd = (w + 1) // 2; out = np.empty((H, Wd), dtype=a.dtype); none = np.zeros((H, Wd), dtype=bool)
+    win = lambda n, m: [(int(np.floor(i * n / m + 1e-8)), min(n, max(int(np.ceil((i + 1) * n / m - 1e-8)), int(np.floor(i * n / m + 1e-8)) + 1))) for i in range(m)]
+    X = win(w, Wd); A = a.tolist(); C = count.tolist()
+    for q, (y0, y1) in enumerate(win(h, H)):
+        for p, (x0, x1) in enumerate(X):
+            seen = {}; best = None
+            for y in range(y0, y1):
+                for x in range(x0, x1):
+                    if C[y][x]:
+                        v = A[y][x]; seen[v] = seen.get(v, 0) + 1
+                        if best is None or seen[v] > seen[best]: best = v
+            if best is None: none[q, p] = True; out[q, p] = 0 if nd is None else nd
+            else: out[q, p] = best
+    return out, none
+
+
+def fits(nd, dt):
+    if nd is None: return None
+    if dt.kind == 'f':
+        with np.errstate(over='ignore'): return nd if nd != nd or np.isfinite(np.float64(nd).astype(dt)) else None
+    return int(nd) if nd == nd and nd == int(nd) and np.iinfo(dt).min <= nd <= np.iinfo(dt).max else None
+
+
+def rule(name, o, c, g, ref2, method, tag):
+    """the overviews, masks and statistics of the copy c of the file o against the rule: a pixel counts when the mask, or else the
+    alpha band, says it is valid and it is not NoData in its band; alpha band and mask are reduced on their own. g: gdaladdo"""
+    A = bands(o); nb, H, W = A.shape; dt = A.dtype
+    al = [b for b in range(nb) if o.GetRasterBand(b + 1).GetColorInterpretation() == gdal.GCI_AlphaBand]
+    nd = fits(tag, dt); has = (o.GetRasterBand(1).GetMaskFlags() & 2) != 0 and not al or has_mask(o)
+    solid = lambda a: a >= 0.5 if dt.kind == 'f' else a > 0
+    isnd = lambda a: np.zeros(a.shape, dtype=bool) if nd is None else a != a if nd != nd else a == dt.type(nd)
+    V = file_mask(o) if has else solid(A[al[-1]])
+    # ---- statistics
+    bad = []; line = []
+    for b in range(nb):
+        a = A[b].astype('float64'); u = np.ones(a.shape, dtype=bool) if b in al else V & ~isnd(A[b]) & ~np.isnan(a)
+        md = c.GetRasterBand(b + 1).GetMetadata(); x = a[u]
+        if x.size == 0: ok = md.get('STATISTICS_VALID_PERCENT') == '0' and 'STATISTICS_MEAN' not in md
+        else:
+            near = lambda k, v: abs(float(md['STATISTICS_' + k]) - v) <= 1e-9 * max(1.0, abs(v))
+            ok = near('MINIMUM', x.min()) and near('MAXIMUM', x.max()) and near('MEAN', x.mean()) and near('STDDEV', x.std()) and abs(float(md['STATISTICS_VALID_PERCENT']) - 100 * x.size / a.size) <= 0.0101
+        if not ok: bad.append(b + 1)
+        if len(line) < 3: line.append('band %d mean %s, valid %s %%' % (b + 1, md.get('STATISTICS_MEAN'), md.get('STATISTICS_VALID_PERCENT')))
+    check(not bad, 'the rule: statistics over the pixels that count (every pixel of an alpha band): ' + '; '.join(line) + (' | wrong in bands %s' % bad if bad else ''))
+    s = gdal.Open(ref2, gdal.GA_Update); far = []
+    for b in range(nb):
+        try: far.append('%.6g / %.6g' % (float(c.GetRasterBand(b + 1).GetMetadataItem('STATISTICS_MEAN') or 'nan'), s.GetRasterBand(b + 1).ComputeStatistics(False)[2]))
+        except Exception: far.append('no statistics from GDAL')
+    s = None
+    print('        measured: mean of each band, the copy / ComputeStatistics of GDAL: ' + ', '.join(far))
+    # ---- every level from the one before
+    n = c.GetRasterBand(1).GetOverviewCount()
+    for k in range(n):
+        P = bands(c, k); new = []; off = []; shown = True; loose = 0
+        for b in range(nb):
+            if b in al:
+                if method == 'average': v, none, near = reduce_mean(A[b], solid(A[b]), None, dt)
+                else: v, none = reduce_mode(A[b], np.ones(A[b].shape, dtype=bool), None); near = np.zeros(v.shape, dtype=bool)
+            else:
+                u = V & ~isnd(A[b])
+                if method == 'average': v, none, near = reduce_mean(A[b], u, nd, dt)
+                else: v, none = reduce_mode(A[b], u, nd); near = np.zeros(v.shape, dtype=bool)
+                if nd is not None and not has:                # what GDAL itself says of these pixels, read back from the copy
+                    shown = shown and not (c.GetRasterBand(b + 1).GetOverview(k).GetMaskBand().ReadAsArray()[none]).any()
+            d = ~same(v, P[b])
+            if dt.kind == 'f':
+                with np.errstate(invalid='ignore'): d &= ~(np.abs(v.astype('float64') - P[b]) <= 1e-6 * np.maximum(1.0, np.abs(v.astype('float64'))))
+            else: loose += int((d & near).sum()); d &= ~(near & (np.abs(v.astype('float64') - P[b]) <= 1))
+            off.append(int(d.sum())); new.append(P[b])
+        M = None
+        if has:
+            h, w = V.shape
+            M = ((weights(h, (h + 1) // 2) > 0).astype('float64') @ V @ (weights(w, (w + 1) // 2) > 0).astype('float64').T) > 0 if method == 'average' else reduce_mode(V.astype('uint8'), np.ones(V.shape, dtype=bool), None)[0] > 0
+            mc = file_mask(c, k)
+            check(bool((M == mc).all()), 'the rule: the mask of overview %d (%d of %d pixels valid)' % (k + 1, int(mc.sum()), mc.size))
+        check(not any(off), 'the rule: overview %d (%d x %d), %s, NoData %s: every pixel of every band as numpy makes it from the level before%s%s' % (k + 1, P.shape[2], P.shape[1], method, tag, '' if not loose else ' (%d on a half, one step apart)' % loose, '' if not any(off) else ' | differing per band %s' % off))
+        if nd is not None and not has: check(shown, 'the rule: GDAL shows every pixel of overview %d that has nothing to count as NoData' % (k + 1))
+        G = bands(g, k); df = ~same(P, G)
+        with np.errstate(invalid='ignore', over='ignore'): big = [('%d (up to %.4g)' % (int(df[b].sum()), float(np.nanmax(np.abs(P[b].astype('float64') - G[b].astype('float64'))[df[b]]))) if df[b].any() else '0') for b in range(nb)]
+        print('        measured: overview %d, pixels that differ from gdaladdo per band, of %d: %s' % (k + 1, P[0].size, ', '.join(big)) + ('' if not has else '; mask %d' % int((file_mask(g, k) != mc).sum())))
+        A = np.stack(new); V = M if has else solid(A[al[-1]])
+
+
+def has_mask(ds):
+    """a mask of its own inside the file, also where GDAL reports NoData or an alpha band for the bands"""
+    return ds.GetRasterBand(1).GetMaskFlags() == gdal.GMF_PER_DATASET
+
+
+def file_mask(ds, k=None): return mask_of(ds, k) != 0
 
 
 # ------------------------------------------------------------------ the checks
@@ -229,7 +395,11 @@ def pair(name, original, copy, kind, work, case=None):
         cs = [(cb.GetOverview(k).XSize, cb.GetOverview(k).YSize) for k in range(cn)]
         check(cn == gn and cs == gs and cn > 0, 'overview levels as gdaladdo makes them by default: %s' % ', '.join('%d x %d' % s for s in cs))
         isf = A.dtype.kind == 'f'
-        for k in range(min(cn, gn)):
+        ref2 = os.path.join(work, 'stat_' + os.path.basename(original))
+        shutil.copyfile(original, ref2)
+        if case.get('rule'):
+            rule(name, o, c, g, ref2, method, case.get('nodata') if case.get('nodata') is not None else ndo[0])
+        for k in range(min(cn, gn) if not case.get('rule') else 0):
             P = bands(c, k); G = bands(g, k)
             diff = ~same(P, G)
             if isf and method == 'average':
@@ -246,11 +416,9 @@ def pair(name, original, copy, kind, work, case=None):
         g = None
 
         # ---- statistics: stored in the copy, and those GDAL computes for the file
-        ref2 = os.path.join(work, 'stat_' + os.path.basename(original))
-        shutil.copyfile(original, ref2)
         s = gdal.Open(ref2, gdal.GA_Update)
         allok = True; line = []
-        for b in range(nb):
+        for b in range(nb if not case.get('rule') else 0):
             band = c.GetRasterBand(b + 1); md = band.GetMetadata()
             try: gstat = s.GetRasterBand(b + 1).ComputeStatistics(False)
             except Exception: gstat = None
@@ -268,7 +436,7 @@ def pair(name, original, copy, kind, work, case=None):
                 line.append('band %d mean %s (GDAL %s) valid %s %% (GDAL %s)' % (b + 1, md['STATISTICS_MEAN'], gmd['STATISTICS_MEAN'], md['STATISTICS_VALID_PERCENT'], gmd['STATISTICS_VALID_PERCENT']))
             allok = allok and ok
         s = None
-        check(allok, 'statistics stored in the copy equal ComputeStatistics(False) of the file, over the pixels GDAL counts: ' + '; '.join(line[:4]) + (' …' if len(line) > 4 else ''))
+        if not case.get('rule'): check(allok, 'statistics stored in the copy equal ComputeStatistics(False) of the file, over the pixels GDAL counts: ' + '; '.join(line[:4]) + (' …' if len(line) > 4 else ''))
         for f in (ref2, ref2 + '.aux.xml', ref):
             if os.path.exists(f): os.remove(f)
 
