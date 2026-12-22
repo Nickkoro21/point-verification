@@ -435,8 +435,10 @@ async function attachMock(page) {
   check(await E(c, 'window.__picks === 0'), 'open_folder shows a card first; the folder dialog opens only on the click');
   await c.click('#acLog [data-acok]');
   const lastCard = '[...document.querySelectorAll("#acLog .acc")].pop().innerText';
-  await W(c, 'document.querySelectorAll("#acLog [data-acok]").length === 1 && /Write .*_ACCURACY_REPORT\\.html \\([\\d.]+ [KM]B\\) to the folder "results"\\?/.test(' + lastCard + ')', 10000);
-  check(await E(c, 'window.__picks === 1 && window.__fsWrites.length === 0'), 'before Write nothing is written: "' + (await E(c, lastCard)).split('\n')[0] + '"');
+  /* since 0.4.5 the file of a report whose warnings are not accepted is named _DRAFT, also when the assistant writes it */
+  const drf = await E(c, 'PV.cmpState.model.meta.draft ? "_DRAFT" : ""');
+  await W(c, 'document.querySelectorAll("#acLog [data-acok]").length === 1 && /Write .*_ACCURACY_REPORT' + drf + '\\.html \\([\\d.]+ [KM]B\\) to the folder "results"\\?/.test(' + lastCard + ')', 10000);
+  check(await E(c, 'window.__picks === 1 && window.__fsWrites.length === 0') && drf === '_DRAFT', 'before Write nothing is written: "' + (await E(c, lastCard)).split('\n')[0] + '"');
   await c.screenshot({ path: DIR + '/ai_12_confirm_write.png' });
   await c.click('#acLog [data-acno]');
   await W(c, 'document.querySelectorAll("#acLog [data-acok]").length === 1 && /ACCURACY_REPORT/.test(' + lastCard + ')', 10000);

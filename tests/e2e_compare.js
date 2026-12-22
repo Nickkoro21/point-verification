@@ -77,7 +77,8 @@ const python = (args) => execFileSync(PY, ['-I', '-W', 'ignore', ROOT + '/tests/
   const openChecks = (page) => S(page, 'PV._cmp.checks().filter(c=>c.st==="fail"||c.st==="pend").map(c=>c.g+": "+c.t).join(" | ")');
   /* click the page's own download button and wait for the file */
   async function download(page, button, suffix) {
-    const stem = await S(page, 'PV.cmpState.model.meta.stem'), file = OUT + '/' + stem + suffix;
+    /* since 0.4.5 the files of a report whose warnings are not accepted are named _DRAFT */
+    const stem = await S(page, 'PV.cmpState.model.meta.stem'), draft = await S(page, 'PV.cmpState.model.meta.draft'), file = OUT + '/' + stem + (draft ? suffix.replace(/(\.\w+)$/, '_DRAFT$1') : suffix);
     if (fs.existsSync(file)) fs.unlinkSync(file);
     await page.click(button);
     for (let i = 0; i < 100 && !fs.existsSync(file); i++) await sleep(100);

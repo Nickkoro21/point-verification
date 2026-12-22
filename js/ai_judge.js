@@ -357,11 +357,12 @@
       ai
     }, null, 2);
   }
-  async function download(kind) {
-    if (!J.adj.trim()) { PV.toast('Type your id first: a pseudonym, never a name.', 3500); return; }
-    const f = await files();
-    if (kind === 'labels') PV.download(f.labelsName, f.labels, 'text/csv;charset=utf-8');
-    else PV.download(f.decisionsName, f.decisions, 'application/json');
+  /* kind: 'labels', 'decisions' or 'all'. The decisions file holds the moment of the export, so the same decisions are the same file. */
+  async function download(kind, btn) {
+    if (!J.adj.trim()) { PV.toast('Type your id first: a pseudonym, never a name.', 3500); const a = $('rsAdj'); if (a) a.focus(); return; }
+    const f = await files(), same = JSON.stringify([J.adj, J.decisions, J.second]);
+    const L = { name: f.labelsName, text: f.labels, mime: 'text/csv;charset=utf-8' }, D = { name: f.decisionsName, text: f.decisions, mime: 'application/json', same };
+    return PV.save(btn || null, kind === 'labels' ? [L] : kind === 'decisions' ? [D] : [L, D]);
   }
   async function files() {
     const base = stem() + '_' + adjId();
@@ -370,7 +371,7 @@
   async function useInComparison() {
     if (!J.adj.trim()) { PV.toast('Type your id first: a pseudonym, never a name.', 3500); const a = $('rsAdj'); if (a) a.focus(); return; }
     const f = await files();
-    await C().addLabelFiles([new File([f.labels], f.labelsName, { type: 'text/csv' })]);
+    await C().addLabelFiles([new File([f.labels], f.labelsName, { type: 'text/csv' })], { made: true });   // made here: the page keeps their text with the saved session
     close();
     PV.toast('The decided labels are added as interpreter ' + adjId() + '.', 4000);
   }
@@ -441,7 +442,7 @@
       (J.R && !J.loading && PV.overviews && PV.overviews.can(J.R) ? '<div class="muted" id="rsOvr">This raster has no overviews, so the wide views read more data. ' + PV.overviews.linkHtml('resolve', true) + '</div>' : '') +
       (J.loading ? '<div class="note" id="rsLoadMsg">' + esc(J.loadMsg || 'Reading the raster…') + '</div>' : '') + (J.fileErr ? '<div class="err" role="alert">' + esc(J.fileErr) + '</div>' : '') + '</div>';
     h += '<div id="rsProg"></div><div id="rsCards">' + d.map((p) => '<div class="rscard" id="rc-' + esc(p.id) + '"></div>').join('') + '</div>';
-    if (d.length) h += '<div class="foot"><button class="btn pri" id="rsUse">Use the decided labels in this comparison</button><button class="btn" id="rsDlL">Download decided labels</button><button class="btn" id="rsDlD">Download decisions</button></div><div id="rsLeft"></div>';
+    if (d.length) h += '<div class="foot"><button class="btn pri" id="rsUse">Use the decided labels in this comparison</button><button class="btn" id="rsDlA">Download all (2 files)</button><button class="btn sm" id="rsDlL">Download decided labels</button><button class="btn sm" id="rsDlD">Download decisions</button></div><div id="rsLeft"></div>';
     $('rsBody').innerHTML = h;
     d.forEach((p) => paintCard(p.id));
     paintProgress();
@@ -450,8 +451,9 @@
     on('rsAdj', 'oninput', (e) => { J.adj = e.target.value.replace(/\s+/g, '-').slice(0, 40); save(); });
     on('rsAdj', 'onchange', (e) => { e.target.value = J.adj; });
     on('rsUse', 'onclick', useInComparison);
-    on('rsDlL', 'onclick', () => download('labels'));
-    on('rsDlD', 'onclick', () => download('decisions'));
+    on('rsDlA', 'onclick', (e) => download('all', e.currentTarget));
+    on('rsDlL', 'onclick', (e) => download('labels', e.currentTarget));
+    on('rsDlD', 'onclick', (e) => download('decisions', e.currentTarget));
     on('rsLoadImg', 'onclick', loadProjectImage);
     const z = $('rsDrop'), inp = $('rsFiles');
     if (inp) inp.onchange = () => { if (inp.files.length) openFiles(Array.from(inp.files)); inp.value = ''; };

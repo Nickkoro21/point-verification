@@ -18,6 +18,8 @@
        step      id of the step on that page (number or string)
        name      name of the step (used in the checks ledger when the step is skipped)
        status    'required' | 'check' | 'optional'
+       shut      true: drawn closed this time, whatever the user chose (a saved session waits for its files: the
+                 button that opens them comes first)
        purpose   one sentence: what the step is for
        accepts   "Accepted files": string or list, e.g. ['GeoTIFF (.tif, .tiff)']
        needs     "The file needs": string or list, the minimum content
@@ -96,7 +98,7 @@
     return '<a href="demo/' + encodeURI(f) + '" download target="_blank" rel="noopener" title="Save this demo file, then open it here">demo/' + esc(f) + '</a>' + (note ? ' <span class="gnote">(' + esc(note) + ')</span>' : '');
   }
   function box(spec) {
-    const page = spec.page || 'page', step = String(spec.step), sk = isSkipped(page, step), shut = isCollapsed(page);
+    const page = spec.page || 'page', step = String(spec.step), sk = isSkipped(page, step), shut = spec.shut === true || isCollapsed(page);
     const optional = spec.status === 'optional';
     let h = '<section class="gbox' + (shut ? ' shut' : '') + (sk ? ' skipped' : '') + '" data-guide-page="' + esc(page) + '" data-guide-step="' + esc(step) + '" data-guide-name="' + esc(spec.name || '') + '">' +
       '<div class="gbox-h"><button type="button" class="gbox-t" data-guide-toggle aria-expanded="' + (shut ? 'false' : 'true') + '"><span class="gcar" aria-hidden="true"></span><b>What goes here</b></button>' +

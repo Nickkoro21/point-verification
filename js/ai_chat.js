@@ -223,7 +223,8 @@
       P.ai_labels = () => ai('csv', '_labels.csv'); P.ai_record = () => ai('record', '_record.json'); P.ai_trace = () => ai('trace', '_trace.jsonl');
     } else if (p === 'compare') {
       const S = PV.cmpState, RP = PV.report;
-      const rep = (fn, suffix) => async () => (S.html && S.model ? { name: S.model.meta.stem + suffix, text: fn() } : { none: 'the report is not built yet (step 6, Report)' });
+      /* a report whose warnings are not accepted is a draft, and its files say so in their names (as the buttons of step 6 do) */
+      const rep = (fn, suffix) => async () => (S.html && S.model ? { name: S.model.meta.stem + (S.model.meta.draft ? suffix.replace(/(\.\w+)$/, '_DRAFT$1') : suffix), text: fn() } : { none: 'the report is not built yet (step 6, Report)' });
       P.report = rep(() => S.html, '_ACCURACY_REPORT.html');
       P.tables = rep(() => RP.tablesCsv(S.model), '_TABLES.csv');
       P.disagreements = rep(() => RP.disagreementsCsv(S.model), '_DISAGREEMENTS.csv');

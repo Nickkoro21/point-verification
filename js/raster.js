@@ -128,6 +128,7 @@
     };
   }
 
+  const readable = async (file) => { try { await file.slice(0, 8).arrayBuffer(); return true; } catch (e) { return false; } };
   async function open(source) {
     const isFile = typeof source !== 'string';
     /* a file that is not a TIFF fails here with a message of the library ("Invalid byte order value"); the pages say it plainly */
@@ -136,6 +137,9 @@
       tiff = isFile ? await GeoTIFF.fromBlob(source) : await GeoTIFF.fromUrl(source, { allowFullFile: false });
       img = await tiff.getImage(0);
     } catch (e) {
+      /* a file the browser can no longer read is not "not a GeoTIFF": a file that was just saved is often touched once
+         more by other software, and the browser then refuses the copy it was handed. Choosing it again reads it. */
+      if (isFile && !(await readable(source))) { const er = new Error(PV.UNREADABLE); er.unreadable = true; throw er; }
       const err = new Error(isFile ? 'This is not a GeoTIFF. Use a .tif or .tiff file.' : 'This address does not give a GeoTIFF the page can read (' + ((e && e.message) || e) + '). It needs a .tif or .tiff file on a server that allows range requests and CORS.');
       err.notTiff = true; throw err;
     }

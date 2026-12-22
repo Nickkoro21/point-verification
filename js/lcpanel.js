@@ -259,5 +259,5 @@
     if (U.c.busy && U.c.abort) { Object.assign(U.c, { quiet: true, busy: false, prog: null }); U.c.abort.abort(); }
   }
 
-  PV.lcpanel = { entry, wire, isOpen, stopBuild, compareTop, compareEntry, wireCompare, cardShown, clearCompare, isRecordMap, recSource, _U: U, _paint: paint };
+  PV.lcpanel = { entry, wire, isOpen, stopBuild, compareTop, compareEntry, wireCompare, cardShown, clearCompare, isRecordMap, recSource, loadRecordMap, _U: U, _paint: paint };
 })();

@@ -196,7 +196,8 @@
       const doneAll = !c.allLeft;
       h += '<h3>AI labels: ' + c.allDone + ' of ' + c.all + ' points</h3><div class="pbar aibar"><i style="width:' + Math.round((100 * c.allDone) / Math.max(1, c.all)) + '%"></i></div>' +
         '<p class="muted">' + esc(AI.model(AI.settings.model).name) + ', ' + AI.effortOf() + ' effort · interpreter id <b class="nowrap">' + esc(S.id) + '</b> · ' + AI.money(S.cost) + ' spent</p>' +
-        '<div class="airow"><button class="btn pri" id="aiDlLabels">Download labels</button><button class="btn" id="aiDlRecord">Download record</button></div>' +
+        '<div class="airow"><button class="btn pri" id="aiDlAll">Download all (3 files)</button></div>' +   // labels, record and trace: the trace belongs to the run
+        '<div class="airow aione"><span class="muted">Single files:</span><button class="btn sm" id="aiDlLabels" aria-label="Download labels">Labels</button><button class="btn sm" id="aiDlRecord" aria-label="Download record">Record</button><button class="btn sm" id="aiDlTrace" aria-label="Download trace">Trace</button></div>' +
         '<p class="muted">Next: open these labels and a person\'s labels in <a href="compare.html" target="_blank" rel="noopener">Compare</a> to see how often they agree.</p>';
       if (!doneAll) h += '<div class="aisep"></div><p><b>Continue with the remaining ' + c.allLeft + (c.allLeft === 1 ? ' point' : ' points') + '</b></p>' + estimateLine(c.allLeft) + '<button class="btn" id="aiContinue">Continue</button>';
     }
@@ -229,11 +230,11 @@
       connect(k);
     });
     on('aiForget', 'onclick', () => { if (RUN().state().phase === 'running') RUN().pause('Paused: the key was removed.'); AI.forget(); ui.keyMsg = ''; ui.edit = false; render(); PV.toast('The key is removed from this tab.'); });
-    on('aiTrace', 'onclick', () => {
-      if (H() && RUN().params && RUN().params()) return RUN().download('trace');
-      PV.download(JG() ? JG().traceName() : 'point-verification_ai_trace.jsonl', AI.traceText(), 'application/x-ndjson');
+    on('aiTrace', 'onclick', (e) => {
+      if (H() && RUN().params && RUN().params()) return RUN().download('trace', e.currentTarget);
+      PV.save(e.currentTarget, [{ name: JG() ? JG().traceName() : 'point-verification_ai_trace.jsonl', text: AI.traceText(), mime: 'application/x-ndjson' }]);
     });
-    on('aiChatTrace', 'onclick', () => PV.download('point-verification_assistant_trace.jsonl', AI.traceText('chat'), 'application/x-ndjson'));
+    on('aiChatTrace', 'onclick', (e) => PV.save(e.currentTarget, [{ name: 'point-verification_assistant_trace.jsonl', text: AI.traceText('chat'), mime: 'application/x-ndjson' }]));
     on('aiChange', 'onclick', () => { startEdit(); render(); });
     on('aiChange2', 'onclick', () => { startEdit(); render(); const c = $('aiCap'); if (c) c.focus(); });
     on('aiDone', 'onclick', () => {
@@ -271,8 +272,10 @@
     on('aiContinue', 'onclick', () => RUN().start({}));
     on('aiPause', 'onclick', () => RUN().pause());
     on('aiResume', 'onclick', () => RUN().resume());
-    on('aiDlLabels', 'onclick', () => RUN().download('labels'));
-    on('aiDlRecord', 'onclick', () => RUN().download('record'));
+    on('aiDlAll', 'onclick', (e) => RUN().download('all', e.currentTarget));
+    on('aiDlLabels', 'onclick', (e) => RUN().download('labels', e.currentTarget));
+    on('aiDlRecord', 'onclick', (e) => RUN().download('record', e.currentTarget));
+    on('aiDlTrace', 'onclick', (e) => RUN().download('trace', e.currentTarget));
   }
   async function connect(k) {
     const btn = $('aiConnect'); if (btn) { btn.disabled = true; btn.textContent = 'Checking…'; }

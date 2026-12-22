@@ -522,7 +522,9 @@ const canonSha = (polys) => sha(Buffer.from(canonText(polys), 'utf8'));
   check(polys.length === 4 && polys[3].ring.length === 4 && !(await T(p)).drawing, 'a double-click whose second click lands 6 px from the first closes the polygon with 4 corners, not 5');
   /* leaving the page: asked while drawn polygons are not saved */
   const leave = () => E(p, '(() => { const e = new Event("beforeunload", { cancelable: true }); window.dispatchEvent(e); return e.defaultPrevented; })()');
-  check(await leave(), 'leaving the page with a drawn polygon not saved asks first (beforeunload)');
+  /* since 0.4.5 leaving also asks whenever a map is open (js/sample.js, leaveWhy): 'polygons' while drawn polygons are not saved, 'work' otherwise */
+  const why = () => E(p, 'PV._smp.leaveWhy()');
+  check(await leave() && await why() === 'polygons', 'leaving the page with a drawn polygon not saved asks first (beforeunload)');
   /* the question before a file replaces them: Keep, then Replace */
   await (await p.$('#afile')).uploadFile(cpG); await W(p, '!PV.smpState.aoiBusy && !!document.getElementById("adAsk")'); await sleep(150);
   check(await txt(p, 'adAsk') === '4 polygons drawn here are not saved. Replace them with the 3 polygons of gdal_copy_aoi.gpkg?ReplaceKeep the drawn ones' && JSON.stringify(await visPri(p)) === '["Continue"]', 'opening a file over polygons not saved asks first: "' + (await txt(p, 'adAsk')) + '"');
@@ -531,13 +533,13 @@ const canonSha = (polys) => sha(Buffer.from(canonText(polys), 'utf8'));
   await (await p.$('#afile')).uploadFile(cpG); await W(p, '!PV.smpState.aoiBusy && !!document.getElementById("adRepl")'); await sleep(150);
   await p.click('#adRepl'); await W(p, '!!PV.smpState.drawn.src'); await settle(p);
   st = await E(p, '({ n: PV.smpState.drawn.polys.length, names: PV.smpState.drawn.polys.map((q) => q.name), match: PV.smpState.drawn.src.match, sum: PV.smpState.drawn.sum, saved: PV.smpState.drawn.src.version })');
-  check(st.n === 3 && JSON.stringify(st.names) === JSON.stringify(NAMES.map((n) => n[0])) && st.match === true && st.sum === sum && st.saved === ver && !(await leave()),
-    'Replace: the GeoPackage written again by GDAL opens with names and the same checksum, read from the metadata GDAL keeps; nothing is left to lose on leaving');
+  check(st.n === 3 && JSON.stringify(st.names) === JSON.stringify(NAMES.map((n) => n[0])) && st.match === true && st.sum === sum && st.saved === ver && await why() === 'work',
+    'Replace: the GeoPackage written again by GDAL opens with names and the same checksum, read from the metadata GDAL keeps; no polygon is left to lose on leaving (the page asks only because a map is open)');
   /* Delete on a selected polygon asks "Delete polygon N", Enter answers */
   await p.click('#adSel2'); await sleep(150); await p.keyboard.press('Delete'); await sleep(200);
   check(await E(p, 'document.activeElement.id === "adDelYes" && document.getElementById("adDelYes").textContent === "Delete polygon 3"'), 'Delete on a selected polygon asks "Delete polygon 3", with the focus on that button');
   await p.keyboard.press('Enter'); await settle(p);
-  check(await E(p, 'PV.smpState.drawn.polys.length === 2') && await leave(), 'Enter deletes it; the change is not saved, so leaving the page asks first');
+  check(await E(p, 'PV.smpState.drawn.polys.length === 2') && await leave() && await why() === 'polygons', 'Enter deletes it; the change is not saved, so leaving the page asks first');
   /* overlapping polygons, one partly and one wholly outside the map, edges on the pixel-centre lines of the map */
   const R4 = [[P(0.05, 0.1), P(0.45, 0.1), P(0.45, 0.5), P(0.05, 0.5)], [P(0.3, 0.3), P(0.6, 0.3), P(0.6, 0.7), P(0.3, 0.7)], [P(0.8, 0.6), P(1.2, 0.6), P(1.2, 0.9), P(0.8, 0.9)], [P(1.3, 0.2), P(1.5, 0.2), P(1.5, 0.4)]];
   await E(p, (rs) => { const D = PV.smpState.drawn; D.polys.length = 0; rs.forEach((r, i) => D.polys.push({ name: 'P' + (i + 1), note: '', ring: PV.aoidraw.normalise(r) })); PV._smp.drawTool().setPolys(D.polys); D.dirty = true; return PV._smp.applyDrawn(); }, R4);
@@ -558,8 +560,8 @@ const canonSha = (polys) => sha(Buffer.from(canonText(polys), 'utf8'));
   const rec7 = JSON.parse(fs.readFileSync(f7.json, 'utf8')), d7 = rec7.aoi.drawn, inside7 = await E(p, 'PV.smpState.classes.reduce((a, c) => a + c.area, 0)');
   const note7 = rec7.notes.find((n) => /overlap/.test(n)) || '';
   check(JSON.stringify(d7.overlaps) === '[[1,2]]' && JSON.stringify(d7.outside_map) === '[3,4]' && Math.abs(d7.map_area_inside_ha * 1e4 - inside7) < 1 && d7.map_area_inside_ha < d7.total_area_ha &&
-    note7 === 'Polygons 1 and 2 overlap, so that total counts the shared ground twice; polygon 4 lies outside the map; polygon 3 lies partly outside the map. The map inside the polygons covers ' + haText(inside7).replace(' ha', '') + ' ha; a place inside two polygons counts once.' && !(await leave()),
-    'record: overlaps [[1,2]], outside_map [3,4], the map inside ' + d7.map_area_inside_ha + ' ha of ' + d7.total_area_ha + ' ha drawn, and the note "' + note7 + '"; the record holds the polygons, so leaving no longer asks');
+    note7 === 'Polygons 1 and 2 overlap, so that total counts the shared ground twice; polygon 4 lies outside the map; polygon 3 lies partly outside the map. The map inside the polygons covers ' + haText(inside7).replace(' ha', '') + ' ha; a place inside two polygons counts once.' && await why() === '',   // '': the four files of step 6 are downloaded and nothing changed since, so leaving asks nothing (0.4.5)
+    'record: overlaps [[1,2]], outside_map [3,4], the map inside ' + d7.map_area_inside_ha + ' ha of ' + d7.total_area_ha + ' ha drawn, and the note "' + note7 + '"; the record holds the polygons and the four files are downloaded, so leaving no longer asks');
   const plan7 = await E(p, '[...document.querySelector("#pframe").contentDocument.querySelectorAll("table.kv tr")].map((tr) => tr.textContent).find((x) => /^Area of interest/.test(x))');
   check(/^Area of interestdrawn on the map, 4 polygons, [\d,.]+ ha \([\d,.]+ ha of the map inside them; see the notes\)$/.test(plan7), 'sampling plan: "' + plan7 + '"');
   await p.close();

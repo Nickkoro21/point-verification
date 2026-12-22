@@ -843,10 +843,12 @@
     /* the interpreters cannot choose the points' system, so a project carries only a system the coordinator chose */
     if (!S.pointsCrs || S.pointsCrs.missingDef || !S.crsConfirmed) { PV.toast('Choose the points coordinate system in step 3 first.'); return; }
     const pr = Object.assign(projectObject(), { for_role: 'interpreter', made_by: { role: 'coordinator', browser: browserMark() } });
-    try { localStorage.setItem('pv1:lastProject', JSON.stringify(pr)); } catch (e) { /* storage full: the file is what counts */ }
     /* an image from Find imagery names its sensor in the file name (js/stac.js), so two projects on the same points do not share it */
     const tag = S.R.source && PV.stac && PV.stac.sensorTag ? PV.stac.sensorTag(S.R.source) : '';
-    PV.download(S.P.name.replace(/\.[^.]+$/, '') + (tag ? '_' + tag : '') + '_project.json', JSON.stringify(pr, null, 2), 'application/json');
+    /* the file holds the moment it was made: the same settings are the same file, and a second click saves no second copy.
+       The browser remembers the project of the file that was saved, so that file opens for its coordinator again. */
+    PV.save($('psave'), [{ name: S.P.name.replace(/\.[^.]+$/, '') + (tag ? '_' + tag : '') + '_project.json', text: JSON.stringify(pr, null, 2), mime: 'application/json', same: JSON.stringify(pr, (k, v) => (k === 'created' ? undefined : v)) }])
+      .then((r) => { if (r.saved.length) { try { localStorage.setItem('pv1:lastProject', JSON.stringify(pr)); } catch (e) { /* storage full: the file is what counts */ } } });
   }
   function applyProject(pr) {
     if (!pr || pr.kind !== 'point-verification-project') throw new Error('This is not a Point Verification project file.');
@@ -1429,11 +1431,12 @@
   /* every saved project and label of this page, the AI interpreter's included, and the mark of this browser in its project
      files (after Delete all, a project file saved here earlier opens for an interpreter, as on a shared computer it should);
      the page preferences (background map, closed guidance boxes, AI settings) stay, and so do the decisions of Resolve
-     disagreements, which belong to compare.html */
+     disagreements, which belong to compare.html, and the saved work of sample.html and compare.html (js/session.js),
+     which those pages forget themselves */
   function savedKeys() {
     const keys = [];
     try { for (let i = 0; i < localStorage.length; i++) keys.push(localStorage.key(i)); } catch (err) { return []; }
-    return keys.filter((k) => /^pv1:/.test(k) && !/^pv1:(guide:|basemap$|aiset$|aiOut$|adj:|aitrace:judge:)/.test(k));
+    return keys.filter((k) => /^pv1:/.test(k) && !/^pv1:(guide:|basemap$|aiset$|aiOut$|adj:|aitrace:judge:|sess:)/.test(k));   // sess: the saved work of sample.html and compare.html, forgotten on those pages
   }
   function deleteAllSaved() {
     savedKeys().forEach((k) => { try { localStorage.removeItem(k); } catch (err) { /* blocked */ } });
@@ -1629,12 +1632,15 @@
       catch (err) { $('projErr').textContent = /JSON/.test(err.message) ? 'This is not a Point Verification project file.' : err.message; }
       e.target.value = '';
     };
-    $('dlcsv').onclick = () => { PV.download(baseName() + '_labels.csv', labelsCsv(), 'text/csv;charset=utf-8'); markExported(); };
+    /* the export screen: Download all saves the labels and the record; the record holds the moment of the export, so the same labels are the same record */
+    const exportFiles = () => { const csv = labelsCsv(); return { csv: { name: baseName() + '_labels.csv', text: csv, mime: 'text/csv;charset=utf-8' }, json: { name: baseName() + '_record.json', text: recordJson(), mime: 'application/json', same: csv } }; };
+    $('dlall').onclick = (e) => { const F = exportFiles(); PV.save(e.currentTarget, [F.csv, F.json]); markExported(); };
+    $('dlcsv').onclick = (e) => { PV.save(e.currentTarget, [exportFiles().csv]); markExported(); };
     /* leaving the labelling screen with labels that were never exported: a short reminder (they stay in this browser) */
     const remind = () => { const ie = S.storeKey && readIndex()[S.storeKey]; if ($('s-label').classList.contains('on') && ie && ie.since_export > 0) PV.toast('Your labels stay in this browser. Export them at the end of each sitting.', 4500); };
     document.querySelectorAll('#s-label [data-go="setup"]').forEach((b) => b.addEventListener('click', remind, true));
     $('brand').addEventListener('click', remind, true);
-    $('dljson').onclick = () => PV.download(baseName() + '_record.json', recordJson(), 'application/json');
+    $('dljson').onclick = (e) => PV.save(e.currentTarget, [exportFiles().json]);
     wireLabelling();
     window.addEventListener('beforeunload', (e) => { if ($('s-label').classList.contains('on')) { e.preventDefault(); e.returnValue = ''; } });
     renderStart();

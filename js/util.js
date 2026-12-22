@@ -3,7 +3,7 @@
   'use strict';
   const PV = (window.PV = window.PV || {});
 
-  PV.VERSION = '0.4.4';
+  PV.VERSION = '0.4.5';
   PV.APP = 'Point Verification';
   PV.REPO = 'https://github.com/Nickkoro21/point-verification';
 
@@ -58,8 +58,72 @@
 
   PV.toast = function (msg, ms) {
     const t = PV.$('toast'); if (!t) return;
-    t.textContent = msg; t.classList.add('on');
+    t.textContent = msg; t.classList.remove('up'); t.classList.add('on');
     clearTimeout(PV._tt); PV._tt = setTimeout(() => t.classList.remove('on'), ms || 2200);
+  };
+  PV.toastOff = function () { const t = PV.$('toast'); if (t) t.classList.remove('on'); clearTimeout(PV._tt); };   // what the toast said no longer holds
+
+  /* Every download button saves through PV.save: a toast names the file, the button shows a check mark for a few
+     seconds, and the same file is not saved a second time within that time (a second click says "Already saved").
+       btn    the button that was pressed (or null)
+       files  [{ name, text, mime, same }], saved one after the other. same: what makes two saves the same file; without
+              it the name and the text itself. Give it for a file whose text holds the moment of the export.
+       opts   { say(names): the words of the toast when something was saved, what: the files in two words ("draft files"),
+                ms: how long the toast stays }
+     Returns a promise of { saved: [names], skipped: [names] }. Several files may make the browser ask once to allow it.
+     The toast of several files is one short line without their names (the buttons and the text of the step name them). */
+  PV.SAVE_GUARD_MS = 5000;
+  PV.SAVE_SEVERAL = 'If the browser asks, allow it.';
+  const lastSave = new Map();
+  const sameKey = (f) => {
+    if (f.same != null) return f.name + '|' + f.same;
+    const t = String(f.text); let h = 2166136261;
+    for (let i = 0; i < t.length; i++) h = Math.imul(h ^ t.charCodeAt(i), 16777619);      // every character: a file that changed is a new file
+    return f.name + '|' + t.length + '|' + (h >>> 0);
+  };
+  PV.save = function (btn, files, opts) {
+    opts = opts || {};
+    const now = Date.now(), todo = [], skipped = [];
+    for (const [k, t] of lastSave) if (now - t >= PV.SAVE_GUARD_MS) lastSave.delete(k);
+    for (const f of files) { const k = sameKey(f); if (lastSave.has(k)) skipped.push(f.name); else { lastSave.set(k, now); todo.push(f); } }
+    const names = todo.map((f) => f.name);
+    const k = skipped.length;
+    let say = !names.length ? 'Already saved: ' + (k === 1 ? skipped[0] : 'these ' + k + ' files')
+      : opts.say ? opts.say(names)
+      : names.length === 1 ? 'Saved: ' + names[0] + (k ? '. The other ' + (k === 1 ? 'file was' : k + ' were') + ' already saved.' : '')
+      : 'Saved ' + names.length + ' ' + (opts.what || 'files') + ' to your downloads folder.' + (k ? ' ' + (k === 1 ? 'One was' : k + ' were') + ' already saved.' : '');
+    /* several files at once: the browser may ask once to allow it, and the page cannot see the answer. Said the first time. */
+    if (names.length > 1 && !opts.say && !PV._saidSeveral) { PV._saidSeveral = true; say += ' ' + PV.SAVE_SEVERAL; }
+    PV.toast(say, opts.ms || (names.length > 1 ? 5000 : 3500));
+    /* the toast never lies over the button that was pressed (its check mark is the other sign): it moves to the top */
+    const tEl = PV.$('toast');
+    if (btn && tEl && btn.getBoundingClientRect) {
+      const a = tEl.getBoundingClientRect(), b = btn.getBoundingClientRect();
+      if (a.width && b.width && a.left < b.right + 8 && a.right > b.left - 8 && a.top < b.bottom + 8 && a.bottom > b.top - 8) tEl.classList.add('up');
+    }
+    if (btn && names.length) {
+      btn.classList.add('dl-ok');
+      clearTimeout(btn._savedT); btn._savedT = setTimeout(() => btn.classList.remove('dl-ok'), PV.SAVE_GUARD_MS);
+    }
+    const out = { saved: names, skipped };
+    if (todo.length) PV.download(todo[0].name, todo[0].text, todo[0].mime);      // the first one inside the click itself
+    if (todo.length < 2) return Promise.resolve(out);
+    return new Promise((done) => todo.slice(1).forEach((f, i, rest) => setTimeout(() => { PV.download(f.name, f.text, f.mime); if (i === rest.length - 1) done(out); }, (i + 1) * 250)));
+  };
+  /* Print the document of a preview frame. The browser names the PDF after the title of the printed document, so the
+     title is set to the name the file should get and put back when the print window closes. */
+  PV.printFrame = function (frame, title) {
+    const w = frame && frame.contentWindow; if (!w) return;
+    const d = w.document;
+    if (title) {
+      if (!w._pvBack) {                                     // a print still open keeps the title it will put back
+        const old = d.title;
+        w._pvBack = () => { w.removeEventListener('afterprint', w._pvBack); w._pvBack = null; d.title = old; };
+        w.addEventListener('afterprint', w._pvBack);
+      }
+      d.title = title;
+    }
+    w.focus(); w.print();
   };
 
   PV.fmt = function (v, unit) {
@@ -98,6 +162,22 @@
     return [a[0] - 360 * k, a[1], a[2] - 360 * k, a[3]];
   };
   PV.crossesAntimeridian = (a) => !!a && (a[0] < -180 || a[2] > 180 || a[2] <= a[0]);
+
+  /* A file the browser can no longer read is not a wrong file. A file that was just saved is often touched once more by
+     other software (a security scan); the browser then refuses the copy it was handed, and choosing the file again
+     reads it. PV.readAgain reads with fn(file); a refused file is asked once more from its handle, where there is one. */
+  PV.UNREADABLE = 'The browser could not read this file just now. Choose it again.';
+  PV.unreadable = (e) => !!e && (e.unreadable === true || e.name === 'NotReadableError');
+  PV.readAgain = async function (file, handle, fn) {
+    try { return await fn(file); }
+    catch (e) {
+      if (!PV.unreadable(e)) throw e;
+      let f = null;
+      if (handle && handle.getFile) { try { f = await handle.getFile(); } catch (x) { f = null; } }
+      if (f) { try { return await fn(f); } catch (e2) { if (!PV.unreadable(e2)) throw e2; } }
+      const er = new Error(PV.UNREADABLE); er.unreadable = true; throw er;
+    }
+  };
 
   PV.readFileText = (file) => file.text();
   PV.readFileBuf = (file) => file.arrayBuffer();

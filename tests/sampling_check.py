@@ -11,8 +11,10 @@
 #   is not needed. Their checksum is computed here from the canonical geometry "pv-aoi-1", their areas with pyproj Geod.
 #   With --aoi, a GeoJSON or GeoPackage saved by "Save the polygons" must hold the same geometry (same checksum).
 # Needs numpy, GDAL, pyproj and scipy (the Python of ArcGIS Pro has them). Exit code 1 when a check fails.
-import argparse, csv, hashlib, json, math, re, sys
+import argparse, csv, hashlib, json, math, os, re, sys
 import numpy as np
+
+os.environ.setdefault("GDAL_PAM_ENABLED", "NO")   # reading the demo files must not leave .aux.xml files next to them
 
 R_AUTHALIC = 6371007.181      # sphere with the surface area of the WGS 84 ellipsoid: pixel areas in degrees up to 0.4.0
 WGS84_A, WGS84_F = 6378137.0, 1 / 298.257223563   # from 0.4.1 the page uses the exact area on the WGS 84 ellipsoid

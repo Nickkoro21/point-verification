@@ -330,11 +330,12 @@
     });
   }
   const sha = (t) => PV.sha256(new TextEncoder().encode(t));
-  async function download(kind) {
+  /* kind: 'labels', 'record', 'trace' or 'all'. The record holds the moment of the export, so the same labels and requests are the same record. */
+  async function download(kind, btn) {
     const f = await files();
-    if (kind === 'labels') PV.download(f.base + '_labels.csv', f.csv, 'text/csv;charset=utf-8');
-    else if (kind === 'record') PV.download(f.base + '_record.json', f.record, 'application/json');
-    else if (kind === 'trace') PV.download(f.base + '_trace.jsonl', f.trace, 'application/x-ndjson');
+    const F = { labels: { name: f.base + '_labels.csv', text: f.csv, mime: 'text/csv;charset=utf-8' }, record: { name: f.base + '_record.json', text: f.record, mime: 'application/json', same: stats.requests + '|' + f.csv },
+      trace: { name: f.base + '_trace.jsonl', text: f.trace, mime: 'application/x-ndjson' } };
+    return PV.save(btn || null, kind === 'all' ? [F.labels, F.record, F.trace] : F[kind] ? [F[kind]] : []);
   }
 
   PV.aiInterp = {

@@ -268,10 +268,12 @@
   }
   async function save(R) {
     if (UI.busy || !R) return;
+    /* the copy of this raster was saved a moment ago: a second click saves no second file (as PV.save in js/util.js) */
+    if (UI.last && UI.lastR === R && Date.now() - UI.lastAt < (PV.SAVE_GUARD_MS || 5000)) { PV.toast('Already saved: ' + UI.last.name, 3500); return; }
     UI.busy = true; UI.err = ''; UI.f = 0; paintAll();
     try {
       const out = await write(R, { onProgress: (f) => { UI.f = f; const el = document.querySelectorAll('.pv-savecopy [role=status]'); el.forEach((x) => (x.textContent = 'Saving a copy… ' + Math.round(100 * f) + ' %')); } });
-      UI.last = out;
+      UI.last = out; UI.lastR = R; UI.lastAt = Date.now();
       download(out.name, out.blob);
       PV.toast('Copy saved: ' + out.name + '. It opens in step 1 like any GeoTIFF.', 6000);
     } catch (e) {

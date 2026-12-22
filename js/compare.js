@@ -19,7 +19,7 @@
   const S = {
     step: 0, visited: new Set([0]),
     map: null, mapErr: '', mapCrs: null, mapBusy: false,
-    labels: [], records: [], labelsErr: '', labelsNote: '', pointsCrs: null, pointsCrsUser: null, swap: false, swapUser: null,
+    labels: [], records: [], labelsErr: '', labelsNote: '', labelsSel: null, pointsCrs: null, pointsCrsUser: null, swap: false, swapUser: null,
     pts: [], refClasses: [], recordClasses: null, issues: {},
     sample: { state: 'idle' },
     codeNames: {}, nameSrc: {}, namesFrom: '', mapping: {}, mapHow: {}, mappingConfirmed: false, reviewed: {}, overlapShare: 0, presetOn: false, recNames: 'auto',
@@ -28,6 +28,10 @@
     model: null, html: ''
   };
   PV.cmpState = S;
+  /* the work of this page as the browser keeps it (js/session.js): the id of the session, the handles of its files, the
+     text of labels made here (Resolve disagreements), and a session that is being continued (resume) */
+  const SS = PV.session, PAGE = 'compare';
+  const SES = { id: SS.newId(), handles: { map: null, files: {} }, made: {}, hDirty: false, resume: null, t: 0 };
   let token = 0;
 
   /* ---------------------------------------------- derived ---------------------------------------------- */
@@ -206,14 +210,27 @@
 
   /* ---------------------------------------------- loading ---------------------------------------------- */
   async function openMap(file, opts) {
-    S.mapErr = ''; S.mapBusy = true; if (PV.lcpanel) PV.lcpanel.clearCompare(); rerender();
+    opts = opts || {};
+    let RS = SES.resume;
+    const want = RS && RS.data.map && RS.data.map.kind === 'file' && !RS.got.map ? RS.data.map : null;   // a saved session waits for its map (see "the work kept in this browser")
+    if (RS && !want) { resumeStop(); RS = null; }             // another map opened by hand while a session was coming back: this is new work
+    const sameHandle = S.map && S.map.file === file ? SES.handles.map : null;   // the same file read again (another layer)
+    S.mapErr = ''; S.mapBusy = true; if (RS) RS.msg = ''; if (PV.lcpanel) PV.lcpanel.clearCompare(); rerender();
+    let M = null, err = '';
     try {
       const isTif = /\.tiff?$/i.test(file.name);
-      const M = isTif ? await MC.openRaster(file) : await MC.openVector(file, opts);
-      M.file = file;
-      setMap(M);
-    } catch (e) { S.map = null; S.mapCrs = null; S.mapErr = e.message || String(e); }
-    S.mapBusy = false; rerender();
+      M = await PV.readAgain(file, opts.handle, async (f) => { const m = isTif ? await MC.openRaster(f) : await MC.openVector(f, want && want.layer && !opts.layer ? { layer: want.layer } : opts); m.file = f; return m; });
+    } catch (e) { err = e.message || String(e); }
+    if (SES.resume !== RS) { S.mapBusy = false; return; }      // the session was dropped while the file was read
+    if (want && !(M && SS.sameFile(want, fileId(M)))) {         // not the map of the saved session: nothing changes
+      S.mapBusy = false; RS.msg = M ? notTheFile(file.name, want, 'map') : file.name + ' could not be read' + (err === PV.UNREADABLE ? ' just now. Choose it again.' : ': ' + err);
+      rerender(); return;
+    }
+    if (M) { SES.handles.map = opts.handle || sameHandle || (want && RS.handles && RS.handles.map) || null; SES.hDirty = true; setMap(M); }
+    else { S.map = null; S.mapCrs = null; S.mapErr = err; }
+    S.mapBusy = false;
+    if (want) { RS.got.map = true; await resumeTry(); return; }
+    rerender();
     ensureContentSha();
   }
   function setMap(M) {
@@ -222,7 +239,12 @@
     invalidateSample(); invalidateAreas();
   }
   /* a ready land cover map built again from the sampling record (js/lcpanel.js) */
-  function useMap(M) { S.mapErr = ''; setMap(M); rerender(); }
+  function useMap(M) {
+    const RS = SES.resume;
+    S.mapErr = ''; SES.handles.map = null; SES.hDirty = true; setMap(M);
+    if (RS && RS.data.map && RS.data.map.kind === 'ready') { RS.got.map = true; resumeTry(); return; }   // the map of a session that is coming back
+    rerender();
+  }
   /* "Build overviews" (js/overviews.js): offered for a raster map too large to count or draw as it is */
   const needsOvr = () => { const M = S.map, R = M && M.kind === 'raster' ? M.R : null; return !!R && R.W * R.H > MC.AREA_MAX_PIXELS && !R.ovr.some((o) => o.img.getWidth() * o.img.getHeight() <= MC.AREA_MAX_PIXELS); };
   const canOvr = () => !!(PV.overviews && S.map && S.map.kind === 'raster' && PV.overviews.can(S.map.R));
@@ -234,6 +256,7 @@
       if (S.map !== M0 || M0.R !== R0 || C.R.fingerprint !== R0.fingerprint) return false;
       const measure = S.areasState === 'toolarge';
       Object.assign(M0, { R: C.R, name: C.name, size: C.size, sha256: C.sha256, file, contentSha: out.contentSha, builtFrom: R0.name });
+      SES.handles.map = null; SES.hDirty = true;            // the map is the copy now, which the browser saved to the downloads: no handle to it
       S.mapSeq++; invalidateAreas();
       if (measure && S.design === 'strat') { S.areaSource = 'computed'; computeAreas(); } else rerender();
       return true;
@@ -294,22 +317,35 @@
       for (const q of pairs) if (!q.L.record && q.r.id == null) { q.L.record = q.r; q.r.id = q.L.interp; }
     }
   }
-  async function addLabelFiles(files) {
-    S.labelsErr = ''; S.labelsNote = '';
-    const errs = [], notes = [];
+  /* Selections are read one after the other, so the messages of a selection are those of its own files (a slow selection
+     no longer writes over a later one). files: File objects, or { file, handle } from js/session.js. opts.made: labels made
+     on this page (Resolve disagreements), which no file on the disk holds. */
+  let fileQueue = Promise.resolve();
+  function addLabelFiles(files, opts) {
+    const list = Array.from(files || []).map((x) => (x && x.file ? x : { file: x, handle: null }));
+    const p = fileQueue.then(() => (SES.resume ? resumeFiles(list, opts || {}) : addFilesNow(list, opts || {})));
+    fileQueue = p.catch((e) => { console.error(e); });
+    return p;
+  }
+  async function addFilesNow(list, opts) {
+    S.labelsErr = ''; S.labelsNote = ''; S.labelsSel = null;
+    const errs = [], notes = [], extra = [];                // extra: files of the app that this step does not need, left out without a warning
+    const keep = (it, sha, text) => { if (it.handle) { SES.handles.files[sha] = it.handle; SES.hDirty = true; } if (opts.made || it.made) SES.made[sha] = text; };
     let labelsChanged = false;                    // a sampling record or its points file leaves the labels, and what was read for them, as they are
     let samplingSet = false;                      // a new sampling record can name the map codes (step 4)
-    for (const file of files) {
+    for (const it of list) {
+      const file = it.file;
       try {
-        const buf = await file.arrayBuffer(), text = new TextDecoder('utf-8').decode(buf).replace(/^﻿/, '');
+        const buf = await PV.readAgain(file, it.handle, (f) => f.arrayBuffer()), text = new TextDecoder('utf-8').decode(buf).replace(/^﻿/, '');
         const sha = await PV.sha256(buf);
         if (/\.(geo)?json$/i.test(file.name)) {
           const obj = JSON.parse(text);
-          if (obj && obj.kind === SAMPLING_KIND) { setSampling(file, sha, obj); samplingSet = true; continue; }
+          if (obj && obj.kind === 'point-verification-project') { extra.push(file.name + ' (a project file of the labelling page)'); continue; }
+          if (obj && obj.kind === SAMPLING_KIND) { setSampling(file, sha, obj); samplingSet = true; keep(it, sha, text); continue; }
           if (obj && obj.type === 'FeatureCollection') {
             const props = (obj.features || []).map((ft) => (ft && ft.properties) || {});
             if (!props.length || props[0].point_id == null || !('stratum_code' in props[0])) throw new Error('this GeoJSON is not the points file of a sample (its features need point_id and stratum_code)');
-            setSamplePoints(file, sha, 'GeoJSON', props); continue;
+            setSamplePoints(file, sha, 'GeoJSON', props); keep(it, sha, text); continue;
           }
           if (!obj || obj.kind !== 'point-verification-record' || !obj.project) throw new Error('not a project record (the *_record.json of an export) and not a sampling record (*_sampling.json)');
           const pj = obj.project;
@@ -321,12 +357,13 @@
           const run = (o) => (o.ai && o.ai.started_utc) || '';
           S.records = S.records.filter((r) => r.sha256 !== sha && !(r.obj.interpreter_id === obj.interpreter_id && run(r.obj) === run(obj)));
           S.records.push({ name: file.name, size: file.size, sha256: sha, obj, id: null });
+          keep(it, sha, text);
           continue;
         }
         const res = Papa.parse(text, { header: true, skipEmptyLines: 'greedy', dynamicTyping: false });
         const f = res.meta.fields || [];
-        if (!f.includes('label') && f.includes('point_id') && f.includes('stratum_code')) { setSamplePoints(file, sha, 'CSV', res.data); continue; }
-        if (!f.includes('label') && f.includes('point_id') && f.includes('x') && f.includes('y') && f.includes('backup')) throw new Error('this is the points file for interpreters, which leaves out the map class. Add the full points file of the sample here (*_sample.csv or *_sample.geojson)');
+        if (!f.includes('label') && f.includes('point_id') && f.includes('stratum_code')) { setSamplePoints(file, sha, 'CSV', res.data); keep(it, sha, text); continue; }
+        if (!f.includes('label') && f.includes('point_id') && f.includes('x') && f.includes('y') && f.includes('backup')) { errs.push({ interp: file.name }); continue; }   // the points file for interpreters: said below, once every file is read
         labelsChanged = true;
         for (const need of ['point_id', 'label', 'x', 'y']) if (!f.includes(need)) throw new Error('no "' + need + '" column; use the labels CSV exported by Point Verification');
         const ids = Array.from(new Set(res.data.map((r) => String(r.interpreter_id || '').trim())));
@@ -352,9 +389,14 @@
         const old = S.labels.filter((x) => x.sha256 === sha || (x.name === file.name && x.fileInterp === interp && (!/^ai-/.test(interp) || sharesLabels(x, L))));
         if (old.length) { S.labels = S.labels.filter((x) => !old.includes(x)); notes.push(file.name + ' (' + interp + ') replaced the ' + (old[0].sha256 === sha ? 'same file opened before' : 'file of the same name and interpreter opened before') + '.'); }
         S.labels.push(L);
+        keep(it, sha, text);
       } catch (e) { errs.push((file.name + ': ' + (e.message || e)).replace(/[.\s]*$/, '.')); }
     }
-    S.labelsErr = errs.join(' '); S.labelsNote = notes.join(' ');
+    /* the points file for interpreters leaves out the map class: an error that says which file to add, unless that file is open */
+    const said = errs.map((e) => (typeof e === 'string' ? e : S.samplingPts ? (extra.push(e.interp + ' (the points file for interpreters; the full points file is open)'), '') :
+      e.interp + ': this is the points file for interpreters, which leaves out the map class. Add the full points file of the sample here (*_sample.csv or *_sample.geojson).')).filter(Boolean);
+    S.labelsErr = said.join(' '); S.labelsNote = notes.join(' ');
+    S.labelsSel = { n: list.length, bad: said.length, extra };
     if (labelsChanged) derive();
     else if (samplingSet) rematch();
     rerender();
@@ -383,7 +425,9 @@
     S.samplingPts = { name: file.name, size: file.size, sha256: sha, format, rows: m };
     S.model = null; S.html = '';
   }
+  const selGone = () => { S.labelsErr = ''; S.labelsNote = ''; S.labelsSel = null; };   // the user changed the list: what an earlier selection said no longer describes it
   function removeSampling(what) {
+    selGone();
     if (what === 'record') { S.sampling = null; if (S.areaSource === 'record') S.areaSource = 'computed'; if (S.designFrom === 'record') S.designFrom = 'user'; if (dropRecordNames()) rematch(); }
     else S.samplingPts = null;
     S.model = null; S.html = ''; rerender();
@@ -477,7 +521,7 @@
     return out;
   }
 
-  function removeLabels(i) { const L = S.labels[i]; S.labels.splice(i, 1); if (L.record) S.records = S.records.filter((r) => r !== L.record); derive(); rerender(); }
+  function removeLabels(i) { const L = S.labels[i]; selGone(); S.labels.splice(i, 1); if (L.record) S.records = S.records.filter((r) => r !== L.record); derive(); rerender(); }
 
   async function runSample() {
     if (!S.map || !S.mapCrs || S.mapCrs.missingDef || !S.pointsCrs || S.pointsCrs.missingDef || !S.pts.length) return;
@@ -721,12 +765,226 @@
   }
   const blocking = () => checks().some((c) => c.st === 'fail' || c.st === 'pend');
   function renderChecks() {
+    saveSoon();                                            // what the user set is kept in this browser (see below)
     let g = '';
     $('checkList').innerHTML = checks().map((c) => {
       const head = c.g !== g ? '<div class="ckgroup">' + c.g + '</div>' : ''; g = c.g;
       const ic = { pass: '✓', warn: '!', fail: '✕', pend: '·' }[c.st];
       return head + '<div class="ck ' + c.st + '"><span class="ic" aria-label="' + c.st + '">' + ic + '</span><div class="t"><b>' + esc(c.t) + '</b>' + (c.d ? '<div class="d">' + esc(c.d) + '</div>' : '') + '</div></div>';
     }).join('');
+  }
+
+  /* ---------------------------------------------- the work kept in this browser ----------------------------------------------
+     From the moment a map or a file of step 2 is open, what the user set is written to this browser after every change
+     (js/session.js): the files by name and checksum, the coordinate system and axis choices, the class names and the
+     mapping with its confirmation, the design and the source of the areas, and the warnings that were accepted. The
+     files are not kept, except labels made here (Resolve disagreements), which no file holds. The decisions of
+     Resolve were already kept (js/ai_judge.js): they return as soon as the same labels files are open. */
+  const fileId = (M) => ({ sha256: M.sha256, size: M.size, fingerprint: M.kind === 'raster' ? M.R.fingerprint : null });
+  const notTheFile = (got, want, what) => (want.builtFrom && got === want.builtFrom ? got + ' is the file the copy was made from. Open the copy with overviews, ' + want.name + ', which the browser saved to your downloads.'
+    : got + ' is not the ' + what + ' of the saved session' + (got === want.name ? ': it has the same name but other contents.' : '. Open ' + want.name + '.'));
+  const userCrs = (c) => (c && /set by you/.test(c.source || '') ? { code: c.code || null, def: c.def || null, name: c.name || '', units: c.units || '', source: c.source } : null);
+  const ROLE = { labels: 'Labels', record: 'Project record', sampling: 'Sampling record', points: 'Sample points' };
+  const MADE_MAX = 400000;                                  // characters of labels made here that a session keeps
+  function sessionFiles() {
+    const one = (role, x) => { const o = { role, name: x.name, size: x.size, sha256: x.sha256 }, t = SES.made[x.sha256]; if (t != null) { if (t.length <= MADE_MAX) o.text = t; else o.made = true; } return o; };   // made: made here, too long to keep
+    return S.labels.map((L) => one('labels', L)).concat(S.records.map((r) => one('record', r)), S.sampling ? [one('sampling', S.sampling)] : [], S.samplingPts ? [one('points', S.samplingPts)] : []);
+  }
+  function saveSession() {
+    const M = S.map, files = sessionFiles();
+    if (SES.resume || S.mapBusy || (!M && !files.length)) return;   // nothing to keep yet, or a session is still coming back
+    const data = {
+      v: 1, app_version: PV.VERSION, step: S.step, visited: Array.from(S.visited),
+      map: !M ? null : M.source ? { kind: 'ready', name: M.name }
+        : { kind: 'file', name: M.name, size: M.size, sha256: M.sha256 == null ? null : M.sha256, type: M.kind, fingerprint: M.kind === 'raster' ? M.R.fingerprint : null, layer: M.layer || null, classField: M.classField || null,
+          contentSha: /^[0-9a-f]{64}$/.test(M.contentSha || '') && M.builtFrom ? M.contentSha : null, builtFrom: M.builtFrom || null },
+      mapCrs: userCrs(S.mapCrs), files,
+      pointsCrsUser: S.pointsCrsUser || null, swapUser: S.swapUser,
+      codeNames: S.codeNames, nameSrc: S.nameSrc, namesFrom: S.namesFrom, presetOn: S.presetOn, recNames: S.recNames,
+      mapping: S.mapping, mapHow: S.mapHow, mappingConfirmed: S.mappingConfirmed, reviewed: S.reviewed,
+      design: S.design, designFrom: S.designFrom, areaSource: S.areaSource, typed: S.typed, areasMeasured: !!S.areas, warnAck: S.warnAck
+    };
+    const n = S.labels.length;
+    if (!SS.put(PAGE, { id: SES.id, updated: new Date().toISOString(), title: M ? M.name : files[0].name, step: S.step, sub: n ? plural(n, 'interpreter') : 'no labels yet', data })) return;
+    SS.claim(PAGE, SES.id);                                   // one tab per session (js/session.js)
+    if (SES.hDirty) {
+      SES.hDirty = false;
+      const h = {}; files.forEach((x) => { if (SES.handles.files[x.sha256]) h[x.sha256] = SES.handles.files[x.sha256]; });
+      SS.saveHandles(PAGE, SES.id, { map: SES.handles.map, files: h });
+    }
+  }
+  const saveSoon = () => { clearTimeout(SES.t); SES.t = setTimeout(saveSession, 400); };
+  window.addEventListener('pagehide', () => { clearTimeout(SES.t); saveSession(); });
+  /* leaving the page asks first from the moment a file is open: a reload closes the files, and "Continue where you left
+     off" has to open them again */
+  const leaveWhy = () => (S.map || S.labels.length || S.sampling || S.samplingPts ? 'work' : '');
+  window.addEventListener('beforeunload', (e) => { if (leaveWhy()) { e.preventDefault(); e.returnValue = ''; } });
+
+  /* "Continue": the session e comes back. The click is what lets the browser ask to read the remembered files. */
+  async function resumeStart(e) {
+    const RS = (SES.resume = { id: e.id, data: e.data, got: {}, staged: new Map(), msg: '', busy: '', handles: null, filesIn: false, running: false, triedReady: false, asking: false });
+    try {
+      S.step = 0; rerender();
+      RS.handles = await SS.loadHandles(PAGE, e.id);
+      if (SES.resume !== RS) return;
+      await resumeOpen();
+    } catch (err) { resumeBroken(RS, err); }
+  }
+  /* a saved session this page cannot read (damaged): it is dropped, and the page goes on with what is open */
+  function resumeBroken(RS, err) {
+    console.warn('saved session', err);
+    if (SES.resume !== RS) return;
+    SES.resume = null; rerender();
+    PV.toast('This saved session cannot be read. Forget it under "Saved in this browser".', 7000);
+  }
+  const stagedAll = (RS) => RS.data.files.every((x) => x.text != null || RS.staged.has(x.sha256));
+  /* The remembered files, as far as the browser lets the page read them. The browser asks about each file, and asking
+     needs a click that is a few seconds old at most: every question is put here, at once, before any file is read. */
+  async function resumeOpen() {
+    const RS = SES.resume; if (!RS || RS.asking) return;
+    const d = RS.data, h = RS.handles || {}, ask = [];
+    if (h.map && !RS.got.map && d.map && d.map.kind === 'file') ask.push({ h: h.map, map: true });
+    for (const x of d.files) { const hd = h.files && h.files[x.sha256]; if (hd && x.text == null && !RS.staged.has(x.sha256)) ask.push({ h: hd }); }
+    if (!ask.length) { await resumeTry(); return; }
+    RS.asking = true; RS.msg = ''; RS.busy = 'Opening the remembered files…'; rerender();
+    let rs;
+    try { rs = await SS.openHandles(ask.map((a) => a.h)); } finally { RS.asking = false; RS.busy = ''; }
+    if (SES.resume !== RS) return;
+    const got = [];
+    for (let i = 0; i < ask.length; i++) {
+      if (!rs[i].file) continue;
+      if (ask[i].map) { await openMap(rs[i].file, { handle: ask[i].h }); if (SES.resume !== RS) return; }
+      else got.push({ file: rs[i].file, handle: ask[i].h });
+    }
+    const mapMsg = RS.msg;                                    // what openMap said about the map
+    if (got.length) await addLabelFiles(got); else await resumeTry();
+    /* said last, so that the files that did come back do not take the message away */
+    const msg = [mapMsg, SES.resume === RS ? RS.msg : '', SS.handlesMsg(rs.filter((r) => !r.file))].filter((t, i, a) => t && a.indexOf(t) === i).join(' ');
+    if (SES.resume === RS && msg !== RS.msg) { RS.msg = msg; rerender(); }
+  }
+  /* files chosen while a session is coming back: each must be one of its files, by its SHA-256 */
+  /* files that step 2 leaves out without an error are no error while a session comes back either: a project file of the
+     labelling page (it lies between the record and the sampling record in a folder, so a selection takes it along), and
+     the points file for interpreters when the session has the full points file */
+  async function notNeeded(file, RS) {
+    try {
+      if (/\.json$/i.test(file.name) && file.size < 5e6) { const o = JSON.parse(await file.text()); return !!o && o.kind === 'point-verification-project'; }
+      if (/\.csv$/i.test(file.name) && RS.data.files.some((q) => q.role === 'points')) {
+        const f = (await file.slice(0, 4000).text()).split(/\r?\n/)[0].toLowerCase().split(/[,;\t]/).map((v) => v.trim().replace(/^"|"$/g, ''));
+        return !f.includes('label') && !f.includes('stratum_code') && ['point_id', 'x', 'y', 'backup'].every((k) => f.includes(k));
+      }
+    } catch (e) { /* not such a file: said like any other */ }
+    return false;
+  }
+  async function resumeFiles(list) {
+    const RS = SES.resume; if (!RS) return;
+    const bad = [];
+    for (const it of list) {
+      let sha = '', unread = false;
+      try { sha = await PV.sha256(await PV.readAgain(it.file, it.handle, (f) => f.arrayBuffer())); } catch (e) { sha = ''; unread = PV.unreadable(e); }
+      const x = RS.data.files.find((q) => q.sha256 === sha && q.text == null);
+      if (x) RS.staged.set(sha, it);
+      else if (!unread && await notNeeded(it.file, RS)) continue;      // left out in step 2 without an error: here too
+      else bad.push(unread ? it.file.name + ' could not be read just now. Choose it again.'
+        : RS.data.files.some((q) => q.name === it.file.name) ? it.file.name + ' has the same name as a file of the saved session but other contents.' : it.file.name + ' is not a file of the saved session.');
+    }
+    if (SES.resume !== RS) return;
+    RS.msg = bad.join(' ');
+    await resumeTry();
+  }
+  /* while files of the session are missing, the page shows the step of the next one (the step that is open stays if it
+     waits for a file itself) */
+  function stepOfMissing(RS) {
+    const needMap = !!RS.data.map && RS.data.map.kind === 'file' && !RS.got.map, needFiles = !stagedAll(RS);
+    if ((S.step === 0 && needMap) || (S.step === 1 && needFiles)) return;
+    if (needMap) S.step = 0; else if (needFiles) S.step = 1;
+  }
+  /* called whenever a file of the session arrived: once all are here, they go in together in the saved order */
+  async function resumeTry() { const RS = SES.resume; if (!RS) return; try { await resumeSteps(RS); } catch (err) { resumeBroken(RS, err); } }
+  async function resumeSteps(RS) {
+    if (RS.running) return;
+    const d = RS.data;
+    if (!stagedAll(RS)) { stepOfMissing(RS); rerender(); return; }
+    RS.running = true;
+    try {
+      if (!RS.filesIn && d.files.length) {
+        RS.busy = 'Reading the files…'; rerender();
+        await addFilesNow(d.files.map((x) => (x.text != null ? { file: new File([x.text], x.name, { type: 'text/csv' }), handle: null, made: true } : RS.staged.get(x.sha256))), {});
+        if (SES.resume !== RS) return;
+      }
+      RS.filesIn = true; RS.busy = '';
+      if (d.map && !S.map) {                                 // the map is still missing
+        if (d.map.kind === 'ready' && !RS.triedReady && PV.lcpanel && PV.lcpanel.recSource(S)) { RS.triedReady = true; S.step = 0; rerender(); PV.lcpanel.loadRecordMap(); }   // built again from the sampling record; useMap() comes back here
+        else { stepOfMissing(RS); rerender(); }
+        return;
+      }
+      await resumeFinish(RS);
+    } finally { RS.running = false; }
+  }
+  /* everything is open: the choices of the user go back in, in the order the page itself would make them */
+  async function resumeFinish(RS) {
+    const d = RS.data, M = S.map;
+    if (M) {
+      RS.busy = 'Reading the map class at the points…'; rerender();
+      if (M.kind === 'vector' && d.map.classField && M.fields.includes(d.map.classField)) M.classField = d.map.classField;
+      if (!M.source && d.mapCrs) S.mapCrs = d.mapCrs;
+      if (!M.source && M.kind === 'raster' && d.map.contentSha && !M.contentSha) { M.contentSha = d.map.contentSha; M.builtFrom = d.map.builtFrom || null; }   // a copy with overviews built here
+    }
+    S.pointsCrsUser = d.pointsCrsUser || null; S.swapUser = d.swapUser == null ? null : !!d.swapUser;
+    if (S.labels.length) derive();
+    if (M) {
+      await ensureContentSha();
+      while (S.map === M && M.shaBusy) await new Promise((r) => setTimeout(r, 60));
+      if (SES.resume !== RS) return;
+      if (S.labels.length) await runSample();
+      if (SES.resume !== RS) return;
+    }
+    S.design = d.design || ''; S.designFrom = d.designFrom || ''; S.areaSource = d.areaSource || 'computed'; S.typed = Object.assign({}, d.typed);
+    if (M && S.mapCrs && d.areasMeasured) { RS.busy = 'Measuring the class areas…'; await computeAreas(); S.areaSource = S.areasState === 'toolarge' ? 'typed' : d.areaSource || 'computed'; }
+    if (SES.resume !== RS) return;
+    /* a session saved before the map class was read at the points holds no names and no matches: the ones the page made
+       just now (names of the sampling record, matches by name) stay, as in a visit without a reload */
+    const had = Object.keys(d.mapping || {}).length > 0 || Object.keys(d.codeNames || {}).length > 0;
+    if (S.sample.state === 'done' && had) {
+      S.codeNames = Object.assign({}, d.codeNames); S.nameSrc = Object.assign({}, d.nameSrc); S.namesFrom = d.namesFrom || ''; S.presetOn = !!d.presetOn; S.recNames = d.recNames || 'auto';
+      const ok = (t) => t === KEEP || t === EXCLUDE || S.refClasses.includes(t);
+      S.mapping = {}; S.mapHow = {};
+      for (const c of allCodes()) { const t = (d.mapping || {})[c]; S.mapping[c] = t && ok(t) ? t : ''; S.mapHow[c] = S.mapping[c] ? (d.mapHow || {})[c] || '' : ''; }
+      S.reviewed = Object.assign({}, d.reviewed);
+      S.mappingConfirmed = !!d.mappingConfirmed && Object.keys(codesAtPoints()).every((c) => S.mapping[c]);
+    }
+    S.warnAck = d.warnAck || ''; S.model = null; S.html = '';
+    S.labelsErr = ''; S.labelsNote = ''; S.labelsSel = null;
+    const mine = await SS.claim(PAGE, RS.id);                 // false: another tab works on this session
+    if (SES.resume !== RS) return;
+    if (mine) SES.id = RS.id; else SES.hDirty = true;
+    SES.resume = null;
+    S.visited = new Set((d.visited || []).concat([0])); S.step = Math.max(0, Math.min(STEPS.length - 1, Math.floor(+d.step) || 0));
+    rerender();
+    PV.toast(mine ? 'Everything is restored.' : 'Everything is restored. This session is open in another tab too: this tab saves its own copy.', mine ? 4000 : 9000);
+  }
+  /* the session that was coming back is left as it is saved; the page goes on with what is open */
+  function resumeStop() { SES.resume = null; }
+  /* the top of a step: the bar of a session that is coming back, or the card of a saved one while nothing is open */
+  function sessTop() {
+    const RS = SES.resume;
+    if (RS) {
+      const d = RS.data, items = [];
+      if (d.map) items.push({ label: 'Map', name: d.map.name, ok: !!RS.got.map || (d.map.kind === 'ready' && !!S.map), auto: d.map.kind === 'ready',
+        where: d.map.kind === 'ready' ? 'built again from the sampling record' : d.map.builtFrom ? 'in step 1 (the copy with overviews, saved to your downloads)' : 'in step 1',
+        okText: d.map.kind === 'file' && !d.map.sha256 ? 'open, checked by its grid and size' : 'open' });
+      d.files.forEach((x) => items.push({ label: ROLE[x.role] || 'File', name: x.name, ok: x.text != null || RS.staged.has(x.sha256), where: x.made ? 'in step 2 (the decided labels, as you downloaded them in Resolve)' : 'in step 2', okText: x.text != null ? 'made here, kept in this browser' : 'open' }));
+      const h = RS.handles || {};
+      return SS.barHtml({ title: 'Continue the saved comparison.', items, busy: RS.busy, msg: RS.msg,
+        canOpen: !!((h.map && !RS.got.map && d.map && d.map.kind === 'file') || d.files.some((x) => x.text == null && !RS.staged.has(x.sha256) && h.files && h.files[x.sha256])) });
+    }
+    return S.step === 0 && !S.map && !S.mapBusy && !sessionFiles().length ? SS.cardHtml(PAGE, 'the labels you decided in Resolve') : '';
+  }
+  function wireSess() {
+    SS.wireCard(PAGE, resumeStart, rerender);
+    const on = (id, fn) => { const e = $(id); if (e) e.onclick = fn; };
+    on('sessOpen', () => resumeOpen());
+    on('sessStop', () => { resumeStop(); rerender(); });
   }
 
   /* ---------------------------------------------- rendering ---------------------------------------------- */
@@ -749,7 +1007,9 @@
     if ($('fw')) $('fw').onclick = () => { S.step++; renderStep(); };
     /* the "What goes here" box opens the step, under its heading and introduction */
     const lead = $('stepBody').querySelector('h2 + p.sub') || $('stepBody').querySelector('h2');
-    if (lead) lead.insertAdjacentHTML('afterend', PV.guide.box(Object.assign({ page: GPAGE, step: S.step, name: STEPS[S.step] }, G[S.step])));
+    if (lead) lead.insertAdjacentHTML('afterend', PV.guide.box(Object.assign({ page: GPAGE, step: S.step, name: STEPS[S.step], shut: !!SES.resume }, G[S.step])));
+    $('stepBody').insertAdjacentHTML('afterbegin', sessTop());   // the card of a saved session, or the bar of one that is coming back
+    wireSess();
     (WIRE[S.step] || (() => {}))();
     renderChecks();
     window.scrollTo(0, 0);
@@ -775,13 +1035,6 @@
   }
   /* systems the points can take from an open file: the map of step 1 (see crsCandidates in js/app.js) */
   const pointsCrsCands = () => (S.map && S.mapCrs ? PV.crs.candidates([{ crs: S.mapCrs, from: S.map.name }]) : []);
-  function dropZone(zoneId, inputId, onFiles) {
-    const z = $(zoneId), inp = $(inputId); if (!z || !inp) return;
-    inp.onchange = () => inp.files.length && onFiles(Array.from(inp.files));
-    z.ondragover = (e) => { e.preventDefault(); z.classList.add('over'); };
-    z.ondragleave = () => z.classList.remove('over');
-    z.ondrop = (e) => { e.preventDefault(); z.classList.remove('over'); if (e.dataTransfer.files.length) onFiles(Array.from(e.dataTransfer.files)); };
-  }
   const sizeText = (b) => (b == null ? '' : b >= 1e9 ? (b / 1e9).toFixed(2) + ' GB' : b >= 1e6 ? (b / 1e6).toFixed(1) + ' MB' : b >= 1e3 ? (b / 1e3).toFixed(1) + ' kB' : b + ' B');
   const swatch = (code) => { const c = S.map && S.map.palette && S.map.palette[code]; return c ? '<i class="sw" style="background:' + c + '"></i>' : ''; };
 
@@ -826,7 +1079,7 @@
       let h = '<h2>Reference labels</h2><p class="sub muted">The labels CSV of each interpreter, as exported by Point Verification. Add the matching project record (<code>*_record.json</code>) as well when you have it: it carries the seed, the class list and the coordinate system of the points. If the points were made with "Design a sample", add its sampling record (<code>*_sampling.json</code>) too.</p>' +
         '<div class="drop" id="ldrop"><label class="btn' + (S.labels.length ? '' : ' pri') + '" for="lfile">Choose labels and records</label><input type="file" id="lfile" accept=".csv,.json,.geojson" multiple hidden>' +
         '<span class="muted">several files at once, or drop them here</span></div>';
-      if (S.labelsErr) h += '<div class="err">' + esc(S.labelsErr) + '</div>';
+      h += selNote();
       let sp = '';
       if (S.sampling || S.samplingPts) {
         const R = S.sampling, P = S.samplingPts, o = R && R.obj, d = o && o.design;
@@ -943,12 +1196,19 @@
       const bad = checks().filter((c) => c.st === 'fail' || c.st === 'pend');
       if (bad.length) return h + '<p class="sub muted">The report opens when every check is settled.</p><div class="note warn"><b>Still open:</b><ul class="open">' + bad.map((c) => '<li>' + esc(c.g) + ': ' + esc(c.t) + '</li>').join('') + '</ul></div>';
       h += '<p class="sub muted">What you see below is what prints. In the print window choose A4 and "Save as PDF" to keep it as a file; switch the browser\'s own headers and footers off, the report has its own.</p>' +
-        incompleteNote() + warnRow() + '<div class="rbar"><button class="btn pri" id="rprint">Print or save as PDF</button><button class="btn" id="rhtml">Download the report (HTML)</button><button class="btn" id="rcsv">Download the tables (CSV)</button>' +
-        (S.labels.length > 1 ? '<button class="btn" id="rdis">Download the disagreements (CSV)</button>' : '') + '</div>' +
+        incompleteNote() + warnRow() + exportBar() +
         '<div class="note" id="rwait">Drawing the map figure…</div><iframe id="rframe" class="rframe" title="Report preview"></iframe>';
       return h;
     }
   ];
+
+  /* what the last selection left out, said as the result of that selection: it goes with the next selection and with Remove */
+  function selNote() {
+    const L = S.labelsSel; let h = '';
+    if (S.labelsErr) h += '<div class="err" id="lerr">' + (L && L.bad ? '<b>' + (L.n === 1 ? 'The file you chose was not used.' : L.bad === L.n ? 'None of the ' + L.n + ' files you chose was used.' : L.bad + ' of the ' + L.n + ' files you chose ' + (L.bad === 1 ? 'was' : 'were') + ' not used.') + '</b> ' : '') + esc(S.labelsErr) + '</div>';
+    if (L && L.extra.length) h += '<p class="muted" id="lextra">Left out, not needed here: ' + esc(L.extra.join('; ')) + '.</p>';
+    return h;
+  }
 
   function mapSvg() {
     const K = S.sample, b = S.map.kind === 'raster' ? S.map.R.bbox : S.map.bbox;
@@ -965,14 +1225,14 @@
 
   const WIRE = [
     () => {
-      dropZone('mdrop', 'mfile', (f) => openMap(f[0]));
+      SS.wireFiles($('mdrop'), $('mfile'), (f) => openMap(f[0].file, { handle: f[0].handle }), { types: SS.TYPES.map, id: 'pv-map' });
       if (PV.lcpanel) PV.lcpanel.wireCompare({ S, addFiles: addLabelFiles, useMap, rerender });   // "Load the map of the sampling record"
       wireCrs('m1', (c) => { S.mapCrs = c; invalidateSample(); invalidateAreas(); });
       if ($('mfield')) $('mfield').onchange = (e) => { S.map.classField = e.target.value; S.codeNames = {}; S.nameSrc = {}; S.namesFrom = ''; S.presetOn = false; S.mapping = {}; S.mapHow = {}; S.reviewed = {}; invalidateSample(); invalidateAreas(); rerender(); };
       if ($('mlayer')) $('mlayer').onchange = (e) => openMap(S.map.file, { layer: e.target.value });
     },
     () => {
-      dropZone('ldrop', 'lfile', addLabelFiles);
+      SS.wireFiles($('ldrop'), $('lfile'), addLabelFiles, { multiple: true, types: SS.TYPES.labels, id: 'pv-labels' });
       wireCrs('p2', (c) => { S.pointsCrsUser = c; derive(); }, pointsCrsCands());
       document.querySelectorAll('[data-rm]').forEach((b) => (b.onclick = () => removeLabels(+b.dataset.rm)));
       if ($('pswap')) $('pswap').onchange = (e) => { S.swapUser = e.target.checked; derive(); rerender(); };
@@ -995,7 +1255,7 @@
     },
     async () => {
       if (!$('rframe')) return;
-      if ($('wack')) $('wack').onchange = (e) => { S.warnAck = e.target.checked ? warnSig() : ''; S.model = null; rerender(); };
+      if ($('wack')) $('wack').onchange = (e) => { S.warnAck = e.target.checked ? warnSig() : ''; S.model = null; PV.toastOff(); rerender(); };   // a toast about draft files does not stay over the final report
       const my = ++reportToken;
       S.html = '';
       await ensureFigure();
@@ -1014,10 +1274,9 @@
       }
       if ($('rwait')) $('rwait').remove();
       $('rframe').srcdoc = S.html;
-      $('rprint').onclick = () => { const w = $('rframe').contentWindow; w.focus(); w.print(); };
-      $('rhtml').onclick = () => PV.download(S.model.meta.stem + '_ACCURACY_REPORT.html', S.html, 'text/html;charset=utf-8');
-      $('rcsv').onclick = () => PV.download(S.model.meta.stem + '_TABLES.csv', RP.tablesCsv(S.model), 'text/csv;charset=utf-8');
-      if ($('rdis')) $('rdis').onclick = () => PV.download(S.model.meta.stem + '_DISAGREEMENTS.csv', RP.disagreementsCsv(S.model), 'text/csv;charset=utf-8');
+      $('rprint').onclick = () => PV.printFrame($('rframe'), reportTitle());      // the PDF is named like the other files
+      const dl = (id, keys) => { if ($(id)) $(id).onclick = (e) => { const F = reportFiles(); PV.save(e.currentTarget, keys.filter((k) => F[k]).map((k) => F[k]), { what: S.model.meta.draft ? 'draft files' : 'files' }); }; };
+      dl('rall', ['html', 'csv', 'dis']); dl('rhtml', ['html']); dl('rcsv', ['csv']); dl('rdis', ['dis']);
     }
   ];
 
@@ -1145,8 +1404,25 @@
     const w = warnList(); if (!w.length) return '';
     const ok = !isDraft();
     return '<div class="confirmrow" id="wrow" style="margin:0 0 14px"><label class="tog" style="margin:0"><input type="checkbox" id="wack"' + (ok ? ' checked' : '') + '> I have read the ' + plural(w.length, 'warning') + ' in the checks and accept ' + (w.length === 1 ? 'it' : 'them') + ' for this report</label>' +
-      '<span class="muted">' + (ok ? 'Accepted. The warnings are listed under "Notes" in the report.' + (RP.unfinished(S.labels).length ? ' The "Incomplete" mark stays until the labelling is finished.' : '') : (RP.unfinished(S.labels).length ? 'Until you tick this, page 1 of the report also says they are not accepted.' : 'Until you tick this, every page carries a "Draft" watermark.') + ' The warnings are listed under "Notes" in the report.') + '</span></div>';
+      '<span class="muted">' + (ok ? 'Accepted. The warnings are listed under "Notes" in the report.' + (RP.unfinished(S.labels).length ? ' The "Incomplete" mark stays until the labelling is finished.' : '') : (RP.unfinished(S.labels).length ? 'Until you tick this, page 1 of the report also says they are not accepted.' : 'Until you tick this, every page carries a "Draft" watermark and the files are named DRAFT.') + ' The warnings are listed under "Notes" in the report.') + '</span></div>';
   }
+  /* The files of step 6. While the warnings are not accepted the report is a draft: the buttons say so and the names end
+     in _DRAFT, so a draft is never taken for the final report. One primary button: Download all, once the report is
+     final; none while it is a draft, so that the tick above is what the eye meets first. */
+  function exportBar() {
+    const dr = isDraft(), n = S.labels.length > 1 ? 3 : 2, w = dr ? 'draft ' : '';
+    const one = (id, what) => { const t = (dr ? 'Draft ' + what : what.charAt(0).toUpperCase() + what.slice(1)); return '<button class="btn sm" id="' + id + '" aria-label="Download the ' + w + what + '">' + t + '</button>'; };
+    return '<div class="rbar"><button class="btn' + (dr ? '' : ' pri') + '" id="rall">Download all (' + n + ' ' + w + 'files)</button><button class="btn" id="rprint">' + (dr ? 'Print or save the draft as PDF' : 'Print or save as PDF') + '</button></div>' +
+      '<div class="rbar one"><span class="muted">Single files:</span>' + one('rhtml', 'report (HTML)') + one('rcsv', 'tables (CSV)') + (S.labels.length > 1 ? one('rdis', 'disagreements (CSV)') : '') + '</div>';
+  }
+  function reportFiles() {
+    const st = S.model.meta.stem, d = S.model.meta.draft ? '_DRAFT' : '';
+    const F = { html: { name: st + '_ACCURACY_REPORT' + d + '.html', text: S.html, mime: 'text/html;charset=utf-8' }, csv: { name: st + '_TABLES' + d + '.csv', text: RP.tablesCsv(S.model), mime: 'text/csv;charset=utf-8' } };
+    if (S.labels.length > 1) F.dis = { name: st + '_DISAGREEMENTS' + d + '.csv', text: RP.disagreementsCsv(S.model), mime: 'text/csv;charset=utf-8' };
+    return F;
+  }
+  /* the title of the printed report, which the browser gives to the PDF: <map>_<date>_ACCURACY_REPORT */
+  const reportTitle = () => S.model.meta.stem + '_ACCURACY_REPORT' + (S.model.meta.draft ? '_DRAFT' : '');
   /* labelling not finished: what is missing and how to finish; the report is marked Incomplete whatever is accepted */
   function incompleteNote() {
     const inc = RP.unfinished(S.labels); if (!inc.length) return '';
@@ -1220,7 +1496,7 @@
     renderStep();
     PV.guide.history();                                   // Back and Forward of the browser move between the steps
   }
-  PV._cmp = { S, openMap, addLabelFiles, runSample, computeAreas, checks, blocking, buildReport, ensureFigure, samplingFit, recordAreas, isDraft, refreshMapping, usable, recordNames, unfinished: () => RP.unfinished(S.labels), goStep: (i) => { S.step = i; renderStep(); },
+  PV._cmp = { S, SES, saveSession, resumeStart, reportFiles, reportTitle, openMap, addLabelFiles, runSample, computeAreas, checks, blocking, buildReport, ensureFigure, samplingFit, recordAreas, isDraft, refreshMapping, usable, recordNames, unfinished: () => RP.unfinished(S.labels), goStep: (i) => { S.step = i; renderStep(); },
     steps: STEPS, specs: () => guideSpecs() };                     // for the assistant (js/ai_chat.js)
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
 })();

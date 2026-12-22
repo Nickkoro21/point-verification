@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Point Verification: blind point labelling for accuracy assessment</title>
+<title>Point Verification: point labelling for accuracy assessment</title>
 <meta name="description" content="Free, open-source, browser-only tool to label reference points on your own imagery, blind and reproducible, for map accuracy assessment.">
 <link rel="icon" href="assets/rsgis_icon.png">
 <link rel="stylesheet" href="vendor/leaflet-1.9.4.css">
@@ -15,7 +15,7 @@
 <body>
 <header class="app">
   <img class="icon" src="assets/rsgis_icon.png" alt="">
-  <div class="wm" id="brand" role="link" tabindex="0" title="Back to the start page"><b>Point Verification</b><span>blind point labelling for accuracy assessment</span></div>
+  <div class="wm" id="brand" role="link" tabindex="0" title="Back to the start page"><b>Point Verification</b><span>Point labelling for accuracy assessment</span></div>
   <a href="https://rsgis.aegean.gr/" target="_blank" rel="noopener" class="grpl" style="margin-left:auto"><img class="grp" src="assets/rsgis_logo.png" alt="Remote Sensing and GIS research group, Department of Geography, University of the Aegean"></a>
 </header>
 <noscript><div class="note fail" style="margin:20px">Point Verification needs JavaScript.</div></noscript>
@@ -199,7 +199,7 @@
       <div class="stat"><div class="n num" id="dh">0</div><div class="muted">with high confidence</div></div>
       <div class="stat"><div class="n num" id="dl">0</div><div class="muted">with low confidence, worth a second look</div></div>
     </div>
-    <div class="foot" style="margin:0 0 16px"><button class="btn pri" id="dlcsv">Download labels (CSV)</button><button class="btn" id="dljson">Download project record (JSON)</button><button class="btn" data-go="label">Back to labelling</button></div>
+    <div class="foot" style="margin:0 0 16px"><button class="btn pri" id="dlall">Download all (2 files)</button><button class="btn" id="dlcsv">Download labels (CSV)</button><button class="btn" id="dljson">Download project record (JSON)</button><button class="btn" data-go="label">Back to labelling</button></div>
     <h3 style="margin-bottom:6px">Preview of the CSV</h3>
     <pre class="csv num" id="csvprev"></pre>
   </div>

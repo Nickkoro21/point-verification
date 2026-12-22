@@ -83,8 +83,8 @@ const AUDIT = () => {
   await p.click('#draw'); await W(p, 'PV.smpState.draw.state === "done" || !!document.getElementById("sfew")', 180000);
   if (await p.$('#sfew')) { await screen(p, 'step 6, a class is short', 'Take fewer in that class only'); await p.click('#sfew'); await W(p, 'PV.smpState.draw.state === "done" && !!PV.smpState.out', 180000); }
   await sleep(400);
-  await screen(p, 'step 6, points drawn', 'Points for interpreters (CSV)');
-  check(await E(p, '["draw", "dcsv", "dgj", "djson", "dprint"].every((id) => { const b = document.getElementById(id); return !!b && !b.classList.contains("pri"); })'), 'step 6: Draw again and the other three downloads are plain buttons');
+  await screen(p, 'step 6, points drawn', 'Download all (4 files)');                 // since 0.4.5: one button saves the four files
+  check(await E(p, '["draw", "dint", "dcsv", "dgj", "djson", "dprint"].every((id) => { const b = document.getElementById(id); return !!b && !b.classList.contains("pri"); })'), 'step 6: Draw again, the four single files and the plan are plain buttons');
   await p.screenshot({ path: path.join(OUT, 'sample_step6.png') });
   await p.close();
 
@@ -113,7 +113,9 @@ const AUDIT = () => {
   await p.click('#dstrat'); await W(p, '!!PV._cmp.S.areas', 60000).catch(() => {}); await sleep(300);
   await screen(p, 'step 5, stratified', 'Continue');
   await step(p, 5); await W(p, 'PV.cmpState.html', 120000); await sleep(600);
-  await screen(p, 'step 6, report', 'Print or save as PDF');
+  await screen(p, 'step 6, report, warnings not accepted', null);                    // since 0.4.5: no primary button on a draft, the tick comes first
+  await p.click('#wack'); await W(p, 'PV.cmpState.html && !PV._cmp.isDraft()', 120000); await sleep(600);
+  await screen(p, 'step 6, report, warnings accepted', 'Download all (3 files)');
   await p.close();
 
   /* ---------- index.html ---------- */
@@ -159,7 +161,7 @@ const AUDIT = () => {
   const saved = await E(p, 'JSON.stringify(Object.values(PV.state.labels)[0] || null)');
   check(/"label":"Shrubland","confidence":"medium","note":"seen from the road"/.test(saved), 'Enter saves them: ' + saved);
   await E(p, 'document.querySelector("#s-label .rail [data-go=done]").click()'); await sleep(300);
-  await screen(p, 'export', 'Download labels (CSV)');
+  await screen(p, 'export', 'Download all (2 files)');                               // since 0.4.5: labels and record with one button
   await p.close();
 
   check(!errs.length, 'no page errors' + (errs.length ? ': ' + errs.slice(0, 4).join(' | ') : ''));

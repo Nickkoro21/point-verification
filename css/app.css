@@ -296,6 +296,8 @@ details.savedlist>p{margin:8px 0}
 .resumebar li{display:flex;gap:8px;align-items:center;padding:2px 0}
 .resumebar li .ic{width:18px;height:18px;border-radius:50%;display:grid;place-items:center;font-size:11px;font-weight:700;background:var(--haze);color:var(--muted)}
 .resumebar li.ok .ic{background:var(--passbg);color:var(--pass)}
+.resumebar li .lb,.resumebar li .muted{white-space:nowrap;flex:none}
+.resumebar li b{min-width:0;overflow-wrap:anywhere}
 .resumebar .row{margin-top:6px}
 
 /* done */
@@ -305,8 +307,16 @@ details.savedlist>p{margin:8px 0}
 .stat .n{font-size:30px;font-weight:700;color:var(--ink)}
 pre.csv{background:var(--white);border:1px solid var(--mist);border-radius:var(--r);padding:12px;overflow:auto;font-size:12.5px;line-height:1.55;max-height:320px}
 
-.toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--ink);color:#fff;padding:9px 16px;border-radius:var(--r);font-size:14px;z-index:20;display:none}
+.toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--ink);color:#fff;padding:9px 16px;border-radius:var(--r);font-size:14px;z-index:20;display:none;max-width:min(92vw,820px);overflow-wrap:anywhere}
 .toast.on{display:block}
+.toast.up{bottom:auto;top:18px}
+/* a download button just after it saved its file (PV.save in js/util.js): a check mark for a few seconds */
+.btn.dl-ok::before,.lnk.dl-ok::before{content:"\2713\00a0";font-weight:700}
+.btn.dl-ok:not(.pri){border-color:var(--pass);color:var(--pass)}
+/* the single files of an export step, under its Download all button */
+.rbar.one{align-items:center;gap:6px 8px;margin-top:-4px;font-size:13.5px}
+/* sample.html and compare.html: the card of a saved session, above the step (js/session.js) */
+.sess{margin:0 0 18px}
 
 /* setup step 1: "find free satellite imagery" (js/stacpanel.js). One panel, one stage at a time, in the style of "Prepare your files" */
 .lnk{border:0;background:none;padding:0;color:var(--deep);cursor:pointer;font-size:13.5px}

@@ -15,6 +15,7 @@
 .aicard p{margin:0 0 8px}
 .airow{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}
 .airow .inp[type=password]{flex:1;min-width:0}
+.airow.aione{gap:6px;margin-top:-2px;font-size:13.5px}
 .aiw{min-width:84px}
 .aiset{display:flex;gap:10px;align-items:center;justify-content:space-between;padding:8px 10px;background:var(--haze);border-radius:var(--r);margin-bottom:12px;font-size:13.5px;color:var(--ink)}
 .aiedit fieldset{border:0;padding:0;margin:0 0 6px}

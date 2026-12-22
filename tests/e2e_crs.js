@@ -52,7 +52,10 @@ fs.writeFileSync(DIR + '/labels_custom.csv', lab);
   /* everything else ready (classes, interpreter id, stretch), so only the coordinate system can block Start */
   async function finishSetup(p) {
     await step(p, 4); await (await p.$('#cfile')).uploadFile(CLS); await sleep(200);
-    await step(p, 5); await p.type('#iid', 'coord-01'); await W(p, 'PV.state.stretchState==="done"');
+    /* the step is drawn again when the stretch is ready: the id is typed after that, into the field that stays, and the
+       test looks that it arrived (on a busy disk the field found by the test was replaced before the first key) */
+    await step(p, 5); await W(p, 'PV.state.stretchState==="done"'); await sleep(250);
+    for (let k = 0; k < 3 && await E(p, 'PV.state.interp') !== 'coord-01'; k++) { await p.$eval('#iid', (e) => { e.value = ''; }); await p.type('#iid', 'coord-01'); await sleep(200); }
   }
 
   /* 1. crs column "custom": blocked until a choice, then typed EPSG:32635 */

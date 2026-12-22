@@ -29,6 +29,10 @@
     draw: { state: 'idle' }, out: null
   };
   PV.smpState = S;
+  /* the work of this page as the browser keeps it (js/session.js): the id of the session, the handles of its files, a
+     session that is being continued (resume) and a note about what came back differently */
+  const SS = PV.session, PAGE = 'sample';
+  const SES = { id: SS.newId(), handles: { map: null, aoi: null }, hDirty: false, resume: null, t: 0, note: '', saved: { json: null, keys: new Set() } };   // saved: the files of step 6 that were downloaded
   let token = 0, drawToken = 0;
   /* code -> every class this map has shown, as last set (name, colour, in the sample, expected accuracy). An area of
      interest drawn on the map changes with every corner: a class that it leaves out for a while comes back as it was. */
@@ -215,21 +219,36 @@
 
   /* ---------------------------------------------- loading ---------------------------------------------- */
   async function openMap(file, opts) {
+    opts = opts || {};
+    let RS = SES.resume;
+    const want = RS && RS.data.map.kind === 'file' && !RS.got.map ? RS.data.map : null;   // a saved session waits for its map (see "the work kept in this browser")
+    if (RS && !want) { resumeStop(); RS = null; }   // another map opened by hand while a session was coming back: this is new work
     if (PV.lcpanel) PV.lcpanel.stopBuild();   // a ready map still being built never replaces the file opened here
-    const built = !!(opts && opts.built);      // the copy with overviews of the map that was open: what the user set stays
-    gridCache = { M: null, g: null }; if (!built) seen = {};
-    S.mapErr = ''; S.mapBusy = true; rerender();
+    const built = !!opts.built;                // the copy with overviews of the map that was open: what the user set stays
+    const sameHandle = S.map && S.map.file === file ? SES.handles.map : null;   // the same file read again (another layer)
+    S.mapErr = ''; S.mapBusy = true; if (RS) RS.msg = ''; rerender();
+    let M = null, err = '';
     try {
       const isTif = /\.tiff?$/i.test(file.name);
-      const M = isTif ? await MC.openRaster(file) : await MC.openVector(file, opts);
-      M.file = file;
-      S.map = M; S.mapCrs = M.crs || null;
+      M = await PV.readAgain(file, opts.handle, async (f) => { const m = isTif ? await MC.openRaster(f) : await MC.openVector(f, want && want.layer && !opts.layer ? { layer: want.layer } : opts); m.file = f; return m; });
+    } catch (e) { err = e.message || String(e); }
+    if (SES.resume !== RS) { S.mapBusy = false; return; }                      // the session was dropped while the file was read
+    if (want && !(M && SS.sameFile(want, fileId(M)))) {                         // not the map of the saved session: nothing changes
+      S.mapBusy = false; RS.msg = M ? notTheFile(file.name, want, 'map') : file.name + ' could not be read' + (err === PV.UNREADABLE ? ' just now. Choose it again.' : ': ' + err);
+      rerender(); return;
+    }
+    gridCache = { M: null, g: null }; if (!built) seen = {};
+    if (M) {
+      S.map = M; S.mapCrs = M.crs || null; SES.handles.map = opts.handle || sameHandle || (want && RS.handles && RS.handles.map) || null; SES.hDirty = true;
       /* the copy with overviews of the map that was open (js/overviews.js): the same pixels, so the coordinate system set here stays */
       if (built && M.kind === 'raster') { M.contentSha = opts.built.sha; M.builtFrom = opts.built.from; if (opts.built.crs) S.mapCrs = opts.built.crs; }
       if (!(built && M.kind === 'raster')) { S.classes = []; S.preset = false; S.classList = null; S.design.custom = {}; S.design.nUser = null; S.design.mUser = null; S.carry = []; }
-      invalidateAreas();
-    } catch (e) { S.map = null; S.mapCrs = null; S.mapErr = e.message || String(e); invalidateAreas(); }
-    S.mapBusy = false; rerender();
+    } else { S.map = null; S.mapCrs = null; S.mapErr = err; }
+    if (!want) SES.note = '';
+    invalidateAreas();
+    S.mapBusy = false;
+    if (want) { RS.got.map = true; await resumeGo(); return; }
+    rerender();
     measure();
   }
   /* "Build overviews" for a raster map too large to read whole: the page goes on with the copy */
@@ -239,8 +258,9 @@
     use: async (file, out, R0) => { await openMap(file, { built: { sha: out.contentSha, from: R0.name, crs: S.mapCrs } }); return !!(S.map && S.map.builtFrom); } });
   /* a ready land cover map (js/lcpanel.js): taken like an opened file; an area file becomes the area of interest too */
   async function useReadyMap(M, aoiFile, keepAoi) {
+    if (SES.resume) resumeStop();              // a new map: the saved session that was coming back is left as it is
     gridCache = { M: null, g: null }; seen = {};
-    S.mapErr = ''; S.map = M; S.mapCrs = M.crs || null;
+    S.mapErr = ''; S.map = M; S.mapCrs = M.crs || null; SES.handles.map = null; SES.hDirty = true; SES.note = '';
     S.classes = []; S.preset = false; S.classList = null; S.design.custom = {}; S.design.nUser = null; S.design.mUser = null; S.carry = [];
     if (!aoiFile && !keepAoi && S.aoi && S.aoi.fromReadyMap) { S.aoi = null; S.aoiErr = ''; }   // the area file of an earlier ready map does not belong to this one
     invalidateAreas(); rerender();
@@ -255,21 +275,37 @@
     if (!own) throw new Error(j.aoi ? 'This sampling record holds no polygons drawn on the map. Open the area file it names: ' + j.aoi.name + '.' : 'This sampling record has no area of interest.');
     return own;
   }
-  async function openAoi(file) {
+  const plainAoi = (V) => ({ name: V.name, size: V.size, sha256: V.sha256, format: V.format, feats: V.feats, nPolys: V.feats.reduce((a, f) => a + f.polys.length, 0), crs: V.crs || null, assumed: !V.crs });
+  async function openAoi(file, opts) {
+    const RS = SES.resume, want = RS && RS.data.aoi && RS.data.aoi.kind === 'file' && !RS.got.aoi ? RS.data.aoi : null;   // a saved session waits for its area file
+    if (want) {
+      S.aoiBusy = true; RS.msg = ''; rerender();
+      let V = null, err = '';
+      try { V = await PV.readAgain(file, opts && opts.handle, (f) => MC.openVector(f)); } catch (e) { err = e.message || String(e); }
+      S.aoiBusy = false;
+      if (SES.resume !== RS) return;
+      if (!(V && SS.sameFile(want, V))) { RS.msg = V ? notTheFile(file.name, want, 'area of interest') : file.name + ' could not be read' + (err === PV.UNREADABLE ? ' just now. Choose it again.' : ': ' + err); rerender(); return; }
+      S.aoi = plainAoi(V); S.aoiErr = '';
+      if (want.crs) { S.aoi.crs = want.crs; S.aoi.assumed = false; }
+      if (want.fromReadyMap) S.aoi.fromReadyMap = true;
+      S.drawn.open = false; SES.handles.aoi = (opts && opts.handle) || (RS.handles && RS.handles.aoi) || null; SES.hDirty = true;
+      RS.got.aoi = true; await resumeGo(); return;
+    }
     S.aoiErr = ''; S.aoiBusy = true; rerender();
     try {
       if (/\.tiff?$/i.test(file.name)) throw new Error('The area of interest has to be polygons (GeoJSON, zipped Shapefile or GeoPackage), not a raster.');
-      const rec = await recordPolygons(file), V = rec ? null : await MC.openVector(file);
+      const rec = await recordPolygons(file), V = rec ? null : await PV.readAgain(file, opts && opts.handle, (f) => MC.openVector(f));
       const own = rec || (AD ? await AD.fromVector(V) : null);   // polygons saved here: they open as drawn polygons, with their names and notes
       S.drawn.pending = null;
       if (own && S.drawn.dirty && S.drawn.polys.length) {           // polygons drawn here and not saved: ask before they are replaced
         S.drawn.pending = { file, own, rec: !!rec, V }; S.aoiBusy = false; rerender(); return;
       }
-      if (own) await takeOwn(file, own, !!rec, V);
+      if (own) { await takeOwn(file, own, !!rec, V); SES.handles.aoi = null; }
       else {
-        S.aoi = { name: V.name, size: V.size, sha256: V.sha256, format: V.format, feats: V.feats, nPolys: V.feats.reduce((a, f) => a + f.polys.length, 0), crs: V.crs || null, assumed: !V.crs };
-        S.drawn.open = false;
+        S.aoi = plainAoi(V);
+        S.drawn.open = false; SES.handles.aoi = (opts && opts.handle) || null;
       }
+      SES.hDirty = true;
       PV.guide.setSkipped(GPAGE, 1, false);
     } catch (e) { S.aoi = null; S.aoiErr = e.message || String(e); S.drawn.open = false; }
     S.aoiBusy = false; S.carry = []; invalidateAreas(); rerender();
@@ -295,7 +331,7 @@
     S.carry = []; invalidateAreas(); rerender(); measure();
   }
   /* Remove takes the area of interest away. Polygons drawn on the map stay in the page: the link brings them back. */
-  function removeAoi() { S.aoi = null; S.aoiErr = ''; S.drawn.open = false; S.carry = []; invalidateAreas(); rerender(); measure(); }
+  function removeAoi() { S.aoi = null; S.aoiErr = ''; S.drawn.open = false; S.carry = []; SES.handles.aoi = null; SES.hDirty = true; invalidateAreas(); rerender(); measure(); }
 
   /* ---- an area of interest drawn on the map (js/aoidraw.js) ---- */
   let DT = null, drawnTok = 0;                             // the drawing tool on the map of the step
@@ -349,13 +385,12 @@
   async function saveDrawn(kind) {
     const D = S.drawn; if (!D.polys.length) return;
     try {
-      const meta = AD.metadata(D.polys, await AD.checksum(D.polys)), files = [];
-      if (kind !== 'gpkg') files.push([stem() + '_aoi.geojson', AD.toGeojson(D.polys, meta), 'application/geo+json;charset=utf-8']);
-      if (kind !== 'geojson') files.push([stem() + '_aoi.gpkg', AD.toGpkg(await MC.loadSql(), D.polys, meta), 'application/geopackage+sqlite3']);
-      files.forEach((f) => PV.download(f[0], f[1], f[2]));
-      const names = files.map((f) => f[0]);
+      const sum = await AD.checksum(D.polys), meta = AD.metadata(D.polys, sum), files = [];
+      const same = sum + '|' + JSON.stringify(D.polys.map((p) => [p.name, p.note]));   // the files hold the moment they were written: the same polygons, names and notes are the same file
+      if (kind !== 'gpkg') files.push({ name: stem() + '_aoi.geojson', text: AD.toGeojson(D.polys, meta), mime: 'application/geo+json;charset=utf-8', same });
+      if (kind !== 'geojson') files.push({ name: stem() + '_aoi.gpkg', text: AD.toGpkg(await MC.loadSql(), D.polys, meta), mime: 'application/geopackage+sqlite3', same });
       D.err = ''; D.dirty = false;
-      PV.toast('Saved: ' + names.join(' and ') + '. ' + (names.length > 1 ? 'Either opens' : 'It opens') + ' here again with Choose the polygons.', 6000);
+      PV.save($('adSave'), files, { ms: 6000, say: (names) => 'Saved: ' + names.join(' and ') + '. ' + (names.length > 1 ? 'Either opens' : 'It opens') + ' here again with Choose the polygons.' });
     } catch (e) { D.err = 'The polygons could not be saved: ' + (e.message || e) + '.'; }
     syncDrawBar();
   }
@@ -574,6 +609,7 @@
     const P = plan(), M = S.map;
     if (!P || !crsOk() || S.areaState !== 'done' || !(P.n > 0)) return;
     const my = ++drawToken, t0 = performance.now();
+    if (!SES.resume) SES.note = '';
     S.out = null; S.draw = { state: 'running', msg: 'Preparing' }; rerender();
     const prog = async (text, f) => {
       if (my !== drawToken) throw new Error('@cancelled');
@@ -1014,6 +1050,7 @@
   const blocking = () => checks().filter((c) => c.g !== 'Draw' && (c.st === 'fail' || c.st === 'pend'));
   const exportReady = () => S.draw.state === 'done' && !!S.out && S.draw.pts.length > 0 && !!S.draw.choice;
   function renderChecks() {
+    saveSoon();                                            // what the user set is kept in this browser (see below)
     let g = '';
     $('checkList').innerHTML = checks().map((c) => {
       const head = c.g !== g ? '<div class="ckgroup">' + c.g + '</div>' : ''; g = c.g;
@@ -1148,6 +1185,203 @@
   }
   const mapStatus = () => ({ ready: !!MV, outline: !!layers.outline, overlay: !!layers.overlay, aoi: !!layers.aoi, points: layers.points ? layers.points.getLayers().length : 0, msg: layers.msg, base: MV ? MV.status() : null });
 
+  /* ---------------------------------------------- the work kept in this browser ----------------------------------------------
+     From the moment a map is open, what the user set is written to this browser after every change (js/session.js): the
+     map by name and checksum (a ready land cover map by its record), the area of interest (a file by name and checksum,
+     drawn polygons whole), classes, design, constraints, seed, and whether points were drawn. The points themselves are
+     not kept: the same seed and inputs give them again, and their checksum is compared with the one saved. */
+  const fileId = (M) => ({ sha256: M.sha256, size: M.size, fingerprint: M.kind === 'raster' ? M.R.fingerprint : null });
+  const notTheFile = (got, want, what) => (want.builtFrom && got === want.builtFrom ? got + ' is the file the copy was made from. Open the copy with overviews, ' + want.name + ', which the browser saved to your downloads.'
+    : got + ' is not the ' + what + ' of the saved session' + (got === want.name ? ': it has the same name but other contents.' : '. Open ' + want.name + '.'));
+  const userCrs = (c) => (c && /set by you/.test(c.source || '') ? { code: c.code || null, def: c.def || null, name: c.name || '', units: c.units || '', source: c.source } : null);
+  function saveSession() {
+    const M = S.map;
+    if (SES.resume || !M || S.mapBusy) return;                      // nothing to keep yet, or a session is still coming back
+    const D = S.drawn, A = S.aoi, dr = S.draw, U = PV.lcState || {};
+    const data = {
+      v: 1, app_version: PV.VERSION, step: S.step, visited: Array.from(S.visited),
+      map: M.source ? { kind: 'ready', name: M.name, source: PV.landcover.recordSource(M), contentSha: M.contentSha }
+        : { kind: 'file', name: M.name, size: M.size, sha256: M.sha256 == null ? null : M.sha256, type: M.kind, fingerprint: M.kind === 'raster' ? M.R.fingerprint : null, layer: M.layer || null, classField: M.classField || null,
+          contentSha: M.contentSha || null, builtFrom: M.builtFrom || null },
+      mapCrs: userCrs(S.mapCrs),
+      aoi: !A ? null : A.drawn ? { kind: 'drawn' } : { kind: 'file', name: A.name, size: A.size, sha256: A.sha256, crs: userCrs(A.crs), fromReadyMap: !!A.fromReadyMap },
+      drawn: { open: D.open, dirty: D.dirty, src: D.src, polys: D.polys.map((p) => ({ name: p.name, note: p.note, ring: p.ring })) },
+      skipped: PV.guide.skipped(GPAGE),
+      seen: Object.keys(seen).reduce((o, k) => { const c = seen[k]; o[k] = { name: c.name, nameSrc: c.nameSrc, colour: c.colour, include: c.include, auto: c.auto, U: c.U }; return o; }, {}),
+      preset: S.preset, classList: S.classList, design: S.design, cons: S.cons, seed: S.seed, carry: S.carry,
+      draw: dr.state === 'done' && S.out ? { seed: dr.seed, created: dr.created, choice: dr.choice, n: dr.pts.length, sha256: S.out.rec.points_file.sha256, saved: filesSaved() } : null,
+      lc: { src: U.src, areaMode: U.areaMode, box: U.box }
+    };
+    if (!SS.put(PAGE, { id: SES.id, updated: new Date().toISOString(), title: M.name, step: S.step, sub: dr.state === 'done' ? plural(dr.nMain, 'point') + ' drawn' : 'no points drawn yet', data })) return;
+    SS.claim(PAGE, SES.id);                                         // one tab per session (js/session.js)
+    if (SES.hDirty) { SES.hDirty = false; SS.saveHandles(PAGE, SES.id, { map: SES.handles.map, aoi: SES.handles.aoi }); }
+  }
+  const saveSoon = () => { clearTimeout(SES.t); SES.t = setTimeout(saveSession, 400); };
+  window.addEventListener('pagehide', () => { clearTimeout(SES.t); saveSession(); });
+
+  /* "Continue": the session e comes back. The click is what lets the browser ask to read the remembered files. */
+  async function resumeStart(e) {
+    const RS = (SES.resume = { id: e.id, data: e.data, got: {}, msg: '', busy: '', retry: false, handles: null, applied: false, asking: false, aoiFile: null, aoiAsk: null, triedAoi: false });
+    try {
+      S.step = 0; rerender();
+      RS.handles = await SS.loadHandles(PAGE, e.id);
+      if (SES.resume !== RS) return;
+      if (e.data.map.kind !== 'ready') { await resumeOpen(); return; }
+      /* a ready map takes a while to read: the browser is asked about the area file now, while the click still counts */
+      const h = RS.handles, d = e.data;
+      if (h && h.aoi && d.aoi && d.aoi.kind === 'file') RS.aoiAsk = SS.openHandle(h.aoi);
+      await resumeReady();
+    } catch (err) { resumeBroken(RS, err); }
+  }
+  /* The remembered files, as far as the browser lets the page read them. The browser asks about each file, and asking
+     needs a click that is a few seconds old at most: the map and the area file are asked for together, before either is read. */
+  async function resumeOpen() {
+    const RS = SES.resume, h = RS && RS.handles;
+    if (!RS || RS.asking) return;
+    const d = RS.data, ask = [];
+    if (h && h.map && !RS.got.map && d.map.kind === 'file') ask.push({ h: h.map, map: true });
+    if (h && h.aoi && !RS.got.aoi && !RS.aoiFile && d.aoi && d.aoi.kind === 'file') ask.push({ h: h.aoi });
+    if (!ask.length) { if (RS.got.map && !RS.got.aoi) await resumeGo(); else rerender(); return; }
+    RS.asking = true; RS.msg = ''; RS.busy = 'Opening the remembered files…'; rerender();
+    let rs;
+    try { rs = await SS.openHandles(ask.map((a) => a.h)); } finally { RS.asking = false; RS.busy = ''; }
+    if (SES.resume !== RS) return;
+    const no = SS.handlesMsg(rs.filter((r) => !r.file));
+    let mapFile = null;
+    ask.forEach((a, i) => { if (!rs[i].file) return; if (a.map) mapFile = rs[i].file; else RS.aoiFile = rs[i].file; });
+    if (mapFile) await openMap(mapFile, { handle: h.map });         // goes on to the area file by itself
+    else if (RS.got.map && !RS.got.aoi) await resumeGo();
+    else rerender();
+    if (SES.resume === RS && no && !RS.msg.includes(no)) { RS.msg = [RS.msg, no].filter(Boolean).join(' '); rerender(); }   // said last, so that a file that did come back does not take the message away
+  }
+  /* a ready land cover map is read again from its record (js/landcover.js) */
+  async function resumeReady() {
+    const RS = SES.resume, d = RS.data, ac = new AbortController();
+    Object.assign(RS, { busy: 'Reading the map again from ' + (d.map.source.provider || 'the catalogue') + '…', msg: '', retry: false, abort: ac }); rerender();
+    try {
+      const R = await PV.landcover.build(d.map.source, { signal: ac.signal, onProgress: (m) => { const e = $('sessBusy'); if (e) e.textContent = m + '…'; } });
+      if (SES.resume !== RS) return;
+      const M = PV.landcover.asMap(R);
+      RS.changed = !!d.map.contentSha && M.contentSha !== d.map.contentSha;
+      if (!RS.changed && d.map.source.loaded_utc) M.source.loaded_utc = d.map.source.loaded_utc;   // the same pixels: the record keeps the moment the map of the sample was read
+      gridCache = { M: null, g: null }; seen = {};
+      S.mapErr = ''; S.map = M; S.mapCrs = M.crs || null; SES.handles.map = null; SES.hDirty = true;
+      S.classes = []; S.preset = false; S.classList = null; S.carry = [];
+      invalidateAreas();
+      RS.got.map = true; await resumeGo();
+    } catch (e) {
+      if (SES.resume !== RS) return;
+      /* a message of the reader already says what to do; anything else is most likely the connection */
+      Object.assign(RS, { busy: '', retry: true, msg: 'The map could not be read again: ' + (e && e.userMsg ? e.userMsg : String((e && e.message) || e).replace(/\.$/, '') + '. Check your connection.') }); rerender();
+    }
+  }
+  /* a saved session this page cannot read (damaged): it is dropped, and the page goes on with what is open */
+  function resumeBroken(RS, err) {
+    console.warn('saved session', err);
+    if (SES.resume !== RS) return;
+    resumeStop(); rerender(); if (S.map) measure();
+    PV.toast('This saved session cannot be read. Forget it under "Saved in this browser".', 7000);
+  }
+  /* the map is open: the settings go back in; then the area file, the class areas, and the points drawn again */
+  async function resumeGo() { const RS = SES.resume; if (!RS) return; try { await resumeSteps(RS); } catch (err) { resumeBroken(RS, err); } }
+  async function resumeSteps(RS) {
+    const d = RS.data, M = S.map, D = S.drawn;
+    if (!M) return;
+    if (!RS.applied) {
+      RS.applied = true;
+      if (M.kind === 'vector' && d.map.classField && M.fields.includes(d.map.classField)) M.classField = d.map.classField;
+      if (!M.source && d.mapCrs) S.mapCrs = d.mapCrs;
+      if (!M.source && M.kind === 'raster' && d.map.contentSha && !M.contentSha) { M.contentSha = d.map.contentSha; M.builtFrom = d.map.builtFrom || null; }   // a copy with overviews built here
+      seen = {}; Object.keys(d.seen || {}).forEach((k) => { seen[k] = Object.assign({ code: k }, d.seen[k]); });
+      S.classes = []; S.preset = !!d.preset; S.classList = d.classList || null;
+      S.design = Object.assign({ type: 'stratified-random', alloc: 'compromise', targetSe: DEFAULT_SE, nUser: null, mUser: null, custom: {} }, d.design);
+      S.cons = Object.assign({ minDist: 0, edge: 0, backups: 0, spareMode: 'percent', sparePct: SPARE_PCT }, d.cons);
+      S.seed = d.seed >>> 0; S.carry = (d.carry || []).slice();
+      (d.skipped || []).forEach((s) => PV.guide.setSkipped(GPAGE, s.step, true, s.name));
+      const okRing = (r) => Array.isArray(r) && r.length >= 3 && r.every((q) => Array.isArray(q) && q.length >= 2 && Number.isFinite(q[0]) && Number.isFinite(q[1]));
+      D.polys.length = 0; ((d.drawn && d.drawn.polys) || []).filter((p) => p && okRing(p.ring)).forEach((p) => D.polys.push({ name: p.name || '', note: p.note || '', ring: p.ring, area: AD.ringArea(p.ring) }));
+      Object.assign(D, { src: (d.drawn && d.drawn.src) || null, open: !!(d.drawn && d.drawn.open), dirty: !!(d.drawn && d.drawn.dirty), ask: -1, err: '', pending: null });
+      if (DT) DT.setPolys(D.polys);
+      if (d.aoi && d.aoi.kind === 'drawn' && D.polys.length) await drawnAoi();
+      if (PV.lcState && d.lc) Object.assign(PV.lcState, { src: d.lc.src || PV.lcState.src, areaMode: d.lc.areaMode === 'file' ? 'draw' : d.lc.areaMode || 'draw', box: d.lc.box || null });
+    }
+    if (d.aoi && d.aoi.kind === 'file' && !RS.got.aoi) {               // the area file: from its handle, else the user opens it in step 2
+      if (RS.aoiAsk) {                                                // the browser was asked with the click (resumeStart)
+        const q = RS.aoiAsk; RS.aoiAsk = null; rerender();
+        const r = await q;
+        if (SES.resume !== RS) return;
+        if (r.file) RS.aoiFile = r.file; else RS.msg = SS.handlesMsg([r]);
+      }
+      if (!RS.aoiFile && !RS.triedAoi && RS.handles && RS.handles.aoi) {   // a map opened by hand: the area file comes by itself where the browser needs no question
+        RS.triedAoi = true; rerender();
+        const hh = RS.handles.aoi; let st = 'prompt';
+        try { st = hh.queryPermission ? await hh.queryPermission({ mode: 'read' }) : 'granted'; } catch (e) { st = 'prompt'; }
+        if (SES.resume !== RS) return;
+        if (st === 'granted') { const r = await SS.openHandle(hh); if (SES.resume !== RS) return; if (r.file) RS.aoiFile = r.file; }
+      }
+      if (RS.aoiFile) { const f = RS.aoiFile; RS.aoiFile = null; await openAoi(f, { handle: RS.handles && RS.handles.aoi }); return; }
+      RS.busy = ''; S.step = 1; rerender(); measure(); return;
+    }
+    RS.busy = 'Measuring the class areas…'; rerender();
+    await measure();
+    if (SES.resume !== RS) return;
+    let same = null;
+    if (d.draw && S.areaState === 'done' && !blocking().length) {
+      RS.busy = 'Drawing the points again with seed ' + d.draw.seed + '…'; S.seed = d.draw.seed >>> 0; rerender();
+      await runDraw();
+      if (SES.resume !== RS) return;
+      if (S.draw.state === 'done') {
+        S.draw.created = d.draw.created;
+        if (S.draw.short.length && d.draw.choice) S.draw.choice = d.draw.choice;
+        await buildOut();
+        same = S.out.rec.points_file.sha256 === d.draw.sha256;
+      }
+    }
+    const mine = await SS.claim(PAGE, RS.id);                       // false: another tab works on this session
+    if (SES.resume !== RS) return;
+    if (mine) SES.id = RS.id; else SES.hDirty = true;
+    SES.resume = null;
+    if (same && d.draw.saved && S.out) SES.saved = { json: S.out.json, keys: new Set(OUT_KEYS) };   // the same files as those that were downloaded
+    SES.note = RS.changed ? 'The map read now differs from the one you had: the provider changed the files. The class areas and the points may differ too. Use the files you saved then, or save these again.'
+      : same === false ? 'The points drawn now are not the ones you had (' + d.draw.n + ' points, seed ' + d.draw.seed + '): the page or the map changed since. Use the files you saved then, or save these again.'
+      : d.draw && same === null ? 'The points could not be drawn again as they were. Check the steps, then draw them again.' : '';
+    S.step = Math.max(0, Math.min(STEPS.length - 1, +d.step || 0)); S.visited = new Set((d.visited || []).concat([0, S.step]));
+    rerender(); window.scrollTo(0, 0);
+    PV.toast((SES.note ? 'Restored, but not as it was. See the note in step 6.' : 'Everything is restored.' + (same ? ' The points are the same as before.' : '')) + (mine ? '' : ' This session is open in another tab too: this tab saves its own copy.'), mine ? 5000 : 9000);
+  }
+  /* the session that was coming back is left as it is saved; the page goes on with what is open */
+  function resumeStop() {
+    const RS = SES.resume; if (!RS) return;
+    if (RS.abort) RS.abort.abort();
+    SES.resume = null;
+  }
+  /* the top of a step: the bar of a session that is coming back, or the card of a saved one while no map is open */
+  function sessTop() {
+    const RS = SES.resume;
+    if (RS) {
+      const d = RS.data, items = [{ label: 'Map', name: d.map.name, ok: !!RS.got.map, auto: d.map.kind === 'ready',
+        where: d.map.kind === 'ready' ? 'read again from the catalogue' : d.map.builtFrom ? 'in step 1 (the copy with overviews, saved to your downloads)' : 'in step 1',
+        okText: d.map.kind === 'file' && !d.map.sha256 ? 'open, checked by its grid and size' : 'open' }];
+      if (d.aoi && d.aoi.kind === 'file') items.push({ label: 'Area of interest', name: d.aoi.name, ok: !!RS.got.aoi, where: 'in step 2' });
+      return SS.barHtml({ title: 'Continue the saved sample.', items, busy: RS.busy, msg: RS.msg, retry: RS.retry,
+        canOpen: !!(RS.handles && ((RS.handles.map && !RS.got.map && d.map.kind === 'file') || (RS.handles.aoi && RS.got.map && !RS.got.aoi && !RS.aoiAsk && d.aoi && d.aoi.kind === 'file'))), stop: RS.got.map ? 'Go on without it' : 'Start new instead' });
+    }
+    return S.step === 0 && !S.map && !S.mapBusy && !(PV.lcpanel && PV.lcpanel.isOpen()) ? SS.cardHtml(PAGE) : '';
+  }
+  function wireSess() {
+    SS.wireCard(PAGE, resumeStart, rerender);
+    const on = (id, fn) => { const e = $(id); if (e) e.onclick = fn; };
+    on('sessOpen', () => resumeOpen());
+    on('sessRetry', () => resumeReady());
+    on('sessStop', () => { resumeStop(); rerender(); if (S.map) measure(); });
+  }
+  /* the four files of step 6 were downloaded, and nothing changed since: the work is in those files */
+  const OUT_KEYS = ['int', 'csv', 'gj', 'json'];
+  const filesSaved = () => !!S.out && S.draw.state === 'done' && SES.saved.json === S.out.json && OUT_KEYS.every((k) => SES.saved.keys.has(k));
+  /* why leaving the page asks first: a polygon being drawn, polygons not saved, or work that a reload would close. It
+     does not ask once the files of step 6 are downloaded (the link to the labelling page is the next thing to press). */
+  const leaveWhy = () => { const T = DT && DT.T; return T && T.drawing && T.ring.length ? 'drawing' : S.drawn.dirty && S.drawn.polys.length ? 'polygons' : S.map && !filesSaved() ? 'work' : ''; };
+
   /* ---------------------------------------------- rendering ---------------------------------------------- */
   function renderStep() {
     S.visited.add(S.step);
@@ -1160,11 +1394,12 @@
     if (MV && MV.el.parentNode) MV.el.parentNode.removeChild(MV.el);
     const body = BODY[S.step]();
     const cut = body.indexOf('</p>') + 4;
-    $('stepBody').innerHTML = body.slice(0, cut) + PV.guide.box(Object.assign({ page: GPAGE, step: S.step, name: STEPS[S.step], status: STATUS[S.step] }, GUIDE[S.step])) + body.slice(cut) +
+    $('stepBody').innerHTML = sessTop() + body.slice(0, cut) + PV.guide.box(Object.assign({ page: GPAGE, step: S.step, name: STEPS[S.step], status: STATUS[S.step], shut: !!SES.resume }, GUIDE[S.step])) + body.slice(cut) +
       '<div class="foot">' + (S.step > 0 ? '<button class="btn" id="bk">Back</button>' : '') + (S.step < STEPS.length - 1 ? '<button class="btn' + ((S.step === 0 && (!S.map || (PV.lcpanel && PV.lcpanel.isOpen()))) || (S.step === 1 && aoiLeads()) ? '' : ' pri') + '" id="fw">Continue</button>' : '') + '</div>';   // step 1: plain until a map is open, and while the ready-map panel is open; step 2: plain while Choose the polygons leads
     if ($('bk')) $('bk').onclick = () => { S.step--; renderStep(); window.scrollTo(0, 0); };
     if ($('fw')) $('fw').onclick = () => { S.step++; renderStep(); window.scrollTo(0, 0); };
     WIRE[S.step]();
+    wireSess();
     mountMap();
     if (drawOn() && $('maphost') && drawTool()) DT.show(true); else if (DT) DT.show(false);   // the drawing tool of step 2
     renderChecks();
@@ -1188,13 +1423,6 @@
     const b = document.querySelector('[data-chg="' + id + '"]'); if (!b) return;
     b.onclick = () => $('ed-' + id).classList.toggle('hidden');
     $('ap-' + id).onclick = () => { try { set(PV.crs.parseUser($('in-' + id).value)); } catch (e) { $('er-' + id).textContent = e.message; } };
-  }
-  function dropZone(zoneId, inputId, onFiles) {
-    const z = $(zoneId), inp = $(inputId); if (!z || !inp) return;
-    inp.onchange = () => inp.files.length && onFiles(Array.from(inp.files));
-    z.ondragover = (e) => { e.preventDefault(); z.classList.add('over'); };
-    z.ondragleave = () => z.classList.remove('over');
-    z.ondrop = (e) => { e.preventDefault(); z.classList.remove('over'); if (e.dataTransfer.files.length) onFiles(Array.from(e.dataTransfer.files)); };
   }
   const sw = (c) => '<i class="sw" style="background:' + esc(c) + '"></i>';
   const mapHost = (legend) => '<div class="map" style="margin-top:16px"><div id="maphost"></div>' + (legend || '') + '</div>';
@@ -1411,6 +1639,7 @@
       if (B.length) h += '<div class="note warn">Not ready yet: ' + esc(B.map((c) => c.t).join('; ')) + '.</div>';
       if (D.state === 'running') h += '<div class="note"><span id="dmsg">' + esc(D.msg || 'Drawing') + '</span>…<div class="prog"><i id="dprog"></i></div></div>';
       if (D.state === 'error') h += '<div class="note fail">' + esc(D.msg) + '</div>';
+      if (SES.note) h += '<div class="note warn" id="sessNote">' + esc(SES.note) + '</div>';
       if (D.state === 'done') {
         const P2 = D.P;
         if (D.short.length) {
@@ -1432,7 +1661,10 @@
       h += mapHost(classLegend(D.state === 'done' && D.nSpare > 0));
       if (D.state === 'done' && S.out) {
         const ok = exportReady();
-        h += '<h3 style="margin-top:20px">Files</h3><div class="rbar" style="margin-top:8px"><button class="btn' + (ok ? ' pri' : '') + '" id="dint"' + (ok ? '' : ' disabled') + '>Points for interpreters (CSV)</button><button class="btn" id="dcsv"' + (ok ? '' : ' disabled') + '>Full points (CSV)</button><button class="btn" id="dgj"' + (ok ? '' : ' disabled') + '>Full points (GeoJSON)</button><button class="btn" id="djson"' + (ok ? '' : ' disabled') + '>Sampling record (JSON)</button><button class="btn" id="dprint"' + (ok ? '' : ' disabled') + '>Print the sampling plan</button></div>' +
+        const dis = ok ? '' : ' disabled';
+        /* one primary button: Download all saves the four files one after the other; the single files are small buttons under it */
+        h += '<h3 style="margin-top:20px">Files</h3><div class="rbar" style="margin-top:8px"><button class="btn' + (ok ? ' pri' : '') + '" id="dall"' + dis + '>Download all (4 files)</button><button class="btn" id="dprint"' + dis + '>Print the sampling plan</button></div>' +
+          '<div class="rbar one"><span class="muted">Single files:</span><button class="btn sm" id="dint"' + dis + '>Points for interpreters (CSV)</button><button class="btn sm" id="dcsv"' + dis + '>Full points (CSV)</button><button class="btn sm" id="dgj"' + dis + '>Full points (GeoJSON)</button><button class="btn sm" id="djson"' + dis + '>Sampling record (JSON)</button></div>' +
           '<p class="muted" id="fnote"><b>' + esc(S.out.intName) + '</b> is the file for the people who label: point ids and coordinates in the order of the ids, without the map class. Its group column (random letters, one code per stratum) only tells which spare points may replace a point. The size of a group can hint at its class, so keep the sampling plan and the sampling record away from the interpreters too. Open it in step 3 of <a href="index.html">Set up a labelling project</a>; ' + (S.mapCrs.code ? 'it needs no settings there, because its crs column names the coordinate system (' + esc(crsShort(S.mapCrs)) + ').' : 'the map has a coordinate system without an EPSG code, so set the system of the points there by hand, or use the GeoJSON.') + '</p>' +
           '<p class="muted">' + esc(S.out.csvName) + ' and ' + esc(S.out.gjName) + ' are the full points files. They name the map class of every point (stratum_code, stratum_name), so keep them away from interpreters: labelling is blind only if the interpreter does not know what the map says. Keep them, with ' + esc(S.out.jsonName) + ', for <a href="compare.html">Compare</a>.</p>' +
           (ok ? '<iframe id="pframe" class="rframe" title="Sampling plan preview"></iframe>' : '');
@@ -1441,17 +1673,21 @@
     }
   ];
 
+  /* the four files of step 6, and the title that names the PDF of the plan: <map>_sampling_plan */
+  const outFiles = (o) => ({ int: { name: o.intName, text: o.intCsv, mime: 'text/csv;charset=utf-8' }, csv: { name: o.csvName, text: o.csv, mime: 'text/csv;charset=utf-8' },
+    gj: { name: o.gjName, text: o.geojson, mime: 'application/geo+json;charset=utf-8' }, json: { name: o.jsonName, text: o.json, mime: 'application/json;charset=utf-8' } });
+  const planTitle = () => stem() + '_sampling_plan';
   const intIn = (id, min) => { const v = Math.round(num($(id).value)); return Number.isFinite(v) && v >= min ? v : null; };
   const WIRE = [
     () => {
-      dropZone('mdrop', 'mfile', (f) => openMap(f[0]));
+      SS.wireFiles($('mdrop'), $('mfile'), (f) => openMap(f[0].file, { handle: f[0].handle }), { types: SS.TYPES.map, id: 'pv-map' });
       if (PV.lcpanel) PV.lcpanel.wire({ S, use: useReadyMap, rerender, aoiBox: aoiLonLatBox });   // "or use a ready land cover map"
       wireCrs('m1', (c) => { S.mapCrs = c; S.carry = []; invalidateAreas(); rerender(); measure(); });
       if ($('mfield')) $('mfield').onchange = (e) => { S.map.classField = e.target.value; seen = {}; S.classes = []; S.preset = false; S.classList = null; S.carry = []; invalidateAreas(); rerender(); measure(); };
       if ($('mlayer')) $('mlayer').onchange = (e) => openMap(S.map.file, { layer: e.target.value });
     },
     () => {
-      dropZone('adrop', 'afile', (f) => openAoi(f[0]));
+      SS.wireFiles($('adrop'), $('afile'), (f) => openAoi(f[0].file, { handle: f[0].handle }), { types: SS.TYPES.polygons, id: 'pv-aoi' });
       if ($('arem')) $('arem').onclick = removeAoi;
       wireCrs('a1', (c) => { S.aoi.crs = c; S.aoi.assumed = false; S.carry = []; invalidateAreas(); rerender(); measure(); });
       /* "draw them on the map" */
@@ -1542,22 +1778,23 @@
       if ($('sfew')) $('sfew').onclick = () => resolveShort('fewer');
       if ($('sdist')) $('sdist').onclick = () => resolveShort('distance');
       if ($('sscale')) $('sscale').onclick = () => resolveShort('scale');
-      const o = S.out;
-      if ($('dcsv')) $('dcsv').onclick = () => PV.download(o.csvName, o.csv, 'text/csv;charset=utf-8');
-      if ($('dint')) $('dint').onclick = () => PV.download(o.intName, o.intCsv, 'text/csv;charset=utf-8');
-      if ($('dgj')) $('dgj').onclick = () => PV.download(o.gjName, o.geojson, 'application/geo+json;charset=utf-8');
-      if ($('djson')) $('djson').onclick = () => { PV.download(o.jsonName, o.json, 'application/json;charset=utf-8'); if (o.rec && o.rec.aoi && o.rec.aoi.drawn) S.drawn.dirty = false; };   // the record holds the drawn polygons
+      const o = S.out, F = o ? outFiles(o) : null;
+      const dl = (id, keys) => { if ($(id)) $(id).onclick = (e) => {
+        PV.save(e.currentTarget, keys.map((k) => F[k]));
+        if (keys.includes('json') && o.rec && o.rec.aoi && o.rec.aoi.drawn) S.drawn.dirty = false;   // the record holds the drawn polygons
+        if (SES.saved.json !== o.json) SES.saved = { json: o.json, keys: new Set() };
+        keys.forEach((k) => SES.saved.keys.add(k)); saveSoon();
+      }; };
+      dl('dall', ['int', 'csv', 'gj', 'json']); dl('dint', ['int']); dl('dcsv', ['csv']); dl('dgj', ['gj']); dl('djson', ['json']);
       if ($('pframe')) $('pframe').srcdoc = o.html;
-      if ($('dprint')) $('dprint').onclick = () => { const w = $('pframe').contentWindow; w.focus(); w.print(); };
+      if ($('dprint')) $('dprint').onclick = () => PV.printFrame($('pframe'), planTitle());   // the PDF is named like the other files
     }
   ];
 
   /* ---------------------------------------------- start ---------------------------------------------- */
-  /* leaving the page while a polygon is drawn, or with drawn polygons changed since the last save or sampling record */
-  window.addEventListener('beforeunload', (e) => {
-    const T = DT && DT.T;
-    if ((T && T.drawing && T.ring.length) || (S.drawn.dirty && S.drawn.polys.length)) { e.preventDefault(); e.returnValue = ''; }
-  });
+  /* leaving the page asks first from the moment a map is open: a reload closes the files, and "Continue where you left
+     off" has to open them again. Also while a polygon is drawn, and with drawn polygons changed since the last save. */
+  window.addEventListener('beforeunload', (e) => { if (leaveWhy()) { e.preventDefault(); e.returnValue = ''; } });
   PV.guide.onSkip((page, step, on) => {
     if (page !== GPAGE) return;
     if (on) S.drawn.open = false;
@@ -1569,6 +1806,6 @@
   renderStep();
   PV.guide.history();                                     // Back and Forward of the browser move between the steps
 
-  PV._smp = { S, sparePlan, openMap, useReadyMap, openAoi, removeAoi, drawTool: () => DT, applyDrawn, saveDrawn, measure, runDraw, resolveShort, plan, feasibility, checks, blocking, exportReady, mapStatus, goStep: (i) => { S.step = i; renderStep(); },
+  PV._smp = { S, SES, saveSession, resumeStart, leaveWhy, outFiles, planTitle, sparePlan, openMap, useReadyMap, openAoi, removeAoi, drawTool: () => DT, applyDrawn, saveDrawn, measure, runDraw, resolveShort, plan, feasibility, checks, blocking, exportReady, mapStatus, goStep: (i) => { S.step = i; renderStep(); },
     steps: STEPS, specs: () => GUIDE.map((g, i) => Object.assign({ status: STATUS[i] }, g)) };     // for the assistant (js/ai_chat.js)
 })();

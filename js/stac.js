@@ -212,11 +212,12 @@
     pending.set(key, q);
     return q;
   }
+  const TOKEN_MS = 30000;
   async function fetchToken(key) {
     if (offline()) throw fail('You are offline. Finding imagery needs the internet.', 'offline');
     let j;
     try {
-      const res = await fetch(PC_SAS + key);
+      const res = await fetch(PC_SAS + key, typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? { signal: AbortSignal.timeout(TOKEN_MS) } : undefined);   // a request that hangs must not hold every later one
       if (!res.ok) throw new Error('HTTP ' + res.status);
       j = await res.json();
     } catch (e) { throw fail('Could not get access to the Planetary Computer files. Try again in a minute.', 'token'); }

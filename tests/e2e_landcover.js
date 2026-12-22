@@ -461,6 +461,12 @@ function expectIo(tg) {
     for (let i = 0; i < 100 && !(ioName && fs.existsSync(IOCOPY)); i++) await sleep(100);
     if (ioName && fs.existsSync(IOCOPY)) {
       const q5 = await openPage('sample.html', true);
+      /* the browser touches the saved file once more, a moment after the next page sets its download folder; a page that
+         opens the file in between cannot read it ("This is not a GeoTIFF", seen on 21/12/2026 also with the code of
+         0.4.4): wait until the file is at rest */
+      const m0 = fs.statSync(IOCOPY).mtimeMs, b0 = fs.readFileSync(IOCOPY).length;
+      for (let i = 0; i < 60 && Date.now() - fs.statSync(IOCOPY).mtimeMs < 1500; i++) await sleep(100);
+      console.log('         (the copy: ' + b0 + ' bytes; last written ' + Math.round(fs.statSync(IOCOPY).mtimeMs - m0) + ' ms after it was first seen)');
       await (await q5.$('#mfile')).uploadFile(IOCOPY); await W(q5, 'PV.smpState.areaState === "done"');
       const cl5 = await E(q5, 'PV.smpState.classes.map((c) => [c.code, c.include])');
       check(/^io-lulc-annual-v02_2023_epsg32635_\d+_\d+_10m_\d+x\d+\.tif$/.test(ioName) && cl5.some((c) => c[0] === '10' && c[1] === false) && cl5.filter((c) => c[0] !== '10').every((c) => c[1]),
