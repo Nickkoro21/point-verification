@@ -202,6 +202,7 @@
        different pixels for the same project are named in the notes */
     const srcs = inp.labels.map((L) => (L.record && L.record.obj.project && L.record.obj.project.raster ? L.record.obj.project.raster : null));
     srcs.forEach((r) => { if (r && r.source && r.source.credit && !credits.some((c) => creditKey(c.text) === creditKey(r.source.credit))) credits.push({ what: r.name, text: r.source.credit }); });
+    srcs.forEach((r) => { const e = r && r.source && r.source.elevation; if (e && e.credit && !credits.some((c) => creditKey(c.text) === creditKey(e.credit))) credits.push({ what: r.name, text: e.credit }); });   // js/elevation.js
     srcs.forEach((r) => { const s = r && r.composite && r.composite.satellite; if (s && s.credit && !credits.some((c) => creditKey(c.text) === creditKey(s.credit))) credits.push({ what: r.name, text: s.credit }); });   // satellite bands added to an image (js/composite.js)
     const shas = srcs.map((r) => (r && (r.content_sha256 || (r.composite && r.composite.satellite_sha256))) || '').filter(Boolean);
     if (new Set(shas).size > 1) note('provenance', 'The interpreters did not all see the same image: the checksums of the pixels in their records differ.');
@@ -383,13 +384,20 @@
   /* the raster of a record in one line; an image found with "Find imagery" names its collection, scene, date, provider and grid */
   function imageryText(r) {
     if (r.composite && r.composite.satellite) return compositeText(r);
-    const s = r.source;
+    const s = r.source, el = s && s.elevation;               // elevation added to the image (js/elevation.js)
     if (!s || s.kind !== 'stac') return r.name;
     const d = s.datetime ? new Date(s.datetime).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }) : '';
     const px = (v) => (String((s.grid && s.grid.crs) || '') === 'EPSG:4326' ? +(v * 3600).toPrecision(3) + '″' : +(+v).toPrecision(6) + ' m');
     const coarse = (s.bands || []).filter((b) => b.native_pixel > s.grid.pixel * (1 + 1e-9));
     return [s.title || s.collection, 'item ' + s.item, d, s.provider].filter(Boolean).join(', ') + '; ' + (s.bands || []).length + ' bands at ' + px(s.grid.pixel) +
-      (coarse.length ? ', ' + px(coarse[0].native_pixel) + ' bands by ' + (s.resampling === 'bilinear' ? 'bilinear' : 'nearest') : '') + (r.content_sha256 ? '; pixel checksum ' + String(r.content_sha256).slice(0, 12) : '');
+      (coarse.length ? ', ' + px(coarse[0].native_pixel) + ' bands by ' + (s.resampling === 'bilinear' ? 'bilinear' : 'nearest') : '') + (el ? '; with elevation from ' + el.title + (el.version ? ' v' + el.version : '') + (el.experimental ? ' (experimental)' : '') + ', ' + el.model + ', ' + el.native_pixel_m + ' m by ' + el.resampling + ', bands ' + (el.bands || []).map((b) => b.name).join(', ') : '') + (r.content_sha256 ? '; pixel checksum ' + String(r.content_sha256).slice(0, 12) : '');
+  }
+  /* views an interpreter changed at a point, and the reference imagery next to the image (js/columns.js, js/refimagery.js) */
+  const viewsSeen = (o) => { const v = o.views_seen, n = v && v.points_changed; return !v || o.ai ? '' : n ? '; other views on screen at <span class="num">' + esc(n) + '</span> ' + (n === 1 ? 'point' : 'points') : '; the interpreter could change them and did not'; };
+  function refSeen(o) {
+    const e = o.reference_imagery; if (!e || o.ai) return '';
+    const d = (e.dates || []).slice().sort(), n = e.points_shown || 0;
+    return '<tr><td>Reference imagery</td><td>' + (n ? esc(e.service) + ' next to the image at <span class="num">' + esc(n) + '</span> ' + (n === 1 ? 'point' : 'points') + (d.length ? ', captured ' + esc(d[0]) + (d.length > 1 ? ' to ' + esc(d[d.length - 1]) : '') : '') + '. ' + esc(e.credit) : esc(e.service) + ': offered, on screen at no labelled point') + '</td></tr>';
   }
   /* the user's image with bands of a satellite image added on its grid (js/composite.js) */
   function compositeText(r) {
@@ -907,7 +915,8 @@
           (pt.spare_points ? '; spare points of the sample: ' + (pt.spare_mode === 'replace unclear' ? '<span class="num">' + (pt.spare_points_used || []).length + '</span> of <span class="num">' + esc(pt.spare_points) + '</span> used to replace points labelled ' + UNCLEAR + ((o.unclear_without_spare || []).length ? ', <span class="num">' + o.unclear_without_spare.length + '</span> ' + UNCLEAR + ' without a spare point left' : '')
             : (pt.spare_points_left_out || []).length ? '<span class="num">' + pt.spare_points_left_out.length + '</span> of <span class="num">' + esc(pt.spare_points) + '</span> left out by choice' : 'all <span class="num">' + esc(pt.spare_points) + '</span> labelled by choice') : '') : null) +
         row('Imagery the interpreter saw', pr.raster && pr.raster.name ? esc(imageryText(pr.raster)) : null) +
-        row('Views', pr.views ? esc(pr.views.join(', ')) : null) + row('Zoom levels', pr.mags ? esc(pr.mags.join(', ')) : null) + row('Stretch', pr.lo != null ? esc(pr.lo + ' to ' + pr.hi + ' %, one for the whole image') : null) +
+        row('Views', pr.views ? esc(pr.views.join(', ')) + viewsSeen(o) : null) + refSeen(o) + row('Zoom levels', pr.mags ? esc(pr.mags.join(', ')) : null) + row('Stretch', pr.lo != null ? esc(pr.lo + ' to ' + pr.hi + ' %, one for the whole image') : null) +
+        (pr.index_values && pr.index_values.summary ? row('Index views', esc(pr.index_values.summary)) : '') +   // how they were made (js/views.js); a record without it (before 0.4.9, or no index view) gets no row
         row('Classes offered', pr.classes ? esc(pr.classes.map((c) => c.name).join(', ')) + (pr.unclear ? ', and ' + UNCLEAR : '') : null) + '</tbody></table></div>';
     }
     if (I.some((x) => x.record)) h += '</div>';

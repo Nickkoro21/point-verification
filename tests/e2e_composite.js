@@ -292,14 +292,18 @@ const show = (x) => (Number.isNaN(x) ? 'NaN' : +x.toFixed(4));
     const tickNdre = (on) => E(p, (v) => { const c = document.querySelector('[data-v="ndre"]'); if (c && c.checked !== v) { c.checked = v; c.dispatchEvent(new Event('change')); } return !!c; }, on);
     const hasNdre = await tickNdre(true); await sleep(200);
     ck = await checksText(p);
-    check(hasNdre && /warn: NDRE mixes your bands and satellite bands An index needs its bands on one scale; the satellite values are kept as stored \(scale 0\.0001, offset -0\.1\)\. Prefer a colour view\./.test(ck), 'checks: an index view the user adds that mixes the two sources is flagged');
+    check(hasNdre && /warn: NDRE mixes your bands and satellite bands An index needs its bands on one scale\. The satellite bands are reflectance here \(scale 0\.0001, offset -0\.1\); it is right only if your bands are reflectance too\. Prefer a colour view\./.test(ck), 'checks: an index view the user adds that mixes the two sources is flagged');
     await tickNdre(false); await sleep(200);
     await step(p, 5); await W(p, 'PV.state.stretchState === "done"'); await p.type('#iid', 'coord-01');
     /* 0.4.2: the protocol of the AI says where the satellite bands come from, from the project record */
     const pt = await E(p, () => { const v = PV._ai.view(), base = Object.assign({}, v, { R: PV.state.R.base, roles: v.roles.slice(0, 3) }); return { comp: PV.aiInterp._test.protocolText(v), alone: PV.aiInterp._test.protocolText(base) }; });
     const satLine = (pt.comp.split('\n').find((l) => /^Satellite bands/.test(l)) || '');
-    check(satLine === 'Satellite bands added to the image: Sentinel-2A, scene of 10 Oct 2025 (Blue at 10 m; RedEdge, Band 6, Band 7, Band 8, SWIR1 and SWIR2 at 20 m), resampled onto the image pixels by bilinear interpolation. One satellite pixel spans 20 image pixels or more, so these bands show only broad patterns. In the values at the point they are reflectance (the provider\'s scale and offset applied); the other bands are the values stored in the image file.',
+    check(satLine === 'Satellite bands added to the image: Sentinel-2A, scene of 10 Oct 2025 (Blue at 10 m; RedEdge, S2 RedEdge2, S2 RedEdge3, S2 NIR narrow, SWIR1 and SWIR2 at 20 m), resampled onto the image pixels by bilinear interpolation. One satellite pixel spans 20 image pixels or more, so these bands show only broad patterns.',
       'AI protocol: the satellite bands, their source, scene date, native pixels and resampling: "' + satLine + '"');
+    /* 0.4.9: what the values are, one line for every kind of image, and how the index views are made */
+    const valLine = (pt.comp.split('\n').find((l) => /^Values at the point/.test(l)) || '');
+    check(valLine === 'Values at the point: Blue, RedEdge, S2 RedEdge2, S2 RedEdge3, S2 NIR narrow, SWIR1 and SWIR2 with the scale and offset of the image applied (reflectance); Red, Green and NIR as stored in the image file.' && /\nValues at the point: the values stored in the image file\.\n/.test(pt.alone),
+      'AI protocol: which bands are reflectance and which are as stored: "' + valLine + '"');
     check(!/Satellite bands/.test(pt.alone), 'the protocol of the image alone has no such line');
     /* 0.4.2: the AI interpreter id says the image had satellite bands; labels of a run made before (id without the tag) move to it */
     const ids = await E(p, async () => {
@@ -446,13 +450,31 @@ const show = (x) => (Number.isNaN(x) ? 'NaN' : +x.toFixed(4));
     await (await p.$('#rfile')).uploadFile(BASE35); await W(p, '!!document.getElementById("cmpLoadGo")'); await sleep(200);
     ck = await checksText(p);
     check(/pend: Load the satellite bands Press Load the bands in step 1\./.test(ck) && !/Not the project raster/.test(ck) && (await E(p, 'document.querySelectorAll("#stepBody .btn.pri").length')) === 1, 'the own image open: Load the bands is the one main button; the checks say to press it (no "Not the project raster")');
+    check(await E(p, '!PV.state.idxUp && PV.state.stretchState !== "running"') && !/Index views/.test(ck), 'the own image alone starts no new stretch and no remark on the index views: it waits for its satellite bands');
     await p.click('#cmpLoadGo'); await W(p, '(PV.state.R && PV.state.R.composite) || document.getElementById("cmpLoadMsg")', 120000);
     const I = await E(p, '({fp: PV.state.R.fingerprint, sha: PV.state.R.satSha, roles: PV.state.roles, card: !!document.getElementById("cmpLoad"), toast: document.getElementById("toast").textContent})');
     check(I.fp === proj.raster.fingerprint && I.sha === c.satellite_sha256 && JSON.stringify(I.roles) === JSON.stringify(proj.roles) && !I.card, 'interpreter: the same fingerprint, satellite checksum and roles; the card goes');
     await step(p, 2); await (await p.$('#pfile')).uploadFile(PTS); await W(p, 'PV.state.built'); await step(p, 3); await W(p, 'PV.state.check.state === "done"');
     await step(p, 5); await p.type('#iid', 'interp-01'); await sleep(300);
     check(await E(p, '!document.getElementById("startBtn").disabled'), 'interpreter: Start labelling opens');
+    check(await E(p, '!PV.state.idxUp && Math.abs(PV.state.stretch.view.ndvi[0] - ' + proj.stretch.index.ndvi[0] + ') < 1e-12'), 'interpreter: the index stretch of the project, with nothing to compute again');
     await p.close();
+    /* a project of 0.4.8 with satellite bands: its index views are stretched again; the line about it shows only when an index view in use changed */
+    for (const [views, said] of [[['rgb', 'cir', 'ndvi'], false], [['rgb', 'ndvi', 'nbr'], true]]) {
+      const old = JSON.parse(JSON.stringify(asSent(proj))); delete old.index_values; old.version = '0.4.8'; old.views = views;
+      old.stretch = { band: old.stretch.band, view: Object.assign({}, old.stretch.index, { nbr: [-0.999, -0.998] }), lo: old.lo, hi: old.hi, how: old.stretch.how };
+      fs.writeFileSync(DIR + '/project_mock_048.json', JSON.stringify(old, null, 2));
+      p = await openPage(null, true);
+      await (await p.$('#projFile')).uploadFile(DIR + '/project_mock_048.json'); await W(p, 'document.getElementById("s-setup").classList.contains("on")');
+      await (await p.$('#rfile')).uploadFile(BASE35); await W(p, '!!document.getElementById("cmpLoadGo")'); await sleep(200);
+      const before = await checksText(p);
+      await p.click('#cmpLoadGo'); await W(p, 'PV.state.R && PV.state.R.composite && PV.state.stretchState === "done" && !!PV.state.stretch', 120000); await sleep(300);
+      ck = await checksText(p);
+      const o = await E(p, () => ({ v: PV.state.stretch.view, up: PV.state.idxUp && PV.state.idxUp.kind, val: (() => { const S = PV.state; return PV.views.indexHow(PV.views.byKey('ndvi'), S.roles, S.R).how + ' ' + PV.views.indexHow(PV.views.byKey('nbr'), S.roles, S.R).how; })() }));
+      check(o.up === 'earlier' && o.val === 'file mixed' && Math.abs(o.v.ndvi[0] - proj.stretch.index.ndvi[0]) < 1e-12 && Math.abs(o.v.nbr[0] - proj.stretch.index.nbr[0]) < 1e-12 && !/Index views now/.test(before) && /Index views now come from reflectance/.test(ck) === said,
+        'a project of 0.4.8 with the views ' + views.join(', ') + ': the index stretch is that of today (NDVI of the own bands as it was, NBR new), and ' + (said ? 'one line says so' : 'no line, because no index view in use changed'));
+      await p.close();
+    }
     /* the provider changed one pixel */
     mock.changed = true;
     p = await openPage(null, true);

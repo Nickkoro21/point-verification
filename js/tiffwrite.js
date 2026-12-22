@@ -108,10 +108,14 @@
       items.push('<Item name="' + name + '"' + (b != null ? ' sample="' + b + '" role="' + role + '"' : '') + '>' + xmlEsc(v) + '</Item>');
     };
     item('PROVIDER', s.provider); item('COLLECTION', s.collection); item('ITEM', s.item || (Array.isArray(s.items) ? s.items.map((x) => x.id).join(', ') : null)); item('DATETIME', s.datetime);
+    if (s.elevation) { item('ELEVATION', s.elevation.title + (s.elevation.version ? ' v' + s.elevation.version : '')); item('ELEVATION_CREDIT', s.elevation.credit); item('ELEVATION_LICENCE', s.elevation.licence); }   // js/elevation.js
     item('CREDIT', s.credit); item('LICENCE', typeof s.licence === 'string' ? s.licence : null);
     item('PV_CONTENT_SHA256', R.contentSha);
     if (s.kind === 'landcover' && Array.isArray(s.classes)) item('PV_CLASSES', JSON.stringify(s.classes.map((c) => ({ code: c.code, name: c.name, colour: c.colour, include: c.include !== false }))));   // a ready land cover map (js/landcover.js)
-    const bands = R.source ? s.bands || [] : R.composite ? new Array(R.composite.base.bands).fill({}).concat(s.bands || []) : [];
+    /* the scale and offset of each band as the page reads them (js/views.js): of the scene, of the satellite bands added
+       to an image, and of the user's own bands where their file states them, so the copy gives the same index views */
+    const known = PV.views && PV.views.bandScales ? PV.views.bandScales(R) : null;
+    const bands = known ? known.map((x) => x || {}) : R.source ? s.bands || [] : R.composite ? new Array(R.composite.base.bands).fill({}).concat(s.bands || []) : [];
     for (let b = 0; b < R.nb; b++) {
       item('DESCRIPTION', (R.names && R.names[b]) || '', b, 'description');
       const sb = bands[b] || {};
@@ -129,7 +133,7 @@
     const num = (v) => (deg ? (+v.toFixed(lc ? 3 : 6)).toString() : String(Math.round(v)));
     const px = deg ? (+R.px.toPrecision(4)) + 'deg' : (+R.px.toPrecision(6)) + 'm';
     const date = lc && s.year ? String(s.year) : s.datetime ? String(s.datetime).slice(0, 10) : s.date_from && s.date_to ? s.date_from + '_' + s.date_to : '';
-    const what = R.composite ? String(R.composite.base.name || 'image').replace(/\.[^.]+$/, '') + '_plus_' + (s.collection || 'satellite') : s.collection || s.kind || 'image';
+    const what = R.composite ? String(R.composite.base.name || 'image').replace(/\.[^.]+$/, '') + '_plus_' + (s.collection || 'satellite') : (s.collection || s.kind || 'image') + (s.elevation ? '_plus_' + s.elevation.collection : '');
     const parts = [what, date, g ? 'epsg' + g.code : '', num(R.origin[0]), num(R.origin[1]), px, R.W + 'x' + R.H];
     return parts.filter(Boolean).join('_').replace(/[^A-Za-z0-9._-]+/g, '-') + '.tif';
   }

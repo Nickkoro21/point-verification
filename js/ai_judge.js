@@ -116,10 +116,29 @@
       else if (!J.fileErr && J.R && !J.R.virtual && fromCatalogue() && pr.raster.content_sha256 && PV.tiffwrite) {
         J.loading = true; J.loadMsg = 'Checking the pixels against the project image…'; render();
         if (!(await PV.tiffwrite.isCopyOf(J.R, pr.raster))) J.fileErr = 'This GeoTIFF is not a copy of the project image (its pixels differ). Press Load the project image, or open the right copy.';
+        else { J.R.copyOf = pr.raster.source; J.R.source = PV.stac && PV.stac.completeValues ? await PV.stac.completeValues(pr.raster.source) : pr.raster.source; J.R._pvScales = null; }   // the scale and offset of its bands as the project has them, as on the labelling page
       }
       if (J.fileErr && fromCatalogue() && J.R && !J.R.virtual && !(J.R.contentSha && J.R.contentSha === pr.raster.content_sha256)) J.R = null;   // keeps "Load the project image" in view
-      if (!J.fileErr && J.R) { J.okR = J.R; J.okPr = pr; J.imgs = {}; J.P = null; }
+      if (!J.fileErr && J.R) { await indexStretch(pr); J.okR = J.R; J.okPr = pr; J.imgs = {}; J.P = null; }
     } finally { J.verifying = false; J.loading = false; J.loadMsg = ''; }
+  }
+  /* The stretch the grid is drawn with: the project's. Its index views are made from reflectance wherever the scale and
+     offset of the bands are known (js/views.js), with the two numbers the coordinator typed, if any. A record of before
+     0.4.9 holds an index stretch made from the stored values: it is computed again here, as the labelling page does, and
+     one line under the raster says that the interpreters of that record saw other colours. */
+  async function indexStretch(pr) {
+    const R = J.R, iv = pr.index_values;
+    PV.views.useTyped(R, pr.roles, iv && iv.typed);
+    J.st = { R, pr, stretch: PV.views.stretchIn(pr.stretch), note: '' };
+    if (((iv && iv.key) || '') === PV.views.valuesKey(R, pr.roles)) return;
+    J.loading = true; J.loadMsg = 'Computing the stretch of the index views…'; render();
+    const smp = await PV.raster.sampleImage(R);
+    if (J.R !== R) return;
+    J.st.stretch = Object.assign({}, J.st.stretch, { view: PV.views.stretch(smp.samples, pr.roles, pr.lo, pr.hi, (x) => PV.raster.isND(R, x), R).view });
+    const how = pr.views.map(PV.views.byKey).filter((V) => V && V.fn).map((V) => PV.views.indexHow(V, pr.roles, R).how);
+    if (!how.some((h) => iv || h !== 'file')) return;       // no index view of the project shows the change
+    J.st.note = iv ? ' The scale and offset of the bands of this image are not those of the record, so the index views were stretched again here.'
+      : ' Index views are drawn from reflectance here; version ' + (pr.version || 'before 0.4.9') + ', which wrote the record, drew them from the stored values, so its interpreters saw other colours in them.';
   }
   function checkLater() {
     if (!unchecked()) return;
@@ -146,7 +165,7 @@
     try {
       const R = await PV.vraster.build(pr.raster.source, { onProgress: prog });
       if (pr.raster.content_sha256 && R.contentSha !== pr.raster.content_sha256) J.fileErr = 'The image read from the catalogue is not the project image (its pixels changed). Ask the coordinator for a GeoTIFF copy.';
-      else { J.R = R; J.imgs = {}; J.P = null; J.okR = R; J.okPr = pr; }
+      else { J.R = R; J.imgs = {}; J.P = null; await indexStretch(pr); J.okR = R; J.okPr = pr; }
     } catch (e) {
       J.fileErr = 'The project image could not be loaded: ' + String((e && e.userMsg) || (e && e.message) || e).replace(/\.$/, '') + '. Check your connection, or ask the coordinator for a GeoTIFF copy.';
       if (PV.vraster._opened) PV.vraster._opened.clear();
@@ -159,7 +178,7 @@
   /* ---------------- the image grid of a point: the same views, zoom levels and stretch the interpreters saw ---------------- */
   function view() {
     const pr = project();
-    return { R: J.R, roles: pr.roles.slice(), views: pr.views.slice(), mags: pr.mags.slice(), chipPx: pr.chipPx || 160, stretch: pr.stretch, lo: pr.lo, hi: pr.hi,
+    return { R: J.R, roles: pr.roles.slice(), views: pr.views.slice(), mags: pr.mags.slice(), chipPx: pr.chipPx || 160, stretch: J.st && J.st.R === J.R && J.st.pr === pr ? J.st.stretch : PV.views.stretchIn(pr.stretch), lo: pr.lo, hi: pr.hi,
       classes: pr.classes.map((c) => ({ name: c.name.trim(), key: c.key, guide: String(c.guide || '').trim() })), unclear: !!pr.unclear,
       units: (pr.raster.crs && pr.raster.crs.units) || 'm', isND: (x) => PV.raster.isND(J.R, x) };
   }
@@ -179,7 +198,7 @@
     if (!q) return (J.imgs[p.id] = { size, out: true });
     q.vals = await PV.raster.readPixel(J.R, q.col, q.row);
     const g = await PV.aiGrid.build({ R: v.R, q, views: v.views, mags: v.mags, chipPx: v.chipPx, roles: v.roles, stretch: v.stretch, isND: v.isND, units: v.units, size });
-    return (J.imgs[p.id] = { size, b64: g.b64, w: g.w, h: g.h, vals: PV.aiGrid.valuesText(v.roles, q.vals, v.isND, v.R), nodata: PV.raster.pixelIsNoData(J.R, q.vals) });
+    return (J.imgs[p.id] = { size, b64: g.b64, w: g.w, h: g.h, vals: PV.aiGrid.valuesText(v.roles, q.vals, v.isND, v.R), idx: PV.aiGrid.indexText(v.views, v.roles, q.vals, v.isND, v.R), nodata: PV.raster.pixelIsNoData(J.R, q.vals) });
   }
   async function buildImages() {
     if (J.imgBusy || !ready()) return;
@@ -266,7 +285,7 @@
     if (J.open) paintCard(p.id);
     async function ask() {
     for (let tries = 1; ; tries++) {
-      const r = await AI().messages(PR().requestBody(P, img.b64, img.vals, maxTok), { fallbacks: P.fallbacks, action: 'judge',
+      const r = await AI().messages(PR().requestBody(P, img.b64, img.vals, maxTok, img.idx), { fallbacks: P.fallbacks, action: 'judge',
         onWait: (s, m) => { run.wait = m + ' Retrying in ' + s + ' s…'; changed(); setTimeout(() => { run.wait = ''; changed(); }, s * 1000); } });
       J.stats.requests++; J.stats.retries += r.retries || 0;
       if (r.ok) {
@@ -438,7 +457,7 @@
         : '<div class="drop" id="rsDrop"><label class="btn" for="rsFiles">' + (J.R ? 'Change the raster' : 'Open the raster') + '</label><input type="file" id="rsFiles" accept=".json,.tif,.tiff" multiple hidden>' +
           (J.R ? '<span class="fn">' + esc(J.R.name) + '</span>' : '<span class="muted">to see each point as the interpreters did (optional)</span>') + '</div>') +
       (J.R && !pr ? '<div class="note warn">Add a project record in step 2, or drop the project file here, to draw the points.</div>' : '') +
-      (pr && J.R && !J.fileErr ? '<div class="muted rsfrom">Views, zoom levels and stretch from ' + esc(J.projFrom) + '.</div>' : '') +
+      (pr && J.R && !J.fileErr ? '<div class="muted rsfrom">Views, zoom levels and stretch from ' + esc(J.projFrom) + '.' + esc(J.st && J.st.R === J.R && J.st.pr === pr ? J.st.note : '') + '</div>' : '') +
       (J.R && !J.loading && PV.overviews && PV.overviews.can(J.R) ? '<div class="muted" id="rsOvr">This raster has no overviews, so the wide views read more data. ' + PV.overviews.linkHtml('resolve', true) + '</div>' : '') +
       (J.loading ? '<div class="note" id="rsLoadMsg">' + esc(J.loadMsg || 'Reading the raster…') + '</div>' : '') + (J.fileErr ? '<div class="err" role="alert">' + esc(J.fileErr) + '</div>' : '') + '</div>';
     h += '<div id="rsProg"></div><div id="rsCards">' + d.map((p) => '<div class="rscard" id="rc-' + esc(p.id) + '"></div>').join('') + '</div>';

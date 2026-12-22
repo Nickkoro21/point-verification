@@ -287,6 +287,26 @@ body.pv-dragging{cursor:col-resize;user-select:none}
 .mlab b{color:var(--ink);font-size:13.5px;font-weight:650;line-height:1.25}
 .mlab .num{font-size:13px}
 .mlab .stored{color:var(--muted)}
+.mlab .noval{display:inline-flex;align-items:center;gap:4px;margin-left:3px;font-size:12px;line-height:1.2;white-space:nowrap}
+.mlab .noval i{flex:none;width:9px;height:9px;border-radius:2px;background:#000}
+/* a view changed at a point (js/columns.js): the arrow beside its name, and "+". The list of the browser lies over the button, invisible */
+.vsel{position:relative;display:inline-grid;place-items:center;width:17px;height:17px;margin-left:5px;border:1px solid #b9c6d2;border-radius:50%;background:var(--white);color:var(--slate);vertical-align:1px;flex:none}
+.vsel::before{content:"";width:5px;height:5px;border:solid currentColor;border-width:0 1.4px 1.4px 0;transform:translateY(-1px) rotate(45deg)}
+.vsel:hover,.vsel:focus-within{border-color:var(--aegean);color:var(--deep)}
+.vsel:focus-within{outline:2px solid var(--aegean);outline-offset:1px}
+.vsel select{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;font-size:13.5px}
+.vsel.add{width:22px;height:22px;margin:0}
+.vsel.add::before{content:"+";width:auto;height:auto;border:0;transform:none;font-size:15px;line-height:1}
+.addv{display:flex;align-items:center}
+.mlab.chg b{color:var(--deep)}
+.mlab.ref .muted{font-size:12px;line-height:1.25}
+.chip.ref canvas{image-rendering:auto}
+.chip.ref.off canvas{visibility:hidden}
+.chip.ref.off .ld{text-align:center;padding:6px}
+.vmore{margin-top:10px}
+.idxval{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;margin-top:10px;font-size:13.5px}
+.idxval .inp{width:108px}
+.idxval .err{flex-basis:100%}
 .ramp{height:6px;border-radius:2px;margin-top:3px}
 .chip{position:relative;aspect-ratio:1;background:#2b2f36;border-radius:2px;overflow:hidden}
 .chip canvas{width:100%;height:100%;display:block;image-rendering:pixelated}
@@ -425,6 +445,10 @@ pre.csv{background:var(--white);border:1px solid var(--mist);border-radius:var(-
 .stac-more>summary{cursor:pointer;color:var(--ink)}
 .stac-more>summary span{margin-left:6px}
 .stac-more-b{padding:6px 0 0 14px;display:flex;flex-direction:column;gap:4px}
+.stac .tog.elv{align-items:flex-start;margin:8px 0}
+.stac .tog.elv input{margin-top:4px}
+.stac .tog.elv span{display:block}
+.stac .tog.elv b{color:var(--ink);font-weight:600}
 .stac-prog{margin-top:12px}
 .stac-prog-t{display:flex;gap:10px;align-items:center;justify-content:space-between;font-size:13.5px}
 .stac-priv{margin-top:12px;padding-top:8px;border-top:1px solid var(--haze)}
