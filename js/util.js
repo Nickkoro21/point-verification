@@ -3,7 +3,7 @@
   'use strict';
   const PV = (window.PV = window.PV || {});
 
-  PV.VERSION = '0.4.6';
+  PV.VERSION = '0.4.7';
   PV.APP = 'Point Verification';
   PV.REPO = 'https://github.com/Nickkoro21/point-verification';
 

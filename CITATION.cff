@@ -7,7 +7,7 @@ authors:
   - family-names: Koroniadis
     given-names: Nikolaos
     affiliation: "University of the Aegean, Department of Geography, RSGIS Lab"
-version: "0.4.6"
+version: "0.4.7"
 license: AGPL-3.0-or-later
 repository-code: "https://github.com/Nickkoro21/point-verification"
 keywords:

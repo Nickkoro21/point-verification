@@ -1299,7 +1299,7 @@
       try {
         buildReport();
         const model = S.model; S.html = '';
-        const text = await RP.fitted(model);                        // the map figure is sized to one landscape sheet
+        const text = await RP.fitted(model);                        // measured first as it will print, so the map figure gets its place on a page
         if (my !== reportToken || !$('rframe') || S.model !== model) return;
         S.html = text;
       } catch (e) {
