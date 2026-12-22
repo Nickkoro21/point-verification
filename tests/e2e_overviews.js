@@ -231,20 +231,25 @@ async function main() {
   await dashFree(p, 'index.html step 1');
 
   /* files the page does not copy: no link, everything else as before */
-  for (const [f, why] of [['rgba_600x400.tif', 'alpha'], ['jpeg_600x400.tif', 'lossy'], ['zstd_600x400.tif', 'codec'], ['small_256x200.tif', 'small'], ['with_ovr_600x400.tif', 'has']]) {
+  /* since 0.4.8 an alpha band no longer keeps the copy away (tests/e2e_bigfiles.js builds such copies and has the file that is still refused as 'alpha') */
+  await (await p.$('#rfile')).uploadFile(FX + '/rgba_600x400.tif'); await W(p, 'PV.state.R && PV.state.R.name === "rgba_600x400.tif"');
+  check(await E(p, () => PV.overviews.refusal(PV.state.R) === '' && document.querySelectorAll('#stepBody .pv-ovr').length === 1), 'rgba_600x400.tif: a file with an alpha band is offered the copy');
+  for (const [f, why] of [['jpeg_600x400.tif', 'lossy'], ['zstd_600x400.tif', 'codec'], ['small_256x200.tif', 'small'], ['with_ovr_600x400.tif', 'has']]) {
     await (await p.$('#rfile')).uploadFile(FX + '/' + f); await W(p, 'PV.state.R && PV.state.R.name === ' + JSON.stringify(f));
     const r = await E(p, () => ({ why: PV.overviews.refusal(PV.state.R), links: document.querySelectorAll('.pv-ovr').length, no: /No overviews/.test(document.getElementById('checkList').innerText), cmd: ([...document.querySelectorAll('#checkList .ck')].map((c) => c.innerText.replace(/\s+/g, ' ')).find((c) => /No overviews/.test(c)) || '').trim(), copy: document.querySelectorAll('#checkList .ck [data-copy]').length }));
     const wantCmd = why === 'alpha' || why === 'lossy' || why === 'codec';
     check(r.why === why && r.links === 0 && r.no === (why !== 'has') && (!wantCmd || (r.cmd.endsWith('The page cannot copy this file. Add overviews inside it: gdaladdo --config TIFF_USE_OVR NO -r average "' + f + '" Copy ' + WHERE) && r.copy === 1)),
       f + ': not offered (' + r.why + '), no link' + (why !== 'has' ? ', the check "No overviews" as before' : '') + (wantCmd ? ', with the gdaladdo command of this file in the checks, its Copy button and where to run it (0.4.6)' : ''));
   }
-  /* above the size the page can write: the checks give the command (review of 0.4.4) */
-  await E(p, () => { window.__lim = PV.tiffwrite.LIMIT; PV.tiffwrite.LIMIT = 1e6; });
+  /* above the size the page can hold, in a browser that cannot write to a folder the user chooses (since 0.4.8 Edge and
+     Chrome write such a copy to disk, tests/e2e_bigfiles.js): the checks give the command (review of 0.4.4) */
+  await E(p, () => { window.__lim = PV.tiffwrite.LIMIT; PV.tiffwrite.LIMIT = 1e6; window.__pick = PV.tiffwrite.canPick; PV.tiffwrite.canPick = () => false; });
   await (await p.$('#rfile')).uploadFile(S2); await W(p, 'PV.state.R && PV.state.R.name === "s2_demo_noovr.tif"');
   const big1 = await E(p, () => ({ why: PV.overviews.refusal(PV.state.R), links: document.querySelectorAll('.pv-ovr').length, ck: [...document.querySelectorAll('#checkList .ck')].map((c) => c.innerText.replace(/\s+/g, ' ')).find((c) => /No overviews/.test(c)) || '' }));
   check(big1.why === 'big' && big1.links === 0 && big1.ck.trim().endsWith('Too large to copy here. Add overviews inside it: gdaladdo --config TIFF_USE_OVR NO -r average "s2_demo_noovr.tif" Copy ' + WHERE), 'a file above the size limit: no link, and the check "No overviews" gives the gdaladdo command with the name of the file, Copy and where to run it: "' + big1.ck + '"');
   await E(p, () => { PV.tiffwrite.LIMIT = window.__lim; });
   await (await p.$('#rfile')).uploadFile(S2); await W(p, 'PV.state.R && PV.state.R.name === "s2_demo_noovr.tif" && !!document.querySelector("#stepBody [data-pv-ovr]")');
+  await E(p, () => { PV.tiffwrite.canPick = window.__pick; });
 
   /* a copy that fails (review of 0.4.4): one short message under the link in step 1, with the command; not in the checks;
      the reason itself only in the console. The pixels of the open file are made unreadable for this. */
@@ -422,11 +427,11 @@ async function main() {
   await shot(p, '3_sample_offer');
   await dashFree(p, 'sample.html step 1');
   /* above the size the page can write, the command stays as before */
-  await E(p, () => { window.__lim = PV.tiffwrite.LIMIT; PV.tiffwrite.LIMIT = 1e6; PV._smp.goStep(0); });
+  await E(p, () => { window.__lim = PV.tiffwrite.LIMIT; PV.tiffwrite.LIMIT = 1e6; window.__pick = PV.tiffwrite.canPick; PV.tiffwrite.canPick = () => false; PV._smp.goStep(0); });   // a browser without the window that asks for a folder
   const cmd = await E(p, () => ({ body: [...document.querySelectorAll('#stepBody .note.fail')].map((n) => n.innerText).join(' ').replace(/\s+/g, ' '), links: document.querySelectorAll('.pv-ovr').length, why: PV.overviews.refusal(PV.smpState.map.R), checks: PV._smp.checks().filter((c) => c.g === 'Classes').map((c) => c.d).join() }));
   check(cmd.why === 'big' && cmd.links === 0 && cmd.body.includes('Add overviews inside the file (see "Prepare your files" on the start page), then open it again: gdaladdo --config TIFF_USE_OVR NO -r mode "map_big_7000x6000.tif" Copy ' + WHERE) && cmd.checks.includes('gdaladdo --config TIFF_USE_OVR NO -r mode "map_big_7000x6000.tif"'),
     'a file above the size limit keeps the gdaladdo command, in the note and in the checks, and gets no link');
-  await E(p, () => { PV.tiffwrite.LIMIT = window.__lim; PV._smp.goStep(0); });
+  await E(p, () => { PV.tiffwrite.LIMIT = window.__lim; PV.tiffwrite.canPick = window.__pick; PV._smp.goStep(0); });
   /* Cancel in the middle, then the build */
   await E(p, () => { PV.overviews._UI.last = null; document.querySelector('[data-pv-ovr="map"]').click(); });
   await W(p, 'PV.overviews._UI.f > 0.15', 120000);

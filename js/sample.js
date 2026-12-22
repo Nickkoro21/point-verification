@@ -263,7 +263,7 @@
     if (M) {
       S.map = M; S.mapCrs = M.crs || null; SES.handles.map = opts.handle || sameHandle || (want && RS.handles && RS.handles.map) || null; SES.hDirty = true;
       /* the copy with overviews of the map that was open (js/overviews.js): the same pixels, so the coordinate system set here stays */
-      if (built && M.kind === 'raster') { M.contentSha = opts.built.sha; M.builtFrom = opts.built.from; if (opts.built.crs) S.mapCrs = opts.built.crs; }
+      if (built && M.kind === 'raster') { M.contentSha = opts.built.sha; M.builtFrom = opts.built.from; M.builtSaved = opts.built.saved || ''; if (opts.built.crs) S.mapCrs = opts.built.crs; }
       if (!(built && M.kind === 'raster')) { S.classes = []; S.preset = false; S.classList = null; S.design.custom = {}; S.design.nUser = null; S.design.mUser = null; S.carry = []; }
     } else { S.map = null; S.mapCrs = null; S.mapErr = err; }
     if (!want) SES.note = '';
@@ -276,8 +276,8 @@
   /* "Build overviews" for a raster map too large to read whole: the page goes on with the copy */
   const canOvr = () => !!(PV.overviews && S.map && S.map.kind === 'raster' && PV.overviews.can(S.map.R));
   const someOvr = () => !!(S.map && S.map.kind === 'raster' && S.map.R.ovr && S.map.R.ovr.length);   // overviews, but none small enough to read
-  if (PV.overviews) PV.overviews.host('map', { kind: 'map', current: () => (S.map && S.map.kind === 'raster' ? S.map.R : null),
-    use: async (file, out, R0) => { await openMap(file, { built: { sha: out.contentSha, from: R0.name, crs: S.mapCrs } }); return !!(S.map && S.map.builtFrom); } });
+  if (PV.overviews) PV.overviews.host('map', { kind: 'map', current: () => (S.map && S.map.kind === 'raster' ? S.map.R : null), handle: () => SES.handles.map,
+    use: async (file, out, R0, handle) => { await openMap(file, { built: { sha: out.contentSha, from: R0.name, crs: S.mapCrs, saved: out.saved }, handle: handle || null }); return !!(S.map && S.map.builtFrom); } });
   /* a ready land cover map (js/lcpanel.js): taken like an opened file; an area file becomes the area of interest too */
   async function useReadyMap(M, aoiFile, keepAoi) {
     if (SES.resume) resumeStop();              // a new map: the saved session that was coming back is left as it is
@@ -1225,7 +1225,7 @@
      drawn polygons whole), classes, design, constraints, seed, and whether points were drawn. The points themselves are
      not kept: the same seed and inputs give them again, and their checksum is compared with the one saved. */
   const fileId = (M) => ({ sha256: M.sha256, size: M.size, fingerprint: M.kind === 'raster' ? M.R.fingerprint : null });
-  const notTheFile = (got, want, what) => (want.builtFrom && got === want.builtFrom ? got + ' is the file the copy was made from. Open the copy with overviews, ' + want.name + ', which the browser saved to your downloads.'
+  const notTheFile = (got, want, what) => (want.builtFrom && got === want.builtFrom ? got + ' is the file the copy was made from. Open the copy with overviews, ' + want.name + (want.builtSaved === 'file' ? ', from the folder you saved it in.' : ', which the browser saved to your downloads.')
     : got + ' is not the ' + what + ' of the saved session' + (got === want.name ? ': it has the same name but other contents.' : '. Open ' + want.name + '.'));
   const userCrs = (c) => (c && /set by you/.test(c.source || '') ? { code: c.code || null, def: c.def || null, name: c.name || '', units: c.units || '', source: c.source } : null);
   function saveSession() {
@@ -1236,7 +1236,7 @@
       v: 1, app_version: PV.VERSION, step: S.step, visited: Array.from(S.visited),
       map: M.source ? { kind: 'ready', name: M.name, source: PV.landcover.recordSource(M), contentSha: M.contentSha }
         : { kind: 'file', name: M.name, size: M.size, sha256: M.sha256 == null ? null : M.sha256, type: M.kind, fingerprint: M.kind === 'raster' ? M.R.fingerprint : null, layer: M.layer || null, classField: M.classField || null,
-          contentSha: M.contentSha || null, builtFrom: M.builtFrom || null },
+          contentSha: M.contentSha || null, builtFrom: M.builtFrom || null, builtSaved: M.builtSaved || null },
       mapCrs: userCrs(S.mapCrs),
       aoi: !A ? null : A.drawn ? { kind: 'drawn' } : { kind: 'file', name: A.name, size: A.size, sha256: A.sha256, crs: userCrs(A.crs), fromReadyMap: !!A.fromReadyMap },
       drawn: { open: D.open, dirty: D.dirty, src: D.src, polys: D.polys.map((p) => ({ name: p.name, note: p.note, ring: p.ring })) },
@@ -1327,7 +1327,7 @@
       RS.applied = true;
       if (M.kind === 'vector' && d.map.classField && M.fields.includes(d.map.classField)) M.classField = d.map.classField;
       if (!M.source && d.mapCrs) S.mapCrs = d.mapCrs;
-      if (!M.source && M.kind === 'raster' && d.map.contentSha && !M.contentSha) { M.contentSha = d.map.contentSha; M.builtFrom = d.map.builtFrom || null; }   // a copy with overviews built here
+      if (!M.source && M.kind === 'raster' && d.map.contentSha && !M.contentSha) { M.contentSha = d.map.contentSha; M.builtFrom = d.map.builtFrom || null; M.builtSaved = d.map.builtSaved || ''; }   // a copy with overviews built here
       seen = {}; Object.keys(d.seen || {}).forEach((k) => { seen[k] = Object.assign({ code: k }, d.seen[k]); });
       S.classes = []; S.preset = !!d.preset; S.classList = d.classList || null;
       S.design = Object.assign({ type: 'stratified-random', alloc: 'compromise', targetSe: DEFAULT_SE, nUser: null, mUser: null, custom: {} }, d.design);
@@ -1396,7 +1396,7 @@
     const RS = SES.resume;
     if (RS) {
       const d = RS.data, items = [{ label: 'Map', name: d.map.name, ok: !!RS.got.map, auto: d.map.kind === 'ready',
-        where: d.map.kind === 'ready' ? 'read again from the catalogue' : d.map.builtFrom ? 'in step 1 (the copy with overviews, saved to your downloads)' : 'in step 1',
+        where: d.map.kind === 'ready' ? 'read again from the catalogue' : d.map.builtFrom ? 'in step 1 (the copy with overviews, ' + (d.map.builtSaved === 'file' ? 'where you saved it)' : 'saved to your downloads)') : 'in step 1',
         okText: d.map.kind === 'file' && !d.map.sha256 ? 'open, checked by its grid and size' : 'open' }];
       if (d.aoi && d.aoi.kind === 'file') items.push({ label: 'Area of interest', name: d.aoi.name, ok: !!RS.got.aoi, where: 'in step 2' });
       return SS.barHtml({ title: 'Continue the saved sample.', items, busy: RS.busy, msg: RS.msg, retry: RS.retry,

@@ -609,6 +609,7 @@
         S.handles.raster = null; RS.msg = notSetupFile(R.name, want.name, 'raster'); $('rstat') && ($('rstat').textContent = ''); rerender(); return;
       }
       /* an image of Find imagery read again with the same pixels: the setup keeps the moment it was first read, as sample.html does */
+      if (want && RS.data.builtFrom && !R.virtual && R.name === want.name && R.ovr.length) { R.builtFrom = RS.data.builtFrom; R.builtSaved = RS.data.builtSaved || ''; }   // a copy with overviews built here
       if (want && want.source && R.virtual && R.source && want.content_sha256 && R.contentSha === want.content_sha256 && want.source.loaded_utc) R.source.loaded_utc = want.source.loaded_utc;
       /* the settings come from the project file (interpreter), or from the saved project being continued when this is its raster */
       const pr = S.role === 'interp' && S.project ? S.project : S.resume && R.fingerprint === S.resume.project.raster.fingerprint ? S.resume.project : null;
@@ -624,7 +625,7 @@
         if (!S.viewsTouched) S.views = PV.views.defaults(S.roles);
       }
       /* the same grid and pixels: the band roles, the coordinate system and the views chosen so far stay */
-      if (keep && R.fingerprint === keep.fingerprint) { R.builtFrom = keep.name; if (!pr) { S.roles = keep.roles; S.rasterCrs = keep.crs; S.views = keep.views; } }
+      if (keep && R.fingerprint === keep.fingerprint) { R.builtFrom = keep.name; R.builtSaved = keep.saved || ''; if (!pr) { S.roles = keep.roles; S.rasterCrs = keep.crs; S.views = keep.views; } }
       invalidateCheck();
       resumeAdvance();
     } catch (e) {
@@ -635,10 +636,10 @@
   }
 
   /* "Build overviews": the page goes on with the copy in place of the file */
-  if (PV.overviews) PV.overviews.host('image', { kind: 'image', current: () => S.R,
-    use: async (file, out, R0) => {
-      const keep = { fingerprint: R0.fingerprint, name: R0.name, roles: S.roles.slice(), crs: S.rasterCrs, views: S.views.slice() };
-      S.handles.raster = null;
+  if (PV.overviews) PV.overviews.host('image', { kind: 'image', current: () => S.R, handle: () => S.handles.raster,
+    use: async (file, out, R0, handle) => {
+      const keep = { fingerprint: R0.fingerprint, name: R0.name, roles: S.roles.slice(), crs: S.rasterCrs, views: S.views.slice(), saved: out.saved };
+      S.handles.raster = handle || null;                    // a copy written to a folder of the user is remembered like any file
       await openRaster(file, keep);
       return !!(S.R && S.R.builtFrom);
     } });
@@ -1614,7 +1615,7 @@
     const R = S.R, P = S.P, pr = S.role === 'interp' ? S.project : null;
     const names = [P ? P.name : pr ? pr.points.name : '', R ? R.name : pr ? pr.raster.name : ''].filter(Boolean);
     const data = { v: 1, app_version: PV.VERSION, role: S.role, project: pr, pr: pr ? null : setupPr(), step: S.step, visited: Array.from(S.visited),
-      rasterUrl: urlKept(S.rasterUrl), rasterUrlCut: urlSecret(S.rasterUrl), builtFrom: (R && R.builtFrom) || null, crsConfirmed: !!S.crsConfirmed, viewsTouched: !!S.viewsTouched, spares: S.spares || null, interp: S.interp };
+      rasterUrl: urlKept(S.rasterUrl), rasterUrlCut: urlSecret(S.rasterUrl), builtFrom: (R && R.builtFrom) || null, builtSaved: (R && R.builtSaved) || null, crsConfirmed: !!S.crsConfirmed, viewsTouched: !!S.viewsTouched, spares: S.spares || null, interp: S.interp };
     if (!SS.put(SPAGE, { id: SETUP.id, updated: new Date().toISOString(), title: names.join(' on '), step: S.step, sub: S.role === 'interp' ? 'interpreter ' + (S.interp.trim() || 'not named yet') : '', data })) return;
     SETUP.kept = true;
     SS.claim(SPAGE, SETUP.id);                                // one tab per setup (js/session.js)
@@ -1716,7 +1717,7 @@
     const pr = r.project, h = r.handles || {}, items = [];
     if (pr.raster.fingerprint) items.push({ label: 'Raster', name: pr.raster.name, ok: fileOk('raster'), auto: !!(r.url || pr.raster.source),
       where: r.url ? 'opening from its URL' : r.urlCut ? URL_AGAIN : pr.raster.source ? 'read again from ' + (pr.raster.source.provider || 'the catalogue') : pr.raster.composite ? 'in step 1: open your own image, then press Load the bands'
-        : r.data.builtFrom ? 'in step 1 (the copy with overviews, saved to your downloads)' : 'in step 1' });
+        : r.data.builtFrom ? 'in step 1 (the copy with overviews, ' + (r.data.builtSaved === 'file' ? 'where you saved it)' : 'saved to your downloads)') : 'in step 1' });
     if (pr.points.sha256) items.push({ label: 'Points', name: pr.points.name, ok: fileOk('points'), where: 'in step 3' });
     return SS.barHtml({ title: 'Continue your setup.', items, busy: r.busy, msg: r.msg,
       canOpen: !!((h.raster && !fileOk('raster') && !r.url && !pr.raster.source) || (h.points && !fileOk('points'))), stop: S.R || S.P ? 'Go on without it' : 'Start new instead' });

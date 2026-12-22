@@ -241,11 +241,11 @@ const check = (ok, what) => { console.log((ok ? '  ok    ' : '  FAIL  ') + what)
       lap('coarse test raster: ' + JSON.stringify(c));
       check(!c.pick && c.can && c.ovr === 0 && c.overlay === 'ready' && /one pixel per tile \(13 × 13 px\), a coarse preview/.test(c.how) && c.complete && c.reads === 169, 'tiled uncompressed raster without overviews: coarse preview from one pixel of each of its 169 tiles in ' + (c.cms / 1000).toFixed(1) + ' s (' + c.how + ')');
       check(/Build overviews/.test(c.note) && !/gdaladdo/.test(c.note) && (await p.evaluate('document.querySelectorAll(".pvmap-note [data-pv-ovr]").length')) === 1, 'coarse preview: the note offers "Build overviews" for real overviews (0.4.4)');
-      /* a file above the size the page can copy keeps the command */
+      /* a file above the size the page can copy keeps the command in a browser that cannot write to a folder (0.4.8: where it can, the copy goes to a file) */
       {
         const q = await browser.newPage();
         await q.goto('file:///' + path.resolve(__dirname, '..', 'index.html').replace(/\\/g, '/'));
-        await q.evaluate('PV.tiffwrite.LIMIT = 1e6');
+        await q.evaluate('PV.tiffwrite.LIMIT = 1e6; PV.tiffwrite.canPick = () => false');
         await q.click('#pathCoord');
         await (await q.$('#rfile')).uploadFile(COARSE);
         await q.waitForFunction('PV.state.R || PV.state.rasterErr', { timeout: 60000 });
@@ -255,7 +255,7 @@ const check = (ok, what) => { console.log((ok ? '  ok    ' : '  FAIL  ') + what)
         await q.click('[data-step="3"]');
         await q.waitForFunction('PV.state.map && PV.state.map.status().overlay !== "building" && PV.state.map.status().overlay !== "none"', { timeout: 60000 }).catch(() => {});
         const n = await q.evaluate('PV.state.map.status().note');
-        check(/gdaladdo --config TIFF_USE_OVR NO -r average/.test(n) && !/Build overviews/.test(n), 'coarse preview of a file above the size limit: the note gives the gdaladdo command, as before');
+        check(/gdaladdo --config TIFF_USE_OVR NO -r average/.test(n) && !/Build overviews/.test(n), 'coarse preview of a file above the size limit, no folder window in the browser: the note gives the gdaladdo command, as before');
         await q.close();
       }
       /* the pixel read for a tile is the pixel in the middle of that tile */

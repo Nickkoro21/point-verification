@@ -18,7 +18,7 @@
     "points": {
       "name": "points_demo_utm.csv",
       "format": "CSV",
-      "sha256": "5cada114a41381d4cb4a2b7229e22d9327606b433978b7e1449aa3ebf492a285",
+      "sha256": "3943090fc24811dd7593b8d69e30406d856cc1ad4db7334a123d9aedabe859b3",
       "layer": null,
       "idField": "pid",
       "csv": {
