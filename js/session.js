@@ -99,6 +99,7 @@
      other with a file read in between, the later questions were refused). Returns one answer per handle, in order. */
   const whyNot = (e) => (e && e.name === 'NotFoundError' ? 'gone' : e && (e.name === 'SecurityError' || e.name === 'NotAllowedError') ? 'denied' : 'error');
   async function openHandles(hs) {
+    if (PV.workfolder) hs = await PV.workfolder.fresh(hs);    // the files inside the work folder: one question for the whole folder (js/workfolder.js)
     const st = await Promise.all(hs.map((h) => (h.queryPermission ? h.queryPermission({ mode: 'read' }).catch(() => 'prompt') : 'granted')));
     const ans = await Promise.all(hs.map((h, i) => (st[i] === 'granted' || !h.requestPermission ? st[i] : h.requestPermission({ mode: 'read' }).catch((e) => ({ err: e })))));
     const out = [];
@@ -143,6 +144,7 @@
     if (!inp) return;
     opts = opts || {};
     inp.onchange = () => { if (inp.files.length) onFiles(Array.from(inp.files).map((file) => ({ file, handle: null }))); };
+    inp._pvOpen = onFiles;                                    // a file offered from the work folder comes in with its handle (js/workfolder.js)
     const lab = inp.id ? document.querySelector('label[for="' + inp.id + '"]') : null;
     if (FSA && lab && opts.types) lab.addEventListener('click', async (e) => {
       if (e.target === inp || pickerOff || inp.disabled) return;

@@ -154,6 +154,7 @@
      so files that are open stay open.
        opts.go(name)      shows a screen of the page ('start', 'setup', 'label', 'done'); only for pages with screens
        opts.allow(name)   false when that screen cannot be shown now (labelling before the checks pass)
+       opts.hash(name)    the hash of a screen that has its own (a shared project, js/share.js), else null
      A hash that names an element (index.html#prepare) is left alone, and a <details> with that id is opened. */
   let tracking = false;
   function track(opts) {
@@ -169,7 +170,7 @@
       return cur ? 'step-' + (+cur.dataset.step + 1) : 'setup';
     }
     const base = () => location.href.split('#')[0];
-    const urlOf = (p) => base() + (p === 'start' ? '' : '#' + p);
+    const urlOf = (p) => { const own = opts.hash && opts.hash(p); return base() + (own ? '#' + own : p === 'start' ? '' : '#' + p); };
     const parse = (hash) => {
       const h = String(hash || '').replace(/^#/, '');
       if (!h) return multi ? 'start' : 'step-1';

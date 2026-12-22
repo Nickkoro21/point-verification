@@ -820,7 +820,7 @@
     if (toFile(R)) {
       let why = '';
       UI.asking = true; paintAll();
-      try { target = await TW.pick(R.name.replace(/\.tiff?$/i, '') + '_ovr.tif', Hh.handle ? Hh.handle() : null); } catch (e) { why = (e && e.userMsg) || 'The browser could not open the window that asks where to save.'; }
+      try { target = await TW.pick(R.name.replace(/\.tiff?$/i, '') + '_ovr.tif', Hh.handle ? Hh.handle() : null, Hh.kind === 'map' ? 'map' : 'images'); } catch (e) { why = (e && e.userMsg) || 'The browser could not open the window that asks where to save.'; }
       UI.asking = false;
       if (!target) { Object.assign(UI, { busy: false, ctl: null, R: null }, why ? { err: why, errCmd: '', errHost: host, errR: R } : {}); paintAll(); return; }   // the window was closed: nothing changes
       TW.guard(true);
@@ -829,14 +829,19 @@
     try {
       if (target) sink = await TW.fileSink(target.handle);
       const out = await build(R, { kind: Hh.kind, ctl: UI.ctl, sink, reopen: target ? () => target.handle.getFile() : null, onProgress: (f, text) => { UI.f = f; UI.text = text; paintStatus(); } });
+      /* a copy held in memory: into the work folder when there is one (js/workfolder.js), else to the downloads */
+      const put = !target && PV.workfolder && PV.workfolder.active() ? await PV.workfolder.writeBlob(Hh.kind === 'map' ? 'map' : 'images', out.name, out.blob) : null;
+      if (put) out.name = put.name;
       const file = target ? out.file : new File([out.blob], out.name, { type: 'image/tiff' });
       if (target) { out.name = file.name; out.saved = 'file'; }   // read from the disk through its handle: the page holds no copy of it
+      else if (put) out.saved = 'file';                       // in the folder, with a handle the page can keep
       else PV.tiffwrite.download(out.name, out.blob);
       UI.last = Object.assign({}, out, { blob: null, file: null });      // the page holds the file; nothing else keeps the copy in memory
       UI.busy = false;                                      // the page draws the copy without a progress line
       let used = false;
-      if (Hh.current() === R) { try { used = (await Hh.use(file, out, R, target ? target.handle : null)) !== false; } catch (e) { console.error(e); } }
-      PV.toast(used ? 'Saved ' + out.name + '. The page uses it now.' : 'Saved ' + out.name + ', a copy of ' + R.name + ' with overviews. ' + R.name + ' is unchanged.', 9000);
+      if (Hh.current() === R) { try { used = (await Hh.use(file, out, R, target ? target.handle : put ? put.handle : null)) !== false; } catch (e) { console.error(e); } }
+      const at = (target && target.where) || (put && put.where), nm = at ? at + ' in your work folder' : out.name;
+      PV.toast(used ? 'Saved ' + nm + '. The page uses it now.' : 'Saved ' + nm + ', a copy of ' + R.name + ' with overviews. ' + R.name + ' is unchanged.', 9000);
     } catch (e) {
       /* nothing half written stays: the file this copy began is removed, also a finished one that failed its check or was cancelled during it */
       if (target) { if (sink) await sink.abort(); await TW.discard(target); }

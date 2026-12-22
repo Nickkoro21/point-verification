@@ -61,6 +61,7 @@
     if (name === 'label') startLabelling();
     if (name === 'done') renderDone();
     if (name === 'start') renderStart();
+    if (name === 'join' && PV.share) PV.share.show();          // a shared project (js/share.js)
     window.scrollTo(0, 0);
   }
   PV.go = go;
@@ -255,7 +256,7 @@
         limits: interp ? '' : ['Keys L, M, H and Z are taken; 9 (or 0) is taken by "Unclear" while it is offered.', 'At most six views at once.'] },
       { status: 'required',
         purpose: interp ? 'Your interpreter id. Then you can start.' : 'Who is labelling, the random order of the points, and the project file for other interpreters.',
-        todo: interp ? 'Type your interpreter id: a pseudonym such as interp-02, never a name.' : ['Type an interpreter id: a pseudonym such as interp-01, never a name.', 'If others will label the same points, save the project file and give it to them with the same raster and points files.'],
+        todo: interp ? 'Type your interpreter id: a pseudonym such as interp-02, never a name.' : ['Type an interpreter id: a pseudonym such as interp-01, never a name.', 'If others will label the same points, press Share: it makes a link, a small file or a folder to send. Or save the project file and give it to them with the same raster and points files.'],
         gives: interp ? 'After labelling: *_labels.csv and *_record.json.' : ['*_project.json, if you save it: bands, views, classes, stretch and seed for every interpreter', 'after labelling: *_labels.csv and *_record.json'],
         limits: ['Start stays locked while a check on the right is marked ✕ or ·.', 'Labels are kept in this browser until you export them. On a shared computer, each interpreter should use their own browser profile.','To go on from another computer, load here the *_labels.csv you exported (with its *_record.json, which checks the points file).'] }
     ];
@@ -327,6 +328,7 @@
     const z = $(zoneId), inp = $(inputId);
     if (!z || !inp) return;
     inp.onchange = () => inp.files[0] && onFile(inp.files[0], null);
+    inp._pvOpen = (l) => onFile(l[0].file, l[0].handle);    // a file offered from the work folder comes in with its handle (js/workfolder.js)
     const lab = inp.closest('label');
     if (FSA && kind && lab) lab.addEventListener('click', async (e) => {
       if (e.target === inp || fsaOff) return;                // the plain file input, used when the picker is not available
@@ -471,7 +473,7 @@
         '<tr><td class="k">Labels from another computer</td><td><label class="btn sm">Load labels file<input type="file" id="limp" accept=".csv,.txt,.json" multiple hidden></label> <span class="muted">optional: a *_labels.csv you exported, to go on where you left off</span>' +
         '<div id="limpbox">' + importLine() + '</div></td></tr></table>' + (PV.aiUi ? PV.aiUi.sessionLink() : '');
       if (S.resume && S.resume.ready && S.resume.n) h += '<div class="note">Everything is restored. ' + S.resume.n + (S.resume.n === 1 ? ' label is' : ' labels are') + ' waiting: press Start labelling to go on.</div>';
-      if (S.role === 'coord') h += '<div class="foot"><button class="btn" id="psave">Save project file</button><span class="muted">Give it to the interpreters, with the same raster and points files.</span></div>';
+      if (S.role === 'coord') h += '<div class="foot"><button class="btn" id="psave">Save project file</button>' + (PV.share ? PV.share.button() : '') + '<span class="muted">Share makes one link, file or folder with all an interpreter needs.</span></div>' + (PV.share ? PV.share.html() : '');
       if (blocking()) h += '<p class="muted" id="lockmsg" style="margin-top:14px;color:var(--fail)">Start stays locked until the checks on the right marked ✕ or · are resolved.</p>';
       return h;
     }
@@ -555,6 +557,7 @@
       if ($('reseed')) $('reseed').onclick = () => { S.seed = PV.newSeed(); rerender(); };
       if ($('sgo')) $('sgo').onclick = () => computeStretch();
       if ($('psave')) $('psave').onclick = saveProject;
+      if (PV.share) PV.share.wire();
       $('limp').onchange = async (e) => { await importLabels(Array.from(e.target.files || [])); e.target.value = ''; rerender(); };
       refreshImport();
       if (S.R && S.role === 'coord' && !(S.stretch && S.stretchKey === stretchKey()) && S.stretchState !== 'running') computeStretch();
@@ -865,6 +868,7 @@
   /* a project file: for its coordinator the setup to change (as continuing a saved project), for anyone else the locked
      setup of an interpreter */
   function openProjectFile(pr, asCoord) {
+    if (PV.share && pr && pr.kind === PV.share.KIND) { PV.share.open(pr); return; }   // a shared project in one file (js/share.js)
     if (!pr || pr.kind !== 'point-verification-project') throw new Error('This is not a Point Verification project file.');
     if (asCoord) { resumeProject({ key: 'pv1:file', file: true, own: true, role: 'coord', interp: '', points: pr.points.name, raster: pr.raster.name, n: 0, total: 0, project: pr }); return; }
     applyProject(pr); S.resume = null; S.step = 0; S.visited = new Set([0]); newSetup(); go('setup');
@@ -891,7 +895,7 @@
   const projectSaved = () => !!SAVED.project && SAVED.project === projectSig();
   function applyProject(pr) {
     if (!pr || pr.kind !== 'point-verification-project') throw new Error('This is not a Point Verification project file.');
-    S.project = pr; S.role = 'interp';
+    S.project = pr; S.role = 'interp'; S.share = null;      // share: what a shared project came as (js/share.js), kept with its labels
     S.roles = pr.roles.slice(); S.views = pr.views.slice(); S.mags = pr.mags.slice(); S.chipPx = pr.chipPx || 160;
     S.lo = pr.lo; S.hi = pr.hi; S.stretch = pr.stretch; S.stretchKey = stretchKeyFor(pr); S.stretchState = 'done';
     S.classes = pr.classes.map((c) => (c.guide ? { name: c.name, key: c.key, guide: String(c.guide) } : { name: c.name, key: c.key })); S.unclear = pr.unclear; S.note = pr.note; S.seed = pr.seed;   // guide: the class description an AI interpreter reads (js/ai_ui.js)
@@ -930,7 +934,7 @@
     /* labels not exported yet: a new entry counts every label already here (saved by an earlier version, or under the
        same key) except the ones just read from an exported labels file; an existing entry adds the labels moved in */
     const ie = readIndex()[S.storeKey];
-    touchIndex({ since_export: ie ? (ie.since_export || 0) + moved : Math.max(0, labelledCount() - S.importAdded) });
+    touchIndex(Object.assign({ since_export: ie ? (ie.since_export || 0) + moved : Math.max(0, labelledCount() - S.importAdded) }, S.share && S.role === 'interp' ? { share: S.share } : {}));
     if (S.handles.raster || S.handles.points) saveHandles(S.storeKey, { raster: S.handles.raster, points: S.handles.points });
     S.resume = null;
     buildRail();
@@ -1449,6 +1453,7 @@
   const countText = (e) => (e.total ? e.n + ' of ' + e.total + ' labelled' : e.n ? e.n + (e.n === 1 ? ' label' : ' labels') : 'no labels yet');
   /* start page: one calm card for the newest project, and the full list behind "Saved in this browser" */
   function renderStart() {
+    if (PV.share) PV.share.startCard();
     const box = $('resume'); if (!box) return;
     const list = savedProjects(), top = list.find((e) => !e.old), setups = SS ? SS.list(SPAGE) : [];
     const paths = document.querySelector('#s-start .paths');
@@ -1519,6 +1524,7 @@
      a project file), the interpreter id, and the labels once the same raster and points are open. On Chromium the
      files themselves can be opened again from the handles kept when they were chosen (the browser asks first). */
   function resumeProject(e) {
+    if (e.share && PV.share && PV.share.again(e, loadHandles(e.key))) return;      // it came as a link or a file: back to its own screen
     newSetup();
     applyProject(e.project);
     if (e.role !== 'interp') { S.role = 'coord'; S.project = null; S.viewsTouched = true; }
@@ -1558,6 +1564,7 @@
   async function openRemembered() {
     const r = S.resume; if (!r || !r.handles) return;
     r.msg = '';
+    if (PV.workfolder) { const ks = ['raster', 'points'].filter((k) => r.handles[k]), hs = await PV.workfolder.fresh(ks.map((k) => r.handles[k])); ks.forEach((k, i) => { r.handles[k] = hs[i]; }); }   // files inside the work folder: one question for the whole folder
     for (const k of ['raster', 'points']) {
       const hd = r.handles[k]; if (!hd || fileOk(k)) continue;
       try {
@@ -1606,6 +1613,7 @@
   }
   function saveSetup() {
     if (!SS || !(S.R || S.P) || (S.role === 'interp' && !S.project)) return;   // nothing open yet
+    if (PV.share && PV.share.waiting()) return;              // a shared project before its labelling: it comes back from what was sent
     /* a saved setup or project still coming back. A project whose two files are open and are not the saved ones is a new setup */
     if (S.resume && !S.resume.ready && (S.resume.setup || S.role === 'interp' || !(S.R && S.P))) return;
     if (SETUP.done && setupSig() === SETUP.done) {            // as the start page has it already (labelling started, finished, or a saved project as it was)
@@ -1899,10 +1907,11 @@
        is kept in this browser, but a reload closes the files) */
     window.addEventListener('beforeunload', (e) => { if (leaveWhy()) { e.preventDefault(); e.returnValue = ''; } });
     if (PV.layout) PV.layout.mount('label');                // the three columns of the setup (js/layout.js)
+    if (PV.share) PV.share.boot({ S, go, applyProject, newSetup, openRaster, openPoints, runCheck, checks, blocking, labelSet, projectObject, readIndex, leaveWhy, urlKept, rerender });   // a link with a shared project (js/share.js)
     renderStart();
     /* Back and Forward move between screens and steps (js/guide.js); labelling only when nothing blocks it, and the
        export screen only for the labelling session of the files open now */
-    PV.guide.history({ go, allow: (s) => (s === 'label' ? !blocking() : s === 'done' ? !!(S.storeKey && S.R && S.P && S.order.length) : true) });
+    PV.guide.history({ go, allow: (s) => (s === 'label' ? !blocking() : s === 'done' ? !!(S.storeKey && S.R && S.P && S.order.length) : s === 'join' ? !!(PV.share && PV.share.can()) : true), hash: (s) => (s === 'join' && PV.share ? PV.share.hash() : null) });
   }
   /* ---------------- hooks for the AI interpreter (js/ai_interp.js) ----------------
      An AI interpreter labels as one more interpreter, with its own id, through the same labels, spare points and export

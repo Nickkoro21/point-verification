@@ -1,0 +1,41 @@
+/* Point Verification: the work folder (js/workfolder.js). AGPL-3.0-or-later */
+/* the quiet button in the header of every page; the AI button and the logo follow it */
+.wfchip{margin-left:auto;padding:5px 12px;color:var(--slate);white-space:nowrap;max-width:clamp(110px,19vw,300px);overflow:hidden;text-overflow:ellipsis;font-size:13.5px}
+.wfchip b{color:var(--ink);font-weight:600}
+.wfchip .wfdot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--warn);margin-left:4px}
+header.app .wfchip ~ .aibtn{margin-left:0}
+header.app .wfchip ~ .grpl{margin-left:4px!important}
+/* the panel under the button */
+.wfpop{position:absolute;z-index:25;width:min(560px,calc(100vw - 16px));background:var(--white);border:1px solid #cbd6e0;border-radius:var(--r);box-shadow:0 4px 16px rgba(25,42,61,.16);padding:12px 14px;font-size:13.5px}
+/* the start page: one line above the saved work and the four paths (.no: under them, in a browser that cannot) */
+.wfcard{margin:0 0 18px;background:var(--white);border:1px solid var(--mist);border-left:3px solid var(--aegean);border-radius:var(--r);padding:10px 16px;font-size:14px}
+.wfcard.no{margin:14px 0 0;background:none;border:0;padding:0 2px;font-size:13px}
+.wfcard>p{margin:0}
+.wfline{display:flex;gap:16px;align-items:center}
+.wfline>div{flex:1;min-width:0}
+.wfline .btn{flex:none;white-space:nowrap}
+.wfline .wfacts{flex:none;display:flex;flex-wrap:wrap;gap:4px 14px}
+.wfpop .wfline{flex-wrap:wrap;gap:6px 16px}
+.wfpop .wfline>div:first-child{flex:1 1 100%}
+.wfbody>b{color:var(--ink)}
+.wfbody p{margin:6px 0}
+.wfbody .tog{display:block;margin:4px 0}
+.wfbody .row{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;margin-top:8px}
+.wfbody .err{color:var(--fail);font-size:13px;margin-top:6px}
+.wfbody .lnk{font-size:13.5px}
+.wftree{border-collapse:collapse;margin:8px 0 2px;font-size:13px}
+.wftree th{text-align:left;font-weight:650;color:var(--ink);padding:2px 14px 2px 0;white-space:nowrap;vertical-align:top;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12.5px}
+.wftree td{padding:2px 12px 2px 0;vertical-align:top}
+.wftree td.muted{white-space:nowrap;font-size:12.5px}
+/* the files of the folder, offered under a file button: one quiet line. top: at the head of the step, until its file is open */
+.wfoffer{margin-top:6px;font-size:13px;line-height:1.5;overflow-wrap:anywhere}
+.wfoffer.top{margin:0 0 14px;padding:8px 14px;background:var(--white);border:1px solid var(--mist);border-radius:var(--r);font-size:13.5px}
+.wfoffer.top .lnk{font-size:13.5px}
+.wfoffer[hidden]{display:none}
+.wfoffer .lnk{font-size:13px;margin-right:8px;text-align:left}
+.wfoffer .wfone{display:inline-block;max-width:100%}
+.wfoffer .wfplus{margin:0 10px 0 -4px;font-size:12.5px}
+.wfoffer .wfold{color:var(--slate)}
+.wfproj .wfoffer{margin-top:4px}
+@media (max-width:1000px){.wfchip{max-width:112px}}
+@media (max-width:860px){.wfchip{display:none}.wfline{flex-wrap:wrap}}

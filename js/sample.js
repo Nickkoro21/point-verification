@@ -852,8 +852,33 @@
     if (M.source) { rec.map.content_sha256 = M.contentSha; rec.map.source = PV.landcover.recordSource(M); }
     /* a copy with overviews built here: the checksum of its pixels, which are those of the file it was made from */
     else if (M.kind === 'raster' && /^[0-9a-f]{64}$/.test(M.contentSha || '')) rec.map.content_sha256 = M.contentSha;
-    S.out = { name, csvName, gjName, intName, intCsv, jsonName: name + '_sampling.json', csv, geojson, rec, json: JSON.stringify(rec, null, 2) + '\n', html: planHtml(rec) };
+    const o = { name, csvName, gjName, intName, intCsv, jsonName: name + '_sampling.json', wf: 0, csv, geojson, rec, json: JSON.stringify(rec, null, 2) + '\n' };
+    /* with a work folder the names are short, and carry the number of the first set that is free there, so that the
+       record and the plan name the files as they are saved (js/workfolder.js) */
+    const WF = PV.workfolder;
+    for (let k = 1; WF && WF.names() && k <= 500; k++) {
+      const n = WF.names(k);
+      Object.assign(o, { csvName: n.csv, gjName: n.gj, intName: n.int, jsonName: n.json, wf: k });
+      rec.points_file.name = n.csv; rec.points_geojson.name = n.gj; rec.points_interpreters.name = n.int; o.json = JSON.stringify(rec, null, 2) + '\n';
+      if (await WF.fits(Object.values(outFiles(o)))) break;
+    }
+    if (S.draw !== D) return;                                 // drawn again, or something changed, while the folder was read
+    o.html = planHtml(rec);
+    S.out = o;
   }
+  /* The names of the files follow the work folder: it was set, connected or dropped after the points were drawn, or holds
+     other files under these names by now. Files that were saved stay saved under their new names. True: they changed */
+  let syncing = null;
+  const syncOut = () => syncing || (syncing = (async () => {
+    const o = S.out, WF = PV.workfolder;
+    if (!o || S.draw.state !== 'done' || (!!o.wf === !!(WF && WF.names()) && (!o.wf || (await WF.fits(Object.values(outFiles(o))))))) return false;
+    const kept = SES.saved.json === o.json;
+    await buildOut();
+    if (S.out === o || !S.out) return false;
+    if (kept) SES.saved.json = S.out.json;
+    if (S.step === 5) rerender();
+    return true;
+  })().finally(() => { syncing = null; }));
   /* what the user decides when a class did not reach its number */
   /* the new values that the two "draw again" choices would use, so that the buttons can name them before the click.
      dist: a lower minimum distance, never 0 and never below the pixel size of a raster; null when no lower distance
@@ -1832,9 +1857,16 @@
       if ($('sfew')) $('sfew').onclick = () => resolveShort('fewer');
       if ($('sdist')) $('sdist').onclick = () => resolveShort('distance');
       if ($('sscale')) $('sscale').onclick = () => resolveShort('scale');
-      const o = S.out, F = o ? outFiles(o) : null;
-      const dl = (id, keys) => { if ($(id)) $(id).onclick = (e) => {
-        PV.save(e.currentTarget, keys.map((k) => F[k]));
+      const o = S.out;
+      const dl = (id, keys) => { if ($(id)) $(id).onclick = async (e) => {
+        let o = S.out, btn = e.currentTarget;
+        if (o.wf) {                                           // the work folder: its question inside this click, then the names that are free there
+          await PV.workfolder.unlock(); await syncOut();
+          o = S.out; if (!o) return;
+          btn = $(id) || btn;
+        }
+        const F = outFiles(o);
+        PV.save(btn, keys.map((k) => F[k]), { number: o.wf });
         if (keys.includes('json') && o.rec && o.rec.aoi && o.rec.aoi.drawn) S.drawn.dirty = false;   // the record holds the drawn polygons
         if (SES.saved.json !== o.json) SES.saved = { json: o.json, keys: new Set() };
         keys.forEach((k) => SES.saved.keys.add(k)); saveSoon();
@@ -1856,6 +1888,7 @@
     if (on && S.aoi) { removeAoi(); return; }
     rerender();
   });
+  document.addEventListener('pv-workfolder', () => { syncOut(); });
   $('vtag').textContent = 'v' + PV.VERSION;
   $('src').href = PV.REPO; $('issue').href = PV.REPO + '/issues/new';
   renderStep();
