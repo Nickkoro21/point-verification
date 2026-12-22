@@ -94,8 +94,10 @@
       (U.open ? '<section class="stac" id="stacPanel" aria-label="Find imagery"></section>' : saveLine(S));
   }
   /* ---------------- a GeoTIFF copy of the image (js/tiffwrite.js) ---------------- */
-  /* the line "Save a copy as GeoTIFF" under the Raster step, once a satellite image is in use */
-  const saveLine = (S) => (PV.tiffwrite && S.R && S.R.virtual && !S.R.composite && PV.tiffwrite.canSave(S.R) ? '<div class="or stac-or stac-save">' + PV.tiffwrite.linkHtml(true) + '</div>' : '');
+  /* the line "Save a copy as GeoTIFF" under the Raster step, once a satellite image is in use. The user's image with
+     satellite bands added (js/composite.js) gets it only where the copy goes to disk (js/tiffwrite.js, canStream); a small
+     one is loaded again by the project file, as before */
+  const saveLine = (S) => (PV.tiffwrite && S.R && S.R.virtual && (S.R.composite ? PV.tiffwrite.canStream(S.R) : PV.tiffwrite.canSave(S.R)) ? '<div class="or stac-or stac-save">' + PV.tiffwrite.linkHtml(true) + '</div>' : '');
   const wrongCopy = (R, pr) => !!(pr && pr.content_sha256 && R.contentSha && R.contentSha !== pr.content_sha256);
   /* a GeoTIFF opened for a project whose image came from a catalogue: when its grid matches, compare the pixels.
      The same pixels make it the project image (its source stays in the project); other pixels give "Not the project image".

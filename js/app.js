@@ -596,7 +596,7 @@
         if (!S.viewsTouched) S.views = PV.views.defaults(S.roles);
       }
       /* the same grid and pixels: the band roles, the coordinate system and the views chosen so far stay */
-      if (keep && R.fingerprint === keep.fingerprint) { R.builtFrom = keep.name; if (!pr) { S.roles = keep.roles; S.rasterCrs = keep.crs; S.views = keep.views; } }
+      if (keep && R.fingerprint === keep.fingerprint) { R.builtFrom = keep.name; R.builtSaved = keep.saved || ''; if (!pr) { S.roles = keep.roles; S.rasterCrs = keep.crs; S.views = keep.views; } }
       invalidateCheck();
       resumeAdvance();
     } catch (e) {
@@ -607,10 +607,10 @@
   }
 
   /* "Build overviews": the page goes on with the copy in place of the file */
-  if (PV.overviews) PV.overviews.host('image', { kind: 'image', current: () => S.R,
-    use: async (file, out, R0) => {
-      const keep = { fingerprint: R0.fingerprint, name: R0.name, roles: S.roles.slice(), crs: S.rasterCrs, views: S.views.slice() };
-      S.handles.raster = null;
+  if (PV.overviews) PV.overviews.host('image', { kind: 'image', current: () => S.R, handle: () => S.handles.raster,
+    use: async (file, out, R0, handle) => {
+      const keep = { fingerprint: R0.fingerprint, name: R0.name, roles: S.roles.slice(), crs: S.rasterCrs, views: S.views.slice(), saved: out.saved };
+      S.handles.raster = handle || null;                    // a copy written to a folder of the user is remembered like any file
       await openRaster(file, keep);
       return !!(S.R && S.R.builtFrom);
     } });

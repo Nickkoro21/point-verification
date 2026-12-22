@@ -9,7 +9,11 @@
      statistics  minimum, maximum, mean and standard deviation of every valid pixel of each band (never a sample),
                  written as GDAL writes them (STATISTICS_* items in GDAL_METADATA)
      checksum    the pixel checksum of js/tiffwrite.js, computed while reading, and again from the finished copy
-   Memory stays near two strips of 256 rows whatever the size of the file. */
+     transparency  an alpha band or a mask inside the file, as gdaladdo takes them (see transparency() below): the
+                 average leaves out the transparent pixels, the alpha band and the mask are reduced as GDAL reduces
+                 them, and the statistics count the valid pixels only
+   Memory stays near two strips of 256 rows whatever the size of the file. A copy too large to hold in memory is
+   written to a file the user chooses, a row of tiles at a time (js/tiffwrite.js, streamer). */
 (function () {
   'use strict';
   const PV = (window.PV = window.PV || {});
@@ -98,8 +102,10 @@
     return (v) => { if (v !== v) return 0; const t = v >= 0 ? v + 0.5 : v - 0.5; return t <= rg[0] ? rg[0] : t >= rg[1] ? rg[1] : Math.trunc(t); };
   }
   /* rows j0 .. j1 - 1 of the level below, written to dst (row j0 first), from src, whose first row is row y0 of the
-     level above and whose rows are X.n pixels wide */
-  function average(dtype, src, y0, X, Y, j0, j1, dst, nodata) {
+     level above and whose rows are X.n pixels wide. valid (optional): one byte per pixel of src, 0 where the pixel is
+     transparent (an alpha band or a mask); those pixels are left out, and a pixel with none under it gets 0 (or the
+     NoData value). GDAL then takes the weighted way for every window, also for two by two. */
+  function average(dtype, src, y0, X, Y, j0, j1, dst, nodata, valid) {
     const sw = X.n, dw = X.m, w = WORK[dtype], nd = noData(dtype, nodata), isND = ndTest(nd), store = storer(dtype);
     const ndv = nd ? nd.v : 0, rep = nd && !nd.nan ? (w === 'f' ? fr(replacement(dtype, nd.v)) : replacement(dtype, nd.v)) : 0;
     const xa = X.a, xb = X.b, lw = X.lw, rw = X.rw, fx = X.full;
@@ -112,6 +118,25 @@
     };
     for (let j = j0; j < j1; j++) {
       const ya = Y.a[j], yb = Y.b[j], o0 = (j - j0) * dw, r0 = (ya - y0) * sw;
+      if (valid) {
+        const bw = Y.lw[j], tw = Y.rw[j], ny = yb - ya;
+        for (let i = 0; i < dw; i++) {
+          const x0 = xa[i], x1 = xb[i];
+          let total = 0, weight = 0, count = 0;
+          for (let k = 0, row = r0; k < ny; k++, row += sw) {
+            let line = 0, lineW = 0;
+            if (valid[row + x0]) { count++; lineW = lw[i]; line = src[row + x0] * lw[i]; }
+            if (x0 + 1 < x1) {
+              for (let x = x0 + 1; x + 1 < x1; x++) if (valid[row + x]) { count++; lineW += 1; line += src[row + x]; }
+              if (valid[row + x1 - 1]) { count++; lineW += rw[i]; line += src[row + x1 - 1] * rw[i]; }
+            }
+            const wy = k === 0 ? bw : k === ny - 1 ? tw : 1;
+            total += line * wy; weight += lineW * wy;
+          }
+          if (!count) dst[o0 + i] = ndv; else put(o0 + i, total / weight);
+        }
+        continue;
+      }
       if (!nd && X.two && yb === ya + 2) {
         /* no NoData, two by two: GDAL adds the four pixels without weights (also when the last row counts a little less) */
         const r1 = r0 + sw;
@@ -203,6 +228,28 @@
     }
   }
   const REDUCE = { average, mode };
+  /* the mask of a level from the mask of the level above, where the overviews are averages: a pixel is valid when any
+     pixel under it is (GDAL averages the mask over its own valid pixels, which gives this) */
+  function anyValid(src, y0, X, Y, j0, j1) {
+    const sw = X.n, dw = X.m, out = new Uint8Array((j1 - j0) * dw);
+    for (let j = j0; j < j1; j++) {
+      const ya = Y.a[j], yb = Y.b[j], o0 = (j - j0) * dw;
+      for (let i = 0; i < dw; i++) {
+        const x0 = X.a[i], x1 = X.b[i];
+        let any = 0;
+        for (let y = ya, row = (ya - y0) * sw; y < yb && !any; y++, row += sw) for (let x = x0; x < x1; x++) if (src[row + x]) { any = 1; break; }
+        out[o0 + i] = any;
+      }
+    }
+    return out;
+  }
+  /* which pixels of a band count as present when the band is its own mask (an alpha band): GDAL reads it as bytes, so
+     a value that rounds to 0 or lies below it is transparent */
+  function nonZero(a, n, flt) {
+    const out = new Uint8Array(n);
+    if (flt) { for (let i = 0; i < n; i++) if (a[i] >= 0.5) out[i] = 1; } else for (let i = 0; i < n; i++) if (a[i] > 0) out[i] = 1;
+    return out;
+  }
 
   /* ---------------- SHA-256 that takes the bytes in pieces ---------------- */
   const K = new Int32Array([0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
@@ -262,7 +309,9 @@
     this.isND = ndTest(noData(dtype, nodata)); this.flt = dtype === 'Float32' || dtype === 'Float64'; this.hasND = !!noData(dtype, nodata);
     this.n = 0; this.total = 0; this.min = Infinity; this.max = -Infinity; this.k = null; this.mean = 0; this.m2 = 0;
   }
-  Stats.prototype.add = function (a, from, to) {
+  /* valid (optional): one byte per pixel of a, 0 where the pixel is transparent and is left out */
+  Stats.prototype.add = function (a, from, to, valid) {
+    if (valid) return this.addValid(a, from, to, valid);
     const isND = this.isND, skip = this.hasND || this.flt;
     this.total += to - from;
     if (this.k === null) for (let i = from; i < to; i++) { const v = a[i]; if (!skip || !(v !== v || isND(v))) { this.k = v; break; } }
@@ -278,6 +327,24 @@
     else for (let i = from; i < to; i++) { const v = a[i]; if (v !== v || isND(v)) continue; const d = (v - k) - m0; q += d * d; e += d; }
     const mean = m0 + e / n;                                // the mean of the piece (from k), corrected by the small distances
     q -= e * e / n;                                         // and the squares taken around it
+    const N = this.n + n, dm = mean - this.mean;
+    this.m2 += q + dm * dm * this.n * n / N;
+    this.mean += dm * n / N;
+    this.n = N; this.min = lo; this.max = hi;
+  };
+  Stats.prototype.addValid = function (a, from, to, valid) {
+    this.total += to - from;
+    if (this.k === null) for (let i = from; i < to; i++) { const v = a[i]; if (valid[i] && v === v) { this.k = v; break; } }
+    if (this.k === null) return;
+    const k = this.k;
+    let n = 0, s = 0, lo = this.min, hi = this.max;
+    for (let i = from; i < to; i++) { const v = a[i]; if (!valid[i] || v !== v) continue; n++; s += v - k; if (v < lo) lo = v; if (v > hi) hi = v; }
+    if (!n) return;
+    const m0 = s / n;
+    let q = 0, e = 0;
+    for (let i = from; i < to; i++) { const v = a[i]; if (!valid[i] || v !== v) continue; const d = (v - k) - m0; q += d * d; e += d; }
+    const mean = m0 + e / n;
+    q -= e * e / n;
     const N = this.n + n, dm = mean - this.mean;
     this.m2 += q + dm * dm * this.n * n / N;
     this.mean += dm * n / N;
@@ -317,10 +384,38 @@
   const LOSSY = { 6: 1, 7: 1, 34892: 1, 50001: 1 };       // JPEG (old and new), lossy JPEG, WebP
   const STRIP_MAX = 400e6;                                // the largest strip of 256 rows held in memory, in bytes
   const rawBytes = (R, lv) => lv.reduce((s, l) => s + Math.ceil(l.w / TILE) * Math.ceil(l.h / TILE), 0) * TILE * TILE * (PV.tiffwrite.TYPES[R.dtype][0] / 8) * R.nb;
+  /* Transparency inside a file, as GDAL 3.12 takes it when it builds overviews and statistics (measured with gdaladdo
+     and ComputeStatistics, see tests/bigfiles_gdal_check.py). null when the file has neither an alpha band nor a mask.
+       alpha[b]  band b is an alpha band (ExtraSamples 1 or 2)
+       mask      the file has a mask of its own (one bit per pixel, in a directory of its own)
+       src       what says which pixels of the other bands are valid: 'mask'; or 'alpha', which GDAL takes only when the
+                 alpha band is the last of 2 or of 4 bands and holds 8 or 16 bits; or null: an alpha band in any other
+                 place is a band like the others, and nothing is left out
+       why       why the page does not copy the file: NoData declared together with an alpha band or a mask (GDAL
+                 itself does not treat the three alike), a mask in a file with its bands stored one after the other
+                 (GDAL then builds every level from the full image), a mask the page cannot read
+     With src, an average leaves out the pixels that are not valid, and an alpha band is averaged over its own non-zero
+     values; the mask of a level is valid where any pixel under it is. The most common value (mode, for class maps)
+     ignores transparency, as GDAL's does, and reduces the mask like a band. Statistics: the valid pixels of every band
+     but the alpha band, which counts all its pixels. */
+  function transparency(R) {
+    const fd = R.img.fileDirectory, nb = R.nb, ex = fd.ExtraSamples ? Array.from(fd.ExtraSamples) : [], alpha = new Array(nb).fill(false);
+    let any = false;
+    ex.forEach((v, i) => { const b = nb - ex.length + i; if ((v === 1 || v === 2) && b >= 0) { alpha[b] = true; any = true; } });
+    if (!any && !R.hasMask) return null;
+    const ph = fd.PhotometricInterpretation == null ? 1 : fd.PhotometricInterpretation;
+    const nd = R.nodata != null || (typeof fd.GDAL_NODATA === 'string' && fd.GDAL_NODATA.replace(/\0+$/, '').trim() !== '');
+    const mfd = R.mask && R.mask.fileDirectory;
+    const why = nd ? 'alpha' : R.hasMask && (!mfd || fd.PlanarConfiguration === 2 || !LOSSLESS[mfd.Compression || 1]) ? 'alpha' : any && ex.length !== nb - (ph === 2 ? 3 : 1) ? 'layout' : '';
+    const src = R.hasMask ? 'mask' : (nb === 2 || nb === 4) && alpha[nb - 1] && (R.dtype === 'UInt8' || R.dtype === 'UInt16') ? 'alpha' : null;
+    return { alpha, any, mask: !!R.hasMask, src, last: nb - 1, why, extra: ex };
+  }
+  /* the copy is larger than the page holds in memory: it goes to a folder the user chooses, where the browser can do that */
+  const toFile = (R) => rawBytes(R, [{ w: R.W, h: R.H }].concat(levels(R.W, R.H))) > PV.tiffwrite.streamFrom();
   /* '' when the copy can be built here, else why not: 'has' (it has overviews), 'small' (it needs none), 'big' (above the
-     size the page can write), and what a copy would not keep as it is: 'alpha' (a transparency band or mask), 'lossy'
-     (JPEG or WebP inside), 'codec' (a compression the page cannot read, such as Zstandard), 'type', 'layout', 'source'
-     (not a file on this computer) */
+     size the page can hold, in a browser that cannot write to a folder the user chooses), and what a copy would not keep
+     as it is: 'alpha' (transparency the page does not copy, see transparency()), 'lossy' (JPEG or WebP inside), 'codec'
+     (a compression the page cannot read, such as Zstandard), 'type', 'layout', 'source' (not a file on this computer) */
   function refusal(R) {
     const TW = PV.tiffwrite;
     if (!R || !TW || !R.img || !R.img.fileDirectory || !R.isFile || !R.blob || R.virtual || R.composite) return 'source';
@@ -330,7 +425,8 @@
     const fd = R.img.fileDirectory, ty = TW.TYPES[R.dtype];
     const bits = fd.BitsPerSample ? Array.from(fd.BitsPerSample) : [8], fmts = fd.SampleFormat ? Array.from(fd.SampleFormat) : [1];
     if (!ty || !TY[R.dtype] || bits.some((b) => b !== bits[0]) || fmts.some((f) => f !== fmts[0])) return 'type';
-    if (R.hasMask || (fd.ExtraSamples && Array.from(fd.ExtraSamples).some((v) => v === 1 || v === 2))) return 'alpha';
+    const tr = transparency(R);
+    if (tr && tr.why) return tr.why;
     if (LOSSY[fd.Compression]) return 'lossy';
     if (!LOSSLESS[fd.Compression || 1]) return 'codec';
     const ph = fd.PhotometricInterpretation == null ? 1 : fd.PhotometricInterpretation;
@@ -339,7 +435,7 @@
     if (typeof fd.GeoAsciiParams === 'string' && /[^\x00-\x7f]/.test(fd.GeoAsciiParams)) return 'layout';
     const px = (ty[0] / 8) * R.nb;
     if (!R.tiled && R.tileH > 1024 && R.tileH * R.W * px > 64e6) return 'layout';   // strips so tall that every read would take the file again
-    if (TILE * R.W * px > STRIP_MAX || rawBytes(R, [{ w: R.W, h: R.H }].concat(lv)) > TW.LIMIT) return 'big';
+    if (TILE * R.W * px > STRIP_MAX || (toFile(R) && !TW.canPick())) return 'big';
     return '';
   }
   const can = (R) => refusal(R) === '';
@@ -406,6 +502,8 @@
         n, stop,
         /* one tile (its bytes are given away) packed by worker i */
         zip: async (i, bytes) => new Blob([(await zw[i % n].ask({ k: 'zip', buf: bytes.buffer }, [bytes.buffer])).buf]),
+        /* the same, kept as bytes: for a copy written to a file as it is made, which is never a Blob */
+        bytes: async (i, bytes) => new Uint8Array((await zw[i % n].ask({ k: 'zip', buf: bytes.buffer }, [bytes.buffer])).buf),
         /* the next piece of the bytes hashed under the name h; waits only when the worker falls far behind */
         hash: async (h, a) => {
           if (bad) throw bad;
@@ -468,12 +566,25 @@
       return contentOf(hex);
     } finally { if (own && P) P.stop(); }
   }
+  /* the same checksum of rows handed over one after the other, from the first to the last: add([one array per band]),
+     then hex(). For an image that js/tiffwrite.js writes to disk and that has no checksum of its own */
+  async function rowHasher(nb, bytes, ctl) {
+    const P = bytes > HELP_FROM ? await helpers(0) : null, tag = 'r' + (++tagSeq) + ':', hs = P ? null : Array.from({ length: nb }, () => new Sha256()), st = { t: now(), ctl };
+    return {
+      add: async (bands) => { for (let b = 0; b < nb; b++) { if (P) await P.hash(tag + b, bands[b]); else await hashInto(hs[b], bands[b], st); } },
+      hex: async () => { const hex = []; for (let b = 0; b < nb; b++) hex.push(P ? await P.hex(tag + b) : hs[b].hex()); return contentOf(hex); },
+      stop: () => { if (P) P.stop(); }
+    };
+  }
   let tagSeq = 0;
 
   /* ---------------- the copy ---------------- */
   const READ = 0.6, WRITE = 0.72;                         // shares of the progress bar: reading and packing, the file, the check
   /* o: {kind: 'image' | 'map', onProgress(f, text), ctl: {cancelled}, check (default true)}
-     returns {blob, name, bytes, method, levels, contentSha, stats, checked, ms} */
+     returns {blob, name, bytes, method, levels, contentSha, stats, checked, ms}
+     With o.sink (js/tiffwrite.js, streamer) the copy is written a row of tiles at a time and never held in memory;
+     o.reopen() then gives the finished file for the check, o.bigtiff forces that layout; returns {file, bigtiff} with
+     blob null. */
   async function build(R, o) {
     o = o || {};
     const TW = PV.tiffwrite, why = refusal(R), prog = o.onProgress || (() => {}), t0 = now();
@@ -483,61 +594,101 @@
     const deflate = TW.canDeflate(), predictor = deflate && fmt !== 3, fill = ndx ? ndx.v : fmt === 3 ? NaN : 0;
     const st = { t: now(), ctl: o.ctl || null };
     const lv = [{ w: W, h: H }].concat(levels(W, H));
+    /* transparency (see transparency()): masked, the file has a mask to carry through the levels; byValid, the average
+       leaves out what is not valid; carry, the valid pixels of every level are passed on with its rows */
+    const tr = transparency(R), masked = !!(tr && tr.mask), byValid = !!(tr && tr.src && method === 'average'), carry = masked || byValid;
+    const flt = fmt === 3, own = (b) => byValid && tr.alpha[b] && !(tr.src === 'alpha' && b === tr.last);
     /* each level is made from the one before it, as gdaladdo makes them; a level as wide as the one before (both 1 pixel,
        in a raster much taller than wide) gdaladdo 3.12 makes from the full image, and so does this. pend, py0 and pn:
        rows of the source level kept for the next call, where the windows of two calls overlap */
     lv.forEach((l, k) => {
-      l.nx = Math.ceil(l.w / TILE); l.ny = Math.ceil(l.h / TILE); l.parts = new Array(l.nx * l.ny);
-      l.got = 0; l.ty = 0; l.tb = null; l.tn = 0; l.pend = null; l.py0 = 0; l.pn = 0; l.next = 0;
+      l.nx = Math.ceil(l.w / TILE); l.ny = Math.ceil(l.h / TILE); l.masked = masked;
+      if (!o.sink) { l.parts = new Array(l.nx * l.ny); if (masked) l.mparts = new Array(l.nx * l.ny); }
+      l.got = 0; l.ty = 0; l.tb = null; l.tv = null; l.tn = 0; l.pend = null; l.vpend = null; l.py0 = 0; l.pn = 0; l.next = 0;
       if (k) { l.src = k > 1 && l.w === lv[k - 1].w ? 0 : k - 1; l.X = axis(lv[l.src].w, l.w); l.Y = axis(lv[l.src].h, l.h); }
     });
     const kids = lv.map((_, k) => lv.map((c, j) => j).filter((j) => j && lv[j].src === k));
-    /* one row of tiles of a level, from n rows of each band */
-    async function tiles(l, bands, n) {
-      const row = l.ty++, w = l.w;
+    /* the file: held as parts and put together at the end, or written as the tiles come (o.sink) */
+    const F = { nb, bits, fmt, deflate, predictor, levels: lv, cog: true };
+    const file = o.sink ? TW.streamer(F, o.sink, { bigtiff: o.bigtiff }) : null;
+    /* a tile for a file written as it is made: bytes, never a Blob (the browser keeps Blobs in a store of its own, and a
+       file of many gigabytes would pass through it) */
+    const pack = async (i, t, n1, pred) => {
+      if (P && deflate) { if (pred) TW.predict(t, n1); return P.bytes(i, new Uint8Array(t.buffer)); }
+      return TW.packBytes(t, n1, pred, deflate);
+    };
+    /* one row of tiles of a level, from n rows of each band; valid: the mask of those rows, packed one bit per pixel */
+    async function tiles(l, bands, n, valid) {
+      const row = l.ty++, w = l.w, got = file ? new Array(l.nx) : null, mgot = file && masked ? new Array(l.nx) : null;
       let next = 0;
       const lane = async (i) => {
         while (next < l.nx) {
           const tx = next++, x0 = tx * TILE, cw = Math.min(TILE, w - x0), t = new T(TILE * TILE * nb);
           if (fill !== 0 && (cw < TILE || n < TILE)) t.fill(fill);
           for (let b = 0; b < nb; b++) { const a = bands[b]; for (let r = 0; r < n; r++) { let s = r * w + x0, q = r * TILE * nb + b; for (let c = 0; c < cw; c++, q += nb) t[q] = a[s++]; } }
-          if (P && deflate) { if (predictor) TW.predict(t, nb); l.parts[row * l.nx + tx] = await P.zip(i, new Uint8Array(t.buffer)); }
-          else l.parts[row * l.nx + tx] = await TW.packTile(t, nb, predictor, deflate);
+          let part;
+          if (file) part = await pack(i, t, nb, predictor);
+          else if (P && deflate) { if (predictor) TW.predict(t, nb); part = await P.zip(i, new Uint8Array(t.buffer)); }
+          else part = await TW.packTile(t, nb, predictor, deflate);
+          if (file) got[tx] = part; else l.parts[row * l.nx + tx] = part;
+          if (masked) {
+            const m = new Uint8Array(TILE * TILE / 8);
+            for (let r = 0; r < n; r++) { const s0 = r * w + x0, q0 = r * (TILE / 8); for (let c = 0; c < cw; c++) if (valid[s0 + c]) m[q0 + (c >> 3)] |= 128 >> (c & 7); }
+            const mp = file ? await pack(i, m, 1, false) : P && deflate ? await P.zip(i, m) : await TW.packTile(m, 1, false, deflate);
+            if (file) mgot[tx] = mp; else l.mparts[row * l.nx + tx] = mp;
+          }
           await breathe(st);
         }
       };
       await Promise.all(Array.from({ length: Math.min(P && deflate ? P.n : TW.PARALLEL, l.nx) }, (_, i) => lane(i)));
+      if (file) { await file.put(lv.indexOf(l), false, row * l.nx, got); if (masked) await file.put(lv.indexOf(l), true, row * l.nx, mgot); }
     }
-    /* n new rows of level k: into its tiles, and on to the levels made from it as far as their windows are complete */
-    async function feed(k, bands, n) {
+    /* n new rows of level k: into its tiles, and on to the levels made from it as far as their windows are complete.
+       valid: which pixels of those rows are valid (only when the file has transparency that counts, see above) */
+    async function feed(k, bands, n, valid) {
       const l = lv[k], w = l.w, first = l.got;
       l.got += n;
-      if (k === 0) await tiles(l, bands, n);
+      if (k === 0) await tiles(l, bands, n, valid);
       else for (let at = 0; at < n;) {
-        if (!l.tb) { l.tb = bands.map(() => new T(TILE * w)); l.tn = 0; }
+        if (!l.tb) { l.tb = bands.map(() => new T(TILE * w)); l.tn = 0; if (masked) l.tv = new Uint8Array(TILE * w); }
         const take = Math.min(n - at, TILE - l.tn);
         for (let b = 0; b < nb; b++) l.tb[b].set(bands[b].subarray(at * w, (at + take) * w), l.tn * w);
+        if (masked) l.tv.set(valid.subarray(at * w, (at + take) * w), l.tn * w);
         l.tn += take; at += take;
-        if (l.tn === TILE || l.got - (n - at) === l.h) { await tiles(l, l.tb, l.tn); l.tn = 0; }
+        if (l.tn === TILE || l.got - (n - at) === l.h) { await tiles(l, l.tb, l.tn, l.tv); l.tn = 0; }
       }
       for (const j of kids[k]) {
         const c = lv[j];
-        let src = bands, y0 = first, rows = n;
+        let src = bands, vsrc = valid, y0 = first, rows = n;
         if (c.pn) {                                         // rows kept from the call before: windows can overlap
           src = bands.map((a, b) => { const t = new T((c.pn + n) * w); t.set(c.pend[b], 0); t.set(a.subarray(0, n * w), c.pn * w); return t; });
+          if (valid) { vsrc = new Uint8Array((c.pn + n) * w); vsrc.set(c.vpend, 0); vsrc.set(valid.subarray(0, n * w), c.pn * w); }
           y0 = c.py0; rows = c.pn + n;
         }
         const have = y0 + rows;
         let j1 = c.next;
         while (j1 < c.h && c.Y.b[j1] <= have) j1++;
         const from = j1 < c.h ? c.Y.a[j1] : have;            // the first row the next call still needs
-        let out = null;
+        let out = null, vout = null;
         if (j1 > c.next) {
           out = [];
-          for (let b = 0; b < nb; b++) { const d = new T((j1 - c.next) * c.w); reduce(R.dtype, src[b], y0, c.X, c.Y, c.next, j1, d, nodata); out.push(d); await breathe(st); }
+          for (let b = 0; b < nb; b++) {
+            const d = new T((j1 - c.next) * c.w);
+            if (byValid) average(R.dtype, src[b], y0, c.X, c.Y, c.next, j1, d, nodata, own(b) ? nonZero(src[b], rows * w, flt) : vsrc);   // an alpha band over its own non-zero values
+            else reduce(R.dtype, src[b], y0, c.X, c.Y, c.next, j1, d, nodata);
+            out.push(d); await breathe(st);
+          }
+          /* the valid pixels of the new rows: of an average, where any pixel under them is valid (the mask), or where the
+             new alpha is not zero; the most common value reduces the mask like a band */
+          if (valid) {
+            if (!masked) vout = nonZero(out[tr.last], out[tr.last].length, false);
+            else if (byValid) vout = anyValid(vsrc, y0, c.X, c.Y, c.next, j1);
+            else { vout = new Uint8Array((j1 - c.next) * c.w); mode('UInt8', vsrc, y0, c.X, c.Y, c.next, j1, vout, null); }
+          }
         }
         c.pend = from < have ? src.map((a) => a.slice((from - y0) * w, rows * w)) : null; c.py0 = from; c.pn = have - from;
-        if (out) { const n1 = j1 - c.next; c.next = j1; await feed(j, out, n1); }
+        c.vpend = valid && from < have ? vsrc.slice((from - y0) * w, rows * w) : null;
+        if (out) { const n1 = j1 - c.next; c.next = j1; await feed(j, out, n1, vout); }
       }
     }
     const P = W * H * px > HELP_FROM ? await helpers(helperCount()) : null, tag = 'b' + (++tagSeq) + ':';   // a small file is done before workers have started
@@ -548,14 +699,18 @@
       for (let y0 = 0; y0 < H; y0 += step) {
         const y1 = Math.min(H, y0 + step);
         const d = await readStrip(R.img, T, W, nb, y0, y1, st);
+        const dm = masked ? (await readStrip(R.mask, Uint8Array, W, 1, y0, y1, st))[0] : null;     // the mask of the same rows
         await breathe(st);
         for (let r0 = 0; r0 < y1 - y0; r0 += TILE) {
           const n = Math.min(TILE, y1 - y0 - r0), part = step === TILE ? d : Array.from(d, (a) => a.subarray(r0 * W, (r0 + n) * W));
+          /* which pixels are valid: the mask, or the alpha band where GDAL takes it for one */
+          const v0 = !tr || !tr.src ? null : masked ? (step === TILE ? dm : dm.subarray(r0 * W, (r0 + n) * W)) : nonZero(part[tr.last], n * W, false);
           for (let b = 0; b < nb; b++) {
+            const vs = v0 && !tr.alpha[b] ? v0 : null;       // the alpha band counts all its pixels
             if (P) await P.hash(tag + b, part[b]); else await hashInto(hs[b], part[b], st);
-            for (let r = 0; r < n; r += 32) { stats[b].add(part[b], r * W, Math.min(n, r + 32) * W); await breathe(st); }
+            for (let r = 0; r < n; r += 32) { stats[b].add(part[b], r * W, Math.min(n, r + 32) * W, vs); await breathe(st); }
           }
-          await feed(0, Array.from(part), n);
+          await feed(0, Array.from(part), n, carry ? v0 : null);
           prog(READ * (y0 + r0 + n) / H, 'Building overviews');
         }
       }
@@ -564,7 +719,7 @@
       if (e instanceof RangeError) throw fail('Not enough memory to build the overviews. Close other tabs and try again.', 'memory');
       throw e;
     }
-    let sha, blob = null, checked = false;
+    let sha, blob = null, checked = false, info = null;
     try {
     const hex = [];
     for (let b = 0; b < nb; b++) hex.push(P ? await P.hex(tag + b) : hs[b].hex());
@@ -583,22 +738,38 @@
     const ph = fd.PhotometricInterpretation, photometric = ph === 3 ? 3 : ph === 2 ? 2 : ph === 0 ? 0 : 1;
     const ndText = typeof fd.GDAL_NODATA === 'string' ? fd.GDAL_NODATA.replace(/\0+$/, '').trim() : '';
     prog(READ, 'Building overviews');
-    blob = TW.assemble({ nb, bits, fmt, deflate, predictor, levels: lv, nd: ndText || null, geo, cog: true, photometric,
+    Object.assign(F, { nd: ndText || null, geo, photometric,
       meta: '<GDALMetadata>\n' + items.map((i) => '  ' + i).join('\n') + '\n</GDALMetadata>\n',
       ovrMeta: '<GDALMetadata>' + Array.from({ length: nb }, (_, b) => '<Item name="RESAMPLING" sample="' + b + '">' + method.toUpperCase() + '</Item>').join('') + '</GDALMetadata>',
-      cmap: photometric === 3 ? Array.from(fd.ColorMap) : null, extra: new Array(photometric === 2 ? nb - 3 : photometric === 3 ? 0 : nb - 1).fill(0) });
-    lv.forEach((l) => { l.parts = null; l.tb = null; l.pend = null; });
+      cmap: photometric === 3 ? Array.from(fd.ColorMap) : null,
+      extra: tr && tr.any ? tr.extra : new Array(photometric === 2 ? nb - 3 : photometric === 3 ? 0 : nb - 1).fill(0) });   // an alpha band stays one
+    if (file) {
+      const stopped = () => { if (st.ctl && st.ctl.cancelled) throw fail('Stopped.', 'cancel'); };
+      stopped(); prog(READ, 'Saving the copy');             // the browser puts the file in its place: for many gigabytes this takes a while
+      info = await file.finish(); await o.sink.close(); stopped();
+      blob = o.reopen ? await o.reopen() : null;
+    }
+    else blob = TW.assemble(F);
+    lv.forEach((l) => { l.parts = null; l.mparts = null; l.tb = null; l.tv = null; l.pend = null; l.vpend = null; });
     /* read the copy back: the same pixels, and the overviews in place */
-    if (o.check !== false && window.GeoTIFF) {
+    if (o.check !== false && window.GeoTIFF && blob) {
       prog(WRITE, 'Checking the copy');
-      const tiff = await GeoTIFF.fromBlob(blob), img = await tiff.getImage(0), n = await tiff.getImageCount();
-      const back = await contentSha({ img, nb, W, H, dtype: R.dtype }, (f) => prog(WRITE + (1 - WRITE) * f, 'Checking the copy'), st.ctl, P);
-      if (back !== sha || n !== lv.length) { blob = null; throw fail('The copy does not match the file. Try again; if it happens again, the file may be damaged.', 'check'); }
+      let n = 0;
+      const back = await TW.readBack(blob, file ? o.reopen : null, async (f1) => {
+        blob = f1;
+        const tiff = await GeoTIFF.fromBlob(f1), img = await tiff.getImage(0);
+        n = await tiff.getImageCount();
+        return contentSha({ img, nb, W, H, dtype: R.dtype }, (f) => prog(WRITE + (1 - WRITE) * f, 'Checking the copy'), st.ctl, P);
+      });
+      if (back !== sha || n !== lv.length * (masked ? 2 : 1)) { blob = null; throw fail('The copy does not match the file. Try again; if it happens again, the file may be damaged.', 'check'); }
       checked = true;
     }
     prog(1, 'Done');
-    return { blob, name: R.name.replace(/\.tiff?$/i, '') + '_ovr.tif', bytes: blob.size, method, levels: lv.length - 1, sizes: lv.slice(1).map((l) => [l.w, l.h]), contentSha: sha, stats: res, checked,
+    const out = { blob, name: R.name.replace(/\.tiff?$/i, '') + '_ovr.tif', bytes: file ? info.bytes : blob.size, method, levels: lv.length - 1, sizes: lv.slice(1).map((l) => [l.w, l.h]), contentSha: sha, stats: res, checked,
       compression: deflate ? 'deflate' : 'none', predictor: predictor ? 2 : 1, ms: Math.round(now() - t0), helpers: P ? P.n : 0 };
+    if (tr) out.transparency = { mask: tr.mask, alpha: tr.alpha.map((a, b) => (a ? b : -1)).filter((b) => b >= 0), by: tr.src || 'none' };
+    if (file) Object.assign(out, { blob: null, file: blob, bigtiff: info.bigtiff, streamed: true });
+    return out;
     } finally { if (P) P.stop(); }
   }
 
@@ -608,24 +779,29 @@
      and puts linkHtml('image', note) where it tells the user that the file has no overviews (only when can(R)).
      use() opens the copy in place of the file; it returns false when the page did not take it. A message that the copy
      failed is shown under the link (never in the checks, which name the step instead). */
-  const UI = { busy: false, host: '', R: null, name: '', f: 0, text: '', err: '', errCmd: '', errHost: '', errR: null, ctl: null, last: null };
+  const UI = { busy: false, asking: false, host: '', R: null, name: '', f: 0, text: '', err: '', errCmd: '', errHost: '', errR: null, ctl: null, last: null };
   const HOSTS = {};
   const NOTE = 'to save a copy that has them, with statistics. Your file stays as it is.';
   /* the progress; named by its file where the page now shows another one */
   const statusText = (host) => {
+    if (UI.asking) return PV.tiffwrite.ASKING;
+    if (UI.ctl && UI.ctl.cancelled) return 'Stopping…';
     const Hh = HOSTS[host], mine = UI.host === host && !!Hh && Hh.current() === UI.R;
     return UI.text + (mine ? '' : ' (' + UI.name + ')') + '… ' + Math.round(100 * UI.f) + ' %';
   };
   function inner(host, note) {
-    if (UI.busy) return '<span class="muted" role="status">' + PV.esc(statusText(host)) + '</span> <button type="button" class="lnk" data-pv-ovrstop>Cancel</button>';
+    if (UI.busy) return '<span class="muted" role="status">' + PV.esc(statusText(host)) + '</span>' + (UI.asking || (UI.ctl && UI.ctl.cancelled) ? '' : ' <button type="button" class="lnk" data-pv-ovrstop>Cancel</button>');
     return '<button type="button" class="lnk" data-pv-ovr="' + PV.esc(host) + '">Build overviews</button>' + (note ? ' <span class="muted">' + NOTE + '</span>' : '') +
       (UI.err && UI.errHost === host && HOSTS[host] && HOSTS[host].current() === UI.errR ? '<span class="note fail pv-ovr-err" role="alert">' + PV.esc(UI.err) + (UI.errCmd ? '<span class="pvmap-cmd"><code>' + PV.esc(UI.errCmd) + '</code></span>' : '') + '</span>' : '');
   }
   const linkHtml = (host, note) => '<span class="pv-ovr" data-host="' + PV.esc(host) + '" data-note="' + (note ? 1 : 0) + '">' + inner(host, note) + '</span>';
   const paintAll = () => document.querySelectorAll('.pv-ovr').forEach((el) => { el.innerHTML = inner(el.dataset.host, el.dataset.note === '1'); });
   const paintStatus = () => document.querySelectorAll('.pv-ovr').forEach((el) => { const s = el.querySelector('[role=status]'); if (s) s.textContent = statusText(el.dataset.host); });
+  /* where a copy is: the browser saved a small one to the downloads; a large one was written where the user chose
+     (builtSaved 'file', set by the page that took the copy) */
+  const whereText = (o) => (o && o.builtSaved === 'file' ? 'where you saved it' : 'in your downloads');
   /* one line for the page, where it names the file it now reads: what the file is, and that the original is unchanged */
-  const copyLine = (R) => (R && R.builtFrom ? 'Copy of ' + R.builtFrom + ' with overviews, in your downloads. ' + R.builtFrom + ' is unchanged.' : '');
+  const copyLine = (R) => (R && R.builtFrom ? 'Copy of ' + R.builtFrom + ' with overviews, ' + whereText(R) + '. ' + R.builtFrom + ' is unchanged.' : '');
   /* a line for the checks of a raster without overviews: where to build them, or the command for a file the page cannot copy */
   function checkHint(R) {
     const why = refusal(R);
@@ -636,17 +812,34 @@
   async function start(host) {
     const Hh = HOSTS[host], R = Hh && Hh.current();
     if (UI.busy || !R || !can(R)) return;
-    Object.assign(UI, { busy: true, host, R, name: R.name, err: '', errCmd: '', f: 0, text: 'Building overviews', ctl: { cancelled: false } }); paintAll();
+    Object.assign(UI, { busy: true, host, R, name: R.name, err: '', errCmd: '', f: 0, text: 'Building overviews', ctl: { cancelled: false } });
+    /* a copy too large to hold in memory: the page asks once for a folder (inside the click) and writes it there, under
+       a name that is free in it */
+    const TW = PV.tiffwrite;
+    let target = null, sink = null;
+    if (toFile(R)) {
+      let why = '';
+      UI.asking = true; paintAll();
+      try { target = await TW.pick(R.name.replace(/\.tiff?$/i, '') + '_ovr.tif', Hh.handle ? Hh.handle() : null); } catch (e) { why = (e && e.userMsg) || 'The browser could not open the window that asks where to save.'; }
+      UI.asking = false;
+      if (!target) { Object.assign(UI, { busy: false, ctl: null, R: null }, why ? { err: why, errCmd: '', errHost: host, errR: R } : {}); paintAll(); return; }   // the window was closed: nothing changes
+      TW.guard(true);
+    }
+    paintAll();
     try {
-      const out = await build(R, { kind: Hh.kind, ctl: UI.ctl, onProgress: (f, text) => { UI.f = f; UI.text = text; paintStatus(); } });
-      const file = new File([out.blob], out.name, { type: 'image/tiff' });
-      PV.tiffwrite.download(out.name, out.blob);
-      UI.last = Object.assign({}, out, { blob: null });      // the page holds the file; nothing else keeps the copy in memory
+      if (target) sink = await TW.fileSink(target.handle);
+      const out = await build(R, { kind: Hh.kind, ctl: UI.ctl, sink, reopen: target ? () => target.handle.getFile() : null, onProgress: (f, text) => { UI.f = f; UI.text = text; paintStatus(); } });
+      const file = target ? out.file : new File([out.blob], out.name, { type: 'image/tiff' });
+      if (target) { out.name = file.name; out.saved = 'file'; }   // read from the disk through its handle: the page holds no copy of it
+      else PV.tiffwrite.download(out.name, out.blob);
+      UI.last = Object.assign({}, out, { blob: null, file: null });      // the page holds the file; nothing else keeps the copy in memory
       UI.busy = false;                                      // the page draws the copy without a progress line
       let used = false;
-      if (Hh.current() === R) { try { used = (await Hh.use(file, out, R)) !== false; } catch (e) { console.error(e); } }
+      if (Hh.current() === R) { try { used = (await Hh.use(file, out, R, target ? target.handle : null)) !== false; } catch (e) { console.error(e); } }
       PV.toast(used ? 'Saved ' + out.name + '. The page uses it now.' : 'Saved ' + out.name + ', a copy of ' + R.name + ' with overviews. ' + R.name + ' is unchanged.', 9000);
     } catch (e) {
+      /* nothing half written stays: the file this copy began is removed, also a finished one that failed its check or was cancelled during it */
+      if (target) { if (sink) await sink.abort(); await TW.discard(target); }
       if (!(e && e.code === 'cancel')) {
         console.error(e);                                    // the technical reason stays in the console
         UI.err = (e && e.userMsg) || 'This file could not be copied here. Add overviews inside it instead:';
@@ -654,16 +847,18 @@
         UI.errHost = host; UI.errR = R;
       }
     }
+    if (target) TW.guard(false);
     UI.busy = false; UI.ctl = null; UI.R = null; paintAll();
   }
   if (typeof document !== 'undefined' && document.addEventListener) document.addEventListener('click', (e) => {
     const t = e.target && e.target.closest ? e.target : null;
     if (!t) return;
     const stop = t.closest('[data-pv-ovrstop]'), go = t.closest('[data-pv-ovr]');
-    if (stop) { e.preventDefault(); if (UI.ctl) UI.ctl.cancelled = true; }
+    if (stop) { e.preventDefault(); if (UI.ctl) { UI.ctl.cancelled = true; paintAll(); } }
     else if (go) { e.preventDefault(); start(go.dataset.pvOvr); }
   });
 
   PV.overviews = { levels, axis, average, mode, REDUCE, noData, ndTest, replacement, Sha256, shaText, contentOf, bytesOf, Stats, statItems, gfmt, TY, TILE,
-    validText, refusal, can, methodOf, contentSha, build, linkHtml, copyLine, checkHint, start, host: (name, h) => { HOSTS[name] = h; }, NOTE, _UI: UI };
+    validText, refusal, can, methodOf, contentSha, rowHasher, build, linkHtml, copyLine, checkHint, start, host: (name, h) => { HOSTS[name] = h; }, NOTE, _UI: UI,
+    transparency, anyValid, nonZero, toFile, whereText };
 })();

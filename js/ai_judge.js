@@ -96,7 +96,7 @@
     use: async (file, out, R0) => {
       const R = await PV.raster.open(file);
       if (J.R !== R0 || R.fingerprint !== R0.fingerprint) return false;
-      R.builtFrom = R0.name; J.R = R; J.imgs = {}; J.P = null; J.fileErr = '';
+      R.builtFrom = R0.name; R.builtSaved = out.saved || ''; J.R = R; J.imgs = {}; J.P = null; J.fileErr = '';
       await verify();
       render(); changed();
       if (ready()) buildImages();

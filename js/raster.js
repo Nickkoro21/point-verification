@@ -147,11 +147,15 @@
     const W = img.getWidth(), H = img.getHeight(), nb = img.getSamplesPerPixel();
     const n = await tiff.getImageCount();
     const ovr = [];
-    let hasMask = false;
+    let hasMask = false, mask = null;
     for (let i = 1; i < n; i++) {
       const o = await tiff.getImage(i);
       const t = o.fileDirectory.NewSubfileType || 0;
-      if (t & 4) { hasMask = true; continue; }              // transparency mask, not an overview
+      if (t & 4) {                                           // transparency mask, not an overview
+        hasMask = true;
+        if (!(t & 1) && !mask && o.getWidth() === W && o.getHeight() === H && o.getSamplesPerPixel() === 1) mask = o;   // the mask of the full image
+        continue;
+      }
       if (o.getSamplesPerPixel() !== nb || o.getWidth() >= W) continue;
       ovr.push({ img: o, factor: W / o.getWidth() });
     }
@@ -183,7 +187,8 @@
     /* the tie point as stored in the file, so a PixelIsPoint file keeps the fingerprint it had before 0.4.0 */
     R.fingerprint = [R.W, R.H, R.nb, R.dtype, tie[0].toFixed(4), tie[1].toFixed(4), R.px.toPrecision(8)].join('|');
     R.pixelIsPoint = isPoint(img);
-    R.hasMask = hasMask;                                   // js/overviews.js copies only files without one
+    R.hasMask = hasMask;                                   // js/overviews.js carries the mask into its copy
+    R.mask = mask;                                         // the mask of the full image as an image of one band, or null
     return R;
   }
 

@@ -250,13 +250,13 @@
   const canOvr = () => !!(PV.overviews && S.map && S.map.kind === 'raster' && PV.overviews.can(S.map.R));
   /* the copy has the same grid and pixels: it takes the place of the file, and the names, the mapping and the class under
      each point stay as they are */
-  const ovrHost = { kind: 'map', current: () => (S.map && S.map.kind === 'raster' ? S.map.R : null),
-    use: async (file, out, R0) => {
+  const ovrHost = { kind: 'map', current: () => (S.map && S.map.kind === 'raster' ? S.map.R : null), handle: () => SES.handles.map,
+    use: async (file, out, R0, handle) => {
       const M0 = S.map, C = await MC.openRaster(file);
       if (S.map !== M0 || M0.R !== R0 || C.R.fingerprint !== R0.fingerprint) return false;
       const measure = S.areasState === 'toolarge';
-      Object.assign(M0, { R: C.R, name: C.name, size: C.size, sha256: C.sha256, file, contentSha: out.contentSha, builtFrom: R0.name });
-      SES.handles.map = null; SES.hDirty = true;            // the map is the copy now, which the browser saved to the downloads: no handle to it
+      Object.assign(M0, { R: C.R, name: C.name, size: C.size, sha256: C.sha256, file, contentSha: out.contentSha, builtFrom: R0.name, builtSaved: out.saved || '' });
+      SES.handles.map = handle || null; SES.hDirty = true;  // the map is the copy now: one the browser saved to the downloads has no handle, one written where the user chose has
       S.mapSeq++; invalidateAreas();
       if (measure && S.design === 'strat') { S.areaSource = 'computed'; computeAreas(); } else rerender();
       return true;
@@ -781,7 +781,7 @@
      files are not kept, except labels made here (Resolve disagreements), which no file holds. The decisions of
      Resolve were already kept (js/ai_judge.js): they return as soon as the same labels files are open. */
   const fileId = (M) => ({ sha256: M.sha256, size: M.size, fingerprint: M.kind === 'raster' ? M.R.fingerprint : null });
-  const notTheFile = (got, want, what) => (want.builtFrom && got === want.builtFrom ? got + ' is the file the copy was made from. Open the copy with overviews, ' + want.name + ', which the browser saved to your downloads.'
+  const notTheFile = (got, want, what) => (want.builtFrom && got === want.builtFrom ? got + ' is the file the copy was made from. Open the copy with overviews, ' + want.name + (want.builtSaved === 'file' ? ', from the folder you saved it in.' : ', which the browser saved to your downloads.')
     : got + ' is not the ' + what + ' of the saved session' + (got === want.name ? ': it has the same name but other contents.' : '. Open ' + want.name + '.'));
   const userCrs = (c) => (c && /set by you/.test(c.source || '') ? { code: c.code || null, def: c.def || null, name: c.name || '', units: c.units || '', source: c.source } : null);
   const ROLE = { labels: 'Labels', record: 'Project record', sampling: 'Sampling record', points: 'Sample points' };
@@ -797,7 +797,7 @@
       v: 1, app_version: PV.VERSION, step: S.step, visited: Array.from(S.visited),
       map: !M ? null : M.source ? { kind: 'ready', name: M.name }
         : { kind: 'file', name: M.name, size: M.size, sha256: M.sha256 == null ? null : M.sha256, type: M.kind, fingerprint: M.kind === 'raster' ? M.R.fingerprint : null, layer: M.layer || null, classField: M.classField || null,
-          contentSha: /^[0-9a-f]{64}$/.test(M.contentSha || '') && M.builtFrom ? M.contentSha : null, builtFrom: M.builtFrom || null },
+          contentSha: /^[0-9a-f]{64}$/.test(M.contentSha || '') && M.builtFrom ? M.contentSha : null, builtFrom: M.builtFrom || null, builtSaved: M.builtSaved || null },
       mapCrs: userCrs(S.mapCrs), files,
       pointsCrsUser: S.pointsCrsUser || null, swapUser: S.swapUser,
       codeNames: S.codeNames, nameSrc: S.nameSrc, namesFrom: S.namesFrom, presetOn: S.presetOn, recNames: S.recNames,
@@ -928,7 +928,7 @@
       RS.busy = 'Reading the map class at the points…'; rerender();
       if (M.kind === 'vector' && d.map.classField && M.fields.includes(d.map.classField)) M.classField = d.map.classField;
       if (!M.source && d.mapCrs) S.mapCrs = d.mapCrs;
-      if (!M.source && M.kind === 'raster' && d.map.contentSha && !M.contentSha) { M.contentSha = d.map.contentSha; M.builtFrom = d.map.builtFrom || null; }   // a copy with overviews built here
+      if (!M.source && M.kind === 'raster' && d.map.contentSha && !M.contentSha) { M.contentSha = d.map.contentSha; M.builtFrom = d.map.builtFrom || null; M.builtSaved = d.map.builtSaved || ''; }   // a copy with overviews built here
     }
     S.pointsCrsUser = d.pointsCrsUser || null; S.swapUser = d.swapUser == null ? null : !!d.swapUser;
     if (S.labels.length) derive();
@@ -971,7 +971,7 @@
     if (RS) {
       const d = RS.data, items = [];
       if (d.map) items.push({ label: 'Map', name: d.map.name, ok: !!RS.got.map || (d.map.kind === 'ready' && !!S.map), auto: d.map.kind === 'ready',
-        where: d.map.kind === 'ready' ? 'built again from the sampling record' : d.map.builtFrom ? 'in step 1 (the copy with overviews, saved to your downloads)' : 'in step 1',
+        where: d.map.kind === 'ready' ? 'built again from the sampling record' : d.map.builtFrom ? 'in step 1 (the copy with overviews, ' + (d.map.builtSaved === 'file' ? 'where you saved it)' : 'saved to your downloads)') : 'in step 1',
         okText: d.map.kind === 'file' && !d.map.sha256 ? 'open, checked by its grid and size' : 'open' });
       d.files.forEach((x) => items.push({ label: ROLE[x.role] || 'File', name: x.name, ok: x.text != null || RS.staged.has(x.sha256), where: x.made ? 'in step 2 (the decided labels, as you downloaded them in Resolve)' : 'in step 2', okText: x.text != null ? 'made here, kept in this browser' : 'open' }));
       const h = RS.handles || {};
