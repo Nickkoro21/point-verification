@@ -237,7 +237,7 @@ const python = (args) => execFileSync(PY, ['-I', '-W', 'ignore', ROOT + '/tests/
   /* the map figure */
   const fig = await figureFacts(page, true);
   console.log('         figure: ' + JSON.stringify(Object.assign({}, fig, { text: undefined })));
-  check(fig && fig.index === 1 && fig.wide, 'the map figure is the second section, on the named landscape page');
+  check(fig && fig.index === 1 && !fig.wide, 'the map figure is the second section, on a portrait sheet like the rest of the report');
   check(fig.keys.join(',') === 'map,interp-0,interp-1' && fig.pictures.every(Boolean) && fig.faded.join(',') === 'false,true,true', 'one panel for the map and one per interpreter, each with the picture of the map (faded behind the agreement points)');
   check(fig.circles.join(',') === '60,60,60' && fig.fills[0]['#192a3d'] === 60, 'all 60 reference points are drawn in every panel');
   const agree = await page.evaluate(() => PV.cmpState.model.interpreters.map((I) => ({ agree: I.units.filter((u) => u.map === u.ref).length, differ: I.units.filter((u) => u.map !== u.ref).length, none: I.total - I.units.length })));
@@ -278,10 +278,10 @@ const python = (args) => execFileSync(PY, ['-I', '-W', 'ignore', ROOT + '/tests/
   check(sfig && sfig.keys.length === 3 && sfig.pictures.every(Boolean) && sfig.circles.join(',') === '60,60,60' && sfig.uriLength === fig.uriLength, 'the standalone HTML holds the map figure: 3 panels, the same picture, all points');
   check(simg.imgs === 1 && simg.data === 1 && simg.links === 0 && simg.urls === 0 && asked.filter((u) => !/^(file|data):/.test(u)).length === 0 && asked.filter((u) => /^file:/.test(u)).length === 1, 'the standalone HTML is one file: images are data URIs, nothing is fetched (' + asked.filter((u) => !/^data:/.test(u)).length + ' request, the file itself)');
   const boxes1 = (fs.readFileSync(OUT + '/compare_report_raster.pdf', 'latin1').match(/\/MediaBox\s*\[[^\]]+\]/g) || []).map((m) => m.replace(/\s+/g, ' ').replace(/(\d+)\.\d+/g, '$1'));
-  check(new Set(boxes1).size === 2 && boxes1.filter((b) => /841 594/.test(b)).length >= 1, 'the PDF of the report has portrait pages and the landscape page of the figure (' + Array.from(new Set(boxes1)).join(' and ') + ')');
+  check(boxes1.length > 3 && boxes1.every((b) => /594 841/.test(b)), 'every page of the PDF of the report is portrait, the page of the figure too (' + boxes1.length + ' pages, ' + Array.from(new Set(boxes1)).join(' and ') + ')');
   check(fs.statSync(OUT + '/compare_report_raster.pdf').size > 20000, 'PDF written from the standalone report (' + Math.round(fs.statSync(OUT + '/compare_report_raster.pdf').size / 1024) + ' kB)');
   await rp.close();
-  /* wide matrices go on a landscape page: the same report forced wide must print both page sizes */
+  /* matrices of 17 classes and more go on landscape pages: the same report forced wide must print both page sizes */
   const wideFile = OUT + '/compare_report_wide.html';
   fs.writeFileSync(wideFile, await page.evaluate(() => PV.report.html(Object.assign({}, PV.cmpState.model, { wide: true }))));
   const wp = await browser.newPage();
@@ -571,7 +571,7 @@ const python = (args) => execFileSync(PY, ['-I', '-W', 'ignore', ROOT + '/tests/
   check(inj.pwn === undefined && inj.img === 0 && inj.panels === 3 && !inj.raw && inj.secs >= 7 && inj.head, 'an interpreter id holding </style> and a script stays text: nothing runs, the report keeps its ' + inj.secs + ' sections (' + JSON.stringify(inj) + ')');
   await page.screenshot({ path: OUT + '/compare_odd_report.png' });
 
-  /* ---------- 4. the map figure stays on one landscape sheet, whatever stands around the panels ---------- */
+  /* ---------- 4. the map figure stays on one sheet, whatever stands around the panels (tests/e2e_report_print.js reads it in the PDF) ---------- */
   const FIT = OUT + '/fit'; fs.mkdirSync(FIT, { recursive: true });
   /* a tall cut of the demo map without its colour table: the panels reach the height limit, and points fall outside (a longer caption and a notes pointer) */
   execFileSync(PY, ['-I', '-W', 'ignore', '-c', [
@@ -579,13 +579,14 @@ const python = (args) => execFileSync(PY, ['-I', '-W', 'ignore', ROOT + '/tests/
     'a = src.GetRasterBand(1).ReadAsArray(x0, 0, w, h)', 'dst = gdal.GetDriverByName("GTiff").Create(sys.argv[2], w, h, 1, gdal.GDT_Byte, ["COMPRESS=DEFLATE"])',
     'gt[0] += x0 * gt[1]', 'dst.SetGeoTransform(gt)', 'dst.SetProjection(src.GetProjection())', 'dst.GetRasterBand(1).WriteArray(a)', 'dst.GetRasterBand(1).SetNoDataValue(0)', 'dst = None'
   ].join('\n'), DEMO + '/worldcover_2021_v200_lesvos_demo.tif', FIT + '/tall_classmap.tif']);
-  const landscapePages = async (pg, tag) => {
+  const figurePage = async (pg, tag) => {
     const f = FIT + '/' + tag + '.html';
     fs.writeFileSync(f, await S(pg, 'PV.cmpState.html'));
     const q = await browser.newPage();
     await q.goto('file:///' + f);
     await q.pdf({ path: FIT + '/' + tag + '.pdf', preferCSSPageSize: true, printBackground: true });
     await (await q.$('#sec-figure')).screenshot({ path: OUT + '/compare_fit_' + tag + '.png' });
+    await q.emulateMediaType('print'); await q.evaluate(() => { document.body.style.width = '182mm'; });      // as wide as the printed page
     const m = await q.evaluate(() => { const r = PV_M(document); return r; function PV_M(d) { const sec = d.getElementById('sec-figure'), k = Array.from(sec.children).filter((e) => !/^(band|runhead|runfoot)$/.test(e.className)); return { total: (k[k.length - 1].getBoundingClientRect().bottom - k[0].getBoundingClientRect().top) * 25.4 / 96, panel: sec.querySelector('.fp-m').getBoundingClientRect().height * 25.4 / 96, panels: sec.querySelectorAll('.fpanel').length, pointer: !!sec.querySelector('.pointer') }; } });
     await q.close();
     const boxes = (fs.readFileSync(FIT + '/' + tag + '.pdf', 'latin1').match(/\/MediaBox\s*\[[^\]]+\]/g) || []).map((b) => b.replace(/\s+/g, ' ').replace(/(\d+)\.\d+/g, '$1'));
@@ -601,8 +602,8 @@ const python = (args) => execFileSync(PY, ['-I', '-W', 'ignore', ROOT + '/tests/
     await step(pg, 4); await pg.click('#dsrs'); await sleep(150);
     if (prep) await prep(pg);
     await step(pg, 5); await W(pg, 'PV.cmpState.html'); await sleep(500);
-    const r = await landscapePages(pg, tag);
-    check(r.wide === 1 && r.total <= 177.05, 'figure page, ' + tag + ': ' + r.panels + ' panels ' + r.panel.toFixed(1) + ' mm high, the section is ' + r.total.toFixed(1) + ' of 177 mm and prints on ' + r.wide + ' landscape page (' + r.pages + ' pages in all' + (r.pointer ? ', with a notes pointer' : '') + ')');
+    const r = await figurePage(pg, tag);
+    check(r.wide === 0 && r.total <= 264.05, 'figure page, ' + tag + ': ' + r.panels + ' panels ' + r.panel.toFixed(1) + ' mm high, the section is ' + r.total.toFixed(1) + ' of the 264 mm of a page, and no page is landscape (' + r.pages + ' pages in all' + (r.pointer ? ', with a notes pointer' : '') + ')');
     return pg;
   };
   const ONE = [DEMO + '/synthetic_labels_interp-A.csv', DEMO + '/synthetic_record_interp-A.json'];
@@ -629,8 +630,8 @@ const python = (args) => execFileSync(PY, ['-I', '-W', 'ignore', ROOT + '/tests/
   await step(fp, 5); await W(fp, 'PV.cmpState.html || /could not be built/.test((document.getElementById("rwait")||{}).textContent||"")'); await sleep(400);
   const ns = await fp.evaluate(() => { const d = document.getElementById('rframe') && document.getElementById('rframe').contentDocument; return { html: !!PV.cmpState.html, rows: d ? d.querySelectorAll('#sec-provenance table.strata tbody tr, #sec-provenance table').length : 0, strata: PV.cmpState.model ? PV.cmpState.model.sampling.strata.length : -1, from: PV.cmpState.designFrom + '/' + PV.cmpState.areaSource }; });
   check(ns.html && ns.strata === fcodes.length && ns.from === 'record/record', 'a sampling record with empty and broken strata entries builds the report from its ' + ns.strata + ' good strata');
-  const fr = await landscapePages(fp, 'tall_1_interpreter_record');
-  check(fr.wide === 1, 'figure page with a sampling record: ' + fr.wide + ' landscape page');
+  const fr = await figurePage(fp, 'tall_1_interpreter_record');
+  check(fr.wide === 0 && fr.total <= 264.05, 'figure page with a sampling record: ' + fr.total.toFixed(1) + ' of 264 mm');
   /* a record with a design this page does not know replaces it: the old design is not kept under the record's name */
   await step(fp, 1);
   await (await fp.$('#lfile')).uploadFile(FIT + '/cluster_sampling.json'); await W(fp, 'PV.cmpState.sampling && PV.cmpState.sampling.name==="cluster_sampling.json"'); await sleep(300);
@@ -655,9 +656,9 @@ const python = (args) => execFileSync(PY, ['-I', '-W', 'ignore', ROOT + '/tests/
     }
     return out;
   };
-  /* the rows that give the largest panels: one row for 6 panels of the square demo map (two rows would be lower), two rows for 9,
-     and one row of tall panels for the tall cut */
-  for (const [map, n, tag, rows] of [[DEMO + '/worldcover_2021_v200_lesvos_demo.tif', 5, 'raster_5_interpreters', 1], [DEMO + '/worldcover_2021_v200_lesvos_demo.tif', 8, 'raster_8_interpreters', 2], [FIT + '/tall_classmap.tif', 8, 'tall_8_interpreters', 1]]) {
+  /* the rows that give clearly larger panels on a portrait sheet: two rows for 6 panels of the square demo map, three for 9, and two
+     rows of tall panels for the tall cut */
+  for (const [map, n, tag, rows] of [[DEMO + '/worldcover_2021_v200_lesvos_demo.tif', 5, 'raster_5_interpreters', 2], [DEMO + '/worldcover_2021_v200_lesvos_demo.tif', 8, 'raster_8_interpreters', 3], [FIT + '/tall_classmap.tif', 8, 'tall_8_interpreters', 2]]) {
     fp = await fitRun(map, manyFiles(n), tag);
     const ff = await figureFacts(fp, true);
     const lay = await fp.evaluate(() => {
