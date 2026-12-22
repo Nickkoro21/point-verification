@@ -54,6 +54,19 @@ function handle(req) {
     usage: { input_tokens: 2512, output_tokens: 70, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, output_tokens_details: { thinking_tokens: 0 } } });
 }
 
+/* the clock of the page for its toasts, check marks and the guard of a few seconds: it stands still while the test waits for
+   files on the disk (a busy disk can take longer than those seconds), and goes on afterwards from where it stopped */
+const CLOCK = () => {
+  const now = Date.now.bind(Date), st = window.setTimeout.bind(window), ct = window.clearTimeout.bind(window), q = new Map();
+  let lost = 0, held = 0, id = 1e9;
+  const page = () => (held || now()) - lost;
+  Date.now = page;
+  window.setTimeout = (f, ms, ...a) => { if (typeof f !== 'function' || !(ms >= 2000)) return st(f, ms, ...a); q.set(++id, { due: page() + ms, f: () => f(...a) }); return id; };
+  window.clearTimeout = (i) => { if (!q.delete(i)) ct(i); };
+  window.setInterval(() => { const t = page(); Array.from(q).forEach(([i, x]) => { if (x.due <= t && q.delete(i)) x.f(); }); }, 50);
+  window.__clock = (on) => { if (on && !held) held = now(); else if (!on && held) { lost += now() - held; held = 0; } };
+};
+
 (async () => {
   const browser = await puppeteer.launch({ executablePath: EDGE, headless: 'new', args: ['--allow-file-access-from-files'], defaultViewport: { width: 1440, height: 1000 }, protocolTimeout: 600000, timeout: 180000 });
   const errs = [];
@@ -62,6 +75,7 @@ function handle(req) {
     p.on('pageerror', (e) => errs.push(file + ' pageerror: ' + e.message));
     p.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource|net::ERR/.test(m.text())) errs.push(file + ' console: ' + m.text()); });
     p.on('dialog', (d) => d.accept().catch(() => {}));       // "Leave site?" when a page with open files is closed or reloaded
+    await p.evaluateOnNewDocument(CLOCK);
     await p.setRequestInterception(true);
     p.on('request', (r) => { try { handle(r); } catch (e) { console.log('mock error', e.message); } });
     await p.goto('file:///' + ROOT + '/' + file, { timeout: 120000 });
@@ -75,15 +89,21 @@ function handle(req) {
     const cdp = await p.createCDPSession();
     /* every download the browser starts is counted: the folder alone cannot show a second copy, because with a set
        download folder this browser writes over a file of the same name */
-    began[d] = []; cur = d;                                 // the event reaches every session that asked for it: counted once, for the folder set last
+    curPage = p; began[d] = []; cur = d;                                 // the event reaches every session that asked for it: counted once, for the folder set last
     cdp.on('Browser.downloadWillBegin', (e) => { if (!seen.has(e.guid)) { seen.add(e.guid); began[cur].push(e.suggestedFilename); } });
     await cdp.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: d.replace(/\//g, '\\'), eventsEnabled: true });
     return d;
   }
-  const began = {}, seen = new Set(); let cur = '';
+  const began = {}, seen = new Set(); let cur = '', curPage = null;
   const started = (d, names) => same(began[d] || [], names);   // exactly these downloads were started, each once
   const ls = (d) => fs.readdirSync(d).filter((f) => !/\.crdownload$|\.tmp$/i.test(f)).sort();
-  async function files(d, count, ms) { for (let i = 0; i < (ms || 15000) / 100 && ls(d).length < count; i++) await sleep(100); await sleep(700); return ls(d); }   // a moment more: a file too many would show now
+  async function files(d, count, ms) {
+    await curPage.evaluate(() => window.__clock(true));     // the disk may be slow: the toast and the guard of the page wait with the test
+    for (let i = 0; i < (ms || 60000) / 100 && ls(d).length < count; i++) await sleep(100);
+    await sleep(700);                                       // a moment more: a file too many would show now
+    await curPage.evaluate(() => window.__clock(false));
+    return ls(d);
+  }
   const same = (a, b) => JSON.stringify(a.slice().sort()) === JSON.stringify(b.slice().sort());
   const W = (p, e, ms) => p.waitForFunction(e, { timeout: ms || 120000, polling: 100 });
   const E = (p, e, ...a) => p.evaluate(e, ...a);
@@ -301,8 +321,9 @@ function handle(req) {
   await p.click('#startBtn'); await W(p, 'document.querySelector("#s-label.on") && PV.state.order.length'); await sleep(1500);
   await p.keyboard.press('2'); await p.keyboard.press('h'); await p.keyboard.press('Enter'); await sleep(600);
   await E(p, 'document.querySelector("#s-label .rail [data-go=done]").click()'); await sleep(300);
-  const xb = await E(p, '[...document.querySelectorAll("#s-done .foot button")].map((x) => x.textContent)');
-  check(same(xb, ['Download all (2 files)', 'Download labels (CSV)', 'Download project record (JSON)', 'Back to labelling']) && same(await pri(p, '#s-done'), ['Download all (2 files)']), 'export screen: "Download all (2 files)" is the primary button, the single files stay');
+  /* since 0.4.6 the single files are small, in a row "Single files:" under Download all, as on the other pages; Finish beside Back to labelling */
+  const xb = await E(p, '[...document.querySelectorAll("#s-done button")].map((x) => (x.getAttribute("aria-label") || x.textContent))');
+  check(same(xb, ['Download all (2 files)', 'Download labels (CSV)', 'Download project record (JSON)', 'Back to labelling', 'Finish: go to the start page.']) && same(await pri(p, '#s-done'), ['Download all (2 files)']), 'export screen: "Download all (2 files)" is the primary button, the single files stay');
   await p.screenshot({ path: DIR + '/5_index_export.png' });
   d = await into(p, 'index_export');
   await p.click('#dlall');

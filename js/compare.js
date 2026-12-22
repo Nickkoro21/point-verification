@@ -31,7 +31,7 @@
   /* the work of this page as the browser keeps it (js/session.js): the id of the session, the handles of its files, the
      text of labels made here (Resolve disagreements), and a session that is being continued (resume) */
   const SS = PV.session, PAGE = 'compare';
-  const SES = { id: SS.newId(), handles: { map: null, files: {} }, made: {}, hDirty: false, resume: null, t: 0 };
+  const SES = { id: SS.newId(), handles: { map: null, files: {} }, made: {}, hDirty: false, hKeys: '', resume: null, t: 0 };
   let token = 0;
 
   /* ---------------------------------------------- derived ---------------------------------------------- */
@@ -70,6 +70,20 @@
   const crsShort = (c) => (c.code ? 'EPSG:' + c.code : c.name && c.name !== 'Custom system' ? c.name : 'a custom system');
   const crsLong = (c) => (c.code ? 'EPSG:' + c.code + ' ' + c.name : c.name || 'Custom system');
   const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many || one + 's');
+  /* a share of the map in percent, never a false zero next to a class that has points (#27) */
+  const shareText = (f) => (f > 0 && f < 0.00005 ? '< 0.01 %' : (100 * f).toFixed(2) + ' %');
+  /* file names of one column: the start they all share (up to its last "_", "." or space, at least 12 characters) is left
+     out, so only the part that differs shows ("…_interp-01-l89_labels.csv"). name -> what to show */
+  function shortNames(names) {
+    const out = new Map(names.map((n) => [n, n]));
+    const u = Array.from(new Set(names));
+    if (u.length < 2) return out;
+    let k = 0; while (u.every((n) => n.length > k && n[k] === u[0][k])) k++;
+    let cut = -1; for (let i = k - 1; i >= 0; i--) if (/[_. ]/.test(u[0][i])) { cut = i; break; }
+    if (cut < 12) return out;
+    u.forEach((n) => out.set(n, '…' + n.slice(cut)));
+    return out;
+  }
   const subset = (a, b) => a.length > 0 && a.every((t) => b.includes(t));
   /* a reference class for a map class: the same name first, then one name inside the other */
   function suggestFor(code) {
@@ -807,18 +821,30 @@
     const n = S.labels.length;
     if (!SS.put(PAGE, { id: SES.id, updated: new Date().toISOString(), title: M ? M.name : files[0].name, step: S.step, sub: n ? plural(n, 'interpreter') : 'no labels yet', data })) return;
     SS.claim(PAGE, SES.id);                                   // one tab per session (js/session.js)
-    if (SES.hDirty) {
-      SES.hDirty = false;
-      const h = {}; files.forEach((x) => { if (SES.handles.files[x.sha256]) h[x.sha256] = SES.handles.files[x.sha256]; });
+    /* the handles of the files kept now. While several files are read, one save can come before a file is in its place: the
+       set of files says then that there is more to write */
+    const h = {}; files.forEach((x) => { if (SES.handles.files[x.sha256]) h[x.sha256] = SES.handles.files[x.sha256]; });
+    const keys = Object.keys(h).sort().join();
+    if (SES.hDirty || keys !== SES.hKeys) {
+      SES.hDirty = false; SES.hKeys = keys;
       SS.saveHandles(PAGE, SES.id, { map: SES.handles.map, files: h });
     }
   }
-  const saveSoon = () => { clearTimeout(SES.t); SES.t = setTimeout(saveSession, 400); };
+  const saveSoon = () => { clearTimeout(SES.t); SES.t = setTimeout(saveSession, SES.hDirty ? 0 : 400); };   // at once when a file came with a new handle: it is written well before a reload can come
   window.addEventListener('pagehide', () => { clearTimeout(SES.t); saveSession(); });
   /* leaving the page asks first from the moment a file is open: a reload closes the files, and "Continue where you left
      off" has to open them again */
   const leaveWhy = () => (S.map || S.labels.length || S.sampling || S.samplingPts ? 'work' : '');
-  window.addEventListener('beforeunload', (e) => { if (leaveWhy()) { e.preventDefault(); e.returnValue = ''; } });
+  let leaving = false;                                      // Finish with the files of the final report saved: no question
+  window.addEventListener('beforeunload', (e) => { if (leaveWhy() && !leaving) { e.preventDefault(); e.returnValue = ''; } });
+  /* the files of step 6 saved: the final report (not a draft), every file of Download all, and nothing changed since. The
+     tables CSV, without the moment it was made, names the report: a new drawing of the step with the same files keeps the mark */
+  const DONE = { sig: '', keys: new Set() };
+  const reportSig = () => (S.model && S.html ? RP.tablesCsv(S.model).replace(/^meta,,report,generated_utc,.*$/m, '') + (S.labels.length > 1 ? RP.disagreementsCsv(S.model) : '') : '');
+  function reportSaved() {
+    if (!S.model || !S.html || isDraft() || !DONE.sig || DONE.sig !== reportSig()) return false;
+    return ['html', 'csv'].concat(S.labels.length > 1 ? ['dis'] : []).every((k) => DONE.keys.has(k));
+  }
 
   /* "Continue": the session e comes back. The click is what lets the browser ask to read the remembered files. */
   async function resumeStart(e) {
@@ -1002,13 +1028,18 @@
        in step 2 until labels are open; in step 4 until the mapping is confirmed; in step 5 while the class areas wait to be measured */
     const fwPlain = (S.step === 0 && (!S.map || (PV.lcpanel && PV.lcpanel.cardShown(S)))) || (S.step === 1 && !S.labels.length) || (S.step === 3 && !S.mappingConfirmed) ||
       (S.step === 4 && S.design === 'strat' && S.areaSource === 'computed' && !S.areas);
-    $('stepBody').innerHTML = BODY[S.step]() + '<div class="foot">' + (S.step > 0 ? '<button class="btn" id="bk">Back</button>' : '') + (S.step < 5 ? '<button class="btn' + (fwPlain ? '' : ' pri') + '" id="fw">Continue</button>' : '') + '</div>';
+    $('stepBody').innerHTML = BODY[S.step]() + '<div class="foot">' + (S.step > 0 ? '<button class="btn" id="bk">Back</button>' : '') + (S.step < 5 ? '<button class="btn' + (fwPlain ? '' : ' pri') + '" id="fw">Continue</button>' : PV.layout ? PV.layout.finish(reportSaved()) : '') + '</div>';
     if ($('bk')) $('bk').onclick = () => { S.step--; renderStep(); };
     if ($('fw')) $('fw').onclick = () => { S.step++; renderStep(); };
-    /* the "What goes here" box opens the step, under its heading and introduction */
+    /* Finish: the start page. With the files of the final report saved it leaves without the question of the browser */
+    if ($('fin')) $('fin').onclick = () => { if (reportSaved()) leaving = true; location.href = 'index.html'; };
+    /* the "What goes here" box opens the step, under its heading and introduction; it is drawn closed while a saved session
+       waits (its card, or the bar of one coming back), so the button that opens the files stays in view */
+    const top = sessTop();
     const lead = $('stepBody').querySelector('h2 + p.sub') || $('stepBody').querySelector('h2');
-    if (lead) lead.insertAdjacentHTML('afterend', PV.guide.box(Object.assign({ page: GPAGE, step: S.step, name: STEPS[S.step], shut: !!SES.resume }, G[S.step])));
-    $('stepBody').insertAdjacentHTML('afterbegin', sessTop());   // the card of a saved session, or the bar of one that is coming back
+    if (lead) lead.insertAdjacentHTML('afterend', PV.guide.box(Object.assign({ page: GPAGE, step: S.step, name: STEPS[S.step], shut: !!top }, G[S.step])));
+    $('stepBody').insertAdjacentHTML('afterbegin', top);   // the card of a saved session, or the bar of one that is coming back
+    if (PV.layout) { PV.layout.markFinish(reportSaved()); PV.layout.tables($('stepBody')); }
     wireSess();
     (WIRE[S.step] || (() => {}))();
     renderChecks();
@@ -1070,8 +1101,8 @@
       /* a large raster without overviews: its classes cannot be counted and the report has no map figure (js/overviews.js) */
       if (needsOvr() && canOvr()) h += '<div class="note" id="ovrNote">This map is too large to count or draw without overviews. ' + PV.overviews.linkHtml('map', true) + '</div>';
       else if (needsOvr()) h += M.R.ovr.length   // a file the page cannot copy: the commands that keep the overviews inside the file
-        ? '<div class="note" id="ovrNote">This map is too large to count or draw, and so are its overviews. Remove them and add new ones inside the file, then open it again:<div class="pvmap-cmd"><code>' + esc(PV.raster.OVR_CMD.clean) + '</code></div><div class="pvmap-cmd"><code>' + esc(PV.raster.OVR_CMD.map) + '</code></div></div>'
-        : '<div class="note" id="ovrNote">This map is too large to count or draw without overviews. Add them inside the file, then open it again:<div class="pvmap-cmd"><code>' + esc(PV.raster.OVR_CMD.map) + '</code></div></div>';
+        ? '<div class="note" id="ovrNote">This map is too large to count or draw, and so are its overviews. Remove them and add new ones inside the file, then open it again:' + PV.help.cmd([PV.raster.ovrCmd('clean', S.map.name), PV.raster.ovrCmd('map', S.map.name)]) + '</div>'
+        : '<div class="note" id="ovrNote">This map is too large to count or draw without overviews. Add them inside the file, then open it again:' + PV.help.cmd(PV.raster.ovrCmd('map', S.map.name)) + '</div>';
       return h;
     },
     /* 2 labels */
@@ -1090,10 +1121,15 @@
           '</tbody></table>';
       }
       if (!S.labels.length) return h + sp;
-      h += '<table class="kv"><thead><tr><th>Interpreter</th><th>Labels file</th><th class="r">Points</th><th class="r">With a class</th><th class="r">' + UNCLEAR + '</th><th class="r">No label</th><th>Project record</th><th></th></tr></thead><tbody>' +
+      /* long file names that share their start show only the part that differs, the full name in a tooltip (#47) */
+      const lShort = shortNames(S.labels.map((L) => L.name));
+      const fnCell = (name, short) => '<td class="fn' + (short !== name && short.length <= 22 ? ' fn1' : '') + '"' + (short !== name ? ' title="' + esc(name) + '"' : '') + '>' + esc(short) + '</td>';   // a short part stays on one line
+      /* the project record belongs to the labels file beside it: a tick is enough, with its name in the tooltip */
+      const recCell = (L) => (L.record ? '<td class="rec" title="' + esc(L.record.name) + '"><span class="tag pass" role="img" aria-label="Record ' + esc(L.record.name) + '">✓<span class="w"> added</span></span></td>' : '<td class="rec"><span class="muted">none</span></td>');
+      h += '<table class="kv itab"><thead><tr><th>Interpreter</th><th>Labels file</th><th class="r">Points</th><th class="r">With a class</th><th class="r">' + UNCLEAR + '</th><th class="r">No label</th><th>Project record</th><th></th></tr></thead><tbody>' +
         S.labels.map((L, i) => {
           const rows = Array.from(L.rows.values()), un = rows.filter((r) => !r.label).length, uc = rows.filter((r) => isUnclear(r.label)).length;
-          return '<tr><td><b>' + esc(L.interp) + '</b></td><td class="fn">' + esc(L.name) + '</td><td class="r num">' + rows.length + '</td><td class="r num">' + (rows.length - un - uc) + '</td><td class="r num">' + uc + '</td><td class="r num">' + un + '</td><td class="fn">' + (L.record ? esc(L.record.name) : '<span class="muted">none</span>') + '</td><td><button class="btn sm" data-rm="' + i + '">Remove</button></td></tr>';
+          return '<tr><td><b>' + esc(L.interp) + '</b></td>' + fnCell(L.name, lShort.get(L.name)) + '<td class="r num">' + rows.length + '</td><td class="r num">' + (rows.length - un - uc) + '</td><td class="r num">' + uc + '</td><td class="r num">' + un + '</td>' + recCell(L) + '<td><button class="btn sm" data-rm="' + i + '">Remove</button></td></tr>';
         }).join('') + '</tbody></table>' + (PV.aiJudge ? PV.aiJudge.line() : '') +   // "Interpreters disagree on N points. Resolve them" (js/ai_judge.js)
         '<table class="kv"><tbody><tr><td class="k">Coordinate system of the points</td><td>' + crsRow(S.pointsCrs, 'p2', pointsCrsCands()) + '</td></tr>' +
         '<tr><td class="k">Axis order</td><td><label class="tog" style="margin:0"><input type="checkbox" id="pswap"' + (S.swap ? ' checked' : '') + '> x and y are swapped in the file</label></td></tr>' +
@@ -1170,7 +1206,7 @@
         const cell = (v) => (v == null || v === '' ? '' : esc(v));
         return h + '<div class="note' + (RA.approximate ? ' warn' : '') + '">' + esc(RA.how) + ' Source: sampling record. Choose "Measure on the map" or "Type them" to use other areas.</div>' +
           '<table class="kv" id="recAreas"><thead><tr><th>Map class</th><th class="r">Area (ha)</th><th class="r">Share of the map</th><th class="r">Planned</th><th class="r">Drawn</th><th class="r">Spare</th><th class="r">Points</th></tr></thead><tbody>' +
-          codes.map((c) => '<tr><td>' + swatch(c) + esc(S.codeNames[c] ? showCode(c) : st[c] && st[c].name ? c + ' ' + st[c].name : c) + (S.mapping[c] === EXCLUDE ? ' <span class="muted">excluded</span>' : '') + '</td><td class="r num">' + (RA.byCode[c] > 0 ? (RA.byCode[c] / 1e4).toFixed(2) : '<span class="tag fail">no area in the record</span>') + '</td><td class="r num">' + (S.mapping[c] === EXCLUDE || !(RA.byCode[c] > 0) ? '' : (100 * RA.byCode[c] / tot).toFixed(2) + ' %') + '</td><td class="r num">' + cell(st[c] && st[c].n_planned) + '</td><td class="r num">' + cell(st[c] && st[c].n_drawn) + '</td><td class="r num">' + cell(st[c] && st[c].n_backup) + '</td><td class="r num">' + (at[c] || 0) + '</td></tr>').join('') + '</tbody></table>';
+          codes.map((c) => '<tr><td>' + swatch(c) + esc(S.codeNames[c] ? showCode(c) : st[c] && st[c].name ? c + ' ' + st[c].name : c) + (S.mapping[c] === EXCLUDE ? ' <span class="muted">excluded</span>' : '') + '</td><td class="r num">' + (RA.byCode[c] > 0 ? PV.haText(RA.byCode[c]) : '<span class="tag fail">no area in the record</span>') + '</td><td class="r num">' + (S.mapping[c] === EXCLUDE || !(RA.byCode[c] > 0) ? '' : shareText(RA.byCode[c] / tot)) + '</td><td class="r num">' + cell(st[c] && st[c].n_planned) + '</td><td class="r num">' + cell(st[c] && st[c].n_drawn) + '</td><td class="r num">' + cell(st[c] && st[c].n_backup) + '</td><td class="r num">' + (at[c] || 0) + '</td></tr>').join('') + '</tbody></table>';
       }
       if (S.areaSource === 'computed') {
         h += '<div class="row"><button class="btn' + (S.areas ? '' : ' pri') + '" id="areasBtn"' + (S.areasState === 'running' || !S.map || !S.mapCrs ? ' disabled' : '') + '>' + (S.areas ? 'Measure again' : 'Measure the class areas') + '</button><span class="muted">' +
@@ -1181,7 +1217,7 @@
         if (S.areas) {
           const A = S.areas, codes = sortCodes(Object.keys(A.byCode)), tot = codes.filter((c) => S.mapping[c] !== EXCLUDE).reduce((a, c) => a + A.byCode[c], 0);
           h += '<div class="note' + (A.approximate ? ' warn' : '') + '">' + esc(A.how) + '</div><table class="kv"><thead><tr><th>Map class</th><th class="r">Area (ha)</th><th class="r">Share of the map</th><th class="r">Points</th></tr></thead><tbody>' +
-            codes.map((c) => '<tr><td>' + swatch(c) + esc(showCode(c)) + (S.mapping[c] === EXCLUDE ? ' <span class="muted">excluded</span>' : '') + '</td><td class="r num">' + (A.byCode[c] / 1e4).toFixed(2) + '</td><td class="r num">' + (S.mapping[c] === EXCLUDE ? '' : (100 * A.byCode[c] / tot).toFixed(2) + ' %') + '</td><td class="r num">' + (at[c] || 0) + '</td></tr>').join('') + '</tbody></table>';
+            codes.map((c) => '<tr><td>' + swatch(c) + esc(showCode(c)) + (S.mapping[c] === EXCLUDE ? ' <span class="muted">excluded</span>' : '') + '</td><td class="r num">' + PV.haText(A.byCode[c]) + '</td><td class="r num">' + (S.mapping[c] === EXCLUDE ? '' : shareText(A.byCode[c] / tot)) + '</td><td class="r num">' + (at[c] || 0) + '</td></tr>').join('') + '</tbody></table>';
         }
       } else {
         h += (S.areasState === 'toolarge' && canOvr() ? '<p class="muted" id="ovrAreas">To measure the areas instead: ' + PV.overviews.linkHtml('map', true) + '</p>' : '') +
@@ -1275,8 +1311,13 @@
       if ($('rwait')) $('rwait').remove();
       $('rframe').srcdoc = S.html;
       $('rprint').onclick = () => PV.printFrame($('rframe'), reportTitle());      // the PDF is named like the other files
-      const dl = (id, keys) => { if ($(id)) $(id).onclick = (e) => { const F = reportFiles(); PV.save(e.currentTarget, keys.filter((k) => F[k]).map((k) => F[k]), { what: S.model.meta.draft ? 'draft files' : 'files' }); }; };
+      const dl = (id, keys) => { if ($(id)) $(id).onclick = (e) => {
+        const F = reportFiles(); PV.save(e.currentTarget, keys.filter((k) => F[k]).map((k) => F[k]), { what: S.model.meta.draft ? 'draft files' : 'files' });
+        if (!S.model.meta.draft) { const g = reportSig(); if (DONE.sig !== g) { DONE.sig = g; DONE.keys = new Set(); } keys.forEach((k) => DONE.keys.add(k)); }
+        if (PV.layout) PV.layout.markFinish(reportSaved());
+      }; };
       dl('rall', ['html', 'csv', 'dis']); dl('rhtml', ['html']); dl('rcsv', ['csv']); dl('rdis', ['dis']);
+      if (PV.layout) PV.layout.markFinish(reportSaved());
     }
   ];
 
@@ -1333,7 +1374,7 @@
     let pick = levels[0];
     for (const L of levels) if (Math.max(L.w, L.h) >= FIG_PX) pick = L;          // the coarsest level that still fills the picture
     if (pick.w * pick.h > MC.AREA_MAX_PIXELS) pick = levels.find((L) => L.w * L.h <= MC.AREA_MAX_PIXELS) || null;
-    if (!pick) return { png: null, why: 'the raster is larger than ' + (MC.AREA_MAX_PIXELS / 1e6) + ' million pixels and has no overviews. ' + (canOvr() ? 'Press Build overviews in step 1' : 'Add overviews inside the file (' + PV.raster.OVR_CMD.map + ')') + ' to see it here.' };
+    if (!pick) return { png: null, why: 'the raster is larger than ' + (MC.AREA_MAX_PIXELS / 1e6) + ' million pixels and has no overviews. ' + (canOvr() ? 'Press Build overviews in step 1' : 'Add overviews inside the file (' + PV.raster.ovrCmd('map', S.map && S.map.name) + ')') + ' to see it here.' };
     const w = pick.w, h = pick.h, k = Math.min(1, FIG_PX / Math.max(w, h)), ow = Math.max(1, Math.round(w * k)), oh = Math.max(1, Math.round(h * k));
     const vals = new Float64Array(ow * oh), cols = new Int32Array(ow);
     for (let i = 0; i < ow; i++) cols[i] = Math.min(w - 1, Math.floor((i + 0.5) * w / ow));
@@ -1494,9 +1535,10 @@
     $('issue').href = PV.REPO + '/issues/new?template=bug_report.yml&version=' + encodeURIComponent(PV.VERSION);
     if (PV.overviews) PV.overviews.host('map', ovrHost);    // js/overviews.js is loaded after this file
     renderStep();
+    if (PV.layout) PV.layout.mount('compare');            // the three columns, their borders and widths (js/layout.js)
     PV.guide.history();                                   // Back and Forward of the browser move between the steps
   }
-  PV._cmp = { S, SES, saveSession, resumeStart, reportFiles, reportTitle, openMap, addLabelFiles, runSample, computeAreas, checks, blocking, buildReport, ensureFigure, samplingFit, recordAreas, isDraft, refreshMapping, usable, recordNames, unfinished: () => RP.unfinished(S.labels), goStep: (i) => { S.step = i; renderStep(); },
+  PV._cmp = { S, SES, saveSession, resumeStart, reportFiles, reportSaved, leaveWhy, reportTitle, openMap, addLabelFiles, runSample, computeAreas, checks, blocking, buildReport, ensureFigure, samplingFit, recordAreas, isDraft, refreshMapping, usable, recordNames, unfinished: () => RP.unfinished(S.labels), goStep: (i) => { S.step = i; renderStep(); },
     steps: STEPS, specs: () => guideSpecs() };                     // for the assistant (js/ai_chat.js)
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
 })();

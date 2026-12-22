@@ -1,6 +1,6 @@
 /* Point Verification: the work of sample.html and compare.html, kept in this browser. AGPL-3.0-or-later
 
-   A reload, or leaving the page, used to lose everything on these two pages. Each page now writes what the user set
+   A reload, or leaving the page, used to lose everything on these two pages (and in the setup of index.html, page 'setup'). Each page now writes what the user set
    (never a file, never an API key) to localStorage as the user works, and offers it again on the next visit:
    "Continue where you left off". The files themselves stay on the computer: where the browser has the File System
    Access API (Edge, Chrome) the page keeps a handle to each file and opens it again after the browser asked once;
@@ -33,7 +33,10 @@
   /* a session this version can continue: the layout, a step, and what each page reads first */
   const SHAPE = {
     sample: (d) => !!d.map && (d.map.kind === 'file' || d.map.kind === 'ready') && typeof d.map.name === 'string' && (d.map.kind === 'file' || !!d.map.source),
-    compare: (d) => Array.isArray(d.files) && d.files.every((x) => x && typeof x.name === 'string' && typeof x.sha256 === 'string') && (d.map == null || ((d.map.kind === 'file' || d.map.kind === 'ready') && typeof d.map.name === 'string'))
+    compare: (d) => Array.isArray(d.files) && d.files.every((x) => x && typeof x.name === 'string' && typeof x.sha256 === 'string') && (d.map == null || ((d.map.kind === 'file' || d.map.kind === 'ready') && typeof d.map.name === 'string')),
+    /* the setup of index.html: a project file (interpreter) or the settings in its shape (coordinator) */
+    setup: (d) => (d.role === 'interp' ? !!d.project && d.project.kind === 'point-verification-project' && !!d.project.raster && !!d.project.points
+      : !!d.pr && !!d.pr.raster && !!d.pr.points && ['roles', 'views', 'mags', 'classes'].every((k) => Array.isArray(d.pr[k])))
   };
   const good = (page, e) => { try { return Number.isFinite(+e.step) && +e.step >= 0 && (!SHAPE[page] || SHAPE[page](e.data)); } catch (x) { return false; } };
   function all(page) {
@@ -87,7 +90,9 @@
     }).catch(() => null);
   }
   const saveHandles = (page, id, o) => idb('readwrite', (st) => st.put(o, page + ':' + id));
-  const loadHandles = (page, id) => idb('readonly', (st) => st.get(page + ':' + id));
+  const loadHandles0 = (page, id) => idb('readonly', (st) => st.get(page + ':' + id));
+  /* null: the store did not answer (a busy disk). Once more after a moment, still inside the click that may ask the user */
+  const loadHandles = (page, id) => loadHandles0(page, id).then((h) => (h === null ? new Promise((r) => setTimeout(r, 250)).then(() => loadHandles0(page, id)) : h));
   const dropHandles = (page, id) => idb('readwrite', (st) => st.delete(page + ':' + id));
   /* The files behind remembered handles. The browser may ask the user, and asking needs a click that is a few seconds
      old at most: so every question is put at once, inside the click, before any file is read (asked one after the
@@ -163,7 +168,8 @@
   const TYPES = {
     map: [{ description: 'Classified map', accept: { 'image/tiff': ['.tif', '.tiff'], 'application/geo+json': ['.geojson', '.json'], 'application/zip': ['.zip'], 'application/geopackage+sqlite3': ['.gpkg'] } }],
     polygons: [{ description: 'Polygons', accept: { 'application/geo+json': ['.geojson', '.json'], 'application/zip': ['.zip'], 'application/geopackage+sqlite3': ['.gpkg'] } }],
-    labels: [{ description: 'Labels, records and points', accept: { 'text/csv': ['.csv'], 'application/json': ['.json', '.geojson'] } }]
+    labels: [{ description: 'Labels, records and points', accept: { 'text/csv': ['.csv'], 'application/json': ['.json', '.geojson'] } }],
+    record: [{ description: 'Sampling record', accept: { 'application/json': ['.json'] } }]
   };
 
   /* ---------------- what the user sees ---------------- */

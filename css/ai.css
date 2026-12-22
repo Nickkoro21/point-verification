@@ -73,6 +73,7 @@
 .acform textarea{flex:1;min-width:0;resize:vertical;font:inherit;font-size:14px}
 /* Resolve disagreements in compare.html (js/ai_judge.js) */
 .adjline .lnk{font-weight:600}
+.content.resolve{max-width:980px}   /* a screen of its own, without side columns: the cards keep a width that is easy to read */
 .rshead{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin-bottom:4px}
 .rsset{display:flex;flex-direction:column;gap:8px;margin:14px 0}
 .rsset label.row b{color:var(--ink);font-size:14px}

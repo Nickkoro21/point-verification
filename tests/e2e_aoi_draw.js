@@ -102,10 +102,12 @@ const canonSha = (polys) => sha(Buffer.from(canonText(polys), 'utf8'));
   const polysOf = (p) => E(p, 'PV.smpState.drawn.polys.map((q) => ({ name: q.name, note: q.note, ring: q.ring, area: q.area }))');
   const aoiChecks = (p) => E(p, 'PV._smp.checks().filter((c) => c.g === "Area of interest").map((c) => c.st + " " + c.t + (c.d ? " (" + c.d + ")" : ""))');
   /* where a place of the map is in the window now (the page may have scrolled, and the step is drawn again after a change) */
+  /* Leaflet counts container points from inside the border of the map (getMousePosition subtracts clientLeft and clientTop),
+     so the border is added here; without it every click landed a pixel off, which the tolerance of 1.5 px could not always absorb */
   async function at(p, lon, lat) {
     await E(p, 'document.querySelector("#maphost .pvmap-map").scrollIntoView({ block: "center" })');
     const b = await (await p.$('#maphost .pvmap-map')).boundingBox();
-    const q = await E(p, (lo, la) => { const c = PV._smp.drawTool().map.latLngToContainerPoint([la, lo]); return [c.x, c.y]; }, lon, lat);
+    const q = await E(p, (lo, la) => { const m = PV._smp.drawTool().map, c = m.latLngToContainerPoint([la, lo]), k = m.getContainer(); return [c.x + k.clientLeft, c.y + k.clientTop]; }, lon, lat);
     return [b.x + q[0], b.y + q[1]];
   }
   const click = async (p, lon, lat, n) => { const [x, y] = await at(p, lon, lat); await p.mouse.click(x, y, n === 2 ? { count: 2 } : {}); await sleep(120); };

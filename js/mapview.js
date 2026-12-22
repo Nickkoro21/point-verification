@@ -170,6 +170,7 @@
       n.textContent = parts.join(' ');
       /* the command that adds overviews inside the file, on its own line so it can be copied */
       if (st.cmd) n.insertAdjacentHTML('beforeend', st.ovr ? '<div class="pvmap-cmd">' + PV.overviews.linkHtml(st.ovr, false) + '</div>'      // the page can build them (js/overviews.js)
+        : PV.help ? '<div class="pvmap-cmd">To add overviews inside the file (see "Prepare your files" on the start page):' + PV.help.cmd(st.cmd) + '</div>'   // with Copy and where to run it (#14)
         : '<div class="pvmap-cmd">To add overviews inside the file: <code>' + PV.esc(st.cmd) + '</code> <span>(see "Prepare your files" on the start page)</span></div>');
     }
     /* the one-line key of the dashed outline; null hides it */
@@ -259,7 +260,7 @@
         st.msg = R.ovr.length
           ? 'Only the outline of your raster is shown: the smallest overview in the file is still too large for a preview.'
           : 'Only the outline of your raster is shown: a preview on the map needs overviews in the file' + (slow ? ', and reading a coarse preview without them took too long.' : '.');
-        st.cmd = PV.raster.OVR_CMD ? PV.raster.OVR_CMD.image : '';
+        st.cmd = PV.raster.OVR_CMD ? PV.raster.ovrCmd('image', R.name) : '';
         note();
       };
       st.cmd = '';
@@ -272,7 +273,7 @@
         if (overlay) map.removeLayer(overlay);
         overlay = L.imageOverlay(p.url, p.bounds, { opacity: op, pane: 'pvraster', className: 'pvmap-ovl', interactive: false });
         if (q('show').checked) overlay.addTo(map);
-        st.overlay = 'ready'; st.overlayHow = p.how; st.cmd = p.coarse && PV.raster.OVR_CMD ? PV.raster.OVR_CMD.image : '';
+        st.overlay = 'ready'; st.overlayHow = p.how; st.cmd = p.coarse && PV.raster.OVR_CMD ? PV.raster.ovrCmd('image', R.name) : '';
         st.msg = 'Your raster: ' + (p.colour ? 'true colour' : 'band 1 in grey') + ' from ' + p.how + ', ' + (p.useGlobal ? 'with the stretch of the whole image' : 'stretched 2 to 98 %') + ', reprojected in your browser.';
         syncControls(); note();
       }).catch((e) => {

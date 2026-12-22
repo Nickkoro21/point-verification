@@ -106,22 +106,77 @@
     ctx.putImageData(img, 0, 0);
   }
 
-  /* value of a view at the point, for the label next to each row */
-  function valueText(V, vals, roles, isND) {
+  /* value of a view at the point, for the label next to each row. R: a single band is read with its scale and offset, as in
+     the line "At the point"; an index is computed from the stored values, as it is drawn (offsetOf says where that matters) */
+  function valueText(V, vals, roles, isND, R) {
     if (V.rgb) return '';
     if (V.fn) {
       const o = {};
       for (const r of V.req) { const x = vals[bandOf(roles, r)]; if (isND(x)) return 'NoData'; o[r] = x; }
       return PV.fmt(V.fn(o));
     }
-    const x = vals[bandOf(roles, V.band)];
-    return isND(x) ? 'NoData' : PV.fmt(x, V.unit || '');
+    const b = bandOf(roles, V.band), x = vals[b];
+    return isND(x) ? 'NoData' : PV.fmt(shownValue(R, b, x), V.unit || '');
   }
-  function rangeText(V, roles, S) {
+  function rangeText(V, roles, S, R) {                      // without R (the AI requests): the stored values
     if (V.rgb) return '';
-    const s = V.fn ? S.view[V.k] : S.band[bandOf(roles, V.band)];
+    const b = V.fn ? -1 : bandOf(roles, V.band);
+    let s = V.fn ? S.view[V.k] : S.band[b];
+    if (s && R && b >= 0) s = s.map((x) => shownValue(R, b, x));
     return s ? PV.fmt(s[0]) + ' to ' + PV.fmt(s[1]) + (V.unit ? ' ' + V.unit : '') : '';
   }
 
-  PV.views = { ROLES, VIEWS, MAX, DEFAULT_N, suggestRole, available, defaults, stretch, render, valueText, rangeText, bandOf, byKey: (k) => VIEWS.find((v) => v.k === k) };
+  /* the scale and offset of each band, where the image states them (#38): a satellite image of Find imagery (its source
+     record) or a GeoTIFF with SCALE and OFFSET in its GDAL metadata (as GDAL and "Save a copy as GeoTIFF" write them).
+     The bands of a composite are js/composite.js's. null for a band stored as it is. Read once per raster. */
+  function bandScales(R) {
+    if (!R) return [];
+    if (R._pvScales) return R._pvScales;
+    const out = [];
+    for (let b = 0; b < (R.nb || 0); b++) {
+      let s = null;
+      const sb = !R.composite && R.source && Array.isArray(R.source.bands) ? R.source.bands[b] : null;
+      if (sb && sb.scale != null) s = { scale: +sb.scale, offset: +(sb.offset || 0) };
+      else if (!R.composite && !R.virtual && R.img && R.img.getGDALMetadata) {
+        try {
+          const md = R.img.getGDALMetadata(b) || {}, sc = parseFloat(md.SCALE), of = parseFloat(md.OFFSET);
+          if (Number.isFinite(sc) || Number.isFinite(of)) s = { scale: Number.isFinite(sc) ? sc : 1, offset: Number.isFinite(of) ? of : 0 };
+        } catch (e) { s = null; }
+      }
+      out.push(s && Number.isFinite(s.scale) && Number.isFinite(s.offset) && (s.scale !== 1 || s.offset !== 0) ? s : null);
+    }
+    R._pvScales = out;
+    return out;
+  }
+  /* a value at the point as a person reads it on the labelling screen: with the band's scale and offset (reflectance, for
+     example), else as stored */
+  function shownValue(R, b, x) {
+    if (R && R.composite && PV.composite) return PV.composite.shownValue(R, b, x);
+    const s = bandScales(R)[b];
+    return s && Number.isFinite(x) ? x * s.scale + s.offset : x;
+  }
+  /* the offset of the bands of an index view, when they are stored with one: a negative offset pulls the index of the stored
+     values towards 0. null where it does not matter. In a composite only an index of satellite bands alone has one (an
+     index that mixes the two sources gets a warning of its own, js/composite.js) */
+  function offsetOf(V, R, roles) {
+    if (!R || !V.fn) return null;
+    const c = R.composite, idx = V.req.map((r) => bandOf(roles, r));
+    if (c) {
+      const sat = idx.map((i) => (i >= c.base.bands ? (c.satellite.bands || [])[i - c.base.bands] : null));
+      const s = sat.every(Boolean) && sat.find((x) => +x.offset);
+      return s ? +s.offset : null;
+    }
+    const sc = bandScales(R), s = idx.map((i) => sc[i]).find((x) => x && x.offset);   // a band the image does not have is no reason to stay silent (step 5 lists every view)
+    return s ? s.offset : null;
+  }
+  /* the index at the point from the values with scale and offset (reflectance), for the tooltip next to the stored one */
+  function indexShown(V, vals, roles, isND, R) {
+    const o = {};
+    for (const r of V.req) { const b = bandOf(roles, r), x = vals[b]; if (isND(x)) return NaN; o[r] = shownValue(R, b, x); }
+    return V.fn(o);
+  }
+  /* the name of a band of role Other: its name in the file, else its number */
+  const bandLabel = (R, role, b) => (role === 'Other' ? (R && R.names && String(R.names[b] || '').trim()) || 'Band ' + (b + 1) : role);
+
+  PV.views = { ROLES, VIEWS, MAX, DEFAULT_N, suggestRole, available, defaults, stretch, render, valueText, rangeText, bandOf, bandScales, shownValue, offsetOf, indexShown, bandLabel, byKey: (k) => VIEWS.find((v) => v.k === k) };
 })();

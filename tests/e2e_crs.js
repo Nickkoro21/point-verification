@@ -140,6 +140,10 @@ fs.writeFileSync(DIR + '/labels_custom.csv', lab);
     p = await coordinator(file);
     const st = await E(p, '({conf: PV.state.crsConfirmed, code: PV.state.pointsCrs && PV.state.pointsCrs.code, src: PV.state.pointsCrs && PV.state.pointsCrs.source, panel: !!document.getElementById("pcrs")})');
     check(st.conf && !st.panel && st.code === code && st.src.startsWith(src), path.basename(file) + ' opens without a question (' + st.src + ')');
+    /* 0.4.6: the kind of coordinates says what is true (#40), and a reprojection of the points is a tick (#34) */
+    const ex = await E(p, '({ mode: (document.getElementById("pmode") || {}).value || "", opt: (document.querySelector("#pmode option[value=xy]") || {}).textContent || "", rp: [...document.querySelectorAll("#checkList .ck")].map((c) => c.className.replace("ck ", "") + ": " + c.querySelector("b").textContent).find((t) => / → /.test(t)) || "" })');
+    if (/\.csv$/.test(file)) check(ex.opt === 'x and y (' + (code === '4326' ? 'longitude, latitude' : 'projected') + ')', path.basename(file) + ': the choice of x and y reads "' + ex.opt + '" (' + ex.mode + ' chosen)');
+    if (code === '4326') check(ex.rp === 'pass: EPSG:4326 → EPSG:32635', path.basename(file) + ': the reprojection to the raster system is a tick, not a warning ("' + ex.rp + '")');
     await p.close();
   }
   /* a CSV without a crs column still gets the panel, with the suggestion (0.2.0 behaviour, now with the other two ways) */

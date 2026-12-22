@@ -53,7 +53,7 @@ fs.copyFileSync(DEMO + '/' + LABELS[0], DIR + '/files/' + LABELS[0]);
     await p.evaluate(() => { localStorage.setItem('pv1:basemap', 'none'); });
     return p;
   }
-  const W = (p, e, ms) => p.waitForFunction(e, { timeout: ms || 180000, polling: 100 });
+  const W = (p, e, ms) => p.waitForFunction(e, { timeout: Math.max(180000, ms || 0), polling: 100 });   // a loaded computer is slow, not wrong
   const E = (p, e, ...a) => p.evaluate(e, ...a);
   const step = async (p, i) => { await p.click('[data-step="' + i + '"]'); await sleep(300); };
   const setVal = async (p, sel, v) => { await p.$eval(sel, (e, val) => { e.value = val; e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); }, String(v)); await sleep(250); };
@@ -62,6 +62,8 @@ fs.copyFileSync(DEMO + '/' + LABELS[0], DIR + '/files/' + LABELS[0]);
   const leaves = (p) => E(p, '(() => { const e = new Event("beforeunload", { cancelable: true }); window.dispatchEvent(e); return e.defaultPrevented; })()');
   const saved = (p, page) => E(p, (pg) => { const o = JSON.parse(localStorage.getItem('pv1:sess:' + pg) || 'null'); return o ? o.list : []; }, page);
   const clearAll = (p) => E(p, async () => { localStorage.removeItem('pv1:sess:sample'); localStorage.removeItem('pv1:sess:compare'); await new Promise((r) => { const q = indexedDB.deleteDatabase('pv1-sess'); q.onsuccess = q.onerror = q.onblocked = () => r(); }); });
+  /* the handles of the session are in the store of the browser (a busy disk may take a while to write them) */
+  const kept = (p, page, ses, want) => p.waitForFunction(async (pg, s, k) => { const h = await PV.session.loadHandles(pg, PV[s].SES.id); return !!h && !!h.map && (pg === 'compare' ? Object.keys(h.files || {}).length : h.aoi ? 1 : 0) === k; }, { timeout: 180000, polling: 200 }, page, ses, want);
   async function reload(p) { await sleep(700); await p.reload({ timeout: 120000 }); await sleep(400); }
   /* the newest saved session of a page, changed by the test. Leaving a page with an open map saves it once more, so
      the changed session is put in place after a first reload, and a second reload (nothing open now) shows it */
@@ -94,11 +96,12 @@ fs.copyFileSync(DEMO + '/' + LABELS[0], DIR + '/files/' + LABELS[0]);
   console.log('1. remembered files: the questions of the browser (simulated rule of Chromium, 2 s per answer)');
   let p = await openPage('compare.html'); await clearAll(p); await opfs(p);
   await E(p, async (m, names) => { const hm = await window.__put('demo/' + m, m); await PV._cmp.openMap(await hm.getFile(), { handle: hm }); const got = []; for (const nm of names) { const h = await window.__put('demo/' + nm, nm); got.push({ file: await h.getFile(), handle: h }); } await PV._cmp.addLabelFiles(got); }, MAPNAME, LABELS);
-  await W(p, 'PV._cmp.S.labels.length === 2 && !!PV._cmp.S.map'); await sleep(900);
+  await W(p, 'PV._cmp.S.labels.length === 2 && !!PV._cmp.S.map'); await kept(p, 'compare', '_cmp', LABELS.length); await sleep(500);
   await reload(p); await rule(p, 2000);
   let t0 = Date.now();
   await p.click('#sessGo');
-  await sleep(1200);
+  /* the bar while the browser asks: read as soon as it says so (each answer takes 2 s), not after a fixed pause */
+  await W(p, '/Opening the remembered files/.test((document.getElementById("sessBar") || {}).innerText || "")', 60000).catch(() => {});
   const mid = await text(p, 'sessBar');
   await W(p, '!PV._cmp.SES.resume', 60000);
   let q = await E(p, '({ asked: window.__perm.asked, readsAtLastAsk: window.__perm.readsAtLastAsk, labels: PV.cmpState.labels.length, map: !!PV.cmpState.map })');
@@ -125,13 +128,29 @@ fs.copyFileSync(DEMO + '/' + LABELS[0], DIR + '/files/' + LABELS[0]);
   await E(p, async (m, a) => { const hm = await window.__put('demo/' + m, m), ha = await window.__put('demo/' + a, a); await PV._smp.openMap(await hm.getFile(), { handle: hm }); window.__ha = ha; }, MAPNAME, 'aoi_demo.geojson');
   await W(p, 'PV.smpState.areaState === "done"');
   await E(p, async () => { await PV._smp.openAoi(await window.__ha.getFile(), { handle: window.__ha }); });
-  await W(p, '!!PV.smpState.aoi && PV.smpState.areaState === "done"'); await sleep(900);
+  await W(p, '!!PV.smpState.aoi && PV.smpState.areaState === "done"'); await kept(p, 'sample', '_smp', 1); await sleep(500);
   await reload(p); await rule(p, 3500);                      // slow answers: 7 s for the two, more than a click counts for
   await p.click('#sessGo');
   await W(p, '!PV._smp.SES.resume', 90000);
   q = await E(p, '({ asked: window.__perm.asked, readsAtLastAsk: window.__perm.readsAtLastAsk, aoi: PV.smpState.aoi && PV.smpState.aoi.name, map: PV.smpState.map && PV.smpState.map.name })');
   check(q.map === MAPNAME && q.aoi === 'aoi_demo.geojson' && q.asked.length === 2 && q.asked.every((a) => a.activation) && q.readsAtLastAsk === 0,
     'sample, a map and an area file, 3.5 s per answer: restored with ONE press; both questions put before the map was read');
+  await p.close();
+
+  /* the store of the handles answers late (a busy disk): the user has opened the map by hand meanwhile, and the points are
+     being drawn again. The late answer must not start the restore a second time, which cancelled that drawing */
+  p = await openPage('sample.html'); await clearAll(p);
+  await (await p.$('#mfile')).uploadFile(MAP); await W(p, 'PV.smpState.areaState === "done"');
+  await step(p, 5); await setVal(p, '#seed', '31'); await p.click('#draw'); await W(p, 'PV._smp.exportReady()');
+  const csv0 = await E(p, 'PV.smpState.out.csv');
+  await reload(p);
+  await E(p, () => { PV.session.loadHandles = () => new Promise((r) => { window.__late = () => r(null); });
+    const t = setInterval(() => { if (PV.smpState.draw.state === 'running') { clearInterval(t); window.__wasDrawing = true; window.__late(); } }, 0); });
+  await p.click('#sessGo'); await sleep(300);
+  await (await p.$('#mfile')).uploadFile(MAP);
+  await W(p, '!PV._smp.SES.resume && PV.smpState.draw.state === "done" && !!PV.smpState.out'); await sleep(300);
+  q = await E(p, '({ late: !!window.__wasDrawing, note: PV._smp.SES.note, csv: PV.smpState.out.csv, toast: document.getElementById("toast").textContent })');
+  check(q.late && !q.note && q.csv === csv0 && q.toast === 'Everything is restored. The points are the same as before.', 'sample: the remembered files answer only while the points are drawn again: restored once, the same points ("' + q.toast + '"' + (q.late ? '' : ', the late answer did not come in time') + ')');
   await p.close();
 
   /* ======================= 2. the browser cannot keep the work ======================= */
@@ -202,6 +221,7 @@ fs.copyFileSync(DEMO + '/' + LABELS[0], DIR + '/files/' + LABELS[0]);
   check(L.length === 2 && ofA && ofB && ofA.data.design.nUser === 46 && ofB.data.design.nUser === 60, 'neither tab writes over the other: two saved sessions, n = 46 and n = 60');
   await a.close(); await b.close(); await sleep(500);
   p = await openPage('sample.html');
+  await p.waitForFunction(async (id) => !(await navigator.locks.query()).held.some((l) => l.name === 'pv1-sess:sample:' + id), { timeout: 60000, polling: 200 }, idA);   // the lock of a closed tab goes a moment after it
   await E(p, (id) => { document.querySelector('#sessList [data-sess-go="' + id + '"]').click(); }, idA); await sleep(300);
   await (await p.$('#mfile')).uploadFile(MAP);
   await W(p, '!PV._smp.SES.resume', 60000); await sleep(300);
@@ -233,7 +253,7 @@ fs.copyFileSync(DEMO + '/' + LABELS[0], DIR + '/files/' + LABELS[0]);
   p = await openPage('compare.html'); await clearAll(p);
   await stale(p, DIR + '/files/' + LABELS[0]);
   await step(p, 1);
-  await E(p, () => PV._cmp.addLabelFiles([window.__stale])); await sleep(400);
+  await E(p, () => PV._cmp.addLabelFiles([window.__stale])); await W(p, '!!PV.cmpState.labelsErr', 60000).catch(() => {}); await sleep(100);
   err = await E(p, 'PV.cmpState.labelsErr');
   check(new RegExp('^' + LABELS[0].replace(/[.]/g, '\\.') + ': The browser could not read this file just now\\. Choose it again\\.$').test(err), 'compare.html, a labels file: "' + err + '"');
   await p.close();

@@ -1,6 +1,7 @@
 /* Point Verification: styles of the sampling design page (it also loads css/app.css and css/report.css). AGPL-3.0-or-later */
 .formula{border-left:3px solid var(--aegean);background:var(--white);border-top:1px solid var(--mist);border-right:1px solid var(--mist);border-bottom:1px solid var(--mist);border-radius:var(--r);padding:10px 14px;margin:12px 0 4px;font-size:13.5px}
 .formula .eq{font-size:16px;font-weight:600;color:var(--ink);margin-bottom:4px;font-variant-numeric:tabular-nums}
+.formula math{font-family:"Cambria Math",math}.formula .eq math{font-size:18px}.formula .eq .fw{font-weight:400;font-size:13.5px}.formula .nw{white-space:nowrap}   /* the formula as MathML (#6): the browser draws fraction, subscripts and root */
 table.kv input.n{width:84px;text-align:right}
 table.kv input[type=color]{width:34px;height:24px;padding:0;border:1px solid var(--mist);border-radius:2px;background:none;cursor:pointer}
 table.kv tr.nop td{color:var(--muted)}
@@ -9,7 +10,7 @@ table.kv input[type=checkbox]{accent-color:var(--aegean)}
 .legend i.sw{border-radius:2px;margin-right:5px}
 .rframe{height:1180px}
 /* the pieces this page shares in look with the compare page, kept here so that the two pages can change on their own */
-.content{max-width:980px}
+.content{max-width:none}
 table.kv th.r,table.kv td.r{text-align:right}
 .sw{display:inline-block;width:12px;height:12px;border-radius:2px;margin-right:7px;vertical-align:-1px;border:1px solid rgba(0,0,0,.25)}
 .tag{display:inline-block;font-size:12px;padding:1px 8px;border-radius:10px;background:var(--haze);border:1px solid var(--mist);color:var(--slate)}
@@ -21,7 +22,7 @@ table.kv th.r,table.kv td.r{text-align:right}
 .sopt.sel{border-color:var(--aegean);box-shadow:inset 3px 0 0 var(--aegean)}
 .sopt input{margin-top:4px;accent-color:var(--aegean)}
 .sopt b{display:block;color:var(--ink);margin-bottom:2px}
-.sopt .muted{display:block;max-width:74ch}
+.sopt .muted{display:block;max-width:110ch}
 .rbar{display:flex;gap:10px;flex-wrap:wrap;margin:0 0 12px}
 .rframe{width:100%;min-height:640px;border:1px solid var(--mist);border-radius:var(--r);background:#dfe5ea}
 /* step 2: the area of interest drawn on the map (js/aoidraw.js). The panel looks like .stac of css/app.css, with the full map of the step inside */
@@ -42,7 +43,7 @@ table.kv th.r,table.kv td.r{text-align:right}
 .ad-num,.ad-n{display:grid;place-items:center;width:22px;height:22px;border-radius:50%;background:var(--aegean);color:#fff;font-size:12px;font-weight:650;line-height:1;border:1.5px solid #fff}
 .ad-num.sel,tr.sel .ad-n{background:var(--ink)}
 .ad-n{cursor:pointer;padding:0}
-table.adlist{margin-top:10px}
+.pv-tw:has(>table.adlist){margin-top:10px}
 table.adlist td{vertical-align:middle;white-space:nowrap}
 table.adlist td:first-child{width:34px}
 table.adlist td:nth-child(2){width:26%}

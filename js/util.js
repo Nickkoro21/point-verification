@@ -3,7 +3,7 @@
   'use strict';
   const PV = (window.PV = window.PV || {});
 
-  PV.VERSION = '0.4.5';
+  PV.VERSION = '0.4.6';
   PV.APP = 'Point Verification';
   PV.REPO = 'https://github.com/Nickkoro21/point-verification';
 
@@ -59,7 +59,26 @@
   PV.toast = function (msg, ms) {
     const t = PV.$('toast'); if (!t) return;
     t.textContent = msg; t.classList.remove('up'); t.classList.add('on');
+    PV.toastPlace(t);
     clearTimeout(PV._tt); PV._tt = setTimeout(() => t.classList.remove('on'), ms || 2200);
+  };
+  /* A toast never sits over a control for its few seconds: when a button, link or field lies under it at the foot of the
+     window and the top is freer, it shows at the top. It takes no clicks either (css/app.css), so what it covers works. */
+  const CONTROL = 'button, a[href], input, select, textarea, label.btn, label.lnk, [role=button], [role=separator], summary';
+  PV.toastPlace = function (t) {
+    if (!t || !t.getBoundingClientRect || !document.elementFromPoint) return;
+    const under = () => {
+      const r = t.getBoundingClientRect(); if (!r.width) return 0;
+      let n = 0;
+      for (const fx of [0.04, 0.27, 0.5, 0.73, 0.96]) for (const fy of [0.15, 0.85]) {
+        const e = document.elementFromPoint(r.left + fx * r.width, r.top + fy * r.height);   // the toast takes no pointer: what lies under it
+        if (e && e !== t && e.closest && e.closest(CONTROL)) n++;
+      }
+      return n;
+    };
+    const down = under(); if (!down) return;
+    t.classList.add('up');
+    if (under() >= down) t.classList.remove('up');
   };
   PV.toastOff = function () { const t = PV.$('toast'); if (t) t.classList.remove('on'); clearTimeout(PV._tt); };   // what the toast said no longer holds
 
@@ -131,6 +150,16 @@
     const a = Math.abs(v);
     const s = a >= 1000 ? v.toFixed(0) : a >= 100 ? v.toFixed(1) : a >= 1 ? v.toFixed(2) : v.toFixed(3);
     return unit ? s + ' ' + unit : s;
+  };
+  /* an area in square metres as hectares with dec decimals (default 2), never a false zero: a very small area keeps
+     its first two digits (0.003 ha stays 0.003, not 0.00) */
+  PV.haText = function (m2, dec) {
+    const d = dec == null ? 2 : dec, v = +m2 / 1e4;
+    if (!Number.isFinite(v)) return 'n/a';
+    const s = v.toFixed(d);
+    if (!(v > 0) || +s > 0) return s;
+    const t = v.toFixed(Math.min(12, Math.ceil(-Math.log10(v)) + 1)).replace(/0+$/, '').replace(/\.$/, '');
+    return +t > 0 ? t : v.toPrecision(2);
   };
   PV.fmtLen = function (m, units) {
     if (units === 'degree') return (+m.toPrecision(3)) + '°';

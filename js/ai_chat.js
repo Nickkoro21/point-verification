@@ -138,7 +138,10 @@
     const h = hooks(), i = h.steps.indexOf(inp.step), s = (h.specs ? h.specs() : [])[i];
     if (i < 0 || !s) return { error: 'No step "' + inp.step + '" on this page.' };
     const part = (k, t) => (L(s[k]).length ? t + ': ' + L(s[k]).join('; ') : '');
-    return { text: [inp.step + ' (' + (s.status || '') + ')', s.purpose || '', part('accepts', 'Accepted files'), part('needs', 'The file needs'), part('todo', 'What to do'), part('tryWith', 'Try it with (demo folder)'), part('gives', 'You get'), part('limits', 'Good to know')].filter(Boolean).join('\n') };
+    /* the info buttons of the step say the same as their popovers: the texts come from one place (js/help.js) */
+    const info = PV.help ? PV.help.forStep(page(), i).map((x) => x.text) : [];
+    return { text: [inp.step + ' (' + (s.status || '') + ')', s.purpose || '', part('accepts', 'Accepted files'), part('needs', 'The file needs'), part('todo', 'What to do'), part('tryWith', 'Try it with (demo folder)'), part('gives', 'You get'), part('limits', 'Good to know'),
+      info.length ? 'Info buttons of this step: ' + info.join(' | ') : ''].filter(Boolean).join('\n') };
   }
   function goToStep(inp) {
     const h = hooks(), i = h.steps.indexOf(inp.step);
@@ -439,5 +442,5 @@
   }
 
   PV.aiChat = { mount, refresh, ask, stop, reset, effort, busy: () => chat.busy,
-    _test: { chat, systemText, toolList, producers, invalid, appState, pageNow, setFolder: (h) => { folder = h; }, hasFolder: () => !!folder } };
+    _test: { chat, systemText, toolList, producers, invalid, appState, pageNow, explainStep, setFolder: (h) => { folder = h; }, hasFolder: () => !!folder } };
 })();

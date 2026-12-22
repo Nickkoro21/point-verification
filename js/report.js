@@ -397,7 +397,7 @@
   }
   const crsText = (c) => (c ? esc(c.code ? PV.crs.label(c) + ' ' + c.name : c.name || 'Custom system') + ' <span class="src">' + esc(c.source) + '</span>' : NA);
   const sha = (s) => (s ? '<span class="sha">' + esc(s) + '</span>' : NA);
-  const areaFmt = (M) => (M.areas && M.areas.unit === 'm2' ? { f: (v) => (v / 1e4).toFixed(2), u: 'ha' } : { f: (v) => (+v.toPrecision(6)).toString(), u: 'typed units' });
+  const areaFmt = (M) => (M.areas && M.areas.unit === 'm2' ? { f: (v) => PV.haText(v), u: 'ha' } : { f: (v) => (+v.toPrecision(6)).toString(), u: 'typed units' });
 
   function css(M) {
     const head = '8pt -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif';
@@ -670,7 +670,7 @@
     if (Sm.strata.length) {
       const num = (v, f) => (v == null || v === '' || !Number.isFinite(+v) ? NA : f(+v));
       h += '<table class="keep"><thead><tr><th>Stratum</th><th>Name</th><th class="r fam">Area (ha)</th><th class="r">Share (%)</th><th class="r">Expected user\'s accuracy (%)</th><th class="r fam">Planned</th><th class="r">Drawn</th><th class="r">Spare</th></tr></thead><tbody>' +
-        Sm.strata.map((t) => '<tr><td class="k">' + esc(t.code) + '</td><td>' + (t.name ? esc(t.name) : NA) + '</td><td class="r fam">' + num(t.area_m2, (v) => (v / 1e4).toFixed(2)) + '</td><td class="r">' + num(t.share, (v) => (100 * v).toFixed(2)) + '</td><td class="r">' + num(t.expected_ua, (v) => (100 * v).toFixed(0)) + '</td><td class="r fam">' + num(t.n_planned, String) + '</td><td class="r">' + num(t.n_drawn, String) + '</td><td class="r">' + num(t.n_backup, String) + '</td></tr>').join('') + '</tbody></table>';
+        Sm.strata.map((t) => '<tr><td class="k">' + esc(t.code) + '</td><td>' + (t.name ? esc(t.name) : NA) + '</td><td class="r fam">' + num(t.area_m2, (v) => PV.haText(v)) + '</td><td class="r">' + num(t.share, (v) => (100 * v).toFixed(2)) + '</td><td class="r">' + num(t.expected_ua, (v) => (100 * v).toFixed(0)) + '</td><td class="r fam">' + num(t.n_planned, String) + '</td><td class="r">' + num(t.n_drawn, String) + '</td><td class="r">' + num(t.n_backup, String) + '</td></tr>').join('') + '</tbody></table>';
     }
     if (Sm.notes.length) h += '<p class="muted" style="margin-bottom:1mm">Notes written in the sampling record:</p><ul class="plain">' + Sm.notes.map((t) => '<li>' + esc(t) + '</li>').join('') + '</ul>';
     return h + srcline(['Sampling record: ' + esc(Sm.file.name) + ', SHA-256 ' + esc(String(Sm.file.sha256).slice(0, 12)) + '…', 'Read as written; the page checks it against the map and the labels, it does not repeat the draw']);

@@ -619,7 +619,7 @@
   function inner(host, note) {
     if (UI.busy) return '<span class="muted" role="status">' + PV.esc(statusText(host)) + '</span> <button type="button" class="lnk" data-pv-ovrstop>Cancel</button>';
     return '<button type="button" class="lnk" data-pv-ovr="' + PV.esc(host) + '">Build overviews</button>' + (note ? ' <span class="muted">' + NOTE + '</span>' : '') +
-      (UI.err && UI.errHost === host && HOSTS[host] && HOSTS[host].current() === UI.errR ? '<span class="note fail pv-ovr-err" role="alert">' + PV.esc(UI.err) + (UI.errCmd ? '<span class="pvmap-cmd"><code>' + PV.esc(UI.errCmd) + '</code></span>' : '') + '</span>' : '');
+      (UI.err && UI.errHost === host && HOSTS[host] && HOSTS[host].current() === UI.errR ? '<span class="note fail pv-ovr-err" role="alert">' + PV.esc(UI.err) + (UI.errCmd ? (PV.help ? PV.help.cmd(UI.errCmd) : '<span class="pvmap-cmd"><code>' + PV.esc(UI.errCmd) + '</code></span>') : '') + '</span>' : '');
   }
   const linkHtml = (host, note) => '<span class="pv-ovr" data-host="' + PV.esc(host) + '" data-note="' + (note ? 1 : 0) + '">' + inner(host, note) + '</span>';
   const paintAll = () => document.querySelectorAll('.pv-ovr').forEach((el) => { el.innerHTML = inner(el.dataset.host, el.dataset.note === '1'); });
@@ -631,7 +631,7 @@
     const why = refusal(R);
     if (!why) return { text: 'Build overviews in step 1 saves a copy that has them.', cmd: '' };
     if (why === 'has' || why === 'small' || why === 'source') return null;
-    return { text: (why === 'big' ? 'Too large to copy here.' : 'The page cannot copy this file.') + ' Add overviews inside it:', cmd: PV.raster && PV.raster.OVR_CMD ? PV.raster.OVR_CMD.image : '' };
+    return { text: (why === 'big' ? 'Too large to copy here.' : 'The page cannot copy this file.') + ' Add overviews inside it:', cmd: PV.raster && PV.raster.OVR_CMD ? PV.raster.ovrCmd('image', R.name) : '' };
   }
   async function start(host) {
     const Hh = HOSTS[host], R = Hh && Hh.current();
@@ -650,7 +650,7 @@
       if (!(e && e.code === 'cancel')) {
         console.error(e);                                    // the technical reason stays in the console
         UI.err = (e && e.userMsg) || 'This file could not be copied here. Add overviews inside it instead:';
-        UI.errCmd = e && e.userMsg ? '' : PV.raster && PV.raster.OVR_CMD ? PV.raster.OVR_CMD[Hh.kind === 'map' ? 'map' : 'image'] : '';
+        UI.errCmd = e && e.userMsg ? '' : PV.raster && PV.raster.OVR_CMD ? PV.raster.ovrCmd(Hh.kind === 'map' ? 'map' : 'image', R.name) : '';
         UI.errHost = host; UI.errR = R;
       }
     }

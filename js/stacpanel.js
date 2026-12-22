@@ -142,11 +142,30 @@
     const f = roughFit(a.box);
     return 'Your area: ' + PV.stac.sizeText(a.box) + '. Up to about ' + PV.stac.kmText(f.side) + ' × ' + PV.stac.kmText(f.side) + ' km with ' + src().short + '.';
   }
+  /* how many of the points open in step 3 a scene holds (its footprint in longitude and latitude); null without points */
+  const ptsMemo = new WeakMap();
+  function pointsIn(it) {
+    const p = pointsLL(U.ctx.S); if (!p.list) return null;
+    const key = p.list.length + '|' + p.list[0].lon + '|' + p.list[0].lat, m = ptsMemo.get(it);
+    if (m && m.key === key) return m.v;
+    const v = { n: p.list.filter((q) => PV.stac.inGeom(it.f.geometry, q.lon, q.lat)).length, of: p.list.length };
+    ptsMemo.set(it, { key, v });
+    return v;
+  }
+  /* scenes that cover all of the area first, then those that hold every point, then the rest; each group in the order
+     chosen (#41): "Fewest clouds" never puts a scene that misses part of the area above one that covers it */
+  function rank(it) { if (it.cover >= 0.99) return 0; const q = pointsIn(it); return q && q.n === q.of ? 1 : 2; }
   function sorted(list) {
     const l = list.slice();
-    if (U.sort === 'cloud') l.sort((a, b) => (a.cloud == null ? 999 : a.cloud) - (b.cloud == null ? 999 : b.cloud) || b.datetime.localeCompare(a.datetime));
-    else l.sort((a, b) => b.datetime.localeCompare(a.datetime));
+    const order = U.sort === 'cloud' ? (a, b) => (a.cloud == null ? 999 : a.cloud) - (b.cloud == null ? 999 : b.cloud) || b.datetime.localeCompare(a.datetime) : (a, b) => b.datetime.localeCompare(a.datetime);
+    l.sort((a, b) => rank(a) - rank(b) || order(a, b));
     return l;
+  }
+  /* the cover line of a scene card: the share of the area, and the points, which matter more when a scene covers part of it */
+  function coverText(it) {
+    const q = pointsIn(it), all = it.cover >= 0.99;
+    const pts = !q || (all && q.n === q.of) ? '' : q.n === q.of ? ', all ' + q.of + ' points' : ', ' + q.n + ' of ' + q.of + ' points';
+    return (all ? 'covers all of your area' : 'covers ' + Math.round(100 * it.cover) + ' % of your area') + pts;
   }
   function stage2() {
     const R = U.res, full = R.items.filter((it) => it.cover >= 0.99), part = R.items.filter((it) => it.cover < 0.99 && it.cover > 0);
@@ -156,7 +175,7 @@
       h += '<div class="row stac-lh"><b>' + shown.length + (shown.length === 1 ? ' image. Pick it.' : ' images. Pick one.') + '</b>' +
         '<label class="muted stac-sort">Sort <select class="inp" id="stacSort"><option value="new"' + (U.sort === 'new' ? ' selected' : '') + '>Newest</option><option value="cloud"' + (U.sort === 'cloud' ? ' selected' : '') + '>Fewest clouds</option></select></label></div>' +
         '<div class="stac-list" role="list">' + shown.map((it) => {
-          const k = R.items.indexOf(it), cov = it.cover >= 0.99 ? 'covers all of your area' : 'covers ' + Math.round(100 * it.cover) + ' % of your area';
+          const k = R.items.indexOf(it), cov = coverText(it);
           return '<button type="button" class="scard" role="listitem" data-k="' + k + '" title="' + esc(it.id) + '">' + (it.thumb ? '<img loading="lazy" alt="" src="' + esc(it.thumb) + '">' : '<span class="sc-ph" aria-hidden="true"></span>') +
             '<span class="sc-t"><b>' + esc(fmtDate(it.date)) + '</b><span>' + [it.cloud != null ? 'clouds ' + Math.round(it.cloud) + ' %' : '', cov].filter(Boolean).join(' · ') + '</span><span class="muted">' + esc(it.platform) + '</span></span></button>';
         }).join('') + '</div>';
@@ -452,5 +471,5 @@
 
   /* the panel is open: its own action is the primary button of step 1, so js/app.js makes Continue plain */
   const isOpen = () => !!(U.open && U.ctx && U.ctx.S.role === 'coord');
-  PV.stacpanel = { top, entry, wire, checks, checkCopy, isOpen, _U: U, _paint: paint };
+  PV.stacpanel = { top, entry, wire, checks, checkCopy, isOpen, load: loadProject, _U: U, _paint: paint };   // load: the image of a project or saved setup, read again from its record
 })();

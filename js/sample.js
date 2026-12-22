@@ -34,6 +34,9 @@
   const SS = PV.session, PAGE = 'sample';
   const SES = { id: SS.newId(), handles: { map: null, aoi: null }, hDirty: false, resume: null, t: 0, note: '', saved: { json: null, keys: new Set() } };   // saved: the files of step 6 that were downloaded
   let token = 0, drawToken = 0;
+  /* step 4: the one line that says what the page changed by itself after the last change of the user (#9), and "Own value"
+     chosen in the list of target standard errors (#8); both only for this visit of the step */
+  let autoLine = null, seOwn = false;
   /* code -> every class this map has shown, as last set (name, colour, in the sample, expected accuracy). An area of
      interest drawn on the map changes with every corner: a class that it leaves out for a while comes back as it was. */
   let seen = {};
@@ -46,7 +49,7 @@
   const crsLong = (c) => (c.code ? 'EPSG:' + c.code + ' ' + c.name : c.name || 'Custom system');
   const crsShort = (c) => (c.code ? 'EPSG:' + c.code : 'custom');
   const sizeText = (b) => (b == null ? '' : b >= 1e9 ? (b / 1e9).toFixed(2) + ' GB' : b >= 1e6 ? (b / 1e6).toFixed(1) + ' MB' : b >= 1e3 ? (b / 1e3).toFixed(1) + ' kB' : b + ' B');
-  const ha = (m2) => { const v = m2 / 1e4; return v.toLocaleString('en-US', { maximumFractionDigits: v >= 100 ? 0 : v >= 1 ? 1 : 3 }); };
+  const ha = (m2) => { const v = m2 / 1e4, s = v.toLocaleString('en-US', { maximumFractionDigits: v >= 100 ? 0 : v >= 1 ? 1 : 3 }); return v > 0 && +s === 0 ? PV.haText(m2, 3) : s; };   // never a false zero (#27)
   const pct = (v, d) => (100 * v).toFixed(d == null ? 2 : d) + ' %';
   const int = (v) => Math.round(v).toLocaleString('en-US');
   const metres = (v) => (+(+v).toFixed(3)) + ' m';
@@ -121,6 +124,25 @@
     const seExp = strat ? SP.expectedSe(W, U, nh) : (n > 0 ? Math.sqrt(p * (1 - p) / n) : NaN);
     const spacing = D.type === 'systematic' && n > 0 ? Math.sqrt(tot / n) : null;
     return { C, tot, W, U, size, n, nh, m, minPer, seExp, strat, p, spacing, type: D.type, alloc: strat ? D.alloc : null };
+  }
+  /* step 4 (#9): what a change of the user moved by itself. n follows the formula (target error, expected accuracies,
+     design) unless the user typed it; "at least … points per class" follows n unless typed, and is never more than n per class */
+  function designSnap() { const P = S.areaState === 'done' ? plan() : null; return P ? { n: P.n, m: P.m, H: P.C.length, alloc: P.alloc, nUser: S.design.nUser, mUser: S.design.mUser } : null; }
+  function autoText(a, b, what, typed) {
+    if (!a || !b) return null;
+    const mMoved = a.alloc === 'compromise' && b.alloc === 'compromise' && a.m !== b.m && what !== 'mauto' && !(what === 'mper' && b.m === typed);
+    const nMoved = a.n !== b.n && !['ntot', 'nauto', 'cn'].includes(what);
+    const capped = b.alloc === 'compromise' && b.mUser != null && b.m < b.mUser;
+    const mText = capped ? '"At least" is ' + b.m + ' per class, not ' + b.mUser + ': n = ' + int(b.n) + ' shared by ' + b.H + ' classes allows no more.'
+      : b.mUser != null && b.m === b.mUser ? '"At least" is your ' + b.m + ' per class again: n = ' + int(b.n) + ' leaves room for it.'
+      : '"At least" went from ' + a.m + ' to ' + b.m + ' per class: by default it is n ÷ (2 × ' + b.H + ' classes), at most 50.';
+    if (nMoved) {
+      const why = what === 'tse' ? 'the formula follows the target standard error' : what === 'u' ? 'the formula follows the expected accuracies'
+        : what === 'dtype' ? (a.nUser != null ? 'a new design starts from the formula' : 'the formula of this design') : what === 'alloc' && a.alloc === 'custom' ? (b.nUser != null ? 'the number you typed' : 'the formula') + ' again, not the sum of the classes' : 'the formula';
+      return { at: 'size', text: 'n went from ' + int(a.n) + ' to ' + int(b.n) + (mMoved ? ' and "at least" from ' + a.m + ' to ' + b.m + ' per class' : '') + ': ' + why + '.' };
+    }
+    if (mMoved) return { at: what === 'mper' ? 'alloc' : 'size', text: mText };
+    return null;
   }
   /* spare points for a group of n planned points: a percentage (at least SPARE_MIN), or a fixed number as in 0.2.0 */
   function spareOne(n, cons) {
@@ -872,7 +894,7 @@
     'html{background:#fff;-webkit-print-color-adjust:exact;print-color-adjust:exact}',
     'body{margin:0;color:var(--slate);font:8.3pt/1.3 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}',
     'h1{font-size:17pt;font-weight:700;color:var(--ink);margin:0;line-height:1.15;overflow-wrap:anywhere}h1.long{font-size:11.5pt}',
-    'h2{font-size:9.6pt;font-weight:650;color:var(--ink);margin:2.2mm 0 .8mm;padding-bottom:.5mm;border-bottom:1pt solid var(--ink)}',
+    'h2{font-size:9.6pt;font-weight:650;color:var(--ink);margin:1.8mm 0 .8mm;padding-bottom:.5mm;border-bottom:1pt solid var(--ink)}',
     'p{margin:0 0 1.2mm}a{color:inherit;text-decoration:none}.muted{color:var(--muted)}p.cut{margin:.6mm 0 0;font-size:7.4pt}',
     '.head{display:flex;gap:6mm;align-items:center;margin-bottom:2mm}.head img{height:11mm}.head .t{flex:1}.head .d{text-align:right;white-space:nowrap;font-size:8pt;color:var(--ink);font-weight:600}',
     '.kind{font-size:8pt;font-weight:700;letter-spacing:.06em;color:var(--muted)}',
@@ -882,24 +904,36 @@
     'td.r,th.r{text-align:right;font-variant-numeric:tabular-nums}table.kv td:first-child{width:27%;color:var(--muted)}',
     'tr.tot td{border-top:.8pt solid var(--ink);color:var(--ink);font-weight:600}',
     '.sw{display:inline-block;width:7pt;height:7pt;border-radius:1.5pt;margin-right:3pt;vertical-align:-1pt;border:.4pt solid rgba(0,0,0,.25)}',
-    '.f{border-left:2.5pt solid var(--aegean);background:var(--haze);padding:1.3mm 3mm;margin:.8mm 0 1mm;color:var(--ink)}.f .eq{font-size:9.5pt;font-weight:600}',
+    '.f{border-left:2.5pt solid var(--aegean);background:var(--haze);padding:.8mm 3mm;margin:.8mm 0 1mm;color:var(--ink)}.f .eq{font-size:9.5pt;font-weight:600}.f .eq .fw{font-weight:400;font-size:8.3pt}.nw{white-space:nowrap}',
+    'math{font-family:"Cambria Math",math}.f .eq math{font-size:9pt}',   /* the formula in MathML (#6): inline fractions, so the plan keeps to one page */
     '.sha{font:5.6pt/1.3 ui-monospace,Consolas,"Courier New",monospace;overflow-wrap:anywhere;width:45%}table.files td:first-child{width:31%}',
     'ul{margin:0;padding-left:4mm}li{margin-bottom:.5mm}ol{margin:0;padding-left:4.5mm}.cols{display:grid;grid-template-columns:1fr 1fr;gap:0 6mm}',
     '.foot{margin-top:2.2mm;padding-top:1mm;border-top:.4pt solid var(--rule);font-size:7.4pt;color:var(--muted)}',
     '@media screen{html{background:#dfe5ea}body{padding:10px 0 30px}.sheet{background:#fff;width:210mm;min-height:297mm;margin:14px auto;padding:14mm 15mm;box-shadow:0 1px 6px rgba(25,42,61,.25)}}'
   ].join('\n');
-  function formulaHtml(P, D) {
+  /* the sample size formula (#6) as MathML, which the browser draws itself: fraction, subscripts and root, on the screen
+     (big: fractions at full size) and in the printed plan (inline fractions, so that the plan keeps to one A4 page) */
+  function formulaHtml(P, D, big) {
     const se = S.design.targetSe;
     if (P.alloc === 'custom') return '<div class="f"><div class="eq">n = ' + int(P.n) + ', typed per class by the user</div>The formula of Olofsson et al. (2014, eq. 13) gives ' + int(P.size.n) + ' for a standard error of ' + sig(se) + '.</div>';
-    const strat = P.strat;
+    /* eq. 13 written as n = (Σ W_i S_i)² / S(Ô)², the same as (Σ W_i S_i / S(Ô))² without the tall brackets, and the definition
+       of S_i on the same line: the plan keeps to one A4 page */
+    const M = PV.help.M, strat = P.strat, x = (a) => M.sub(M.i(a), M.i('i')), m = (body) => M.math(body);
+    const SO = M.row(M.i('S'), M.o('(', true), M.hat(M.i('O')), M.o(')', true));                     // S(Ô)
+    const two = (a) => M.sup(a, M.n('2'));
     const eq = strat
-      ? 'n = (Σ W<sub>i</sub> S<sub>i</sub> / S(Ô))² = (' + P.size.sumWS.toFixed(4) + ' / ' + sig(se) + ')² = ' + P.size.raw.toFixed(1) + ', rounded up to ' + int(P.size.n)
-      : 'n = p (1 − p) / S(Ô)² = ' + P.size.p.toFixed(4) + ' × ' + (1 - P.size.p).toFixed(4) + ' / ' + sig(se) + '² = ' + P.size.raw.toFixed(1) + ', rounded up to ' + int(P.size.n);
+      ? M.math(M.i('n') + M.o('=') + M.frac(two(M.row(M.o('(', true), M.o('∑') + x('W') + x('S'), M.o(')', true))), two(SO)) + M.o('=') + M.frac(two(M.n(P.size.sumWS.toFixed(4))), two(M.n(sig(se)))) + M.o('=') + M.n(P.size.raw.toFixed(1)),
+        'n = (Σ W_i S_i)² / S(Ô)² = ' + P.size.sumWS.toFixed(4) + '² / ' + sig(se) + '² = ' + P.size.raw.toFixed(1), big) + ', rounded up to ' + int(P.size.n) +
+        '<span class="fw"> (Olofsson et al. 2014, eq. 13), <span class="nw">where ' + m(x('S') + M.o('=') + M.sqrt(x('U') + M.o('(', true) + M.n('1') + M.o('−') + x('U') + M.o(')', true))) + '</span></span>'
+      : M.math(M.i('n') + M.o('=') + M.frac(M.i('p') + M.o('(', true) + M.n('1') + M.o('−') + M.i('p') + M.o(')', true), two(SO)) + M.o('=') +
+        M.frac(M.n(P.size.p.toFixed(4)) + M.o('×') + M.n((1 - P.size.p).toFixed(4)), two(M.n(sig(se)))) + M.o('=') + M.n(P.size.raw.toFixed(1)),
+        'n = p (1 − p) / S(Ô)² = ' + P.size.p.toFixed(4) + ' × ' + (1 - P.size.p).toFixed(4) + ' / ' + sig(se) + '² = ' + P.size.raw.toFixed(1), big) + ', rounded up to ' + int(P.size.n) +
+        '<span class="fw"> (sample size for a proportion, Cochran 1977), <span class="nw">where ' + m(M.i('p') + M.o('=') + M.o('∑') + x('W') + x('U')) + '</span></span>';
     const what = strat
-      ? 'Olofsson et al. (2014), eq. 13. W<sub>i</sub> is the area share of class i, S<sub>i</sub> = √(U<sub>i</sub> (1 − U<sub>i</sub>)) with U<sub>i</sub> its expected user\'s accuracy, and S(Ô) = ' + sig(se) + ' is the target standard error of overall accuracy.'
-      : 'Sample size for a proportion (Cochran 1977). p = Σ W<sub>i</sub> U<sub>i</sub> is the expected overall accuracy and S(Ô) = ' + sig(se) + ' its target standard error.';
+      ? m(x('W')) + ' is the area share of class i, ' + m(x('U')) + ' its expected user\'s accuracy and ' + m(SO) + ' = ' + sig(se) + ' the target standard error of overall accuracy.'
+      : m(M.i('p')) + ' is the expected overall accuracy and ' + m(SO) + ' = ' + sig(se) + ' its target standard error.';
     const used = S.design.nUser != null ? ' The user set n = ' + int(P.n) + ' instead.' : '';
-    return '<div class="f"><div class="eq">' + eq + '</div>' + what + used + (Number.isFinite(P.seExp) ? ' With the numbers below the expected standard error of overall accuracy is ' + P.seExp.toFixed(4) + '.' : '') + '</div>';
+    return '<div class="f"><div class="eq">' + eq + '</div>' + what + used + (Number.isFinite(P.seExp) ? ' With the numbers below the expected standard error is ' + P.seExp.toFixed(4) + '.' : '') + '</div>';
   }
   /* a long file name in the plan keeps its start and its end (the suffix that tells the files apart); the full names stay in
      the "Classified map" row, in the sampling record and in the files themselves */
@@ -993,7 +1027,7 @@
     const inc = included();
     if (S.areaState === 'running') add('Classes', 'pend', 'Measuring the class areas', '');
     else if (S.areaState === 'error') add('Classes', 'fail', 'Class areas could not be measured', S.areaMsg);
-    else if (S.areaState === 'toolarge') add('Classes', 'fail', someOvr() ? 'The map is too large to read, and so are its overviews' : 'The map is too large to read and has no overviews', canOvr() ? 'Press Build overviews in step 1.' : someOvr() ? 'Remove them and add new ones inside the file, then open it again: ' + PV.raster.OVR_CMD.clean + ', then ' + PV.raster.OVR_CMD.map + '.' : 'Add overviews inside the file, then open it again: ' + PV.raster.OVR_CMD.map + '. See "Prepare your files" on the start page.');
+    else if (S.areaState === 'toolarge') add('Classes', 'fail', someOvr() ? 'The map is too large to read, and so are its overviews' : 'The map is too large to read and has no overviews', canOvr() ? 'Press Build overviews in step 1.' : someOvr() ? 'Remove them and add new ones inside the file, then open it again: ' + PV.raster.ovrCmd('clean', M.name) + ', then ' + PV.raster.ovrCmd('map', M.name) + '.' : 'Add overviews inside the file, then open it again: ' + PV.raster.ovrCmd('map', M.name) + '. See "Prepare your files" on the start page.');
     else if (S.areaState === 'done') {
       add('Classes', S.areas.approximate ? 'warn' : 'pass', 'Class areas measured', S.areas.how);
       if (S.grid && !S.grid.exact && M.kind === 'raster') add('Classes', 'warn', 'Small patches may be missed', 'One cell of ' + S.grid.level + ' covers ' + cellText(S.grid) + ' pixels. A class made of patches smaller than that can lose half of its area or more here, and only the patches the overview shows can receive points. If such a class matters, build the overviews with nearest-neighbour resampling (gdaladdo --config TIFF_USE_OVR NO -r nearest) or use a smaller map.');
@@ -1216,7 +1250,7 @@
     SS.claim(PAGE, SES.id);                                         // one tab per session (js/session.js)
     if (SES.hDirty) { SES.hDirty = false; SS.saveHandles(PAGE, SES.id, { map: SES.handles.map, aoi: SES.handles.aoi }); }
   }
-  const saveSoon = () => { clearTimeout(SES.t); SES.t = setTimeout(saveSession, 400); };
+  const saveSoon = () => { clearTimeout(SES.t); SES.t = setTimeout(saveSession, SES.hDirty ? 0 : 400); };   // at once when a file came with a new handle: it is written well before a reload can come
   window.addEventListener('pagehide', () => { clearTimeout(SES.t); saveSession(); });
 
   /* "Continue": the session e comes back. The click is what lets the browser ask to read the remembered files. */
@@ -1238,10 +1272,12 @@
   async function resumeOpen() {
     const RS = SES.resume, h = RS && RS.handles;
     if (!RS || RS.asking) return;
-    const d = RS.data, ask = [];
+    const d = RS.data, ask = [], areaLeft = () => !!d.aoi && d.aoi.kind === 'file' && !RS.got.aoi;
+    /* a map the user opened by hand goes on by itself (openMap): only an area file still to come needs another round here. A
+       second round beside the first one would cancel the drawing of the points (the store of the handles can answer late) */
     if (h && h.map && !RS.got.map && d.map.kind === 'file') ask.push({ h: h.map, map: true });
     if (h && h.aoi && !RS.got.aoi && !RS.aoiFile && d.aoi && d.aoi.kind === 'file') ask.push({ h: h.aoi });
-    if (!ask.length) { if (RS.got.map && !RS.got.aoi) await resumeGo(); else rerender(); return; }
+    if (!ask.length) { if (RS.got.map && areaLeft()) await resumeGo(); else rerender(); return; }
     RS.asking = true; RS.msg = ''; RS.busy = 'Opening the remembered files…'; rerender();
     let rs;
     try { rs = await SS.openHandles(ask.map((a) => a.h)); } finally { RS.asking = false; RS.busy = ''; }
@@ -1250,7 +1286,7 @@
     let mapFile = null;
     ask.forEach((a, i) => { if (!rs[i].file) return; if (a.map) mapFile = rs[i].file; else RS.aoiFile = rs[i].file; });
     if (mapFile) await openMap(mapFile, { handle: h.map });         // goes on to the area file by itself
-    else if (RS.got.map && !RS.got.aoi) await resumeGo();
+    else if (RS.got.map && areaLeft()) await resumeGo();
     else rerender();
     if (SES.resume === RS && no && !RS.msg.includes(no)) { RS.msg = [RS.msg, no].filter(Boolean).join(' '); rerender(); }   // said last, so that a file that did come back does not take the message away
   }
@@ -1383,8 +1419,10 @@
   const leaveWhy = () => { const T = DT && DT.T; return T && T.drawing && T.ring.length ? 'drawing' : S.drawn.dirty && S.drawn.polys.length ? 'polygons' : S.map && !filesSaved() ? 'work' : ''; };
 
   /* ---------------------------------------------- rendering ---------------------------------------------- */
+  let shownStep = -1;
   function renderStep() {
     S.visited.add(S.step);
+    if (S.step !== shownStep) { autoLine = null; seOwn = false; shownStep = S.step; }   // the line of step 4 belongs to the change just made there
     $('stepList').innerHTML = STEPS.map((n, i) => {
       const sk = PV.guide.isSkipped(GPAGE, i);
       return '<li><button class="' + (i === S.step ? 'cur ' : '') + (S.visited.has(i) && i !== S.step ? 'done' : '') + (sk ? ' skipped' : '') + '" data-step="' + i + '">' + PV.guide.stepLabel(n, STATUS[i], { skipped: sk }) + '</button></li>';
@@ -1393,11 +1431,16 @@
     $('stepList').querySelectorAll('[data-step]').forEach((b) => (b.onclick = () => { S.step = +b.dataset.step; renderStep(); window.scrollTo(0, 0); }));
     if (MV && MV.el.parentNode) MV.el.parentNode.removeChild(MV.el);
     const body = BODY[S.step]();
-    const cut = body.indexOf('</p>') + 4;
-    $('stepBody').innerHTML = sessTop() + body.slice(0, cut) + PV.guide.box(Object.assign({ page: GPAGE, step: S.step, name: STEPS[S.step], status: STATUS[S.step], shut: !!SES.resume }, GUIDE[S.step])) + body.slice(cut) +
-      '<div class="foot">' + (S.step > 0 ? '<button class="btn" id="bk">Back</button>' : '') + (S.step < STEPS.length - 1 ? '<button class="btn' + ((S.step === 0 && (!S.map || (PV.lcpanel && PV.lcpanel.isOpen()))) || (S.step === 1 && aoiLeads()) ? '' : ' pri') + '" id="fw">Continue</button>' : '') + '</div>';   // step 1: plain until a map is open, and while the ready-map panel is open; step 2: plain while Choose the polygons leads
+    const cut = body.indexOf('</p>') + 4, top = sessTop(), last = S.step === STEPS.length - 1;
+    /* while a saved session waits (its card, or the bar of one coming back) the "What goes here" box is drawn closed, so the
+       button that opens the map stays in view on a laptop screen */
+    $('stepBody').innerHTML = top + body.slice(0, cut) + PV.guide.box(Object.assign({ page: GPAGE, step: S.step, name: STEPS[S.step], status: STATUS[S.step], shut: !!top }, GUIDE[S.step])) + body.slice(cut) +
+      '<div class="foot">' + (S.step > 0 ? '<button class="btn" id="bk">Back</button>' : '') + (!last ? '<button class="btn' + ((S.step === 0 && (!S.map || (PV.lcpanel && PV.lcpanel.isOpen()))) || (S.step === 1 && aoiLeads()) ? '' : ' pri') + '" id="fw">Continue</button>' : PV.layout ? PV.layout.finish(filesSaved()) : '') + '</div>';   // step 1: plain until a map is open, and while the ready-map panel is open; step 2: plain while Choose the polygons leads
     if ($('bk')) $('bk').onclick = () => { S.step--; renderStep(); window.scrollTo(0, 0); };
     if ($('fw')) $('fw').onclick = () => { S.step++; renderStep(); window.scrollTo(0, 0); };
+    /* Finish: the start page. Leaving asks first unless the four files of step 6 are saved (leaveWhy) */
+    if ($('fin')) $('fin').onclick = () => { location.href = 'index.html'; };
+    if (PV.layout) { PV.layout.markFinish(filesSaved()); PV.layout.tables($('stepBody')); }
     WIRE[S.step]();
     wireSess();
     mountMap();
@@ -1430,8 +1473,8 @@
     (S.aoi ? '<span><i class="sw" style="background:none;border:2px solid #2872fa"></i>Area of interest</span>' : '') + (spare ? '<span><i class="sw" style="background:#fff;border:2px solid #5f7186;border-radius:50%"></i>Spare point</span>' : '') + '</div>' : '');
   const areaBusy = () => (S.areaState === 'running' ? '<div class="note">Measuring the class areas…<div class="prog"><i id="aprog"></i></div></div>' : S.areaState === 'error' ? '<div class="err">' + esc(S.areaMsg) + '</div>'
     : S.areaState === 'toolarge' && canOvr() ? '<div class="note fail" id="ovrNote">The map is too large to read whole and has no overviews. ' + PV.overviews.linkHtml('map', true) + '</div>'
-    : S.areaState === 'toolarge' && someOvr() ? '<div class="note fail">The map is too large to read whole, and so are its overviews. Remove them and add new ones inside the file, then open it again:<div class="pvmap-cmd"><code>' + esc(PV.raster.OVR_CMD.clean) + '</code></div><div class="pvmap-cmd"><code>' + esc(PV.raster.OVR_CMD.map) + '</code></div></div>'
-    : S.areaState === 'toolarge' ? '<div class="note fail">The map is too large to read whole and has no overviews. Add overviews inside the file, then open it again:<div class="pvmap-cmd"><code>' + esc(PV.raster.OVR_CMD.map) + '</code> <span>(see "Prepare your files" on the <a href="index.html#prepare" target="_blank" rel="noopener">start page</a>)</span></div></div>' : '');
+    : S.areaState === 'toolarge' && someOvr() ? '<div class="note fail">The map is too large to read whole, and so are its overviews. Remove them and add new ones inside the file, then open it again:' + PV.help.cmd([PV.raster.ovrCmd('clean', S.map.name), PV.raster.ovrCmd('map', S.map.name)]) + '</div>'
+    : S.areaState === 'toolarge' ? '<div class="note fail">The map is too large to read whole and has no overviews. Add overviews inside the file (see "Prepare your files" on the <a href="index.html#prepare" target="_blank" rel="noopener">start page</a>), then open it again:' + PV.help.cmd(PV.raster.ovrCmd('map', S.map.name)) + '</div>' : '');
   const needMap = () => '<div class="note">Open the classified map in step 1 first.</div>';
   /* what "Load names from a class list" did, in one or two short lines */
   function classListNote() {
@@ -1577,24 +1620,29 @@
       h += opt('stratified-random', 'Stratified random, by map class', 'Each map class gets its own random points. Rare classes get enough points for a useful estimate. Recommended (Olofsson et al. 2014).') +
         opt('simple-random', 'Simple random', 'Every place on the map has the same chance. Simple to analyse; rare classes get few points.') +
         opt('systematic', 'Systematic', 'A square grid of points with a random start. Even coverage of the map; rare classes get few points.');
+      const HB = (id) => PV.help.btn(id), line = (at) => (autoLine && autoLine.at === at ? '<p class="autonote" id="autoNote" role="status">' + esc(autoLine.text) + '</p>' : '');
       if (P.strat) {
-        h += '<h3 style="margin-top:18px">Allocation</h3><div class="row" style="margin-top:6px"><select class="inp" id="alloc" aria-label="Allocation">' + Object.keys(ALLOCS).map((k) => '<option value="' + k + '"' + (D.alloc === k ? ' selected' : '') + '>' + ALLOCS[k] + '</option>').join('') + '</select>' +
-          (D.alloc === 'compromise' ? '<label class="row">at least <input class="inp n" id="mper" type="number" min="1" step="1" value="' + P.m + '"> points per class</label>' + (D.mUser != null ? '<button class="btn sm" id="mauto">Use the default</button>' : '') : '') + '</div><p class="muted" style="margin-top:6px">' +
+        h += '<h3 style="margin-top:18px">Allocation' + HB('design.alloc') + '</h3><div class="row" style="margin-top:6px"><select class="inp" id="alloc" aria-label="Allocation">' + Object.keys(ALLOCS).map((k) => '<option value="' + k + '"' + (D.alloc === k ? ' selected' : '') + '>' + ALLOCS[k] + '</option>').join('') + '</select>' +
+          (D.alloc === 'compromise' ? '<label class="row">at least <input class="inp n" id="mper" type="number" min="1" step="1" value="' + P.m + '"> points per class</label>' + HB('design.minper') + (D.mUser != null ? '<button class="btn sm" id="mauto">Use the default</button>' : '') : '') + '</div>' + line('alloc') + '<p class="muted" style="margin-top:6px">' +
           { compromise: 'Every class gets at least that many points; the rest goes to the larger classes in proportion to their area. This is the kind of allocation Olofsson et al. (2014) recommend. The default is 50, or less when the sample is small.',
             proportional: 'Points in proportion to class area (at least 2 per class). Best for overall accuracy; rare classes get very few points.',
             equal: 'The same number of points in every class. Best for user\'s accuracy of each class; overall accuracy is less precise.',
             neyman: 'Points in proportion to W × S, area share times the standard deviation expected in the class (at least 2 per class). The most precise overall accuracy for a given n.',
             custom: 'Type the number of points of each class in the table below.' }[D.alloc] + '</p>';
       }
-      h += '<h3 style="margin-top:18px">Sample size</h3><div class="row" style="margin-top:6px"><label class="row">Target standard error of overall accuracy <input class="inp n" id="tse" type="number" min="0.001" max="0.2" step="0.001" value="' + D.targetSe + '"></label>' +
-        '<label class="row">Number of points n <input class="inp n" id="ntot" type="number" min="1" step="1" value="' + P.n + '"' + (P.alloc === 'custom' ? ' disabled' : '') + '></label>' + (D.nUser != null && P.alloc !== 'custom' ? '<button class="btn sm" id="nauto">Use the formula (' + int(P.size.n) + ')</button>' : '') + '</div>' +
-        '<div class="formula">' + formulaHtml(P).replace(/^<div class="f">|<\/div>$/g, '') + '</div>';
-      h += '<table class="kv" id="dtab"><thead><tr><th>Class</th><th class="r">Share W</th><th class="r">Expected accuracy U</th><th class="r">S = √(U(1−U))</th>' + (P.strat ? '<th class="r">Points n</th>' : '<th class="r">Points expected</th>') + '</tr></thead><tbody>' +
+      /* the target standard error: the usual values, each with a word on what it means, or an own value (#8). The field #tse
+         stays in the page, hidden while a listed value is chosen */
+      const own = seOwn || !PV.help.SE_CHOICES.some((c) => c.v === D.targetSe);
+      h += '<h3 style="margin-top:18px">Sample size</h3><div class="row" style="margin-top:6px"><label class="row">Target standard error of overall accuracy <select class="inp" id="tseSel">' +
+        PV.help.SE_CHOICES.map((c) => '<option value="' + c.v + '"' + (!own && c.v === D.targetSe ? ' selected' : '') + '>' + c.v + ' (' + esc(c.t) + ')</option>').join('') + '<option value="own"' + (own ? ' selected' : '') + '>Own value</option></select></label>' +
+        '<input class="inp n" id="tse" type="number" min="0.001" max="0.2" step="0.001" value="' + D.targetSe + '" aria-label="Own target standard error of overall accuracy"' + (own ? '' : ' hidden') + '>' + HB('design.se') +
+        '<label class="row">Number of points n <input class="inp n" id="ntot" type="number" min="1" step="1" value="' + P.n + '"' + (P.alloc === 'custom' ? ' disabled' : '') + '></label>' + HB('design.n') + (D.nUser != null && P.alloc !== 'custom' ? '<button class="btn sm" id="nauto">Use the formula (' + int(P.size.n) + ')</button>' : '') + '</div>' + line('size') +
+        '<div class="formula">' + formulaHtml(P, null, true).replace(/^<div class="f">|<\/div>$/g, '') + '</div>';
+      h += '<table class="kv" id="dtab"><thead><tr><th>Class</th><th class="r">Share W</th><th class="r">Expected accuracy U' + HB('design.u') + '</th><th class="r">S = √(U(1−U))</th>' + (P.strat ? '<th class="r">Points n</th>' : '<th class="r">Points expected</th>') + '</tr></thead><tbody>' +
         P.C.map((c, i) => '<tr><td>' + sw(c.colour) + esc(c.name) + '</td><td class="r num">' + pct(P.W[i]) + '</td><td class="r"><input class="inp n" type="number" min="0.01" max="0.99" step="0.01" data-u="' + esc(c.code) + '" value="' + c.U + '" aria-label="Expected accuracy of ' + esc(c.name) + '"></td><td class="r num">' + SP.sdOf(c.U).toFixed(3) + '</td><td class="r num">' +
           (P.strat ? (P.alloc === 'custom' ? '<input class="inp n" type="number" min="0" step="1" data-cn="' + esc(c.code) + '" value="' + P.nh[i] + '" aria-label="Points in ' + esc(c.name) + '">' : '<b>' + int(P.nh[i]) + '</b>') : '<span class="muted">about ' + (P.n * P.W[i] < 10 ? (P.n * P.W[i]).toFixed(1) : int(P.n * P.W[i])) + '</span>') + '</td></tr>').join('') +
         '<tr><td><b>Total</b></td><td class="r num">100.00 %</td><td></td><td></td><td class="r num"><b id="ntotal">' + int(P.n) + '</b></td></tr></tbody></table>' +
-        '<p class="muted" style="margin-top:8px">Expected accuracy: your best guess of the user\'s accuracy of each class, from an earlier assessment or a similar map. 0.85 is a common starting value; a lower value asks for more points.' +
-        (P.type === 'systematic' ? ' Grid spacing: ' + metres(+P.spacing.toFixed(1)) + ', the square root of the area divided by n.' : '') + '</p>';
+        (P.type === 'systematic' ? '<p class="muted" style="margin-top:8px">Grid spacing: ' + metres(+P.spacing.toFixed(1)) + ', the square root of the area divided by n.</p>' : '');   // what U means: the info button of its column (js/help.js)
       return h;
     },
     /* 5 constraints */
@@ -1731,18 +1779,24 @@
     },
     () => {
       const D = S.design;
-      document.querySelectorAll('input[name="dtype"]').forEach((e) => (e.onchange = () => { D.type = e.value; D.nUser = null; userChange(); rerender(); }));
-      if ($('alloc')) $('alloc').onchange = (e) => {
+      /* every change of the step goes through tweak: the line under the fields then says what the page changed by itself */
+      const tweak = (what, fn, typed) => { const a = designSnap(); fn(); autoLine = autoText(a, designSnap(), what, typed); userChange(); rerender(); };
+      document.querySelectorAll('input[name="dtype"]').forEach((e) => (e.onchange = () => tweak('dtype', () => { D.type = e.value; D.nUser = null; })));
+      if ($('alloc')) $('alloc').onchange = (e) => tweak('alloc', () => {
         if (e.target.value === 'custom') { const P = plan(); D.custom = {}; P.C.forEach((c, i) => { D.custom[c.code] = P.nh[i]; }); }
-        D.alloc = e.target.value; userChange(); rerender();
+        D.alloc = e.target.value;
+      });
+      if ($('mper')) $('mper').onchange = () => { const v = intIn('mper', 1); tweak('mper', () => { D.mUser = v; }, v); };
+      if ($('mauto')) $('mauto').onclick = () => tweak('mauto', () => { D.mUser = null; });
+      if ($('tseSel')) $('tseSel').onchange = (e) => {
+        if (e.target.value === 'own') { seOwn = true; rerender(); const t = $('tse'); if (t) { t.focus(); t.select(); } return; }   // the number stays until the user types another
+        seOwn = false; tweak('tse', () => { D.targetSe = +e.target.value; });
       };
-      if ($('mper')) $('mper').onchange = () => { D.mUser = intIn('mper', 1); userChange(); rerender(); };
-      if ($('mauto')) $('mauto').onclick = () => { D.mUser = null; userChange(); rerender(); };
-      if ($('tse')) $('tse').onchange = () => { const v = num($('tse').value); if (v > 0 && v < 0.5) D.targetSe = v; userChange(); rerender(); };
-      if ($('ntot')) $('ntot').onchange = () => { D.nUser = intIn('ntot', 1); userChange(); rerender(); };
-      if ($('nauto')) $('nauto').onclick = () => { D.nUser = null; userChange(); rerender(); };
-      document.querySelectorAll('[data-u]').forEach((e) => (e.onchange = () => { const v = num(e.value), c = S.classes.find((x) => x.code === e.dataset.u); if (v > 0 && v < 1) c.U = v; userChange(); rerender(); }));
-      document.querySelectorAll('[data-cn]').forEach((e) => (e.onchange = () => { const v = Math.round(num(e.value)); D.custom[e.dataset.cn] = Number.isFinite(v) && v >= 0 ? v : 0; userChange(); rerender(); }));
+      if ($('tse')) $('tse').onchange = () => { const v = num($('tse').value); tweak('tse', () => { if (v > 0 && v < 0.5) D.targetSe = v; }); };
+      if ($('ntot')) $('ntot').onchange = () => { const v = intIn('ntot', 1); tweak('ntot', () => { D.nUser = v; }); };
+      if ($('nauto')) $('nauto').onclick = () => tweak('nauto', () => { D.nUser = null; });
+      document.querySelectorAll('[data-u]').forEach((e) => (e.onchange = () => { const v = num(e.value), c = S.classes.find((x) => x.code === e.dataset.u); tweak('u', () => { if (v > 0 && v < 1) c.U = v; }); }));
+      document.querySelectorAll('[data-cn]').forEach((e) => (e.onchange = () => { const v = Math.round(num(e.value)); tweak('cn', () => { D.custom[e.dataset.cn] = Number.isFinite(v) && v >= 0 ? v : 0; }); }));
     },
     () => {
       const c = S.cons, pos = (id) => { const v = num($(id).value); return Number.isFinite(v) && v >= 0 ? v : 0; };
@@ -1784,6 +1838,7 @@
         if (keys.includes('json') && o.rec && o.rec.aoi && o.rec.aoi.drawn) S.drawn.dirty = false;   // the record holds the drawn polygons
         if (SES.saved.json !== o.json) SES.saved = { json: o.json, keys: new Set() };
         keys.forEach((k) => SES.saved.keys.add(k)); saveSoon();
+        if (PV.layout) PV.layout.markFinish(filesSaved());           // the check mark of Finish once the four files are saved
       }; };
       dl('dall', ['int', 'csv', 'gj', 'json']); dl('dint', ['int']); dl('dcsv', ['csv']); dl('dgj', ['gj']); dl('djson', ['json']);
       if ($('pframe')) $('pframe').srcdoc = o.html;
@@ -1804,8 +1859,9 @@
   $('vtag').textContent = 'v' + PV.VERSION;
   $('src').href = PV.REPO; $('issue').href = PV.REPO + '/issues/new';
   renderStep();
+  if (PV.layout) PV.layout.mount('sample');               // the three columns, their borders and widths (js/layout.js)
   PV.guide.history();                                     // Back and Forward of the browser move between the steps
 
-  PV._smp = { S, SES, saveSession, resumeStart, leaveWhy, outFiles, planTitle, sparePlan, openMap, useReadyMap, openAoi, removeAoi, drawTool: () => DT, applyDrawn, saveDrawn, measure, runDraw, resolveShort, plan, feasibility, checks, blocking, exportReady, mapStatus, goStep: (i) => { S.step = i; renderStep(); },
+  PV._smp = { S, SES, saveSession, resumeStart, leaveWhy, filesSaved, outFiles, planTitle, sparePlan, openMap, useReadyMap, openAoi, removeAoi, drawTool: () => DT, applyDrawn, saveDrawn, measure, runDraw, resolveShort, plan, feasibility, checks, blocking, exportReady, mapStatus, goStep: (i) => { S.step = i; renderStep(); },
     steps: STEPS, specs: () => GUIDE.map((g, i) => Object.assign({ status: STATUS[i] }, g)) };     // for the assistant (js/ai_chat.js)
 })();

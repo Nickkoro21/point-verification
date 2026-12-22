@@ -243,6 +243,6 @@
     return t ? t[1] : c.replace(/[^a-z0-9]/g, '').slice(0, 8);
   }
 
-  PV.stac = { SOURCES, source, sourceOf, search, more, dedupe, coverage, sizeKm, sizeText, kmText, epsgOf, crsFor, nativePixel, bytesOf, rasterBand, sign, blobKey, sensorTag,
+  PV.stac = { SOURCES, source, sourceOf, search, more, dedupe, coverage, inGeom, sizeKm, sizeText, kmText, epsgOf, crsFor, nativePixel, bytesOf, rasterBand, sign, blobKey, sensorTag,
     searchBody, fail, _tokens: tokens, ES, PC, PC_SAS };
 })();

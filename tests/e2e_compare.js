@@ -180,6 +180,11 @@ const python = (args) => execFileSync(PY, ['-I', '-W', 'ignore', ROOT + '/tests/
   await (await page.$('#lfile')).uploadFile(...LABELS);
   await W(page, 'PV.cmpState.labels.length===2 && PV.cmpState.records.length===2'); await sleep(200);
   check(await S(page, 'PV.cmpState.pointsCrs.code==="32635" && PV.cmpState.refClasses.length===7'), 'labels of 2 interpreters, points in EPSG:32635 from the record, 7 classes');
+  /* 0.4.6 (#47): the table of interpreters shows the part of the file names that differs, the full name in a tooltip */
+  const recs = await S(page, 'JSON.stringify([...document.querySelectorAll("#stepBody td.rec")].map((td) => td.innerText.trim() + "|" + td.title))');
+  check(recs === JSON.stringify(['✓ added|synthetic_record_interp-A.json', '✓ added|synthetic_record_interp-B.json']), 'the project record beside each labels file is a tick with its name in a tooltip: ' + recs);
+  const fnames = await S(page, 'JSON.stringify([...document.querySelectorAll("#stepBody td.fn")].map((td) => td.textContent + "|" + td.title))');
+  check(fnames === JSON.stringify(['…_interp-A.csv|synthetic_labels_interp-A.csv', '…_interp-B.csv|synthetic_labels_interp-B.csv']), 'the file names in the table of interpreters show the part that differs, with the full name in a tooltip: ' + fnames);
   await page.screenshot({ path: OUT + '/compare_2_labels.png' });
   await step(page, 2); await W(page, 'PV.cmpState.sample.state==="done"||PV.cmpState.sample.state==="error"'); await sleep(200);
   lap('map class at points: ' + await S(page, 'JSON.stringify(PV.cmpState.sample.pts.reduce((a,p)=>{a[p.status]=(a[p.status]||0)+1;return a},{}))'));

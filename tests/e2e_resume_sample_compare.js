@@ -136,7 +136,8 @@ async function handle(req) {
   const leaves = (p) => E(p, '(() => { const e = new Event("beforeunload", { cancelable: true }); window.dispatchEvent(e); return e.defaultPrevented; })()');
   const saved = (p, page) => E(p, (pg) => { const o = JSON.parse(localStorage.getItem('pv1:sess:' + pg) || 'null'); return o ? o.list : []; }, page);
   /* a real reload: the page asks first ("Leave site?"), the test leaves */
-  async function reload(p) { await sleep(700); const k = dialogs.length; await p.reload({ timeout: 120000 }); await sleep(400); return dialogs.slice(k); }
+  async function reload(p) { await sleep(700); await p.evaluate(() => (window.PV && PV.session ? PV.session.loadHandles('none', '0') : null));   // answers after every write of handles before it (a busy disk)
+    const k = dialogs.length; await p.reload({ timeout: 120000 }); await sleep(400); return dialogs.slice(k); }
   /* a file of the test folder written into the private file system of the browser, with the handle the browser gives for it */
   const OPFS = async (p) => E(p, () => {
     window.__put = async (url, name) => {
@@ -278,11 +279,12 @@ async function handle(req) {
   { const cdp = await p.createCDPSession(); fs.mkdirSync(DIR + '/copy', { recursive: true }); await cdp.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: (DIR + '/copy').replace(/\//g, '\\') }); }
   await p.click('[data-pv-savecopy]'); await W(p, '!PV.tiffwrite._UI.busy && !!PV.tiffwrite._UI.last', 120000);
   const cpName = await E(p, 'PV.tiffwrite._UI.last.name');
-  for (let i = 0; i < 100 && !fs.existsSync(DIR + '/copy/' + cpName); i++) await sleep(100);
   const cpToast = await toast(p);
   await sleep(1500); await p.click('[data-pv-savecopy]'); await sleep(1500);
-  check(/^Copy saved: /.test(cpToast) && await toast(p) === 'Already saved: ' + cpName && JSON.stringify(fs.readdirSync(DIR + '/copy').filter((x) => !/crdownload|tmp$/i.test(x))) === JSON.stringify([cpName]),
-    'Save a copy as GeoTIFF, pressed again after 1.5 s: one file, toast "' + (await toast(p)) + '"');
+  const again = await toast(p);
+  for (let i = 0; i < 300 && !fs.existsSync(DIR + '/copy/' + cpName); i++) await sleep(100);   // after the second click: on a busy disk the file may take longer than the 5 s in which a second click saves nothing
+  check(/^Copy saved: /.test(cpToast) && again === 'Already saved: ' + cpName && JSON.stringify(fs.readdirSync(DIR + '/copy').filter((x) => !/crdownload|tmp$/i.test(x))) === JSON.stringify([cpName]),
+    'Save a copy as GeoTIFF, pressed again after 1.5 s: one file, toast "' + again + '"');
   await step(p, 1); await p.click('#adOpen'); await W(p, '!!PV._smp.drawTool()'); await sleep(300);
   await E(p, () => { const D = PV.smpState.drawn, ring = PV.aoidraw.normalise([[26.335, 38.985], [26.365, 38.985], [26.365, 39.015], [26.335, 39.015]]); D.polys.push({ name: 'Study area', note: 'drawn in the test', ring, area: PV.aoidraw.ringArea(ring) });
     PV._smp.drawTool().setPolys(D.polys); D.dirty = true; return PV._smp.applyDrawn(); });

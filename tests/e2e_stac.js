@@ -281,6 +281,14 @@ async function handle(req) {
     check(/"query":\{"eo:cloud_cover":\{"lte":20\}\}/.test(body) && /"datetime":"2025-07-01T00:00:00Z\/2025-10-15T23:59:59Z"/.test(body) && !/filter/.test(body), 'the search uses the Query extension (not CQL2) and the dates: ' + body.slice(0, 160));
     await p.click('#stacPart'); await sleep(150);
     check((await E(p, 'document.querySelectorAll(".scard").length')) === 2, 'Show ... part of your area adds the partial scene');
+    /* 0.4.6 (#41): "Fewest clouds" keeps the scene that covers all of the area above the partial one (1 % clouds), and the
+       partial card says how many of the points it holds */
+    await p.select('#stacSort', 'cloud'); await sleep(150);
+    const srt = await E(p, () => [...document.querySelectorAll('.scard')].map((c) => c.title + ' | ' + c.innerText.replace(/\s+/g, ' ')));
+    const ptsN = await E(p, 'PV.state.built.pts.length');
+    check(srt.length === 2 && /^S2A_T35SMD_20251010/.test(srt[0]) && /^S2B_T35SMD_20251005/.test(srt[1]) && /clouds 1 % · covers \d+ % of your area, (\d+ of|all) \d+ points/.test(srt[1]) && !/points/.test(srt[0]),
+      'Fewest clouds: the scene that covers all of the area first, the partial one (fewer clouds) after it with its points: ' + JSON.stringify(srt.map((x) => x.split(' | ')[1])) + ' (' + ptsN + ' points open)');
+    await p.select('#stacSort', 'new'); await sleep(150);
     await shot(p, 'mock_stage2');
     await p.click('.scard[title^="S2A_T35SMD"]'); await sleep(200);
 
@@ -348,6 +356,9 @@ async function handle(req) {
     await p.click('#startBtn'); await W(p, 'document.getElementById("s-label").classList.contains("on") && document.querySelector(".chip canvas")', 30000).catch(() => {});
     check(await E(p, 'document.getElementById("s-label").classList.contains("on")'), 'labelling starts on the image held in memory');
     await sleep(1500); await shot(p, 'mock_labelling');
+    /* 0.4.6 (#38): "At the point" gives reflectance (the scale and offset of the catalogue) and the names of the bands of role Other */
+    const atp = await E(p, () => { const S = PV.state, v = S.byId.get(S.order[S.I]).vals; return { line: document.getElementById('vals').innerText.replace(/\s+/g, ' '), want: S.R.names.map((nm, b) => (S.roles[b] === 'Other' ? nm : S.roles[b]) + ' ' + PV.fmt(v[b] * 0.0001 - 0.1)), roles: S.roles }; });
+    check(atp.want.every((w) => atp.line.includes(w)) && ['RedEdge2 ', 'RedEdge3 ', 'NIR narrow '].every((t) => atp.line.includes(t)) && !/Band \d/.test(atp.line), '"At the point" shows reflectance and the band names RedEdge2, RedEdge3, NIR narrow (not Band 5, 6, 8): "' + atp.line + '"');
     const rec = JSON.parse(await E(p, 'PV._test.recordJson()'));
     check(rec.project.raster.source && rec.project.raster.source.loaded_utc && rec.project.raster.content_sha256 === proj.raster.content_sha256, 'the record keeps the source block, the load time and the checksum');
     /* continuing the saved project from the start page: the same Load button, then the points as usual */

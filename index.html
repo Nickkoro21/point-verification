@@ -199,7 +199,9 @@
       <div class="stat"><div class="n num" id="dh">0</div><div class="muted">with high confidence</div></div>
       <div class="stat"><div class="n num" id="dl">0</div><div class="muted">with low confidence, worth a second look</div></div>
     </div>
-    <div class="foot" style="margin:0 0 16px"><button class="btn pri" id="dlall">Download all (2 files)</button><button class="btn" id="dlcsv">Download labels (CSV)</button><button class="btn" id="dljson">Download project record (JSON)</button><button class="btn" data-go="label">Back to labelling</button></div>
+    <div class="rbar"><button class="btn pri" id="dlall">Download all (2 files)</button></div>
+    <div class="rbar one"><span class="muted">Single files:</span><button class="btn sm" id="dlcsv" aria-label="Download labels (CSV)">Labels (CSV)</button><button class="btn sm" id="dljson" aria-label="Download project record (JSON)">Project record (JSON)</button></div>
+    <div class="foot" style="margin:14px 0 22px"><button class="btn" data-go="label">Back to labelling</button><button class="btn fin" id="dfin" aria-label="Finish: go to the start page.">Finish</button><span class="muted" id="dleft"></span></div>
     <h3 style="margin-bottom:6px">Preview of the CSV</h3>
     <pre class="csv num" id="csvprev"></pre>
   </div>
@@ -221,6 +223,9 @@
 <script src="vendor/shp-6.2.0.min.js"></script>
 <script src="js/util.js"></script>
 <script src="js/guide.js"></script>
+<script src="js/help.js"></script>
+<script src="js/layout.js"></script>
+<script src="js/session.js"></script>
 <script src="js/crs.js"></script>
 <script src="js/raster.js"></script>
 <script src="js/points.js"></script>

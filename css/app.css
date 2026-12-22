@@ -87,7 +87,7 @@ table.needs code,.gbox code{font:inherit;font-size:.95em;color:var(--ink)}
 .steps li button.cur::before{border-color:var(--aegean);color:var(--deep)}
 .steps li button.done::before{background:var(--ink);border-color:var(--ink);color:#fff}
 .steps li button .lk{margin-left:auto;font-size:11.5px;color:var(--muted)}
-.content{padding:24px 30px 40px;max-width:920px}
+.content{padding:24px 30px 40px;min-width:0}   /* the centre takes all the room the side columns leave (js/layout.js) */
 .content h2{margin-bottom:4px}.content .sub{margin-bottom:18px}
 .foot{display:flex;gap:10px;margin-top:24px;flex-wrap:wrap;align-items:center}
 .btn{border:1px solid var(--mist);background:var(--white);border-radius:var(--r);padding:8px 16px;cursor:pointer}
@@ -106,6 +106,10 @@ table.kv td,table.kv th{padding:7px 12px;border-bottom:1px solid var(--mist);tex
 table.kv th{font-weight:600;color:var(--ink);background:var(--haze);font-size:13.5px}
 table.kv td.k{color:var(--muted);width:32%}
 table.kv td.fn{overflow-wrap:anywhere}            /* long file names wrap inside the main column */
+table.kv td.fn1{white-space:nowrap}               /* the short part of a long name (compare.html, step 2) */
+.pv-tw{margin-top:14px;overflow-x:auto;container-type:inline-size}   /* the frame of a table in a step (PV.layout.tables): it scrolls sideways, never under the checks */
+.pv-tw>table.kv{margin-top:0}
+@container (max-width:690px){table.kv td.fn1{white-space:normal}}   /* a narrow centre: a name may take two lines before the table has to scroll */
 .crsrow{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .src{font-size:12px;padding:1px 7px;border-radius:10px;background:var(--haze);border:1px solid var(--mist);color:var(--slate)}
 .src.assumed{background:var(--warnbg);border-color:#f0c87a;color:var(--warn)}
@@ -138,6 +142,24 @@ input.inp.w,textarea.inp.w{width:100%}
 .pv-ovr-err{display:block;margin:6px 0 0}
 .pv-ovr-err .pvmap-cmd{display:block}
 .pvmap-cmd code,.prep code{font:12.5px/1.5 ui-monospace,Consolas,"Courier New",monospace;color:var(--ink);background:var(--haze);border:1px solid var(--mist);border-radius:3px;padding:0 5px;user-select:all;overflow-wrap:anywhere}
+/* a command of "No overviews" with its Copy button and where to run it (PV.help.cmd in js/help.js) */
+.pv-cmd{display:block}
+.pv-cmdl{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center;margin-top:4px}
+.pv-cmdl code{min-width:0}
+.pv-cmdl .btn.sm{padding:1px 9px;font-size:12.5px}
+.pv-where{display:block;margin-top:3px;font-size:12.5px;color:var(--muted)}
+/* the small info buttons and their popover (js/help.js): quiet, the same everywhere */
+.ibtn{display:inline-grid;place-items:center;width:17px;height:17px;padding:0;margin:0 0 0 5px;border:1px solid #9fb0c2;border-radius:50%;background:var(--white);color:var(--slate);font:italic 600 11px/1 Georgia,"Times New Roman",serif;cursor:pointer;vertical-align:1px;flex:none}
+.row>.ibtn{margin:0 10px 0 -4px}   /* in a row of fields: beside its own field, away from the next one */
+.ibtn:hover,.ibtn[aria-expanded="true"]{border-color:var(--deep);color:var(--deep)}
+.ipop{position:fixed;z-index:30;max-width:340px;background:var(--white);border:1px solid #cbd6e0;border-radius:var(--r);box-shadow:0 4px 16px rgba(25,42,61,.16);padding:10px 12px;font-size:13px;line-height:1.45;color:var(--slate)}
+.ipop[hidden]{display:none}
+.ipop-t{display:block;color:var(--ink);font-weight:650;margin-bottom:4px}
+.ipop p{margin:0 0 5px}.ipop p:last-child{margin-bottom:0}
+.ipop-m{margin:2px 0 7px;font-size:15px;color:var(--ink)}
+/* one short line when the page changed a value by itself (sample.html, step 4) */
+.autonote{margin:6px 0 0;font-size:13px;color:var(--slate)}
+.autonote::before{content:"\21BB\00a0";color:var(--deep)}
 .pvmap .leaflet-container{background:#fff;font:inherit;font-size:12px}
 .pvmap .leaflet-container a{color:var(--deep)}
 .pvmap .leaflet-control-attribution{font-size:11px;color:var(--slate)}
@@ -164,7 +186,48 @@ input.inp.w,textarea.inp.w{width:100%}
 .ck .d{color:var(--muted);font-size:12.5px;word-break:break-word}
 .ckgroup{font-size:12px;color:var(--muted);margin:12px 0 0;font-weight:600}
 
-.two{display:grid;grid-template-columns:1fr 1fr;gap:24px}
+/* the three columns of the guided pages (js/layout.js): steps | the step | checks. The widths come from the page
+   (grid-template-columns, in percent of the page); the gutters hold the borders that move, or the way back to a hidden column */
+.setup.pv-cols>.steps{grid-area:1/1;border-right:0;padding-top:32px}
+.setup.pv-cols>.pv-gut.l{grid-area:1/2}
+.setup.pv-cols>.content{grid-area:1/3}
+.setup.pv-cols>.pv-gut.r{grid-area:1/4}
+.setup.pv-cols>.checks{grid-area:1/5;border-left:0}
+.setup.pv-cols>.steps,.setup.pv-cols>.checks{max-height:calc(100vh - var(--pv-foot,0px))}   /* the footer at the end of the page never pushes their top out of view */
+.pv-gut{position:relative;min-width:0}
+.pv-sep{position:absolute;inset:0;cursor:col-resize;touch-action:none}
+.pv-sep::before{content:"";position:absolute;top:0;bottom:0;left:4px;width:1px;background:var(--mist)}
+.pv-sep:hover::before,.pv-sep:focus-visible::before,body.pv-dragging .pv-sep::before{left:3px;width:3px;background:var(--aegean)}
+.pv-sep:focus-visible{outline:2px solid var(--aegean);outline-offset:-2px}
+body.pv-dragging{cursor:col-resize;user-select:none}
+.pv-show{display:none;position:sticky;top:0;width:100%;flex-direction:column;align-items:center;gap:8px;padding:14px 0;border:0;background:none;color:var(--slate);cursor:pointer;font-size:12.5px;font-weight:600}
+.pv-show:hover{color:var(--deep)}
+.pv-chev{font-size:16px;line-height:1;font-weight:400}
+.pv-vt{writing-mode:vertical-rl;letter-spacing:.04em}
+.pv-hide{position:absolute;top:6px;right:8px;width:24px;height:24px;display:grid;place-items:center;padding:0;border:1px solid transparent;border-radius:50%;background:none;color:var(--muted);cursor:pointer;font-size:17px;line-height:1}
+.pv-hide:hover{border-color:var(--mist);color:var(--deep)}
+.checks .pv-hide{top:15px}
+.checks h3{padding-right:28px}
+.setup.pv-lh>.steps,.setup.pv-rh>.checks{display:none}
+.setup.pv-lh .pv-gut.l .pv-sep,.setup.pv-rh .pv-gut.r .pv-sep{display:none}
+.setup.pv-lh .pv-gut.l,.setup.pv-rh .pv-gut.r{background:var(--white)}
+.setup.pv-lh .pv-gut.l{border-right:1px solid var(--mist)}
+.setup.pv-rh .pv-gut.r{border-left:1px solid var(--mist)}
+.setup.pv-lh .pv-gut.l .pv-show,.setup.pv-rh .pv-gut.r .pv-show{display:flex}
+/* a narrow setup area: the steps on the left, the checks under the step */
+.setup.pv-narrow .pv-sep{display:none}
+.setup.pv-narrow>.checks{grid-area:2/1/3/-1;position:relative;max-height:none;border-top:1px solid var(--mist)}
+.setup.pv-narrow>.pv-gut.r{display:none}
+.setup.pv-narrow.pv-rh>.pv-gut.r{display:block;grid-area:3/1/4/-1;border-left:0;border-top:1px solid var(--mist)}
+.setup.pv-narrow.pv-rh .pv-gut.r .pv-show{position:static;flex-direction:row;justify-content:center;padding:10px}
+.setup.pv-narrow.pv-rh .pv-gut.r .pv-vt{writing-mode:horizontal-tb}
+/* "Finish" on the last step: a check mark once the files of the step are saved, here and on the step in the list */
+.btn.fin.ok{border-color:var(--pass);color:var(--pass);font-weight:600}
+.btn.fin.ok::before{content:"\2713\00a0";font-weight:700}
+.steps li button.fin::before{content:"\2713";background:var(--pass);border-color:var(--pass);color:#fff}
+
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:24px}   /* one column when the centre is narrow */
+.two>*{min-width:0}
 .cls{display:grid;grid-template-columns:40px 1fr 30px;gap:6px;margin-bottom:6px;align-items:center}
 .cls .key{width:40px;text-align:center}
 .cls button{border:0;background:none;color:var(--muted);cursor:pointer;font-size:16px}
@@ -223,6 +286,7 @@ input.inp.w,textarea.inp.w{width:100%}
 .mlab{display:flex;flex-direction:column;justify-content:center;gap:3px;padding-right:4px}
 .mlab b{color:var(--ink);font-size:13.5px;font-weight:650;line-height:1.25}
 .mlab .num{font-size:13px}
+.mlab .stored{color:var(--muted)}
 .ramp{height:6px;border-radius:2px;margin-top:3px}
 .chip{position:relative;aspect-ratio:1;background:#2b2f36;border-radius:2px;overflow:hidden}
 .chip canvas{width:100%;height:100%;display:block;image-rendering:pixelated}
@@ -307,7 +371,7 @@ details.savedlist>p{margin:8px 0}
 .stat .n{font-size:30px;font-weight:700;color:var(--ink)}
 pre.csv{background:var(--white);border:1px solid var(--mist);border-radius:var(--r);padding:12px;overflow:auto;font-size:12.5px;line-height:1.55;max-height:320px}
 
-.toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--ink);color:#fff;padding:9px 16px;border-radius:var(--r);font-size:14px;z-index:20;display:none;max-width:min(92vw,820px);overflow-wrap:anywhere}
+.toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--ink);color:#fff;padding:9px 16px;border-radius:var(--r);font-size:14px;z-index:20;display:none;max-width:min(92vw,820px);overflow-wrap:anywhere;pointer-events:none}   /* text only: a click goes through to what lies under it */
 .toast.on{display:block}
 .toast.up{bottom:auto;top:18px}
 /* a download button just after it saved its file (PV.save in js/util.js): a check mark for a few seconds */
@@ -316,7 +380,15 @@ pre.csv{background:var(--white);border:1px solid var(--mist);border-radius:var(-
 /* the single files of an export step, under its Download all button */
 .rbar.one{align-items:center;gap:6px 8px;margin-top:-4px;font-size:13.5px}
 /* sample.html and compare.html: the card of a saved session, above the step (js/session.js) */
-.sess{margin:0 0 18px}
+.sess{margin:0 0 14px}
+.sess .rcard{padding:9px 14px}
+.sess .rinfo{gap:1px}
+.sess details.savedlist{margin-top:5px}
+.rbar{display:flex;gap:10px;flex-wrap:wrap;margin:0 0 12px}
+/* start page: an unfinished setup of index.html, under the saved projects (js/app.js) */
+.setupcard{margin-top:10px}
+.resume>.setupcard:first-child{margin-top:0}
+.setupcard .sact{flex:none}
 
 /* setup step 1: "find free satellite imagery" (js/stacpanel.js). One panel, one stage at a time, in the style of "Prepare your files" */
 .lnk{border:0;background:none;padding:0;color:var(--deep);cursor:pointer;font-size:13.5px}
@@ -362,6 +434,5 @@ pre.csv{background:var(--white);border:1px solid var(--mist);border-radius:var(-
 .stacload-or{margin:0 0 10px}
 @media (max-width:760px){.stac-r{grid-template-columns:1fr;gap:2px}.stacload{flex-wrap:wrap}}
 
-@media (max-width:1100px){.setup{grid-template-columns:180px 1fr;background-image:linear-gradient(90deg,var(--white) 0 179px,var(--mist) 179px 180px,transparent 180px)}.checks{grid-column:1/-1;position:static;border-left:0;border-top:1px solid var(--mist);max-height:none}}
-@media (max-width:760px){.setup{grid-template-columns:1fr;background:none}.steps{border-right:0;position:static;max-height:none}.paths,.howto,.two,.mapwrap,.crspair,.row3,.aboutgrid{grid-template-columns:1fr}.gbox dl,.prep dl{grid-template-columns:1fr;gap:1px}.gbox dd,.prep dd{margin-bottom:6px}.lab{grid-template-columns:1fr}.rail{border-left:0}header.app .grp{display:none}}
+@media (max-width:760px){.setup{grid-template-columns:1fr;background:none}.setup.pv-cols>*{grid-area:auto!important}.pv-gut,.pv-hide{display:none!important}.setup.pv-lh .steps,.setup.pv-rh .checks{display:block}.setup.pv-cols .checks{position:static;max-height:none;border-top:1px solid var(--mist)}.steps{border-right:0;position:static;max-height:none}.paths,.howto,.two,.mapwrap,.crspair,.row3,.aboutgrid{grid-template-columns:1fr}.gbox dl,.prep dl{grid-template-columns:1fr;gap:1px}.gbox dd,.prep dd{margin-bottom:6px}.lab{grid-template-columns:1fr}.rail{border-left:0}header.app .grp{display:none}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}

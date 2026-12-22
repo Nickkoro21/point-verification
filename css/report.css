@@ -1,13 +1,17 @@
 /* Point Verification: styles of the compare page (the report itself carries its own styles, in js/report.js). AGPL-3.0-or-later */
-.content{max-width:980px}
+.content{max-width:none}
 table.kv th.r,table.kv td.r{text-align:right}
 table.kv code{font-size:13px}
 .sw{display:inline-block;width:12px;height:12px;border-radius:2px;margin-right:7px;vertical-align:-1px;border:1px solid rgba(0,0,0,.25)}
+td.rec .tag{white-space:nowrap}
+.itab td.fn{min-width:150px}
+@container (max-width:690px){table.itab td,table.itab th{padding-left:6px;padding-right:6px}.itab td.fn{min-width:120px}.itab td.rec .w{display:none}}
 .maptab td{vertical-align:top}
 .maptab tr.nop td{color:var(--muted)}
 .maptab select.inp{min-width:190px}
 .maptab input.inp.w{min-width:150px}
 .maptab .tag,.maptab .src{display:inline-block;white-space:nowrap;margin:1px 0}
+@container (max-width:690px){.maptab select.inp{min-width:150px}.maptab input.inp.w{min-width:110px}.maptab .tag,.maptab .src{white-space:normal}table.maptab td,table.maptab th{padding-left:8px;padding-right:8px}}
 .tag{display:inline-block;font-size:12px;padding:1px 8px;border-radius:10px;background:var(--haze);border:1px solid var(--mist);color:var(--slate)}
 .tag.pass{background:var(--passbg);border-color:#9fd3b9;color:var(--pass)}
 .tag.warn{background:var(--warnbg);border-color:#f0c87a;color:var(--warn)}
@@ -18,7 +22,7 @@ table.kv code{font-size:13px}
 .dopt.sel{border-color:var(--aegean);box-shadow:inset 3px 0 0 var(--aegean)}
 .dopt input{margin-top:4px}
 .dopt b{display:block;color:var(--ink);margin-bottom:2px}
-.dopt .muted{display:block;max-width:70ch}
+.dopt .muted{display:block;max-width:110ch}
 ul.open{margin:6px 0 0;padding-left:18px}
 .rbar{display:flex;gap:10px;flex-wrap:wrap;margin:0 0 12px}
 .rframe{width:100%;height:calc(100vh - 150px);min-height:640px;border:1px solid var(--mist);border-radius:var(--r);background:#dfe5ea}

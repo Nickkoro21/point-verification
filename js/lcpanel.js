@@ -243,14 +243,17 @@
     const g = $('lcLoadGo'); if (g) g.onclick = loadRecordMap;
     const c = $('lcCCancel'); if (c) c.onclick = () => { if (U.c.abort) U.c.abort.abort(); };
     const f = $('lcRecFile');
-    if (f) f.onchange = async () => {
-      const file = f.files[0]; if (!file) return;
+    /* the record gets a file handle where the browser gives one (js/session.js), so a saved comparison opens it again by itself */
+    const got = async (list) => {
+      const it = list && list[0]; if (!it) return;
       U.c.msg = '';
-      await ctx.addFiles([file]);
+      await ctx.addFiles([it]);
       if (recSource(ctx.S)) { loadRecordMap(); return; }
       U.c.msg = ctx.S.sampling ? 'This sampling record was made on a map file, not on a ready map. Open that map file above.' : 'This is not a sampling record (*_sampling.json). Choose the sampling record of the sample.';
       ctx.rerender();
     };
+    if (f && PV.session) PV.session.wireFiles(null, f, got, { types: PV.session.TYPES.record, id: 'pv-labels' });
+    else if (f) f.onchange = () => { if (f.files[0]) got([{ file: f.files[0], handle: null }]); };
   }
   /* a map file was opened by hand: the message of an earlier build goes, and a build still running is dropped, so it
      never replaces that file */

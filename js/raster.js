@@ -279,6 +279,8 @@
        loses them first */
     clean: 'gdaladdo --config TIFF_USE_OVR NO -clean map.tif'
   };
+  /* the same command for the file that is open, its name in quotes (a name with spaces works in every shell) */
+  const ovrCmd = (kind, name) => (name ? OVR_CMD[kind].replace(/ \S+\.tif$/, ' "' + String(name).replace(/"/g, '') + '"') : OVR_CMD[kind]);
 
-  PV.raster = { open, toPixel, readPixel, pixelIsNoData, readChip, sampleImage, isND, nodataText, canCoarse, coarseLevel, originOf, isPoint, OVR_CMD };
+  PV.raster = { open, toPixel, readPixel, pixelIsNoData, readChip, sampleImage, isND, nodataText, canCoarse, coarseLevel, originOf, isPoint, OVR_CMD, ovrCmd };
 })();

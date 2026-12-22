@@ -76,9 +76,11 @@
     return { b64: url.slice(url.indexOf(',') + 1), w: L.w, h: L.h, chip: L.chip, tokens: L.tokens };
   }
 
-  /* the values at the point, as the "At the point" line shows them to a person */
+  /* the values at the point for the AI interpreter */
   /* R (optional): satellite bands added to an image (js/composite.js) are stored as the provider's digital numbers;
-     their scale and offset turn them into reflectance, the scale of the image's own bands (the same for a person) */
+     their scale and offset turn them into reflectance, the scale of the image's own bands (the same for a person). Other
+     bands go as stored, as the protocol says; since 0.4.6 the "At the point" line of a person also applies a scale and
+     offset that a whole image states (js/views.js, shownValue), which the AI requests do not yet do. */
   function valuesText(roles, vals, isND, R) {
     const num = (x) => { const a = Math.abs(x); return a >= 1000 ? x.toFixed(1) : String(+x.toPrecision(5)); };
     const val = (b) => (PV.composite && R ? PV.composite.shownValue(R, b, vals[b]) : vals[b]);
