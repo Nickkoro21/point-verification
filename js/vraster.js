@@ -71,8 +71,11 @@
       const r = pxs[i], wn = (W * p) / r, hn = (H * p) / r, t = src.tile || 512;
       dl += (Math.ceil(wn / t) + 1) * (Math.ceil(hn / t) + 1) * t * t * PV.stac.bytesOf(f, b) * 0.5;   // whole tiles, about half size after compression
     });
+    /* the water mask read with it (js/water.js): classes pack to about a tenth; one byte per pixel in memory */
+    const wm = src.water && PV.water && PV.water.wanted(sel.map((b) => b.name)) ? src.water : null;
+    if (wm) { const t = src.tile || 512; dl += (Math.ceil(W * p / wm.px / t) + 1) * (Math.ceil(H * p / wm.px / t) + 1) * t * t * wm.bytes * 0.1; }
     const side = Math.sqrt(BUDGET / (sel.length * bytes)) * p;
-    return { W, H, crs, pixel: p, mem, dl, nb: sel.length, fits: mem <= BUDGET, small: Math.min(W, H) < MIN_PX,
+    return { W, H, crs, pixel: p, mem, mask: wm ? W * H : 0, dl, nb: sel.length, fits: mem <= BUDGET, small: Math.min(W, H) < MIN_PX,
       limitText: crs.units === 'degree' ? '' : PV.stac.kmText(side / 1000) + ' × ' + PV.stac.kmText(side / 1000) + ' km', pixelText: fmtPx(p, crs) };
   }
   /* the message when the area does not fit: area size, what fits, what to do */
@@ -88,10 +91,13 @@
     opened.clear();
     const f = it.f, code = PV.stac.epsgOf(f, sel[0].asset), crs = code ? PV.stac.crsFor(code) : null;
     if (!crs) throw fail('This image uses a coordinate system the page does not know' + (code ? ' (EPSG:' + code + ')' : '') + '. Pick another image.', 'crs');
-    const bands = sel.map((b) => {
-      const rb = PV.stac.rasterBand(f, b);
-      return { name: b.name, asset: b.asset, href: cleanHref(f.assets[b.asset].href), index: b.index || 0, native_pixel: null,
-        nodata: rb.nodata != null ? rb.nodata : null, scale: rb.scale != null ? rb.scale : null, offset: rb.offset != null ? rb.offset : null };
+    /* scale, offset and NoData of each band with their source: the product metadata of the scene, else the STAC item (js/stac.js) */
+    const vals = await PV.stac.bandValues(src, f, sel, { signal: o.signal });
+    stop(o.signal);
+    const bands = sel.map((b, i) => {
+      const v = vals.bands[i];
+      return Object.assign({ name: b.name, asset: b.asset, href: cleanHref(f.assets[b.asset].href), index: b.index || 0, native_pixel: null,
+        nodata: v.nodata != null ? v.nodata : null, scale: v.scale != null ? v.scale : null, offset: v.offset != null ? v.offset : null }, v.source ? { scale_source: v.source } : {});
     });
     let done = 0;
     const heads = await pool(bands, async (b) => {
@@ -100,7 +106,7 @@
       return h;
     });
     stop(o.signal);
-    heads.forEach((h, i) => { bands[i].native_pixel = +Math.abs(h.res[0]).toPrecision(12); });
+    heads.forEach((h, i) => { bands[i].native_pixel = +Math.abs(h.res[0]).toPrecision(12); headerScale(bands[i], h); });
     /* the grid snaps to the coarsest band, so every band has a window of whole pixels (one 20 m pixel = 2 x 2 at 10 m) */
     let ci = 0; heads.forEach((h, i) => { if (Math.abs(h.res[0]) > Math.abs(heads[ci].res[0])) ci = i; });
     const hc = heads[ci], rc = Math.abs(hc.res[0]), ox = hc.origin[0], oy = hc.origin[1];
@@ -116,16 +122,25 @@
     if (W * H * bands.length * bytes > BUDGET) throw fail(tooBigText(e, area), 'big');
     if (Math.min(W, H) < MIN_PX) throw fail(tooSmallText, 'small');
     const mixed = bands.some((b) => b.native_pixel > p * (1 + 1e-9)), finer = bands.some((b) => b.native_pixel < p * (1 - 1e-9));
-    const p0 = f.properties || {};
-    return {
+    const p0 = f.properties || {}, wm = PV.water && PV.water.entry(src, f, bands.map((b) => b.name));
+    return Object.assign({
       kind: 'stac', api: src.api, provider: src.provider, collection: src.collection, title: src.title, item: f.id,
       datetime: it.datetime || null, platform: it.platform || src.short, cloud_cover: it.cloud, signing: src.signing,
       grid: { crs: 'EPSG:' + crs.code, origin: [x0, yt], pixel: p, width: W, height: H },
       pixel_is_point: 'as-gdal',                 // PixelIsPoint files placed as GDAL places them; a block without it (0.3.0) keeps their tie point
       area_lonlat: area.map((v) => +v.toFixed(6)),
       resampling: mixed ? (o.resampling === 'bilinear' ? 'bilinear' : 'nearest') : 'none', downsampling: finer ? 'average' : 'none',
-      bands, licence: src.licence, credit: src.credit((it.datetime || p0.datetime || '').slice(0, 4))
-    };
+      bands, licence: src.licence, credit: src.credit((it.datetime || p0.datetime || '').slice(0, 4)),
+      values: vals.info                          // where the scale and offset of the bands were read (also the mark of a block of 0.4.9 or later)
+    }, wm ? { water_mask: wm } : {}, vals.info.processing_baseline ? { processing_baseline: vals.info.processing_baseline } : {});   // water_mask: js/water.js; its checksum comes with the pixels
+  }
+  /* a band whose scale nobody stated so far: SCALE and OFFSET in the GDAL metadata of its file, when it has them */
+  function headerScale(b, h) {
+    if (b.scale != null || !h || !h.img || !h.img.getGDALMetadata) return;
+    try {
+      const md = h.img.getGDALMetadata(b.index || 0) || {}, sc = parseFloat(md.SCALE), of = parseFloat(md.OFFSET);
+      if (Number.isFinite(sc) || Number.isFinite(of)) { b.scale = Number.isFinite(sc) ? sc : 1; b.offset = Number.isFinite(of) ? of : 0; b.scale_source = 'GeoTIFF metadata'; }
+    } catch (e) { /* no metadata: read as stored */ }
   }
 
   /* run fn on every element, at most PARALLEL at a time, keeping the order of the results */
@@ -233,7 +248,7 @@
     return PV.sha256(new TextEncoder().encode('pv-content-1|' + parts.join(',')));
   }
   const nameOf = (blk) => {
-    const s = PV.stac.sourceOf(blk), nb = blk.bands.length;
+    const s = PV.stac.sourceOf(blk), nb = blk.bands.length + (blk.elevation ? blk.elevation.bands.length : 0);
     return (blk.platform || (s && s.short) || 'Image') + (blk.datetime && (!s || s.dates) ? ' ' + blk.datetime.slice(0, 10) : '') + ' (' + plural(nb, 'band') + ')';
   };
 
@@ -288,18 +303,57 @@
       if (e instanceof RangeError) throw fail('Not enough memory for this area. Draw a smaller area or choose fewer bands.', 'memory');
       throw e;
     }
+    /* elevation added to the image (js/elevation.js): its bands are read again from the files of the block, on this grid */
+    const el = blk.elevation ? await PV.elevation.read(blk.elevation, { crs, W, H, origin: [x0, yt], res: [p, -p], px: p }, o) : null;
+    let wet = null;
+    if (blk.water_mask && PV.water) { if (o.onProgress) o.onProgress('Reading the water mask', 0.9); wet = await waterOf(blk, o); stop(o.signal); blk = Object.assign({}, blk, { water_mask: wet.entry }); }
+    const R = await assemble(blk, arrays, outNd, el, crs, o);
+    if (wet && wet.got) PV.water.attach(R, wet.got.data, Object.assign(PV.water.infoOf(blk, wet.entry, 'image'), { sha256: wet.got.sha256, water_pixels: wet.got.water_pixels }), blk.bands.length);
+    return R;
+  }
+  /* the water mask of a scene (js/water.js) on the grid of its block, nearest neighbour: {entry, got} */
+  const waterOf = (blk, o) => PV.water.fetchMask(blk.water_mask, async (signal) => {
+    const e = blk.water_mask, g = blk.grid, W = g.width, H = g.height, p = g.pixel, h = await openBand(e.href, 'water mask', blk.signing, signal), r = Math.abs(h.res[0]), ry = Math.abs(h.res[1]);
+    const map = { u0: (g.origin[0] + 0.5 * p - h.origin[0]) / r - 0.5, du: p / r, v0: (h.origin[1] - (g.origin[1] - 0.5 * p)) / ry - 0.5, dv: p / ry };
+    const win = [Math.floor(map.u0) - 1, Math.floor(map.v0) - 1, Math.ceil(map.u0 + (W - 1) * map.du) + 2, Math.ceil(map.v0 + (H - 1) * map.dv) + 2];
+    const d = await h.img.readRasters({ window: win, samples: [0], interleave: false, fillValue: 0, signal });
+    return { data: resampleBand(PV.water.bitsOf(d[0], e), win[2] - win[0], win[3] - win[1], win, map, W, H, 'nearest', null, 0, Uint8Array), w: W, h: H };
+  }, o && o.signal);
+  /* the raster in memory from the pixels of its bands. el: the elevation bands to join to them ({arrays, sha}), or null */
+  async function assemble(blk, arrays, outNd, el, crs, o) {
+    const g = blk.grid, W = g.width, H = g.height, p = g.pixel, x0 = g.origin[0], yt = g.origin[1];
     /* one data type for the raster: the bands' own when they agree, else Float32 */
     if (arrays.some((a) => a.constructor !== arrays[0].constructor)) arrays = arrays.map((a) => Float32Array.from(a));
     if (o.onProgress) o.onProgress('Checking the pixels', 0.92);
-    const sha = await contentSha(arrays);
+    let sha = await contentSha(arrays);
+    if (el) {
+      /* the raster becomes 32 bit floating point with NaN as NoData, because a height of 0 m is a value: the NoData of the
+         image goes to NaN, and so do the heights where every band of the image is NoData. The project keeps the checksum of
+         the image alone, of the elevation as read, and of the whole: the first two decide whether it is the same image,
+         since the last digit of a fitted height can differ from browser to browser */
+      if ((W * H * (arrays.length + el.arrays.length)) * 4 > BUDGET * 2.5) throw fail('Not enough memory for the elevation. Load a smaller area or choose fewer bands.', 'memory');
+      const E = Object.assign({}, blk.elevation), same = E.image_sha256 === sha && E.pixels_sha256 === el.sha, was = E.content_sha256;
+      Object.assign(E, { image: { dtype: DTYPE(arrays[0]), nodata: outNd != null && outNd === outNd ? outNd : null }, image_sha256: sha, pixels_sha256: el.sha });
+      const n = W * H, seen = new Uint8Array(n), main = arrays.map((a) => { const f = new Float32Array(n); for (let i = 0; i < n; i++) { const v = a[i]; if (v !== v || v === outNd) f[i] = NaN; else { f[i] = v; seen[i] = 1; } } return f; });
+      let valid = 0, high = 0; const first = el.arrays[0];
+      for (let i = 0; i < n; i++) { if (!seen[i]) { for (const a of el.arrays) a[i] = NaN; continue; } valid++; if (first[i] === first[i]) high++; }
+      if (valid && !high) throw fail((PV.elevation.source(E.id) || {}).none || 'There are no heights in this area.', 'none');
+      E.with_height = valid ? +(high / valid).toFixed(4) : null;   // the share of the valid pixels of the image that have a height
+      arrays = main.concat(el.arrays); outNd = NaN;
+      sha = await contentSha(arrays);
+      if (same && was) sha = was; else E.content_sha256 = sha;
+      blk = Object.assign({}, blk, { elevation: E });
+    }
     const ovr = [];
     let lv = { bands: arrays, w: W, h: H };
     while (Math.max(lv.w, lv.h) > OVR_STOP) { lv = halve(lv.bands, lv.w, lv.h, outNd); ovr.push({ img: memImg(lv.bands, lv.w, lv.h, outNd), factor: W / lv.w }); }
     opened.clear(); kept.clear();
+    /* a block made before 0.4.9 for a source whose items state no scale: the numbers are read now (js/stac.js) */
+    if (PV.stac.completeValues) blk = await PV.stac.completeValues(blk, { signal: o.signal });
     const dtype = DTYPE(arrays[0]), nodata = outNd != null ? outNd : null;
     const R = {
       name: nameOf(blk), size: null, isFile: false, virtual: true, tiff: null, img: memImg(arrays, W, H, nodata), ovr, W, H, nb: arrays.length,
-      names: blk.bands.map((b) => b.name), nodata, dtype, isFloat: dtype.startsWith('Float'), tiled: true, tileW: 256, tileH: 256, compression: 'held in memory',
+      names: blk.bands.concat(blk.elevation ? blk.elevation.bands : []).map((b) => b.name), nodata, dtype, isFloat: dtype.startsWith('Float'), tiled: true, tileW: 256, tileH: 256, compression: 'held in memory',
       origin: [x0, yt], res: [p, -p], rotated: false, px: p, py: p, crs, bbox: [x0, yt - H * p, x0 + W * p, yt], blob: null,
       source: Object.assign({}, blk, { loaded_utc: new Date().toISOString() }), contentSha: sha, bytes: arrays.reduce((s, a) => s + a.byteLength, 0)
     };
@@ -309,5 +363,25 @@
     return R;
   }
 
-  PV.vraster = { estimate, plan, build, tooBigText, tooSmallText, BUDGET, MIN_PX, _resampleBand: resampleBand, _memImg: memImg, _opened: opened, fmtPx };
+  /* the same image with the elevation of the block el (js/elevation.js, plan), or without any (el null). The image is not
+     read again: its bands are taken from memory, in the type and with the NoData they were read with */
+  async function withElevation(R, el, o) {
+    const blk = Object.assign({}, R.source), n = blk.bands.length, old = blk.elevation;
+    const d = await R.img.readRasters({ samples: Array.from({ length: n }, (_, i) => i), interleave: false });
+    let arrays = Array.from(d), nd = R.nodata;
+    if (old && old.image) {
+      const T = { UInt8: Uint8Array, Int8: Int8Array, UInt16: Uint16Array, Int16: Int16Array, UInt32: Uint32Array, Int32: Int32Array, Float64: Float64Array }[old.image.dtype] || Float32Array, was = old.image.nodata, put = was != null ? was : /^Float/.test(old.image.dtype) ? NaN : 0;
+      arrays = arrays.map((a) => { const t = new T(a.length); for (let i = 0; i < a.length; i++) t[i] = a[i] === a[i] ? a[i] : put; return t; });
+      nd = was;
+    }
+    if (el) blk.elevation = el; else delete blk.elevation;
+    const crs = PV.stac.crsFor(+String(blk.grid.crs).replace(/^EPSG:/i, ''), 'from the catalogue');
+    const got = el ? await PV.elevation.read(el, PV.elevation.gridOf(R), o) : null, when = blk.loaded_utc;
+    const R2 = await assemble(blk, arrays, nd != null ? nd : undefined, got, crs, o || {});
+    if (when) R2.source.loaded_utc = when;                  // the moment the image was read
+    if (R.water && R.water.full) PV.water.attach(R2, R.water.full, R.water.masks[0], n);   // the same water mask (js/water.js)
+    return R2;
+  }
+
+  PV.vraster = { withElevation, estimate, plan, build, waterOf, tooBigText, tooSmallText, BUDGET, MIN_PX, _resampleBand: resampleBand, _memImg: memImg, _opened: opened, fmtPx, headerScale };
 })();

@@ -189,6 +189,7 @@
     R.pixelIsPoint = isPoint(img);
     R.hasMask = hasMask;                                   // js/overviews.js carries the mask into its copy
     R.mask = mask;                                         // the mask of the full image as an image of one band, or null
+    if (PV.water) await PV.water.fromFile(R);              // the provider's water mask inside a GeoTIFF copy (js/water.js)
     return R;
   }
 
@@ -200,7 +201,9 @@
   async function readPixel(R, col, row) {
     const c = Math.floor(col), r = Math.floor(row);
     const d = await R.img.readRasters({ window: [c, r, c + 1, r + 1], interleave: false });
-    return Array.from(d, (a) => a[0]);
+    const vals = Array.from(d, (a) => a[0]);
+    if (R.water) vals.water = (await R.water.read(-1, { window: [c, r, c + 1, r + 1] })).map((a) => a[0]);   // the water masks at the pixel (js/water.js)
+    return vals;
   }
   /* a pixel counts as NoData only when every band is NoData */
   const pixelIsNoData = (R, vals) => vals.every((v) => isND(R, v));
@@ -220,7 +223,7 @@
     if (outN !== nSrc) { opts.width = outN; opts.height = outN; opts.resampleMethod = 'nearest'; }
     const data = await src.img.readRasters(opts);
     return {
-      data, n: outN,
+      data, n: outN, water: R.water ? await R.water.read(R.ovr.indexOf(src), opts) : null,
       cx: ((c - x0) / nSrc) * outN, cy: ((r - y0) / nSrc) * outN,   // point position inside the chip, in chip pixels
       extent: nNative * R.px, source: f === 1 ? 'full resolution' : 'overview 1/' + Math.round(f)
     };
@@ -230,12 +233,15 @@
      Uses an overview when there is one; otherwise a seeded sample of tiles. Returns per-band sample arrays. */
   async function sampleImage(R, onProgress) {
     const per = R.nb, out = Array.from({ length: per }, () => []);
-    const push = (bands, len, step) => {
+    const wet = R.water ? R.water.masks.map(() => []) : null;   // the water masks at the same pixels (js/water.js)
+    if (wet) out.water = wet;
+    const push = (bands, len, step, water) => {
       for (let i = 0; i < len; i += step) {
         let all = true;
         for (let b = 0; b < per; b++) if (!isND(R, bands[b][i])) { all = false; break; }
         if (all) continue;
         for (let b = 0; b < per; b++) out[b].push(bands[b][i]);
+        if (wet) for (let k = 0; k < wet.length; k++) wet[k].push(water[k][i]);
       }
     };
     const ov = R.ovr.filter((o) => R.W / o.factor <= 2048);
@@ -244,7 +250,7 @@
       onProgress && onProgress(0.2, 'reading overview 1/' + Math.round(o.factor));
       const d = await o.img.readRasters({ interleave: false });
       const len = d[0].length;
-      push(d, len, Math.max(1, Math.floor(len / 400000)));
+      push(d, len, Math.max(1, Math.floor(len / 400000)), wet && (await R.water.read(R.ovr.indexOf(o), {})));
       return { samples: out, how: 'overview 1/' + Math.round(o.factor) + ' (' + o.img.getWidth() + ' × ' + o.img.getHeight() + ' px)' };
     }
     const bw = R.tiled ? R.tileW : 256, bh = R.tiled ? R.tileH : Math.min(256, R.tileH || 256);
@@ -257,17 +263,17 @@
     }
     /* read three tiles at a time, but accept them strictly in the seeded order: the sample is the same every run */
     let good = 0, tries = 0;
-    const readTile = ([tx, ty]) => {
-      const x0 = tx * bw, y0 = ty * bh;
-      return R.img.readRasters({ window: [x0, y0, Math.min(x0 + bw, R.W), Math.min(y0 + bh, R.H)], interleave: false });
+    const readTile = async ([tx, ty]) => {
+      const x0 = tx * bw, y0 = ty * bh, window = [x0, y0, Math.min(x0 + bw, R.W), Math.min(y0 + bh, R.H)];
+      return { d: await R.img.readRasters({ window, interleave: false }), w: wet && (await R.water.read(-1, { window })) };
     };
     for (let k = 0; k < picks.length && good < target; k += 3) {
       const batch = await Promise.all(picks.slice(k, k + 3).map(readTile));
-      for (const d of batch) {
+      for (const { d, w } of batch) {
         if (good >= target) break;
         tries++;
         const before = out[0].length;
-        push(d, d[0].length, 1);
+        push(d, d[0].length, 1, w);
         if (out[0].length > before) good++;
       }
       onProgress && onProgress(good / target, good + ' of ' + target + ' tiles');

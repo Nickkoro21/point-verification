@@ -12,11 +12,13 @@
     classes: [], unclear: true, note: true,
     views: [], viewsTouched: false, mags: [4, 1, 0.25], chipPx: 160, lo: 2, hi: 98,
     stretch: null, stretchKey: '', stretchState: 'idle', stretchMsg: '',
+    typed: null, typedOpen: false, idxUp: null, idxEarlier: null,   // index views from reflectance (js/views.js): the scale and offset the coordinator typed; an earlier project shown the new way
     seed: PV.newSeed(), interp: '',
     project: null, projectErr: '',
     order: [], labels: {}, I: 0, storeKey: '', pend: null,
     mainIds: [], mainSet: new Set(), pools: new Map(), repl: { log: [] },
     zoom: [], zoomPid: null, zooms: {},                 // zoom levels of the point on screen, and zoom changes per point
+    viewsOpen: false, esri: false, cols: [], colsPid: null, saw: new Map(),   // js/columns.js: the views may change at a point, the Esri World Imagery column, the views of the point on screen, what was seen
     resume: null, handles: { raster: null, points: null }, rasterUrl: null,
     importLab: null, importErr: '', importMsg: '', importErrWho: '', importFiles: null, importAdded: 0
   };
@@ -140,11 +142,14 @@
         dn !== undefined ? 'Class names must be unique and not empty' : dk !== undefined ? 'Each class needs its own key (not L, M, H or Z)' : S.classes.length + (S.unclear ? ' classes + Unclear' : ' classes') + ', keys unique', '');
     }
     if (S.R) {
-      add('Views', S.views.length >= 1 && S.views.length <= PV.views.MAX ? 'pass' : 'fail', S.views.length + ' of at most ' + PV.views.MAX + ' views', '');
+      const ref = PV.columns.refOn(S), nv = S.views.length + (ref ? 1 : 0);
+      add('Views', S.views.length >= 1 && nv <= PV.views.MAX ? 'pass' : 'fail', nv + ' of at most ' + PV.views.MAX + ' views', nv > PV.views.MAX && ref ? 'The Esri World Imagery column takes one place. Untick a view, or the column.' : S.viewsOpen ? 'Interpreters may change them at a point.' : '');
+      if (ref) add('Views', 'pass', 'Esri World Imagery next to your image', 'Needs the internet. The place of each point is sent to Esri; the capture dates go into the record.');
       if (S.stretchState === 'running') add('Views', 'pend', 'Computing the stretch', S.stretchMsg);
       else if (S.stretch && S.stretchKey === stretchKey()) add('Views', 'pass', 'Stretch ' + S.lo + ' to ' + S.hi + ' % for the whole image', S.stretch.how);
       else if (S.stretchState === 'error') add('Views', 'fail', 'Stretch failed', S.stretchMsg);
       else add('Views', 'pend', 'Stretch not computed yet', 'Computed once, in step 6.');
+      indexChecks().forEach((c) => add('Views', c.st, c.t, c.d));
     }
     const id = S.interp.trim();
     if (!id) add('Session', S.visited.has(5) ? 'fail' : 'pend', 'Interpreter id missing', 'A pseudonym such as interp-01, not a name.');
@@ -161,12 +166,116 @@
     return C;
   }
   const blocking = () => checks().some((c) => c.st === 'fail' || c.st === 'pend');
-  /* the info button of a view (#35): what it shows, its formula and how to read it (js/help.js). An index of bands stored
-     with an offset (a satellite image) gets one more line: the page computes it from the stored values */
+  /* the info button of a view (#35): what it shows, its formula and how to read it (js/help.js). An index is made from
+     reflectance wherever the scale and offset of its bands are known; an index of packed values of unknown scale gets one
+     more line, because the thresholds of the text are those of reflectance; so does one whose bands can go below 0 */
   function viewHelp(V) {
     if (!PV.help || !PV.help.TEXTS['view.' + V.k]) return '';
-    const off = PV.views.offsetOf(V, S.R, S.roles);
-    return PV.help.btn('view.' + V.k, { more: off ? PV.help.offsetLine(off) : '' });
+    const h = V.fn && S.R && V.req.every((r) => S.roles.includes(r)) ? PV.views.indexHow(V, S.roles, S.R) : {};
+    return PV.help.btn('view.' + V.k, { more: V.veg ? [h.packed ? PV.help.FILE_VALUES : '', PV.views.blackHelp(V, S.roles, S.R)].filter(Boolean).join(' ') : h.packed ? PV.help.FILE_VALUES : h.below0 ? PV.help.BELOW_ZERO : V.band && PV.elevation ? PV.elevation.helpLine(S.R, V.k) : '' });
+  }
+  /* ---------------- index views from reflectance (js/views.js) ---------------- */
+  /* the scale and offset the coordinator typed, on the raster that is open, in step with the band roles */
+  function syncTyped() {
+    const R = S.R; if (!R) return;
+    const k = (S.typed ? S.typed.scale + ',' + S.typed.offset : '') + '|' + S.roles.join(',');
+    if (R._pvTypedKey !== k) { R._pvTypedKey = k; PV.views.useTyped(R, S.roles, S.typed); }
+  }
+  /* the lines of the checks: how the index views in use are made, and once that an earlier project is shown the new way */
+  function indexChecks() {
+    const out = [], R = S.R; if (!R) return out;
+    syncTyped();
+    const note = R.source && R.source.values && R.source.values.note, canType = S.role === 'coord' && PV.views.typable(R, S.roles);
+    /* no pixel of the sample has an index value: the offset was typed as the stored number (-1000), not as reflectance */
+    const idx = S.views.map(PV.views.byKey).filter((V) => V && V.fn), none = (S.stretch && S.stretchKey === stretchKey() && S.stretch.no_index_value) || [], dead = idx.filter((V) => none.includes(V.k));
+    if (dead.length) out.push({ st: 'warn', t: (dead.length === idx.length ? 'Indices' : dead.map((V) => V.name.replace(/ \(.*\)$/, '')).join(', ')) + ': no pixel has a value',
+      d: S.typed || idx.some((V) => !V.veg) ? 'With this scale and offset both bands are 0 or less everywhere. The offset is in reflectance, for example -0.1, not -1000.' + (S.typed && canType ? ' Change it in step 2.' : '') : 'A band is below 0 in every pixel sampled, so the view is black.' });
+    /* aerial photos: the provider has no reflectance to give, and nothing is missing */
+    const sb = R.source || (R.composite && !PV.views.packed(R, 0) ? R.composite.satellite : null), photo = !!sb && !!PV.stac && (PV.stac.sourceOf(sb) || {}).values === 'brightness';
+    if (idx.length !== dead.length || !dead.length) PV.views.indexLines(R, S.roles, S.views).forEach((l) => out.push(photo && l.how === 'file' ? { st: 'pass', t: l.t, d: 'Aerial photos hold brightness, not reflectance.' } : { st: l.fallback || l.packed ? 'warn' : 'pass', t: l.t,
+      d: l.d + (l.how === 'file' && l.packed && canType ? ' If they are reflectance packed as whole numbers (a satellite product), type its scale and offset in step 2.' : '') + (l.how === 'file' && note ? ' ' + note.charAt(0).toUpperCase() + note.slice(1) + '.' : '') }));
+    waterChecks(idx).forEach((c) => out.push(c));
+    const u = idxShown();
+    if (u && u.kind === 'earlier') out.push({ st: u.labels ? 'warn' : 'pass', t: 'Index views now come from reflectance', d: 'Saved by version ' + u.from + ', which made them from the stored values. Their stretch was computed again.' + (u.labels ? ' Labels made before saw the earlier colours.' : '') });
+    else if (u) out.push({ st: 'warn', t: 'Index views differ from the project', d: 'The scale and offset of the bands of this image are not those of the project file, so the stretch of the index views was computed again here. Ask the coordinator.' });
+    return out;
+  }
+  /* the line about water in the vegetation indices (js/water.js): the mask in use, or why there is none. idx: the index
+     views in use. A mask that differs from the project's stops labelling where a view needs it */
+  function waterChecks(idx) {
+    const R = S.R, W = PV.water, veg = idx.filter((V) => V.veg), names = veg.map((V) => V.name).join(', ');
+    if (!W) return [];
+    if (R.waterBad) return veg.length || (S.viewsOpen && PV.views.available(S.roles).some((V) => V.veg)) ? [{ st: 'fail', t: R.waterBad === 'changed' ? 'Not the water mask of the project' : 'The water mask of the project is missing', d: W.badText(R) }] : [];
+    if (!veg.length) return [];
+    const on = veg.filter((V) => PV.views.masksOf(V, S.roles, R).length), below = ' or a band below 0';
+    if (on.length) {
+      const m = R.water.masks.filter((x, i) => on.some((V) => PV.views.masksOf(V, S.roles, R).includes(i)));
+      return [{ st: 'pass', t: 'Water is black in ' + on.map((V) => V.name).join(', '), d: 'By the provider\'s mask (' + m.map((x) => W.ruleText(x) + (x.pixels ? ', ' + (+(100 * x.water_pixels / x.pixels).toFixed(1)) + ' %' : '')).join('; ') + ')' + below + '.' }];
+    }
+    if (PV.views.waterLost(R)) return [{ st: 'warn', t: 'Water mask not read', d: 'Only pixels with a band below 0 are black in ' + names + '. Load the image again to try once more.' }];
+    return W.lostBy(R) ? [{ st: 'pass', t: 'No water mask in this file', d: 'Only pixels with a band below 0 are black in ' + names + '.' }] : [];
+  }
+  /* the change of indexUpgrade, where an index view in use shows it (a composite project of a drone image whose NDVI takes
+     two bands of the drone looks as it did): null otherwise */
+  function idxShown() {
+    const u = S.idxUp; if (!u || !S.R) return null;
+    const how = S.views.map(PV.views.byKey).filter((V) => V && V.fn).map((V) => PV.views.indexHow(V, S.roles, S.R).how);
+    return (u.kind === 'earlier' ? how.some((h) => h !== 'file') : how.length) ? u : null;
+  }
+  /* do labels of this project exist in this browser (a person's or an AI interpreter's)? */
+  async function labelsBefore(pr) {
+    try {
+      if (!pr.points || !pr.points.sha256 || !pr.raster || !pr.raster.fingerprint) return false;
+      const names = (pr.classes || []).map((c) => String(c.name).trim()).sort();
+      const k = (await PV.sha256(new TextEncoder().encode(pr.raster.fingerprint + '|' + pr.points.sha256 + '|' + pr.seed + '|' + names.join(',')))).slice(0, 16);
+      for (let i = 0; i < localStorage.length; i++) {
+        const key = localStorage.key(i) || '';
+        if (!(key.startsWith('pv1:' + k + ':') || key.startsWith('pv1:ai:' + k + ':')) || /:(repl|zoom|ai)$/.test(key)) continue;
+        const o = readJson(key, null);
+        if (o && typeof o === 'object' && Object.keys(o).length) return true;
+      }
+    } catch (e) { /* storage blocked: no labels to speak of */ }
+    return false;
+  }
+  /* A project or setup whose index stretch was made from other numbers than this image has now: saved before 0.4.9, when
+     an index was made from the stored values (kind 'earlier'), or with another scale and offset. The stretch of the index
+     views is computed again, the band stretch stays the project's, and one line of the checks says so (yellow when labels
+     of the project exist in this browser). */
+  function indexUpgrade(pr) {
+    const u = (S.idxUp = { kind: pr.index_values ? 'differ' : 'earlier', from: String(pr.version || 'an earlier version'), band: pr.stretch.band, how: pr.stretch.how || '', base: stretchBase(), labels: false });
+    S.stretch = null; S.stretchKey = '';
+    labelsBefore(pr).then((yes) => { if (yes && S.idxUp === u) { u.labels = true; renderChecks(); } });
+    computeStretch();
+  }
+  /* what goes into the project file, the record and a saved setup */
+  function indexValues() {
+    syncTyped();
+    const o = PV.views.record(S.R, S.roles, S.views, S.typed), u = idxShown();
+    const e = u && u.kind === 'earlier' ? { version: u.from, index_views: 'made from the stored values', labels_before: !!u.labels } : S.idxEarlier;
+    if (e) o.earlier = e;
+    return o;
+  }
+  /* step 2: the scale and offset of a file that states none (whole numbers), typed by the coordinator; quiet until asked for */
+  function typedHtml() {
+    if (S.role !== 'coord' || !S.R || !PV.views.typable(S.R, S.roles) || !PV.views.available(S.roles).some((v) => v.fn)) return '';
+    const t = S.typed, hb = PV.help ? PV.help.btn('bands.values') : '';
+    if (!t && !S.typedOpen) return '<div class="idxval" id="idxVal"><span class="muted">This file states no scale and offset: index views use its values as they are.</span> <button type="button" class="lnk" id="idxSet">Type them</button>' + hb + '</div>';
+    return '<div class="idxval" id="idxVal"><span>Reflectance = value × <input class="inp num" id="idxScale" aria-label="Scale" inputmode="decimal" autocomplete="off" placeholder="scale" value="' + (t ? esc(t.scale) : '') + '"> + <input class="inp num" id="idxOffset" aria-label="Offset" inputmode="decimal" autocomplete="off" placeholder="offset" value="' + (t ? esc(t.offset) : '') + '"></span>' + hb +
+      '<button type="button" class="lnk" id="idxClear">Use the values in the file</button><div class="err" id="idxErr"></div></div>';
+  }
+  function wireTyped() {
+    if ($('idxSet')) $('idxSet').onclick = () => { S.typedOpen = true; rerender(); const f = $('idxScale'); if (f) f.focus(); };
+    if ($('idxClear')) $('idxClear').onclick = () => { S.typed = null; S.typedOpen = false; rerender(); };
+    const a = $('idxScale'), b = $('idxOffset'); if (!a || !b) return;
+    const num = (el) => { const v = el.value.trim().replace(',', '.').replace('−', '-'); return v === '' ? null : /^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i.test(v) ? parseFloat(v) : NaN; };
+    /* the step is not drawn again, so Tab goes from the first field to the second. A text that is not a number takes the
+       numbers away: the checks and the views never go on with others than the fields show */
+    a.onchange = b.onchange = () => {
+      const sc = num(a), of = num(b), none = sc === null && of === null, ok = sc > 0 && (of === null || Number.isFinite(of));
+      $('idxErr').textContent = none || ok || (sc === null && Number.isFinite(of)) ? '' : 'Type two numbers, for example 0.0001 and -0.1. The scale is above 0.';
+      S.typed = ok ? { scale: sc, offset: of === null ? 0 : of } : null;
+      renderChecks();
+    };
   }
   function renderChecks() {
     let g = '';
@@ -374,7 +483,7 @@
       if (!S.R) return '<h2>Band roles</h2><div class="note">Open a raster first.</div>';
       return '<h2>Band roles</h2><p class="sub muted">Tell the app what each band is, so it can offer the right views. Suggested from the band names in the file.</p>' + lockNote() +
         '<table class="kv"><tr><th>Band</th><th>Name in file</th><th>Role</th></tr>' + S.R.names.map((n, i) => '<tr><td class="num">' + (i + 1) + '</td><td>' + esc(n || '(no name)') + '</td><td><select class="inp role" data-i="' + i + '" aria-label="Role of band ' + (i + 1) + '">' +
-        PV.views.ROLES.map((r) => '<option' + (r === S.roles[i] ? ' selected' : '') + '>' + r + '</option>').join('') + '</select></td></tr>').join('') + '</table>';
+        PV.views.ROLES.map((r) => '<option' + (r === S.roles[i] ? ' selected' : '') + '>' + r + '</option>').join('') + '</select></td></tr>').join('') + '</table>' + typedHtml();
     },
     /* 3 points */
     () => {
@@ -452,7 +561,7 @@
           const sw = V.ramp ? PV.rampCss(V.ramp) : V.k === 'rgb' ? 'linear-gradient(90deg,#6b8f4e,#b8a98a,#8a8f95)' : V.k === 'cir' ? 'linear-gradient(90deg,#c8323c,#e7a0a0,#6f7f9a)' : 'linear-gradient(90deg,#3f7f3f,#c8b46e,#7d6bb0)';
           return '<label class="vw' + (ok ? '' : ' off') + '"><input type="checkbox" data-v="' + V.k + '" aria-label="' + esc(V.name) + '"' + (on ? ' checked' : '') + (ok ? '' : ' disabled') + '><span class="sw" style="background:' + sw + '"></span>' + V.name + viewHelp(V) +
             '<span class="req">' + (ok ? V.req.join(', ') : 'needs ' + V.req.filter((r) => !S.roles.includes(r)).join(', ')) + '</span></label>';
-        }).join('');
+        }).join('') + PV.columns.setupHtml(S);
         const units = S.rasterCrs ? S.rasterCrs.units : 'm';
         h += '<h3 style="margin:16px 0 6px">Zoom levels</h3><div class="muted" style="margin-bottom:6px">From the pixel size (' + PV.fmt(S.R.px) + (units === 'degree' ? '°' : ' m') + '). ×4 shows each pixel as 4 × 4 screen pixels; ×1/4 puts 4 × 4 pixels in one screen pixel.</div><div class="row">' +
           S.mags.map((m, i) => '<select class="inp num" data-m="' + i + '" aria-label="Zoom level ' + (i + 1) + '">' + [8, 4, 2, 1, 0.5, 0.25, 0.125].map((o) => '<option value="' + o + '"' + (o === m ? ' selected' : '') + '>' + PV.magLabel(o) + '</option>').join('') + '</select>').join('') + '</div>' +
@@ -491,8 +600,10 @@
         S.roles[+s.dataset.i] = s.value;
         if (!S.viewsTouched) S.views = PV.views.defaults(S.roles);
         S.views = S.views.filter((k) => PV.views.available(S.roles).some((v) => v.k === k));
-        renderChecks();
+        const had = !!$('idxVal');
+        if (had !== !!typedHtml()) rerender(); else renderChecks();   // the line about scale and offset comes and goes with the roles
       }));
+      wireTyped();
     },
     () => {
       dropZone('pdrop', 'pfile', (f, h) => { S.handles.points = h; openPoints(f); }, 'points');
@@ -534,15 +645,16 @@
       $('cnote').onchange = (e) => { S.note = e.target.checked; };
       $('cfile').onchange = async (e) => {
         const f = e.target.files[0]; if (!f) return;
-        try { S.classes = parseClasses(await f.text(), f.name); sortClasses(); rerender(); } catch (err) { $('cerr').textContent = err.message; }
+        try { S.classes = parseClasses(await f.text(), f.name); sortClasses(); rerender(); const n = S.classes.filter((c) => c.guide).length; if (n) PV.toast(n + (n === 1 ? ' class description' : ' class descriptions') + ' read too. Interpreters see them under Class guide.', 5000); } catch (err) { $('cerr').textContent = err.message; }
       };
       document.querySelectorAll('[data-v]').forEach((c) => (c.onchange = () => {
         S.viewsTouched = true;
-        if (c.checked) { if (S.views.length >= PV.views.MAX) { c.checked = false; PV.toast('At most ' + PV.views.MAX + ' views at once.'); return; } S.views.push(c.dataset.v); }
+        if (c.checked) { if (S.views.length >= PV.columns.maxViews(S)) { c.checked = false; PV.toast('At most ' + PV.views.MAX + ' views at once' + (PV.columns.refOn(S) ? ', with the Esri World Imagery column.' : '.')); return; } S.views.push(c.dataset.v); }
         else S.views = S.views.filter((k) => k !== c.dataset.v);
         S.views = PV.views.VIEWS.map((v) => v.k).filter((k) => S.views.includes(k));
         renderChecks();
       }));
+      PV.columns.wireSetup(S, renderChecks);
       document.querySelectorAll('[data-m]').forEach((s) => (s.onchange = () => { S.mags[+s.dataset.m] = +s.value; rerender(); }));
       const pc = () => { S.lo = clampNum($('slo').value, 0, 20, 2); S.hi = clampNum($('shi').value, 80, 100, 98); renderChecks(); };
       if ($('slo')) { $('slo').onchange = pc; $('shi').onchange = pc; }
@@ -578,23 +690,36 @@
     S.classes = S.classes.map((c, i) => [c, i]).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map((x) => x[0]);
     return S.classes.some((c, i) => c !== before[i]);
   }
+  /* the columns of a CSV class list by its header, as sample.html reads them (js/sample.js, readClassList), plus a
+     description; null: no such header. A file with coordinates or ids is a points file, whatever else it holds */
+  function classColumns(row) {
+    const head = row.map((h) => String(h).trim().toLowerCase()), ix = (re) => head.findIndex((h) => re.test(h));
+    const c = { name: ix(/^(name|class|label)$/), code: ix(/^(code|value)$/), key: ix(/^key$/), guide: ix(/^(description|guide)$/) };
+    if (head.length > 2 && head.some((h) => /^(x|y|lon|lat|lng|long|longitude|latitude|easting|northing|crs|fid|id|.*_id)$/.test(h))) return null;
+    if (c.name < 0 && c.code >= 0 && head.length > 1) throw new Error('This CSV has no name column. Use the columns code,name.');
+    return c.name >= 0 && (c.name === 0 || c.code >= 0 || c.key >= 0) && (head.length < 3 || c.code >= 0 || c.key >= 0 || c.guide >= 0) ? c : null;
+  }
   function parseClasses(text, name) {
     let list = [];
     if (/\.json$/i.test(name)) {
       let j = JSON.parse(text); if (j && !Array.isArray(j)) j = j.classes || [];
-      list = j.map((c) => (typeof c === 'string' ? { name: c } : { name: c.name || c.label || c.class, key: c.key != null ? String(c.key) : undefined }));
+      list = j.map((c) => (typeof c === 'string' ? { name: c } : { name: c.name || c.label || c.class, key: c.key != null ? String(c.key) : undefined, guide: c.guide || c.description }));
     } else {
       const rows = Papa.parse(text.trim(), { skipEmptyLines: true }).data;
-      const wide = rows.reduce((m, r) => Math.max(m, r.length), 0);
-      if (wide > 2) throw new Error('This does not look like a class list: it has ' + wide + ' columns. Use one class per line, with its key in a second column if you want.');
-      if (rows.length && /^(name|class|label)$/i.test(String(rows[0][0]).trim())) rows.shift();
-      list = rows.map((r) => ({ name: String(r[0]).trim(), key: r[1] != null ? String(r[1]).trim() : undefined }));
+      const wide = rows.reduce((m, r) => Math.max(m, r.length), 0), at = rows.length ? classColumns(rows[0]) : null, cell = (r, i) => (i >= 0 && r[i] != null ? String(r[i]).trim() : undefined);
+      if (wide > 2 && !at) throw new Error('This does not look like a class list: it has ' + wide + ' columns. Use one class per line, with its key in a second column if you want.');
+      /* without a header: a name per line with its key, or a code and a name (10,Tree) when every line reads so */
+      const coded = !at && rows.every((r) => /^-?\d+$/.test(cell(r, 0)) && cell(r, 1) && !/^-?\d+$/.test(cell(r, 1))) && rows.some((r) => cell(r, 1).length > 1);
+      const c = at || (coded ? { name: 1, code: 0, key: -1, guide: -1 } : { name: 0, code: -1, key: 1, guide: -1 });
+      if (at) rows.shift();
+      const k = c.key >= 0 ? c.key : c.code >= 0 ? c.code : c.guide < 0 && c.name === 0 ? 1 : -1;      // a code of one character is the key, as in a file of name,code
+      list = rows.map((r) => ({ name: cell(r, c.name) || '', key: cell(r, k), guide: cell(r, c.guide) }));
     }
     list = list.filter((c) => c.name);
     if (list.length < 2) throw new Error('The file needs at least two classes.');
     if (list.length > MAX_CLASSES) throw new Error('This file lists ' + list.length + ' classes. A class list can hold at most ' + MAX_CLASSES + ', because every class needs its own key.');
     const out = [];
-    for (const c of list) { const k = c.key && c.key.length === 1 ? c.key : ''; out.push({ name: String(c.name), key: k }); }
+    for (const c of list) { const k = c.key && c.key.length === 1 ? c.key : ''; out.push(Object.assign({ name: String(c.name), key: k }, c.guide && String(c.guide).trim() ? { guide: String(c.guide).trim() } : {})); }   // guide: the "Class guide" of the labelling screen, which an AI interpreter reads too
     out.forEach((c) => { if (!c.key) { S.classes = out; c.key = nextKey(); } });
     return out;
   }
@@ -614,9 +739,15 @@
       /* an image of Find imagery read again with the same pixels: the setup keeps the moment it was first read, as sample.html does */
       if (want && RS.data.builtFrom && !R.virtual && R.name === want.name && R.ovr.length) { R.builtFrom = RS.data.builtFrom; R.builtSaved = RS.data.builtSaved || ''; }   // a copy with overviews built here
       if (want && want.source && R.virtual && R.source && want.content_sha256 && R.contentSha === want.content_sha256 && want.source.loaded_utc) R.source.loaded_utc = want.source.loaded_utc;
+      /* the project decides about the water masks (js/water.js): the same as it was made with, or labelling waits */
+      const pr0 = S.role === 'interp' && S.project ? S.project : S.resume && S.resume.project;
+      if (PV.water && pr0 && pr0.raster && R.fingerprint === pr0.raster.fingerprint) await PV.water.settle(R, pr0);
       /* the settings come from the project file (interpreter), or from the saved project being continued when this is its raster */
       const pr = S.role === 'interp' && S.project ? S.project : S.resume && R.fingerprint === S.resume.project.raster.fingerprint ? S.resume.project : null;
-      S.R = R; S.rasterUrl = typeof src === 'string' ? src : null; S.samples = null; S.thumb = null; S.stretch = pr ? pr.stretch : null; S.stretchKey = pr ? stretchKeyFor(pr) : '';
+      const baseFp = (x) => (x ? (x.composite && x.base ? x.base.fingerprint : x.fingerprint) : '');
+      if (pr) { const iv = pr.index_values || {}; S.typed = iv.typed || null; S.idxEarlier = iv.earlier || null; }   // as the project has them, also when another file was opened first
+      else if (baseFp(R) !== baseFp(S.R)) { S.typed = null; S.typedOpen = false; S.idxEarlier = null; }   // they belong to another file
+      S.R = R; S.rasterUrl = typeof src === 'string' ? src : null; S.samples = null; S.thumb = null; S.stretch = pr ? PV.views.stretchIn(pr.stretch) : null; S.stretchKey = pr ? stretchKeyFor(pr) : ''; S.idxUp = null;
       if (pr) {
         S.rasterCrs = pr.raster.crs;
         S.roles = pr.roles.slice(0, R.nb);
@@ -629,6 +760,10 @@
       }
       /* the same grid and pixels: the band roles, the coordinate system and the views chosen so far stay */
       if (keep && R.fingerprint === keep.fingerprint) { R.builtFrom = keep.name; R.builtSaved = keep.saved || ''; if (!pr) { S.roles = keep.roles; S.rasterCrs = keep.crs; S.views = keep.views; } }
+      /* the stretch of the index views was made from other numbers (a project of before 0.4.9): made again (js/views.js). Only
+         for the image of the project itself: the user's own image waits for its satellite bands, another file is refused */
+      syncTyped();
+      if (pr && pr.stretch && R.fingerprint === pr.raster.fingerprint && ((pr.index_values && pr.index_values.key) || '') !== PV.views.valuesKey(R, S.roles)) indexUpgrade(pr);
       invalidateCheck();
       resumeAdvance();
     } catch (e) {
@@ -813,10 +948,14 @@
   }
 
   /* ---------------- stretch ---------------- */
-  const stretchKey = () => (S.R ? S.R.fingerprint : '') + '|' + S.roles.join(',') + '|' + S.lo + '|' + S.hi;
-  const stretchKeyFor = (pr) => pr.raster.fingerprint + '|' + pr.roles.join(',') + '|' + pr.lo + '|' + pr.hi;
+  /* the key of a stretch: the image, the roles, the percentiles, and the scale and offset behind the index views */
+  const stretchBase = () => (S.R ? S.R.fingerprint : '') + '|' + S.roles.join(',') + '|' + S.lo + '|' + S.hi;
+  const stretchKey = () => { syncTyped(); return stretchBase() + '|' + (S.R ? PV.views.valuesKey(S.R, S.roles) : ''); };
+  const stretchKeyFor = (pr) => pr.raster.fingerprint + '|' + pr.roles.join(',') + '|' + pr.lo + '|' + pr.hi + '|' + ((pr.index_values && pr.index_values.key) || '');
   async function computeStretch() {
     if (!S.R || S.stretchState === 'running') return;
+    const R0 = S.R;
+    syncTyped();
     S.stretchState = 'running'; S.stretchMsg = 'Sampling the image…';
     if (S.step === 5) rerender(); else renderChecks();
     try {
@@ -825,10 +964,14 @@
           S.stretchMsg = 'Sampling the image: ' + msg;
           const b = $('sprog'); if (b) b.style.width = Math.round(100 * p) + '%';
         });
+        if (S.R !== R0) { S.stretchState = 'idle'; if (S.idxUp && !S.stretch) computeStretch(); return; }   // another raster was opened meanwhile
         S.samples = r.samples; S.sampleHow = r.how;
       }
-      const st = PV.views.stretch(S.samples, S.roles, S.lo, S.hi, isND);
+      const st = PV.views.stretch(S.samples, S.roles, S.lo, S.hi, isND, S.R);
       st.how = 'from ' + S.sampleHow + ', ' + S.samples[0].length.toLocaleString('en') + ' pixels';
+      /* an earlier project shown the new way keeps its band stretch: only its index views are made again */
+      const u = S.idxUp;
+      if (u && u.band && u.base === stretchBase()) { st.band = u.band; st.how = (u.how ? u.how + '; ' : '') + 'index views again from ' + S.samples[0].length.toLocaleString('en') + ' pixels'; }
       S.stretch = st; S.stretchKey = stretchKey(); S.stretchState = 'done';
     } catch (e) {
       console.error(e);
@@ -840,13 +983,14 @@
   /* ---------------- project file ---------------- */
   function projectObject() {
     const P = S.P;
-    return {
+    return Object.assign({
       kind: 'point-verification-project', app: PV.APP, version: PV.VERSION, created: new Date().toISOString(),
       raster: Object.assign({ name: S.R.name, fingerprint: S.R.fingerprint, crs: S.rasterCrs, pixel: S.R.px }, S.R.source ? { content_sha256: S.R.contentSha, source: S.R.source } : {}, S.R.composite ? { composite: S.R.composite } : {}),   // satellite bands added to the user's image (js/composite.js)
       points: { name: P.name, format: P.format, sha256: P.sha256, layer: P.layer || null, idField: P.idField, csv: P.csv || null, crs: S.pointsCrs, swap: S.swap, count: S.built.pts.length, spares: spareIds().size ? SPARE_PROJECT[spareMode()] : null },
-      roles: S.roles, views: S.views, mags: S.mags, chipPx: S.chipPx, lo: S.lo, hi: S.hi, stretch: S.stretch,
+      roles: S.roles, views: S.views, mags: S.mags, chipPx: S.chipPx, lo: S.lo, hi: S.hi, stretch: PV.views.stretchOut(S.stretch, PV.views.valuesKey(S.R, S.roles)),
+      index_values: indexValues(),           // how the index views were made: scale, offset and source per band (js/views.js)
       classes: S.classes, unclear: S.unclear, note: S.note, seed: S.seed
-    };
+    }, PV.columns.config(S));                 // view_choice, esri_imagery: only when the coordinator turned them on (js/columns.js)
   }
   /* who made a project file and for whom: a file is for interpreters, made by a coordinator in a browser that keeps a random
      mark of its own (no personal data). Opened again in that browser, the file opens for its coordinator; anywhere else it
@@ -897,11 +1041,13 @@
     if (!pr || pr.kind !== 'point-verification-project') throw new Error('This is not a Point Verification project file.');
     S.project = pr; S.role = 'interp'; S.share = null;      // share: what a shared project came as (js/share.js), kept with its labels
     S.roles = pr.roles.slice(); S.views = pr.views.slice(); S.mags = pr.mags.slice(); S.chipPx = pr.chipPx || 160;
-    S.lo = pr.lo; S.hi = pr.hi; S.stretch = pr.stretch; S.stretchKey = stretchKeyFor(pr); S.stretchState = 'done';
+    S.lo = pr.lo; S.hi = pr.hi; S.stretch = PV.views.stretchIn(pr.stretch); S.stretchKey = stretchKeyFor(pr); S.stretchState = 'done';
+    S.typed = (pr.index_values && pr.index_values.typed) || null; S.typedOpen = false; S.idxUp = null; S.idxEarlier = (pr.index_values && pr.index_values.earlier) || null;
     S.classes = pr.classes.map((c) => (c.guide ? { name: c.name, key: c.key, guide: String(c.guide) } : { name: c.name, key: c.key })); S.unclear = pr.unclear; S.note = pr.note; S.seed = pr.seed;   // guide: the class description an AI interpreter reads (js/ai_ui.js)
     S.rasterCrs = pr.raster.crs; S.pointsCrs = pr.points.crs; S.swap = pr.points.swap; S.crsConfirmed = !!pr.points.crs;
     /* a project file of 0.1 has no such value: it labelled every point */
     S.spares = pr.points.spares === 'left out' ? 'out' : pr.points.spares === 'replace unclear' ? 'replace' : 'label';
+    Object.assign(S, PV.columns.read(pr));
     S.R = null; S.P = null; S.built = null; invalidateCheck();
   }
 
@@ -924,7 +1070,7 @@
     const moved = await migrateOldLabels();
     S.zooms = readJson(S.storeKey + ':zoom', {}) || {};
     const imp = mergeImport();
-    S.zoomPid = null;
+    S.zoomPid = null; S.colsPid = null; S.saw = new Map();
     reconcile();
     rebuildOrder();
     const first = S.order.findIndex((id) => !S.labels[id]);
@@ -1114,11 +1260,11 @@
     if (G.length) $('lcls').insertAdjacentHTML('afterend', '<details class="cguide" id="lguide"><summary>Class guide</summary><dl>' + G.map((c) => '<dt>' + esc(c.name) + '</dt><dd>' + esc(c.guide) + '</dd>').join('') + '</dl></details>');
   }
   /* choose rows = views (zoom levels across) or rows = zoom levels (views across), whichever gives larger chips */
-  function matrixLayout(nv) {
+  function matrixLayout(nv, plus) {                         // plus: room for the "+" that adds a view (js/columns.js)
     const m = document.querySelector('.matrix'), top = m.getBoundingClientRect().top + window.scrollY;
     const aw = m.clientWidth - 34, ah = Math.max(300, window.innerHeight - top - 70), nm = S.mags.length, gap = 6;
-    const a = Math.min((aw - 124 - gap * nm) / nm, (ah - 30 - gap * nv) / nv);
-    const b = Math.min((aw - 100 - gap * nv) / nv, (ah - 96 - gap * nm) / nm);
+    const a = Math.min((aw - 124 - gap * nm) / nm, (ah - 30 - (plus ? 44 : 0) - gap * nv) / nv);
+    const b = Math.min((aw - 100 - (plus ? 28 : 0) - gap * nv) / nv, (ah - 96 - gap * nm) / nm);
     const byView = a >= b;
     return { byView, labW: byView ? 124 : 100, cs: Math.max(nv >= 6 ? 88 : 96, Math.min(340, Math.floor(byView ? a : b))) };   // six views may go a little smaller, so they still fit 1024 px
   }
@@ -1127,13 +1273,15 @@
   window.addEventListener('resize', () => {
     clearTimeout(rsz);
     rsz = setTimeout(() => {
-      if (!($('s-label').classList.contains('on') && S.order.length)) return;
-      const pend = S.pend, note = $('lnote').value, ask = $('lconfirm').classList.contains('on'), foc = document.activeElement;
-      showPoint();
-      S.pend = pend; $('lnote').value = note; markSel();
-      if (ask && pend) { openConfirm(); if (foc && foc !== document.body && foc !== $('cfy') && foc.focus) foc.focus(); }
+      if ($('s-label').classList.contains('on') && S.order.length) redraw();
     }, 250);
   });
+  function redraw() {
+    const pend = S.pend, note = $('lnote').value, ask = $('lconfirm').classList.contains('on'), foc = document.activeElement;
+    showPoint();
+    S.pend = pend; $('lnote').value = note; markSel();
+    if (ask && pend) { openConfirm(); if (foc && foc !== document.body && foc !== $('cfy') && foc.focus) foc.focus(); }
+  }
   /* one chip of a point at one zoom level; kept for the last few points and levels */
   function loadChip(id, m) {
     const key = id + '|' + m;
@@ -1162,10 +1310,14 @@
   function drawHeads() {
     const byView = !!document.querySelector('#rows .colh');
     document.querySelectorAll('#rows [data-zh]').forEach((el) => (el.innerHTML = zoomHead(+el.dataset.zh, byView)));
-    const c = $('zcorner'); if (c) c.innerHTML = zoomed() ? '<button class="btn sm" id="zreset" title="Back to the zoom levels of the project">Reset zoom</button>' : '';
+    const c = $('zcorner'), z = zoomed(), v = PV.columns.changed(S);
+    if (c) c.innerHTML = z || v ? '<button class="btn sm" id="zreset" title="Back to the ' + (z && v ? 'views and zoom levels' : v ? 'views' : 'zoom levels') + ' of the project">' + (z && v ? 'Reset' : v ? 'Reset views' : 'Reset zoom') + '</button>' : '';
   }
   function drawChip(cv, chip) {
-    PV.views.render(cv, chip, PV.views.byKey(cv.dataset.v), S.roles, S.stretch, isND);
+    const drawn = PV.views.render(cv, chip, PV.views.byKey(cv.dataset.v), S.roles, S.stretch, isND, S.R);
+    /* an index view with pixels that have no value (black): beside its range, what the black is, only then */
+    const lab = drawn && drawn.noValue ? document.querySelector('#rows [data-val="' + cv.dataset.v + '"]') : null, rng = lab && lab.closest('.mlab').querySelector('.num.muted');
+    if (rng && !rng.querySelector('.noval')) rng.insertAdjacentHTML('beforeend', ' <span class="noval" title="' + esc(PV.views.blackText(PV.views.byKey(cv.dataset.v), S.roles, S.R)) + '"><i aria-hidden="true"></i>no value</span>');
     const box = cv.parentElement, ld = box.querySelector('.ld'), old = box.querySelector('svg');
     if (ld) ld.remove(); if (old) old.remove();
     box.insertAdjacentHTML('beforeend', crossSvg((100 * chip.cx) / chip.n, (100 * chip.cy) / chip.n));
@@ -1185,7 +1337,8 @@
   async function drawLevel(j) {
     const tok = showToken, id = S.order[S.I], m = S.zoom[j];
     drawHeads();
-    const cvs = Array.from(document.querySelectorAll('#rows canvas[data-j="' + j + '"]'));
+    const cvs = Array.from(document.querySelectorAll('#rows canvas[data-v][data-j="' + j + '"]'));
+    drawRef(j, m, tok);
     cvs.forEach((cv) => { cv.setAttribute('aria-label', PV.views.byKey(cv.dataset.v).name + ', ' + PV.magLabel(m)); if (!cv.parentElement.querySelector('.ld')) cv.parentElement.insertAdjacentHTML('beforeend', '<div class="ld">Loading…</div>'); });
     try {
       const chip = await loadChip(id, m);
@@ -1199,6 +1352,8 @@
   async function showPoint() {
     const tok = ++showToken, i = S.I, id = S.order[i], q = S.byId.get(id);
     if (S.zoomPid !== id) { S.zoom = S.mags.slice(); S.zoomPid = id; }      // a new point opens at the project's zoom levels
+    if (S.colsPid !== id) PV.columns.start(S, id);                          // and with its views (js/columns.js)
+    PV.columns.sawViews(S, id);
     const n = S.order.filter((k) => S.labels[k]).length;
     $('lpos').textContent = 'Point ' + (i + 1) + ' of ' + S.order.length;
     $('ldone').textContent = n + ' labelled';
@@ -1210,24 +1365,27 @@
     $('lnote').value = d ? d.note || '' : '';
     $('lstatus').className = 'status ' + (d ? 'done' : 'pend');
     $('lstatus').textContent = d ? 'Saved: ' + d.label + (d.confidence ? ', ' + d.confidence + ' confidence' : '') : 'Label pending';
-    const V = S.views.map(PV.views.byKey);
-    const L = matrixLayout(V.length);
-    const viewLab = (v) => '<div class="mlab"><b>' + esc(v.name) + viewHelp(v) + '</b><span class="num" data-val="' + v.k + '"></span>' + (v.ramp ? '<div class="ramp" style="background:' + PV.rampCss(v.ramp) + '"></div><span class="muted num">' + esc(PV.views.rangeText(v, S.roles, S.stretch, S.R)) + '</span>' : '') + '</div>';
+    const V = S.cols.map(PV.views.byKey), ref = PV.columns.refOn(S), plus = PV.columns.plus(S), nv = V.length + (ref ? 1 : 0);
+    const L = matrixLayout(nv, !!plus);
+    const viewLab = (v, k) => '<div class="mlab' + (v.k !== S.views[k] ? ' chg' : '') + '"><b>' + esc(v.name) + PV.columns.pick(S, k) + viewHelp(v) + '</b><span class="num" data-val="' + v.k + '"></span>' + (v.ramp ? '<div class="ramp" style="background:' + PV.rampCss(v.ramp) + '"></div><span class="muted num">' + esc(PV.views.rangeText(v, S.roles, S.stretch, S.R)) + '</span>' : '') + '</div>';
     const chipEl = (v, j) => '<div class="chip"><canvas data-v="' + v.k + '" data-j="' + j + '" aria-label="' + esc(v.name) + ', ' + PV.magLabel(S.zoom[j]) + '"></canvas><div class="ld">Loading…</div></div>';
+    const refEl = (j) => (ref ? '<div class="chip ref"><canvas data-ref="' + j + '" data-j="' + j + '" aria-label="' + PV.refImagery.NAME + ', ' + PV.magLabel(S.zoom[j]) + '"></canvas><div class="ld">Loading…</div></div>' : '');
     let g = '';
     if (L.byView) {
       g += '<div class="zcorner" id="zcorner"></div>' + S.zoom.map((m, j) => '<div class="colh zh" data-zh="' + j + '"></div>').join('');
-      V.forEach((v) => { g += viewLab(v) + S.zoom.map((m, j) => chipEl(v, j)).join(''); });
+      V.forEach((v, k) => { g += viewLab(v, k) + S.zoom.map((m, j) => chipEl(v, j)).join(''); });
+      if (ref) g += refLab() + S.zoom.map((m, j) => refEl(j)).join('');
+      if (plus) g += '<div class="addv">' + plus + '</div>';
     } else {
-      g += '<div class="zcorner" id="zcorner"></div>' + V.map(viewLab).join('');
-      S.zoom.forEach((m, j) => { g += '<div class="mlab zl zh" data-zh="' + j + '"></div>' + V.map((v) => chipEl(v, j)).join(''); });
+      g += '<div class="zcorner" id="zcorner"></div>' + V.map(viewLab).join('') + (ref ? refLab() : '') + (plus ? '<div class="addv">' + plus + '</div>' : '');
+      S.zoom.forEach((m, j) => { g += '<div class="mlab zl zh" data-zh="' + j + '"></div>' + V.map((v) => chipEl(v, j)).join('') + refEl(j) + (plus ? '<div></div>' : ''); });
     }
     const grid = $('rows');
     grid.style.setProperty('--cs', L.cs + 'px');
-    grid.style.gridTemplateColumns = L.labW + 'px repeat(' + (L.byView ? S.mags.length : V.length) + ', ' + L.cs + 'px)';
+    grid.style.gridTemplateColumns = L.labW + 'px repeat(' + (L.byView ? S.mags.length : nv) + ', ' + L.cs + 'px)' + (plus && !L.byView ? ' 22px' : '');
     grid.innerHTML = g;
     drawHeads();
-    $('vals').style.maxWidth = (L.labW + (L.byView ? S.mags.length : V.length) * (L.cs + 6)) + 'px';
+    $('vals').style.maxWidth = (L.labW + (L.byView ? S.mags.length : nv) * (L.cs + 6)) + 'px';
     const vals = q.vals;
     const shown = S.roles.map((r, b) => [r, b]).filter(([r]) => r !== 'Ignore');
     /* reflectance where the image states a scale and offset (satellite bands, Find imagery, a GeoTIFF with them), the names
@@ -1235,23 +1393,57 @@
     const sc = PV.views.bandScales(S.R), atPoint = (b) => PV.views.shownValue(S.R, b, vals[b]);
     const tip = (b) => (sc[b] && !isND(vals[b]) ? ' title="Stored ' + esc(PV.fmt(vals[b])) + ', scale ' + sc[b].scale + (sc[b].offset ? ', offset ' + sc[b].offset : '') + '"' : '');
     $('vals').innerHTML = '<span class="muted">At the point</span>' + shown.map(([r, b]) => '<span' + tip(b) + '>' + esc(PV.views.bandLabel(S.R, r, b)) + ' <b>' + (isND(vals[b]) ? 'NoData' : PV.fmt(atPoint(b))) + '</b></span>').join('');
-    /* the value of each view: a single band as in the line above; an index of bands stored with an offset says that it comes
-       from the stored values, and its tooltip gives the one from reflectance */
+    /* the value of each view: a single band as in the line above; an index is the number its image is drawn from: from
+       reflectance where the scale and offset of its bands are known (the tooltip names them), else from the values in the
+       file, which the heading says in two words when they are packed whole numbers */
     V.forEach((v) => {
       const el = document.querySelector('[data-val="' + v.k + '"]'); if (!el) return;
-      el.textContent = PV.views.valueText(v, vals, S.roles, isND, S.R); el.removeAttribute('title');
-      const x = PV.views.offsetOf(v, S.R, S.roles) ? PV.views.indexShown(v, vals, S.roles, isND, S.R) : NaN;
-      if (Number.isFinite(x)) { el.insertAdjacentHTML('beforeend', ' <span class="stored">(stored values)</span>'); el.title = 'Computed from the values as stored, like the image below. From the values at the point shown above it would be ' + PV.fmt(x) + '.'; }
+      const txt = PV.views.valueText(v, vals, S.roles, isND, S.R);
+      el.textContent = txt; el.removeAttribute('title');
+      if (!v.fn) return;
+      const h = PV.views.indexHow(v, S.roles, S.R);
+      if (/no value$/.test(txt)) el.title = PV.views.blackText(v, S.roles, S.R);
+      else if (h.packed) { el.insertAdjacentHTML('beforeend', ' <span class="stored">(file values)</span>'); el.title = 'Made from the values in the file: the image states no scale and offset.'; }
+      else if (h.how === 'reflectance') el.title = 'From reflectance: ' + PV.views.howText(v, S.roles, S.R).text + '.';
     });
+    if (ref) S.zoom.forEach((m, j) => drawRef(j, m, tok));
     try {
       const mags = S.zoom.slice(), chips = await loadPoint(i, mags);
       if (tok !== showToken) return;
-      document.querySelectorAll('#rows canvas').forEach((cv) => { const j = +cv.dataset.j; if (S.zoom[j] === mags[j]) drawChip(cv, chips[j]); });
+      document.querySelectorAll('#rows canvas[data-v]').forEach((cv) => { const j = +cv.dataset.j; if (S.zoom[j] === mags[j]) drawChip(cv, chips[j]); });
     } catch (e) {
       console.error(e);
-      document.querySelectorAll('#rows .ld').forEach((l) => (l.textContent = 'Read error'));
+      document.querySelectorAll('#rows .chip:not(.ref) .ld').forEach((l) => (l.textContent = 'Read error'));
     }
     if (i + 1 < S.order.length) loadPoint(i + 1).catch(() => {});
+  }
+  /* ---------------- the reference column (js/refimagery.js): never waited for, and never in the way of a label ---------------- */
+  function refLab() {
+    const d = PV.refImagery.day(PV.refImagery.imageDate(S.R));
+    return '<div class="mlab ref"><b>' + PV.refImagery.NAME + (PV.help ? PV.help.btn('views.esri') : '') + '</b><span class="num" id="refDate"></span>' + (d ? '<span class="muted num">Your image: ' + esc(d) + '</span>' : '') + '<span class="muted">' + PV.refImagery.POWERED + '</span></div>';
+  }
+  async function drawRef(j, m, tok) {
+    const cv = document.querySelector('#rows canvas[data-ref="' + j + '"]'); if (!cv) return;
+    const id = S.order[S.I], box = cv.parentElement, live = () => tok === showToken && S.zoom[j] === m && cv.isConnected;
+    cv.setAttribute('aria-label', PV.refImagery.NAME + ', ' + PV.magLabel(m));
+    if (!box.querySelector('.ld')) box.insertAdjacentHTML('beforeend', '<div class="ld">Loading…</div>');
+    let r = { ok: false }, chip = null;
+    try {
+      chip = await loadChip(id, m);
+      if (!live()) return;
+      const px = Math.max(160, Math.min(640, Math.round((box.clientWidth || 200) * (window.devicePixelRatio || 1))));
+      r = await PV.refImagery.draw({ R: S.R, tr: PV.crs.transformer(S.rasterCrs, PV.crs.fromEpsg(4326)), q: S.byId.get(id), chip, canvas: cv, side: px, live });
+    } catch (e) { console.warn('reference imagery', e); }
+    if (!live()) return;
+    const ld = box.querySelector('.ld'), old = box.querySelector('svg'), dt = $('refDate'); if (old) old.remove();
+    if (!r.ok) { if (ld) ld.textContent = navigator.onLine === false ? 'No connection' : 'Not available now'; if (dt && !dt.textContent) dt.textContent = 'not shown'; box.classList.add('off'); return; }
+    if (ld) ld.remove(); box.classList.remove('off');
+    box.insertAdjacentHTML('beforeend', crossSvg((100 * chip.cx) / chip.n, (100 * chip.cy) / chip.n));
+    const day = PV.refImagery.day(r.date), what = [day ? 'Captured ' + day : 'Capture date not known', r.res != null ? PV.fmt(r.res) + ' m pixels' : '', r.source].filter(Boolean).join(', ');
+    box.title = what;
+    PV.columns.sawRef(S, id, m, r);
+    /* the heading names the date of the finest imagery on screen; each image has its own in its tooltip */
+    const best = +((dt && dt.dataset.z) || -1); if (dt && (r.z >= best || !dt.dataset.z)) { dt.dataset.z = r.z; dt.textContent = day || 'date not known'; dt.title = what + (r.release ? '. ' + r.release : ''); }
   }
   function crossSvg(x, y) {
     const arm = (s, w) => '<path d="M' + x + ' ' + (y - 6) + 'V' + (y - 16) + 'M' + x + ' ' + (y + 6) + 'v10M' + (x - 6) + ' ' + y + 'H' + (x - 16) + 'M' + (x + 6) + ' ' + y + 'h10" stroke="' + s + '" stroke-width="' + w + '" vector-effect="non-scaling-stroke"/>';
@@ -1287,7 +1479,7 @@
   function saveLabel() {
     if (!S.pend || (!S.pend.c && !isUnclearLabel(S.pend.l))) return;
     const id = S.order[S.I];
-    S.labels[id] = { label: S.pend.l, confidence: isUnclearLabel(S.pend.l) ? '' : S.pend.c, note: S.note ? $('lnote').value.slice(0, 500) : '', ts: new Date().toISOString(), order: S.I + 1 };
+    S.labels[id] = { label: S.pend.l, confidence: isUnclearLabel(S.pend.l) ? '' : S.pend.c, note: S.note ? $('lnote').value.slice(0, 500) : '', ts: new Date().toISOString(), order: S.I + 1, ...PV.columns.labelFields(S, id, S.labels[id]) };   // the views on screen, only in a project that lets them change (js/columns.js)
     if (persist()) { $('lsaved').textContent = 'Saved in this browser'; setTimeout(() => ($('lsaved').textContent = ''), 1500); }
     const ev = reconcile();
     if (ev.length) { rebuildOrder(); S.I = Math.max(0, S.order.indexOf(id)); }
@@ -1328,8 +1520,10 @@
     $('rows').addEventListener('click', (e) => {
       const b = e.target.closest('[data-zj]');
       if (b) { zoomBy(+b.dataset.zj, +b.dataset.zd); return; }
-      if (e.target.closest('#zreset')) { S.mags.forEach((m, j) => zoomTo(j, m)); }
+      if (e.target.closest('#zreset')) { S.mags.forEach((m, j) => zoomTo(j, m)); if (PV.columns.changed(S)) { PV.columns.start(S, S.order[S.I]); redraw(); } }
     });
+    /* another view in a column, one more, or one less (js/columns.js) */
+    $('rows').addEventListener('change', (e) => { const s = e.target.closest('[data-col]'); if (!s) return; s.blur(); if (PV.columns.choose(S, s.dataset.col, s.value)) redraw(); });
     let wAcc = 0, wAt = 0;
     $('rows').addEventListener('wheel', (e) => {
       const cv = e.target.closest('.chip') && e.target.closest('.chip').querySelector('canvas');
@@ -1346,6 +1540,7 @@
     }, { passive: false });
     document.addEventListener('keydown', (e) => {
       if (!$('s-label').classList.contains('on')) return;
+      if (e.target.tagName === 'SELECT' && !PV.columns.leaveList(e)) return;   // an open list of views has its own keys (js/columns.js)
       if (e.target.tagName === 'TEXTAREA' || e.target.tagName === 'INPUT') { if (e.key === 'Escape') e.target.blur(); return; }
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const k = e.key.toLowerCase();
@@ -1370,11 +1565,12 @@
      preview: without the attr_ columns, for the screen (they can hold the group of a point) */
   function labelsCsv(preview) {
     const attrs = preview ? [] : S.P.fields.filter((f) => f !== S.P.idField);
-    const head = ['point_id', 'label', 'confidence', 'timestamp_utc', 'interpreter_id', 'order', 'note', 'x', 'y', 'crs', 'replaces', 'used'].concat(attrs.map((a) => 'attr_' + a));
+    const seen = PV.columns.csvHead(S);
+    const head = ['point_id', 'label', 'confidence', 'timestamp_utc', 'interpreter_id', 'order', 'note', 'x', 'y', 'crs', 'replaces', 'used'].concat(seen, attrs.map((a) => 'attr_' + a));
     const by = new Map(Array.from(activeRepl()).map(([p, sp]) => [sp, p]));
     const row = (id, ord, used) => {
       const d = S.labels[id] || {}, q = S.byId.get(id);
-      return [id, d.label || '', d.confidence || '', d.ts || '', S.interp.trim(), ord, d.note || '', q.p.x, q.p.y, PV.crs.label(S.pointsCrs), used ? by.get(id) || '' : '', used ? 1 : 0].concat(attrs.map((a) => q.p.attrs[a]));
+      return [id, d.label || '', d.confidence || '', d.ts || '', S.interp.trim(), ord, d.note || '', q.p.x, q.p.y, PV.crs.label(S.pointsCrs), used ? by.get(id) || '' : '', used ? 1 : 0].concat(PV.columns.csvCells(S, d, seen), attrs.map((a) => q.p.attrs[a]));
     };
     const rows = S.order.map((id, i) => row(id, i + 1, true)), inList = new Set(S.order), gone = [];
     /* a withdrawn spare point that was never labelled is left out, as in labels.not_used of the record */
@@ -1385,7 +1581,7 @@
   function recordJson() {
     const L = S.order.map((id) => S.labels[id]).filter(Boolean), mode = spareMode(), sp = spareIds(), act = activeRepl(), usedSp = new Set(act.values());
     const inList = new Set(S.order);
-    return JSON.stringify({
+    return JSON.stringify(Object.assign({
       kind: 'point-verification-record', app: PV.APP, version: PV.VERSION, exported: new Date().toISOString(),
       interpreter_id: S.interp.trim(), seed: S.seed, project: projectObject(),
       points: { total: S.built.pts.length, labelled_set: S.order.length, outside_raster: S.check.out, on_nodata: S.check.nodata, without_coordinates: S.built.bad,
@@ -1395,12 +1591,13 @@
       labels: { done: L.length, high: L.filter((d) => d.confidence === 'high').length, medium: L.filter((d) => d.confidence === 'medium').length, low: L.filter((d) => d.confidence === 'low').length,
         not_used: Object.keys(S.labels).filter((id) => !inList.has(id) && sp.has(id) && S.repl.log.some((e) => e.replaced_by === id)).length,
         unclear: L.filter((d) => isUnclearLabel(d.label)).length },
-      zoom: zoomRecord(),
+      zoom: zoomRecord()
+    }, PV.columns.record(S), {                // the views and the reference imagery on screen at each point, only where the project has them
       replacements: replacementList(),
       spares_exhausted: S.repl.log.filter((e) => e.event === 'no spare left').map((e) => ({ point_id: e.point_id, group: e.group, at_utc: e.at_utc })),
       unclear_without_spare: unclearWithoutSpare(),
       cite: PV.APP + ' ' + PV.VERSION + ', Remote Sensing & GIS research group, University of the Aegean. ' + PV.REPO
-    }, null, 2);
+    }), null, 2);
   }
   /* zoom in the record: the levels every point opened at, the steps allowed, and the points where the interpreter
      changed a level (number of changes per point) */
@@ -1596,20 +1793,21 @@
   /* the settings of a setup as one text, to tell whether anything changed. The stretch follows from them; the way a coordinate
      system was found (its source) is not a setting */
   const sigText = (r, p, spares) => JSON.stringify([r.fingerprint || '', p.sha256 || '', p.layer || '', p.idField == null ? '' : p.idField, p.csv || null, !!p.swap, spares || '',
-    S.roles, S.views, S.mags, S.chipPx, S.lo, S.hi, S.classes.map((c) => [c.name, c.key, c.guide || '']), !!S.unclear, !!S.note, S.seed, r.crs || null, p.crs || null], (k, v) => (k === 'source' ? undefined : v));
+    S.roles, S.views, S.mags, S.chipPx, S.lo, S.hi, S.classes.map((c) => [c.name, c.key, c.guide || '']), !!S.unclear, !!S.note, S.seed, r.crs || null, p.crs || null, S.typed ? [S.typed.scale, S.typed.offset] : null, !!S.viewsOpen, !!S.esri], (k, v) => (k === 'source' ? undefined : v));
   const setupSig = () => sigText(S.R ? { fingerprint: S.R.fingerprint, crs: S.rasterCrs } : {}, S.P ? { sha256: S.P.sha256, layer: S.P.layer, idField: S.P.idField, csv: S.P.csv, swap: S.swap, crs: S.pointsCrs } : {}, S.spares);
   /* the same for a saved project just taken in (applyProject), whose files are not open yet */
   const projectSetupSig = (pr) => sigText(pr.raster, pr.points, S.spares);
   /* the settings of the setup, in the shape of a project file; the raster and the points may not be open yet */
   function setupPr() {
     const R = S.R, P = S.P;
-    return {
+    return Object.assign({
       kind: 'point-verification-setup', version: PV.VERSION,
       raster: R ? Object.assign({ name: R.name, fingerprint: R.fingerprint, crs: S.rasterCrs, pixel: R.px }, R.source ? { content_sha256: R.contentSha, source: R.source } : {}, R.composite ? { composite: R.composite } : {}) : { name: '', fingerprint: null },
       points: P ? { name: P.name, format: P.format, sha256: P.sha256, layer: P.layer || null, idField: P.idField, csv: P.csv || null, crs: S.pointsCrs, swap: S.swap } : { name: '', sha256: null },
-      roles: S.roles.slice(), views: S.views.slice(), mags: S.mags.slice(), chipPx: S.chipPx, lo: S.lo, hi: S.hi, stretch: S.stretch && S.stretchKey === stretchKey() ? S.stretch : null,
+      roles: S.roles.slice(), views: S.views.slice(), mags: S.mags.slice(), chipPx: S.chipPx, lo: S.lo, hi: S.hi, stretch: S.stretch && S.stretchKey === stretchKey() ? PV.views.stretchOut(S.stretch, PV.views.valuesKey(R, S.roles)) : null,
+      index_values: R ? indexValues() : S.typed ? { key: '', typed: S.typed } : { key: '' },
       classes: S.classes.map((c) => Object.assign({}, c)), unclear: S.unclear, note: S.note, seed: S.seed
-    };
+    }, S.viewsOpen ? { view_choice: 'interpreter' } : {}, S.esri ? { esri_imagery: true } : {});
   }
   function saveSetup() {
     if (!SS || !(S.R || S.P) || (S.role === 'interp' && !S.project)) return;   // nothing open yet
@@ -1655,8 +1853,9 @@
       else {
         const pr = d.pr;
         Object.assign(S, { role: 'coord', project: null, roles: pr.roles.slice(), views: pr.views.slice(), mags: pr.mags.slice(), chipPx: pr.chipPx || 160, lo: pr.lo, hi: pr.hi,
-          stretch: null, stretchKey: '', stretchState: 'idle', classes: pr.classes.map((c) => Object.assign({}, c)), unclear: pr.unclear !== false, note: pr.note !== false, seed: pr.seed,
-          rasterCrs: null, pointsCrs: null, swap: false, crsConfirmed: false, R: null, P: null, built: null, spares: d.spares || null });
+          stretch: null, stretchKey: '', stretchState: 'idle', typed: (pr.index_values && pr.index_values.typed) || null, typedOpen: false, idxUp: null, idxEarlier: (pr.index_values && pr.index_values.earlier) || null,
+          classes: pr.classes.map((c) => Object.assign({}, c)), unclear: pr.unclear !== false, note: pr.note !== false, seed: pr.seed,
+          rasterCrs: null, pointsCrs: null, swap: false, crsConfirmed: false, R: null, P: null, built: null, spares: d.spares || null }, PV.columns.read(pr));
         invalidateCheck();
       }
       Object.assign(S, { viewsTouched: !!d.viewsTouched, interp: d.interp || '', handles: { raster: null, points: null }, rasterUrl: null, rasterErr: '', pointsErr: '',
@@ -1704,7 +1903,7 @@
     /* with a file open, the same setup goes on without the missing one (kept under its own id); with none, a new setup */
     if (S.R || S.P) { SETUP.id = RS.id; SETUP.kept = true; SETUP.h = {}; SETUP.done = ''; SS.claim(SPAGE, RS.id).then((mine) => { if (!mine) { SETUP.id = SS.newId(); saveSetupSoon(); } }); }
     else Object.assign(S, { role: 'coord', project: null, classes: [], unclear: true, note: true, views: [], viewsTouched: false, mags: [4, 1, 0.25], chipPx: 160, lo: 2, hi: 98,
-      stretch: null, stretchKey: '', stretchState: 'idle', seed: PV.newSeed(), interp: '', spares: null, rasterCrs: null, pointsCrs: null, crsConfirmed: false, swap: false, step: 0, visited: new Set([0]) });
+      stretch: null, stretchKey: '', stretchState: 'idle', typed: null, typedOpen: false, idxUp: null, idxEarlier: null, seed: PV.newSeed(), interp: '', spares: null, rasterCrs: null, pointsCrs: null, crsConfirmed: false, swap: false, step: 0, visited: new Set([0]) }, PV.columns.read(null));
     rerender();
   }
   /* every file of the setup is open: its step, and the check of the points where it can run */
@@ -1831,7 +2030,7 @@
       /* a coordinator without a project file gets a new random order on this computer; the record gives back the old one */
       const reseed = rec && S.role === 'coord' && Number.isFinite(+rec.seed) && +rec.seed !== S.seed;
       if (reseed) S.seed = +rec.seed;
-      const lab = rows.map((r) => ({ id: String(r.point_id), label: String(r.label).trim(), confidence: String(r.confidence || '').trim().toLowerCase(), note: String(r.note || ''), ts: String(r.timestamp_utc || ''), order: r.order === '' || r.order == null ? '' : +r.order || '' }));
+      const lab = rows.map((r) => ({ id: String(r.point_id), label: String(r.label).trim(), confidence: String(r.confidence || '').trim().toLowerCase(), note: String(r.note || ''), ts: String(r.timestamp_utc || ''), order: r.order === '' || r.order == null ? '' : +r.order || '', seen: PV.columns.fromCsv(r) }));
       /* the replacements by spare points: from the record when it is there, else from the replaces column */
       let log = [];
       if (rec && Array.isArray(rec.replacements)) {
@@ -1863,7 +2062,7 @@
     for (const r of I.rows) {
       const cur = S.labels[r.id];
       if (cur && (cur.ts || '') >= r.ts) { kept++; continue; }
-      S.labels[r.id] = { label: r.label, confidence: isUnclearLabel(r.label) ? '' : r.confidence, note: r.note, ts: r.ts || new Date().toISOString(), order: r.order };
+      S.labels[r.id] = { label: r.label, confidence: isUnclearLabel(r.label) ? '' : r.confidence, note: r.note, ts: r.ts || new Date().toISOString(), order: r.order, ...(r.seen || {}) };
       added++;
     }
     if (spareMode() === 'replace' && I.log.length && !S.repl.log.length) {
@@ -1883,7 +2082,7 @@
     if ($('aboutSrc')) { $('aboutSrc').href = PV.REPO; $('aboutBug').href = $('issue').href; $('aboutIdea').href = PV.REPO + '/issues/new?template=feature_request.yml'; }
     $('brand').onclick = () => go('start');
     document.querySelectorAll('[data-go]').forEach((b) => (b.onclick = () => go(b.dataset.go)));
-    $('pathCoord').onclick = () => { if (S.role === 'interp' || S.resume) newSetup(); S.role = 'coord'; S.project = null; S.spares = null; S.resume = null; S.step = 0; go('setup'); };
+    $('pathCoord').onclick = () => { if (S.role === 'interp' || S.resume) newSetup(); if (S.role === 'interp') Object.assign(S, PV.columns.read(null)); S.role = 'coord'; S.project = null; S.spares = null; S.resume = null; S.step = 0; go('setup'); };   // the two choices of step 5 are those of the project that was open, never of the next one
     $('projFile').onchange = async (e) => {
       const f = e.target.files[0]; if (!f) return;
       try { const pr = JSON.parse(await f.text()); openProjectFile(pr, !!(pr && pr.kind === 'point-verification-project' && ownProject(pr))); $('projErr').textContent = ''; }

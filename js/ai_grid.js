@@ -65,7 +65,7 @@
       const lines = wrap(ctx, v.name, LAB_W - 14, 4);
       lines.forEach((t, k) => ctx.fillText(t, 6, y0 + L.chip / 2 + (k - (lines.length - 1) / 2) * 18));
       chips.forEach((chip, j) => {
-        PV.views.render(tmp, chip, v, o.roles, o.stretch, o.isND);
+        PV.views.render(tmp, chip, v, o.roles, o.stretch, o.isND, o.R);   // the same index image a person sees: from reflectance where the image states its scale and offset
         const x0 = LAB_W + j * (L.chip + GAP);
         ctx.imageSmoothingEnabled = false;
         ctx.drawImage(tmp, 0, 0, chip.n, chip.n, x0, y0, L.chip, L.chip);
@@ -76,16 +76,20 @@
     return { b64: url.slice(url.indexOf(',') + 1), w: L.w, h: L.h, chip: L.chip, tokens: L.tokens };
   }
 
-  /* the values at the point for the AI interpreter */
-  /* R (optional): satellite bands added to an image (js/composite.js) are stored as the provider's digital numbers;
-     their scale and offset turn them into reflectance, the scale of the image's own bands (the same for a person). Other
-     bands go as stored, as the protocol says; since 0.4.6 the "At the point" line of a person also applies a scale and
-     offset that a whole image states (js/views.js, shownValue), which the AI requests do not yet do. */
+  /* the values at the point for the AI interpreter: what a person reads in the line "At the point" (js/views.js). A band
+     with the scale and offset the image states (reflectance, for an image of Find imagery, satellite bands added to an
+     image, a GeoTIFF with them, or the two numbers the coordinator typed), else as stored; under the name a person sees:
+     the role, and for a band without a role its name in the file. Without R (a caller that has no raster): as stored. */
+  const bandName = (R, r, b) => (R ? String(PV.views.bandLabel(R, r, b)).replace(/[\s,;:.]+/g, ' ').trim().slice(0, 40) || 'Band ' + (b + 1) : r === 'Other' ? 'Band ' + (b + 1) : r);
   function valuesText(roles, vals, isND, R) {
     const num = (x) => { const a = Math.abs(x); return a >= 1000 ? x.toFixed(1) : String(+x.toPrecision(5)); };
-    const val = (b) => (PV.composite && R ? PV.composite.shownValue(R, b, vals[b]) : vals[b]);
     return roles.map((r, b) => [r, b]).filter(([r]) => r !== 'Ignore')
-      .map(([r, b]) => (r === 'Other' ? 'Band ' + (b + 1) : r) + ' ' + (isND(vals[b]) ? 'NoData' : num(val(b)))).join(', ');
+      .map(([r, b]) => bandName(R, r, b) + ' ' + (isND(vals[b]) ? 'NoData' : num(R ? PV.views.shownValue(R, b, vals[b]) : vals[b]))).join(', ');
+  }
+  /* the index views of the project at the point, as a person reads them in the headings of the views ('' without one) */
+  function indexText(views, roles, vals, isND, R) {
+    const t = (views || []).map(PV.views.byKey).filter((V) => V && V.fn).map((V) => V.name.replace(/ \(.*\)$/, '') + ' ' + PV.views.valueText(V, vals, roles, isND, R));
+    return t.join(t.some((x) => x.includes(',')) ? '; ' : ', ');      // "NDVI water, no value; NDWI 0.31"
   }
 
   async function sha256b64(b64) {
@@ -94,5 +98,5 @@
     return PV.sha256(u.buffer);
   }
 
-  PV.aiGrid = { layout, build, valuesText, sha256b64, CHIP };
+  PV.aiGrid = { layout, build, valuesText, indexText, bandName, sha256b64, CHIP };
 })();
