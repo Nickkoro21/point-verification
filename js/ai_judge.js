@@ -75,6 +75,7 @@
     J.fileErr = '';
     for (const f of files) {
       try {
+        if (!f.size) throw new Error(PV.EMPTY);
         if (/\.json$/i.test(f.name)) {
           const o = JSON.parse(await f.text());
           const pr = o && o.kind === 'point-verification-project' ? o : o && o.kind === 'point-verification-record' && o.project ? o.project : null;

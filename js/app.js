@@ -18,7 +18,7 @@
     order: [], labels: {}, I: 0, storeKey: '', pend: null,
     mainIds: [], mainSet: new Set(), pools: new Map(), repl: { log: [] },
     zoom: [], zoomPid: null, zooms: {},                 // zoom levels of the point on screen, and zoom changes per point
-    viewsOpen: false, esri: false, cols: [], colsPid: null, saw: new Map(),   // js/columns.js: the views may change at a point, the Esri World Imagery column, the views of the point on screen, what was seen
+    viewsOpen: false, esri: false, esriTouched: false, cols: [], colsPid: null, saw: new Map(),   // js/columns.js: the views may change at a point, the Esri World Imagery column, the views of the point on screen, what was seen
     resume: null, handles: { raster: null, points: null }, rasterUrl: null,
     importLab: null, importErr: '', importMsg: '', importErrWho: '', importFiles: null, importAdded: 0
   };
@@ -764,6 +764,7 @@
         const used = new Set();
         S.roles = S.roles.map((r) => { if (r !== 'Other' && used.has(r)) return 'Other'; used.add(r); return r; });
         if (!S.viewsTouched) S.views = PV.views.defaults(S.roles);
+        if (!keep) PV.columns.startRef(S);
       }
       /* the same grid and pixels: the band roles, the coordinate system and the views chosen so far stay */
       if (keep && R.fingerprint === keep.fingerprint) { R.builtFrom = keep.name; R.builtSaved = keep.saved || ''; if (!pr) { S.roles = keep.roles; S.rasterCrs = keep.crs; S.views = keep.views; } }
@@ -997,7 +998,7 @@
       roles: S.roles, views: S.views, mags: S.mags, chipPx: S.chipPx, lo: S.lo, hi: S.hi, stretch: PV.views.stretchOut(S.stretch, PV.views.valuesKey(S.R, S.roles)),
       index_values: indexValues(),           // how the index views were made: scale, offset and source per band (js/views.js)
       classes: S.classes, unclear: S.unclear, note: S.note, seed: S.seed
-    }, PV.columns.config(S));                 // view_choice, esri_imagery: only when the coordinator turned them on (js/columns.js)
+    }, PV.columns.config(S));                 // view_choice, esri_imagery: only when they are on (js/columns.js)
   }
   /* who made a project file and for whom: a file is for interpreters, made by a coordinator in a browser that keeps a random
      mark of its own (no personal data). Opened again in that browser, the file opens for its coordinator; anywhere else it
@@ -1828,7 +1829,7 @@
     const R = S.R, P = S.P, pr = S.role === 'interp' ? S.project : null;
     const names = [P ? P.name : pr ? pr.points.name : '', R ? R.name : pr ? pr.raster.name : ''].filter(Boolean);
     const data = { v: 1, app_version: PV.VERSION, role: S.role, project: pr, pr: pr ? null : setupPr(), step: S.step, visited: Array.from(S.visited),
-      rasterUrl: urlKept(S.rasterUrl), rasterUrlCut: urlSecret(S.rasterUrl), builtFrom: (R && R.builtFrom) || null, builtSaved: (R && R.builtSaved) || null, crsConfirmed: !!S.crsConfirmed, viewsTouched: !!S.viewsTouched, spares: S.spares || null, interp: S.interp };
+      rasterUrl: urlKept(S.rasterUrl), rasterUrlCut: urlSecret(S.rasterUrl), builtFrom: (R && R.builtFrom) || null, builtSaved: (R && R.builtSaved) || null, crsConfirmed: !!S.crsConfirmed, viewsTouched: !!S.viewsTouched, esriTouched: !!S.esriTouched, spares: S.spares || null, interp: S.interp };
     if (!SS.put(SPAGE, { id: SETUP.id, updated: new Date().toISOString(), title: names.join(' on '), step: S.step, sub: S.role === 'interp' ? 'interpreter ' + (S.interp.trim() || 'not named yet') : '', data })) return;
     SETUP.kept = true;
     SS.claim(SPAGE, SETUP.id);                                // one tab per setup (js/session.js)
@@ -1865,7 +1866,7 @@
           rasterCrs: null, pointsCrs: null, swap: false, crsConfirmed: false, R: null, P: null, built: null, spares: d.spares || null }, PV.columns.read(pr));
         invalidateCheck();
       }
-      Object.assign(S, { viewsTouched: !!d.viewsTouched, interp: d.interp || '', handles: { raster: null, points: null }, rasterUrl: null, rasterErr: '', pointsErr: '',
+      Object.assign(S, { viewsTouched: !!d.viewsTouched, esriTouched: d.esriTouched !== false, interp: d.interp || '', handles: { raster: null, points: null }, rasterUrl: null, rasterErr: '', pointsErr: '',
         importLab: null, importErr: '', importMsg: '', importErrWho: '', importFiles: null });
       const RS = (S.resume = { setup: true, id: e.id, key: 'setup:' + e.id, project: d.role === 'interp' ? S.project : d.pr, data: d, n: 0, total: 0, url: d.rasterUrl || null, urlCut: !!d.rasterUrlCut, handles: null, msg: '', busy: '', ready: false, asking: false });
       S.step = RS.project.raster.fingerprint ? 0 : 2; S.visited = new Set([0, S.step]);
@@ -2007,6 +2008,7 @@
     S.importErr = ''; S.importMsg = ''; S.importLab = null; S.importErrWho = ''; S.importFiles = files;
     try {
       const csvF = files.find((f) => /\.(csv|txt)$/i.test(f.name)), recF = files.find((f) => /\.json$/i.test(f.name));
+      const none = files.find((f) => !f.size); if (none) throw new Error(none.name + ': ' + PV.EMPTY);
       if (!csvF) throw new Error(recF ? 'Add the labels file (*_labels.csv) too: the record alone holds no labels.' : 'Choose a labels file (*_labels.csv).');
       if (!S.P || !S.built) throw new Error('Open the points file in step 3 first.');
       if (S.classes.length < 2) throw new Error('Set the classes in step 5 first.');

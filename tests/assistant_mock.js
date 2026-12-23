@@ -122,6 +122,8 @@ async function ask(p, q, wait) {
   await p.$eval('#acIn', (e) => { e.value = ''; }); await p.type('#acIn', q); await p.keyboard.press('Enter');
   if (wait !== false) { await sleep(60); await idle(p); await sleep(60); }
 }
+/* the button of the open card, pressed like a user who has read it: a card does not take a click in its first moment */
+const agree = async (p) => { await sleep(700); await p.click('#acLog [data-acok]'); };
 const log = (p) => E(p, 'document.getElementById("acLog").innerText');
 function counter() {
   const c = { fails: 0, oks: 0 };
@@ -137,7 +139,7 @@ async function turn(p, m, uses, yes, q) {
   const n = m.bodies.length, cards = [], a = (yes || []).slice(); m.plan.push({ blocks: uses }, { blocks: [text('Done.')] });
   await ask(p, q || 'Please go on.', false); await sleep(80);
   for (let i = 0; i < 2400 && !(await E(p, '!PV.aiChat.busy()')); i++) {
-    if (await p.$('#acLog [data-acok]')) { cards.push(await E(p, () => { const c = document.querySelector('#acLog .aicard.acc'); return { title: c.querySelector('b').innerText, text: Array.from(c.querySelectorAll('p')).map((x) => x.innerText).join(' '), lines: Array.from(c.querySelectorAll('li')).map((x) => x.innerText), ok: c.querySelector('[data-acok]').innerText }; })); const y = a.shift(); await p.click(y ? '#acLog [data-acok]' : '#acLog [data-acno]'); await sleep(60); }
+    if (await p.$('#acLog [data-acok]')) { cards.push(await E(p, () => { const c = document.querySelector('#acLog .aicard.acc'); return { title: c.querySelector('b').innerText, text: Array.from(c.querySelectorAll('p')).map((x) => x.innerText).join(' '), lines: Array.from(c.querySelectorAll('li')).map((x) => x.innerText), ok: c.querySelector('[data-acok]').innerText }; })); const y = a.shift(); if (y) await agree(p); else await p.click('#acLog [data-acno]'); await sleep(60); }
     await sleep(40);
   }
   await idle(p); await sleep(60);
@@ -146,4 +148,4 @@ async function turn(p, m, uses, yes, q) {
   return { res, cards, went, n: m.bodies.length - n };
 }
 
-module.exports = { turn, ROOT, DEMO: ROOT + '/demo', KEY, CORS, MODELS, sleep, text, think, use, sse, tif, mock, pairs, extendsBody, E, W, idle, launch, url, connect, ask, log, counter, dir };
+module.exports = { turn, yes: agree, ROOT, DEMO: ROOT + '/demo', KEY, CORS, MODELS, sleep, text, think, use, sse, tif, mock, pairs, extendsBody, E, W, idle, launch, url, connect, ask, log, counter, dir };

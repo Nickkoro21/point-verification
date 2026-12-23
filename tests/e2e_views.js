@@ -135,7 +135,7 @@ async function handle(req) {
       console.log('1. nothing turned on');
       p = await coordinator();
       const s5 = await E(p, () => ({ open: document.getElementById('vopen').checked, esri: document.getElementById('vesri').checked, keys: Object.keys(PV._test.projectObject()) }));
-      check(!s5.open && !s5.esri && !s5.keys.includes('view_choice') && !s5.keys.includes('esri_imagery'), 'both choices of step 5 are off by default and leave nothing in the project file');
+      check(!s5.open && !s5.esri && !s5.keys.includes('view_choice') && !s5.keys.includes('esri_imagery'), 'a file of one\'s own: both choices of step 5 are off by default and leave nothing in the project file');
       mock.log.length = 0;
       await start(p, 'plain-01');
       const a = await E(p, () => ({ sel: document.querySelectorAll('#rows select').length, ref: document.querySelectorAll('#rows .ref').length, cols: PV.state.cols.join(), views: PV.state.views.join(), corner: document.getElementById('zcorner').innerHTML, plus: document.querySelectorAll('.addv').length }));

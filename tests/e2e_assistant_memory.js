@@ -2,7 +2,9 @@
 // Usage: node tests/e2e_assistant_memory.js      (needs puppeteer-core and Edge or Chrome)
 // For every body: each call has exactly one result, and the body begins with the bytes of the one before (the API refuses a
 // changed history). Then: three pages, a reload, a new conversation, go_to to another page (also when the user stays, without
-// a kept key, and when the page was left in the middle), a long conversation that is shortened, blocked storage, the key.
+// a kept key, and when the page was left in the middle), a long conversation that is shortened, blocked storage, the key,
+// and a page that the browser kept in memory and shows again with Back.
+const fs = require('fs'), http = require('http'), path = require('path');
 const T = require('./assistant_mock.js');
 const { E, W, sleep, use, text, think } = T;
 const C = T.counter(), check = C.check, SLOT = 'pv1:chat:project';
@@ -31,10 +33,10 @@ const C = T.counter(), check = C.check, SLOT = 'pv1:chat:project';
   check(last().messages.slice(-2)[0].content[0].name === 'read_page' && /sample\/3/.test(lastMsg().content[0].content), 'on another step the new state goes along');
   await go(p, 'label/1', 'Welcome to the labels.');
   check(await E(p, 'location.pathname.endsWith("sample.html")') && /another page/.test(await E(p, 'document.querySelector("#acLog .acc").innerText')), 'go_to another page asks first, and says that files may have to be opened again');
-  await p.click('#acLog [data-acok]'); await arrived(p, 'Welcome to the labels.');
+  await T.yes(p); await arrived(p, 'Welcome to the labels.');
   const s1 = await slot(p);
   check(await E(p, 'location.pathname.endsWith("index.html") && PV.assist.place() === "label/1" && !document.getElementById("aiDrawer").hidden') && /new page load/.test(lastMsg().content[0].content) && /label\/1/.test(lastMsg().content[0].content) && s1.pending === null, 'the next page opens on the step, answers the call with its own state, and the conversation goes on by itself');
-  await go(p, 'compare/2', 'Here are the labels files.'); await p.click('#acLog [data-acok]'); await arrived(p, 'Here are the labels files.');
+  await go(p, 'compare/2', 'Here are the labels files.'); await T.yes(p); await arrived(p, 'Here are the labels files.');
   check(await E(p, 'location.pathname.endsWith("compare.html") && PV.assist.place() === "compare/2"') && /Which design do I need/.test(await T.log(p)), 'the third page: the whole conversation is still on screen');
   check(chain(0), 'over the three pages each of the ' + m.bodies.length + ' bodies begins with the bytes of the one before, and each call has exactly one result');
 
@@ -55,7 +57,7 @@ const C = T.counter(), check = C.check, SLOT = 'pv1:chat:project';
   const n3 = m.bodies.length;
   await E(p, () => { window.onbeforeunload = (e) => { e.preventDefault(); return 'x'; }; });
   let asked = 0; m.dialog = (d) => { asked++; return d.type() === 'beforeunload' ? d.dismiss() : d.accept(); };
-  await go(p, 'label/3', 'You stayed.'); await p.click('#acLog [data-acok]'); await arrived(p, 'You stayed.');
+  await go(p, 'label/3', 'You stayed.'); await T.yes(p); await arrived(p, 'You stayed.');
   check(asked === 1 && /stayed on this page/.test(lastMsg().content[0].content) && (await slot(p)).pending === null && chain(n3 - 1), 'the page asked before it was left and the user stayed: the call gets that as its result');
   await E(p, () => { window.onbeforeunload = null; }); m.dialog = null;
   m.plan.push({ blocks: [text('One.')] }); await T.ask(p, 'One more');
@@ -83,7 +85,7 @@ const C = T.counter(), check = C.check, SLOT = 'pv1:chat:project';
   check(!(await E(p, 'PV.ai.hasKey()')) && /"\[?false|^\[false/.test(await kept()) && (await slot(p)).messages.length > 0 && await E(p, 'document.getElementById("aiAsk").hidden'), 'Forget key removes it; the conversation stays, without a question box');
   await p.click('#aiRemember'); await T.connect(p);
   check(await E(p, 'sessionStorage.getItem("pv1:ak") === null && PV.ai.assist.keep === false') && /Question number 9/.test(await T.log(p)), 'without "Remember" the key is in the memory of the page only, and the conversation is back');
-  await go(p, 'label/2', 'Never.'); m.plan.length = 0; await p.click('#acLog [data-acok]'); await W(p, 'location.pathname.endsWith("index.html") && window.PV && PV.assist && PV.assist.place() === "label/2" && document.getElementById("aiKey")', 20000); await sleep(200);
+  await go(p, 'label/2', 'Never.'); m.plan.length = 0; await T.yes(p); await W(p, 'location.pathname.endsWith("index.html") && window.PV && PV.assist && PV.assist.place() === "label/2" && document.getElementById("aiKey")', 20000); await sleep(200);
   check(await E(p, '!document.getElementById("aiDrawer").hidden && document.getElementById("aiRemember").checked === false'), 'then another page asks for the key again, and the choice is remembered');
   const n5 = m.bodies.length; m.plan.push({ blocks: [text('Here again.')] }); await T.connect(p); await arrived(p, 'Here again.');
   check(m.bodies.length === n5 + 1 && !T.pairs(last().messages).length && /label\/2/.test(lastMsg().content[0].content), 'after the key the answer goes on where it stopped');
@@ -95,6 +97,34 @@ const C = T.counter(), check = C.check, SLOT = 'pv1:chat:project';
   await T.connect(s); m.plan.push({ blocks: [text('Works.')] }, { blocks: [text('Works again.')] }); const n6 = m.bodies.length; await T.ask(s, 'One'); await T.ask(s, 'Two');
   const ls = await T.log(s);
   check(/Works again\./.test(ls) && ls.split('does not keep the conversation').length === 2 && T.extendsBody(m.bodies[n6], m.bodies[n6 + 1]), 'storage blocked: the conversation works in the page, and one line says that it is not kept');
+
+  {   /* ---------- 7. storage that fills up later ---------- */
+  const z = await open('sample.html'); await T.connect(z); await T.ask(z, 'Kept question');
+  await E(z, () => { const set = Storage.prototype.setItem; Storage.prototype.setItem = function (k, v) { if (/^pv1:chat/.test(k)) throw new DOMException('full', 'QuotaExceededError'); return set.call(this, k, v); }; });
+  m.plan.push({ in: 900000, blocks: [text('A dear answer.')] }); await T.ask(z, 'Lost question'); const slot7 = await E(z, "sessionStorage.getItem('pv1:chat:project')");
+  await z.reload(); await sleep(400);
+  check(slot7 === null && await E(z, 'PV.aiChat._test.chats.project.log.length === 0 && PV.aiChat._test.chats.project.spent === 0'), 'storage full in the middle of a conversation: the older state is taken away and does not come back with less spent'); await z.close();
+
+  /* ---------- 8. Back to a page that the browser kept in memory ---------- */
+  const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' }, srv = http.createServer((a, b) => fs.readFile(T.ROOT + '/' + decodeURIComponent(a.url.split(/[?#]/)[0]).slice(1), (e, d) => { b.writeHead(e ? 404 : 200, { 'content-type': MIME[path.extname(a.url.split(/[?#]/)[0])] || 'application/octet-stream' }); b.end(e ? '' : d); }));
+  await new Promise((ok) => srv.listen(0, '127.0.0.1', ok)); const U = 'http://127.0.0.1:' + srv.address().port + '/', answer = m.answer; m.answer = (r) => (r.url().startsWith(U) ? r.continue() : answer(r));
+  const k = await m.attach(await browser.newPage()); await k.evaluateOnNewDocument(() => { localStorage.setItem('pv1:basemap', 'none'); window.addEventListener('pageshow', (e) => { window.__kept = e.persisted; }); });
+  const slotK = () => E(k, "JSON.parse(sessionStorage.getItem('pv1:chat:project'))"), chat = () => E(k, '(() => { const c = PV.aiChat._test.chats.project; return { n: c.messages.length, spent: c.spent }; })()');
+  await k.goto(U + 'index.html'); await T.connect(k); await T.ask(k, 'Question on the first page'); await k.goto(U + 'sample.html'); await W(k, 'PV.ai.connected()', 15000); await T.ask(k, 'Question on the second page'); const c8 = await chat();
+  await k.goBack(); await sleep(600); const kept = await E(k, 'window.__kept'), back = await chat();
+  check(kept === true, 'the browser shows the first page again from memory (without that this part proves nothing)');
+  check(/second page/.test(await T.log(k)) && back.n === c8.n && back.spent === c8.spent, 'it takes the conversation as it is now: ' + back.n + ' messages, ' + back.spent + ' USD');
+  await T.ask(k, 'Third question'); const s8 = JSON.stringify(await slotK());
+  check(/second page/.test(m.raw[m.raw.length - 1]) && /second page/.test(s8) && /Third question/.test(s8) && (await chat()).spent > c8.spent, 'and goes on from there: nothing said on the other page is lost, in the request or in the storage');
+  m.plan.push({ blocks: [use('go_to', { place: 'sample/1' })] }, { blocks: [text('On the sample page now.')] }); await T.ask(k, 'Go to sample', false); await k.waitForSelector('#acLog [data-acok]'); await Promise.all([k.waitForNavigation(), T.yes(k)]); await W(k, 'window.PV && PV.aiChat && !PV.aiChat.busy() && !PV.aiChat.pending()', 15000); await sleep(300);
+  let n8 = m.bodies.length; await k.goBack(); await sleep(5500);
+  check(await E(k, 'window.__kept') === true && m.bodies.length === n8 && !(await E(k, 'PV.aiChat.busy()')) && /On the sample page now/.test(await T.log(k)), 'Back after the assistant opened another page: the page that waited there asks nothing by itself (' + (m.bodies.length - n8) + ' requests)');
+  await T.ask(k, 'And now?'); check(m.bodies.length === n8 + 1 && !T.pairs(m.bodies[n8].messages).length, 'the next question is one request, with every call answered');
+  /* a card open, and an answer on its way, when the page is left */
+  m.plan.push({ blocks: [use('go_to', { place: 'compare/1' })] }); await T.ask(k, 'Open compare', false); await k.waitForSelector('#acLog [data-acok]'); const b8 = await slotK(); await k.goto(U + 'compare.html'); await sleep(300); await k.goBack(); await sleep(800);
+  const a8 = await slotK(); check(await E(k, 'window.__kept') === true && !(await E(k, 'PV.aiChat.busy()')) && !(await k.$('#acLog [data-acok]')) && a8.messages.length === b8.messages.length && a8.spent === b8.spent, 'a page left with a card open: the turn is over when it comes back, and it writes nothing old into the storage'); m.plan.length = 0;
+  n8 = m.bodies.length; await T.ask(k, 'Still there?'); check(m.bodies.length === n8 + 1 && !T.pairs(m.bodies[n8].messages).length, 'and the conversation goes on');
+  await k.close(); srv.close(); }
 
   check(!m.bodies.some((b) => T.pairs(b.messages).length), 'all ' + m.bodies.length + ' bodies: every call has exactly one result');
   check(!m.raw.some((x) => x.includes(T.KEY)) && !m.say.some((x) => x.includes(T.KEY)), 'the key is in no body and in no message of the console');

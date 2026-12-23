@@ -479,11 +479,13 @@
     inp.files = dt.files;
     inp.dispatchEvent(new Event('change', { bubbles: true }));
   }
+  const handleAt = async (p) => { const i = p.indexOf('/'); return (await subdir(p.slice(0, i))).getFileHandle(p.slice(i + 1)); };
+  const fileAt = async (p) => (await handleAt(p)).getFile();
   async function openOffer(id, paths) {
     const inp = $(id), cfg = INPUTS[id]; if (!inp || !cfg || inp.disabled) return false;
     const items = [];
     try {
-      for (const p of paths) { const i = p.indexOf('/'), h = await (await subdir(p.slice(0, i))).getFileHandle(p.slice(i + 1)); items.push({ file: await h.getFile(), handle: h }); }
+      for (const p of paths) { const h = await handleAt(p); items.push({ file: await h.getFile(), handle: h }); }
     } catch (e) { console.warn('work folder', e); cache.clear(); decorateSoon(); PV.toast('That file is no longer in the work folder.', 4000); return false; }
     deliver($(id) || inp, items);
     return true;
@@ -634,5 +636,5 @@
   })();
 
   PV.workfolder = { can: () => CAN, active: () => ST.state !== 'none', state: () => ST.state, name: () => ST.name, role: () => ST.role, ready: () => ST.ready,
-    save, writeBlob, writeNew, dirFor, fits, names, fresh, make, take, giveBack, lost: () => setGone(true), unlock, forget, choose, list, found, openOffer, pathsOf, readmeText, keyOf, nameIn, numbered, NAMES, DIRS, ROLES, README, INPUTS, NOFOLDER, _ST: ST, _UI: UI, _decorate: decorate };
+    save, writeBlob, writeNew, dirFor, fits, names, fresh, make, take, giveBack, lost: () => setGone(true), unlock, forget, choose, list, found, openOffer, fileAt, pathsOf, readmeText, keyOf, nameIn, numbered, NAMES, DIRS, ROLES, README, INPUTS, NOFOLDER, _ST: ST, _UI: UI, _decorate: decorate };
 })();

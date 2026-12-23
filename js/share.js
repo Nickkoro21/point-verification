@@ -549,7 +549,7 @@
       H.applyProject(j.project);
       Object.assign(S, { role: 'coord', project: null, roles: [], classes: [], unclear: true, note: true, views: [], viewsTouched: false, mags: [4, 1, 0.25], chipPx: 160, lo: 2, hi: 98, stretch: null, stretchKey: '', stretchState: 'idle',
         seed: PV.newSeed(), interp: '', spares: null, rasterCrs: null, pointsCrs: null, crsConfirmed: false, swap: false, step: 0, visited: new Set([0]), share: null,
-        typed: null, typedOpen: false, idxUp: null, idxEarlier: null, viewsOpen: false, esri: false });
+        typed: null, typedOpen: false, idxUp: null, idxEarlier: null, viewsOpen: false, esri: false, esriTouched: false });
       H.newSetup();
     }
     H.go('start');

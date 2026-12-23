@@ -6,7 +6,8 @@
    column views_seen of the labels file, and views_seen in the record. The AI interpreter always gets the views of the
    project.
    The second thing kept here is the reference column (js/refimagery.js): esri_imagery in the project file, and per label
-   whether it was on screen, with the capture dates.
+   whether it was on screen, with the capture dates. It is on from the start for an image of "Find imagery" and off for a
+   file of the user, until the user ticks or unticks it, or a project or saved setup says it: then it stays (esriTouched).
    A project without these two keys (every project of before 0.5.0) behaves, and is written, exactly as before. When a choice
    is turned off after labels were made, the labels file and the record still say what those labels were made with. */
 (function () {
@@ -19,7 +20,9 @@
   const refOn = (S) => !!(S.esri && RI() && RI().usable(S.R, S.rasterCrs));
   const maxViews = (S) => PV.views.MAX - (refOn(S) ? 1 : 0);   // the reference column takes one of the six places
   const config = (S) => Object.assign({}, S.viewsOpen ? { view_choice: 'interpreter' } : {}, refOn(S) ? { esri_imagery: true } : {});
-  const read = (pr) => ({ viewsOpen: !!(pr && pr.view_choice === 'interpreter'), esri: !!(pr && pr.esri_imagery) });
+  const read = (pr) => ({ viewsOpen: !!(pr && pr.view_choice === 'interpreter'), esri: !!(pr && pr.esri_imagery), esriTouched: !!pr });
+  /* another image was opened: the column as it starts with it, where nobody has chosen yet and one of the places is free */
+  function startRef(S) { if (!S.esriTouched) S.esri = !!(S.R && S.R.source) && S.views.length < PV.views.MAX && RI().usable(S.R, S.rasterCrs); }
   /* step 5, under the list of the views */
   function setupHtml(S) {
     const hb = (id) => (PV.help ? PV.help.btn(id) : ''), can = RI() && RI().usable(S.R, S.rasterCrs);
@@ -31,7 +34,7 @@
     if (a) a.onchange = () => { S.viewsOpen = a.checked; changed(); };
     if (b) b.onchange = () => {
       if (b.checked && S.views.length >= PV.views.MAX) { b.checked = false; PV.toast('The extra column takes one of the ' + PV.views.MAX + ' places. Untick a view first.', 4000); return; }
-      S.esri = b.checked; changed();
+      S.esri = b.checked; S.esriTouched = true; changed();
     };
   }
 
@@ -126,5 +129,5 @@
     return out;
   }
 
-  PV.columns = { refOn, maxViews, config, read, setupHtml, wireSetup, start, changed, canAdd, pick, plus, leaveList, choose, sawViews, sawRef, labelFields, csvHead, csvCells, fromCsv, record, isAI };
+  PV.columns = { refOn, startRef, maxViews, config, read, setupHtml, wireSetup, start, changed, canAdd, pick, plus, leaveList, choose, sawViews, sawRef, labelFields, csvHead, csvCells, fromCsv, record, isAI };
 })();

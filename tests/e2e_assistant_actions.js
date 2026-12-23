@@ -60,7 +60,7 @@ const C = T.counter(), check = C.check, DIR = T.dir('assistant_actions');
   m.plan.push({ blocks: [use('press', { id: 'draw.run' })] }, { blocks: [text('Drawn.')] }); await T.ask(p, 'Draw', false); await W(p, 'document.querySelector("#acLog [data-acok]")'); await shot(p, '2_card');
   await E(p, () => { const b = document.querySelector('#acLog [data-acok]'); b.click(); b.dispatchEvent(new MouseEvent('click', { bubbles: true })); }); await sleep(400);
   check(await E(p, 'PV.smpState.draw.state') !== 'done' && !!(await p.$('#acLog [data-acok]')), 'a click made by a script does nothing');
-  await p.click('#acLog [data-acok]'); await T.idle(p); await sleep(100);
+  await T.yes(p); await T.idle(p); await sleep(100);
   const drawn = JSON.parse(m.bodies[m.bodies.length - 1].messages.slice(-1)[0].content[0].content);
   check(await E(p, 'PV.smpState.draw.state') === 'done' && /done|drawn/.test(JSON.stringify(drawn.page.data.draw)), 'the click of the user draws, and the result waits for the end: ' + JSON.stringify(drawn.page.data.draw).slice(0, 120));
   check(/^Draw 300 points in 8 classes with seed \d+\? Done\.$/m.test(await T.log(p)) && !(await p.$('#acLog .aicard')), 'an answered card is one quiet line');
@@ -92,7 +92,7 @@ const C = T.counter(), check = C.check, DIR = T.dir('assistant_actions');
   p.close(); p = await open('sample.html'); await T.connect(p); await file(p, '#mfile', 'worldcover_2021_v200_lesvos_demo.tif'); await W(p, 'PV.smpState.areaState === "done"'); await step(p, 5);
   m.plan.push({ blocks: [use('press', { id: 'draw.run' })] }, { blocks: [text('NEVER SHOWN')] }); let n = m.bodies.length; await T.ask(p, 'Draw', false); await W(p, 'document.querySelector("#acLog [data-acok]")'); await p.click('#acSend'); await T.idle(p); await sleep(200);
   check(!(await p.$('#acLog [data-acok]')) && m.bodies.length === n + 1 && await E(p, 'PV.smpState.draw.state') !== 'done', 'Stop closes the card, nothing is drawn, nothing more is sent'); m.plan.length = 0;
-  m.plan.push({ blocks: [use('press', { id: 'draw.run' })] }, { blocks: [text('Then not.')] }); await T.ask(p, 'Draw', false); await W(p, 'document.querySelector("#acLog [data-acok]")'); await step(p, 1); await p.click('#acLog [data-acok]').catch(() => {}); await T.idle(p); await sleep(200);
+  m.plan.push({ blocks: [use('press', { id: 'draw.run' })] }, { blocks: [text('Then not.')] }); await T.ask(p, 'Draw', false); await W(p, 'document.querySelector("#acLog [data-acok]")'); await step(p, 1); await T.yes(p).catch(() => {}); await T.idle(p); await sleep(200);
   check(await E(p, 'PV.smpState.draw.state') !== 'done', 'the user has gone to another step: the click on the old card draws nothing'); m.plan.length = 0; await p.close();
 
   /* ---------- 6. Label points ---------- */

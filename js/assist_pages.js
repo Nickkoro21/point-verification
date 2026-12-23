@@ -16,6 +16,7 @@
        auto    of a field that the page fills by itself until a number is typed: the button that goes back to that
        point   of a control for the user alone: shows it in another way than a ring around it
        link    () => the address the card must show in full
+       reads   (file) => what a file is, and takes  (kind) => what it would replace: for a button whose files are of several kinds
      The way a class was found may say why it asks (cls.why): what is cleared or replaced.
    A control that is not in a table does not exist for the assistant. NOT_FOR lists the others, with the reason.
 
@@ -35,42 +36,54 @@
   const nameOf = (get) => () => { const x = get(); return x ? x.name : ''; };
   /* a change that clears something the user already made asks first */
   const saves = (t) => () => (/^(Download|Print|Save)/.test(t) ? t : 'Save: ' + t);
-  const why = (fn, text) => Object.assign(fn, { why: text });
-  const drawn = why(() => (smp().draw.state === 'done' ? 'ask' : 'now'), () => 'The sample that is drawn is cleared.');
-  const labelled = why(() => (Object.keys(lab().labels || {}).length ? 'ask' : 'now'), () => 'Points are labelled already.');
-  const filled = (get) => why(() => (get() ? 'ask' : 'now'), () => { const x = get(); return x && x.name ? 'It takes the place of "' + x.name + '".' : 'It takes the place of the one that is open.'; });
+  const why = (fn, text) => Object.assign(fn, { why: text }), told = (l) => l.map((f) => f()).filter(Boolean).join(' ');
+  const loses = (...l) => why(() => (told(l) ? 'ask' : 'now'), () => told(l));       // each gives a sentence, or '' when nothing is lost
+  const always = (...l) => why(() => 'ask', () => told(l));
+  const isDrawn = () => (smp().draw.state === 'done' ? 'The sample that is drawn is cleared.' : ''), isLabelled = () => (Object.keys(lab().labels || {}).length ? 'Points are labelled already.' : '');
+  const takes = (get) => () => { const x = get(); return !x ? '' : x.name ? 'It takes the place of "' + x.name + '".' : 'It takes the place of the one that is open.'; };
+  const drawn = loses(isDrawn), labelled = loses(isLabelled), filled = (get) => loses(takes(get));
+  const madeNames = () => (smp().classes.some((c) => c.nameSrc === 'user' || c.nameSrc === 'list') ? 'Names that were typed or came from a list are replaced.' : '');
+  const typedNames = (codes) => () => (codes().some((c) => cmp().nameSrc[c] === 'user') ? 'Names that were typed are replaced.' : '');
+  const matched = () => (Object.keys(cmp().nameSrc).length || Object.keys(cmp().mapping).length ? 'The names and the matching of the map classes start again.' : '');
+  /* rows that the page sorts again or takes away: a key that stays with the row itself for as long as the page is open */
+  const keyOf = new WeakMap(); let made = 0;
+  const rowKey = (x) => { if (!keyOf.has(x)) keyOf.set(x, String(made++)); return keyOf.get(x); };
+  const rowsOf = (get) => ({ keys: (a) => () => attrs(a)().map((i) => get()[+i]).filter(Boolean).map(rowKey), el: (a) => (k) => '[' + a + '="' + get().findIndex((x) => rowKey(x) === k) + '"]', get: (k) => get().find((x) => rowKey(x) === k) });
+  const classes = rowsOf(() => lab().classes), people = rowsOf(() => cmp().labels);
   const set = (what) => (v) => 'Set ' + what + ' to ' + v;
   const tick = (what) => (v) => (v === 'on' ? 'Tick ' : 'Untick ') + '"' + what + '"';
 
   /* ---------------- Design a sample ---------------- */
-  const crs = (id, step, k, label, o) => [
-    press(id + '.change', step, '[data-chg="' + k + '"]', label + ': change', Object.assign({ when: 'the file is open' }, o)),
-    field(id, step, '#in-' + k, label, Object.assign({ when: 'Change was pressed', says: set('the coordinate system') }, o)),
-    press(id + '.apply', step, '#ap-' + k, label + ': apply', Object.assign({ when: 'Change was pressed', cls: 'ask', says: () => 'Use this coordinate system' }, o))];
+  const crs = (id, step, k, label, ...lost) => [
+    press(id + '.change', step, '[data-chg="' + k + '"]', label + ': change', { when: 'the file is open' }),
+    field(id, step, '#in-' + k, label, { when: 'Change was pressed', says: set('the coordinate system') }),
+    press(id + '.apply', step, '#ap-' + k, label + ': apply', { when: 'Change was pressed', cls: always(...lost), says: () => 'Use this coordinate system' })];
+  /* opening the panel brings polygons drawn earlier back as the area of interest */
+  const drawnBefore = () => { const D = smp().drawn; return !D.open && D.polys.length > 0 && !(smp().aoi && smp().aoi.drawn); };
   const SAMPLE = [
-    file('map.file', 'sample/1', '#mfile', 'Classified map', { cls: filled(() => smp().map), value: nameOf(() => smp().map), says: (v) => 'Open the map ' + v }),
+    file('map.file', 'sample/1', '#mfile', 'Classified map', { cls: loses(takes(() => smp().map), isDrawn), value: nameOf(() => smp().map), says: (v) => 'Open the map ' + v }),
     field('map.layer', 'sample/1', '#mlayer', 'Layer', { cls: drawn, when: 'the file has several layers', says: set('the layer') }),
     field('map.field', 'sample/1', '#mfield', 'Class field', { cls: drawn, when: 'the map is made of polygons', says: set('the class field') }),
-    ...crs('map.crs', 'sample/1', 'm1', 'Coordinate system of the map'),
+    ...crs('map.crs', 'sample/1', 'm1', 'Coordinate system of the map', isDrawn),
     press('map.ready', 'sample/1', '#lcOpen', 'Use a ready land cover map', { when: 'no ready map is loading' }),
     field('map.ready.source', 'sample/1', '#lcSrc', 'Ready map', { when: 'the ready maps are open', says: set('the ready map') }),
     field('map.ready.area', 'sample/1', 'input[name="lcArea"]', 'Area of the ready map', { when: 'the ready maps are open' }),
     file('map.ready.areafile', 'sample/1', '#lcFile', 'Area from a file', { when: 'the ready maps are open and the area is a file', value: () => '' }),
     press('map.ready.draw', 'sample/1', '#lcDraw', 'Draw the area', { cls: 'person', when: 'the ready maps are open and the area is drawn' }),
-    press('map.ready.get', 'sample/1', '#lcGet', 'Get the map', { cls: 'ask', when: 'the ready maps are open', says: () => 'Download this map for your area' + (smp().map ? '. It takes the place of the map that is open' : '') }),
+    press('map.ready.get', 'sample/1', '#lcGet', 'Get the map', { cls: always(takes(() => smp().map), isDrawn), when: 'the ready maps are open', says: () => 'Download this map for your area' }),
     press('map.ready.close', 'sample/1', '#lcClose', 'Close the ready maps', { when: 'the ready maps are open' }),
-    file('area.file', 'sample/2', '#afile', 'Area of interest', { cls: filled(() => smp().aoi), value: nameOf(() => smp().aoi), when: 'no polygons are being drawn', says: (v) => 'Use the area of interest ' + v }),
-    press('area.remove', 'sample/2', '#arem', 'Remove the area of interest', { cls: 'ask', when: 'an area of interest is open', says: () => 'Remove the area of interest' }),
-    ...crs('area.crs', 'sample/2', 'a1', 'Coordinate system of the area'),
-    press('area.draw', 'sample/2', '#adOpen', 'Draw polygons on the map', { when: 'the map is open' }),
+    file('area.file', 'sample/2', '#afile', 'Area of interest', { cls: loses(takes(() => smp().aoi), isDrawn), value: nameOf(() => smp().aoi), when: 'no polygons are being drawn', says: (v) => 'Use the area of interest ' + v }),
+    press('area.remove', 'sample/2', '#arem', 'Remove the area of interest', { cls: always(isDrawn), when: 'an area of interest is open', says: () => 'Remove the area of interest' }),
+    ...crs('area.crs', 'sample/2', 'a1', 'Coordinate system of the area', isDrawn),
+    press('area.draw', 'sample/2', '#adOpen', 'Draw polygons on the map', { cls: loses(() => (drawnBefore() ? told([takes(() => smp().aoi), isDrawn]) : '')), when: 'the map is open', says: () => 'Use the polygons drawn earlier as the area' }),
     field('area.name', 'sample/2', by('data-adname'), 'Name of a polygon', { keys: attrs('data-adname'), when: 'a polygon is drawn', says: set('the name of the polygon') }),
     field('area.note', 'sample/2', by('data-adnote'), 'Note of a polygon', { keys: attrs('data-adnote'), when: 'a polygon is drawn', says: set('the note of the polygon') }),
     press('area.save', 'sample/2', '#adSave', 'Save the polygons', { cls: 'ask', when: 'a polygon is drawn', says: () => 'Save the polygons as a file' }),
     field('class.include', 'sample/3', by('data-inc'), 'Class in the sample', { keys: attrs('data-inc'), cls: drawn, when: 'the class areas are measured', says: (v) => (v === 'on' ? 'Take the class into the sample' : 'Leave the class out of the sample') }),
     field('class.name', 'sample/3', by('data-name'), 'Class name', { keys: attrs('data-name'), cls: drawn, when: 'the class areas are measured', says: set('the class name') }),
     field('class.colour', 'sample/3', by('data-col'), 'Class colour', { keys: attrs('data-col'), when: 'the class areas are measured', says: set('the colour') }),
-    press('class.preset', 'sample/3', '#preset', 'Names of ESA WorldCover', { cls: drawn, when: 'the class areas are measured', says: () => 'Use the class names of ESA WorldCover' }),
-    file('class.file', 'sample/3', '#clfile', 'Names from a class list', { cls: drawn, when: 'the class areas are measured', value: () => (smp().classList ? smp().classList.file : ''), says: (v) => 'Take the class names from ' + v }),
+    press('class.preset', 'sample/3', '#preset', 'Names of ESA WorldCover', { cls: loses(isDrawn, madeNames), when: 'the class areas are measured', says: () => 'Use the class names of ESA WorldCover' }),
+    file('class.file', 'sample/3', '#clfile', 'Names from a class list', { cls: loses(isDrawn, madeNames), when: 'the class areas are measured', value: () => (smp().classList ? smp().classList.file : ''), says: (v) => 'Take the class names from ' + v }),
     field('design.type', 'sample/4', 'input[name="dtype"]', 'Design', { cls: drawn, when: 'the class areas are measured', says: set('the design') }),
     field('design.alloc', 'sample/4', '#alloc', 'Allocation', { cls: drawn, info: 'design.alloc', when: 'the design is stratified', says: set('the allocation') }),
     field('design.minper', 'sample/4', '#mper', 'At least this many points per class', { cls: drawn, auto: 'design.minper.auto', info: 'design.minper', when: 'the allocation is Compromise', says: set('the smallest number of points per class') }),
@@ -105,7 +118,7 @@
     file('project.file', 'start', '#projFile', 'Project file you were given', { cls: 'ask', value: () => '', says: (v) => ['Open the project ' + v, 'With a project of somebody else you go on as an interpreter.'] }),
     file('raster.file', 'label/1', '#rfile', 'Raster', { see: 'both', cls: filled(() => lab().R), value: nameOf(() => lab().R), says: (v) => 'Open the raster ' + v }),
     field('raster.url', 'label/1', '#rurl', 'Address of a Cloud-Optimised GeoTIFF', { says: set('the address') }),
-    press('raster.url.open', 'label/1', '#rurlgo', 'Open the address', { cls: 'ask', says: () => 'Open this address', link: () => document.getElementById('rurl').value.trim() }),
+    press('raster.url.open', 'label/1', '#rurlgo', 'Open the address', { cls: always(takes(() => lab().R)), says: () => 'Open this address', link: () => document.getElementById('rurl').value.trim() }),
     ...crs('raster.crs', 'label/1', 'r', 'Coordinate system of the raster'),
     press('image.search', 'label/1', '#stacOpen', 'Find free satellite imagery', { when: 'the setup is made by the coordinator' }),
     ...[['area', 'input[name="stacArea"]', 'Area of the search'], ['source', '#stacSrc', 'Image source'], ['from', '#stacFrom', 'From date'], ['to', '#stacTo', 'To date'], ['cloud', '#stacCloud', 'Clouds at most'], ['sort', '#stacSort', 'Sort the images']]
@@ -114,7 +127,7 @@
     press('image.pick', 'label/1', by('data-k'), 'Image', { keys: () => Array.from(document.querySelectorAll('main .scard[data-k]')).map((e) => e.dataset.k), when: 'images were found' }),
     field('image.band', 'label/1', by('data-b'), 'Band of the image', { keys: attrs('data-b'), when: 'an image is chosen' }),
     field('image.pixel', 'label/1', '#stacPx', 'Pixel size', { when: 'an image is chosen', says: set('the pixel size') }),
-    press('image.use', 'label/1', '#stacUse', 'Use this image', { cls: 'ask', when: 'an image is chosen', says: () => 'Download this image for your area and use it' }),
+    press('image.use', 'label/1', '#stacUse', 'Use this image', { cls: always(takes(() => lab().R)), when: 'an image is chosen', says: () => 'Download this image for your area and use it' }),
     press('image.add', 'label/1', '#stacAdd', 'Add these bands to my image', { cls: 'ask', when: 'an image is chosen and a raster of yours is open', says: () => 'Download these bands and add them to your image' }),
     press('image.close', 'label/1', '#stacClose', 'Close the image search', { when: 'the image search is open' }),
     press('elevation.open', 'label/1', '#elvOpen', 'Add elevation', { when: 'an image of Find imagery is open' }),
@@ -141,11 +154,11 @@
     press('points.crs.change', 'label/3', '[data-chg="p"]', 'Change the coordinate system of the points', { see: 'both', cls: 'person', when: 'the system is set' }),
     press('points.crs.change4', 'label/4', '[data-chg="p4"]', 'Change the coordinate system of the points', { cls: 'person', when: 'the points are placed' }),
     field('points.swap', 'label/4', '#swap', 'Swap x and y', { cls: labelled, when: 'the points are placed', says: tick('Swap x and y') }),
-    field('class.name', 'label/5', by('data-cn'), 'Class name', { keys: attrs('data-cn'), cls: labelled, says: set('the class name'), when: 'a class is in the list' }),
-    field('class.key', 'label/5', by('data-ck'), 'Key of a class', { keys: attrs('data-ck'), cls: labelled, says: set('the key'), when: 'a class is in the list' }),
-    press('class.remove', 'label/5', by('data-cx'), 'Remove a class', { keys: attrs('data-cx'), cls: labelled, says: () => 'Remove the class', when: 'a class is in the list' }),
+    field('class.name', 'label/5', classes.el('data-cn'), 'Class name', { keys: classes.keys('data-cn'), cls: labelled, says: set('the class name'), when: 'a class is in the list' }),
+    field('class.key', 'label/5', classes.el('data-ck'), 'Key of a class', { keys: classes.keys('data-ck'), cls: labelled, says: set('the key'), when: 'a class is in the list' }),
+    press('class.remove', 'label/5', classes.el('data-cx'), 'Remove a class', { keys: classes.keys('data-cx'), cls: always(isLabelled), says: (k) => { const n = PV.assist.clean((classes.get(k) || {}).name || '', 40); return [n ? 'Remove the class "' + n + '"' : 'Remove the class without a name']; }, when: 'a class is in the list' }),
     press('class.add', 'label/5', '#cadd', 'Add a class', { cls: labelled }),
-    file('class.file', 'label/5', '#cfile', 'Class list', { cls: () => (lab().classes.length ? 'ask' : 'now'), value: () => '', says: (v) => 'Take the classes from ' + v }),
+    file('class.file', 'label/5', '#cfile', 'Class list', { cls: loses(isLabelled, () => (lab().classes.some((c) => c.name) ? 'It takes the place of the list that is there.' : '')), value: () => '', says: (v) => 'Take the classes from ' + v }),
     field('class.unclear', 'label/5', '#cunc', 'Offer "Unclear"', { cls: labelled, says: tick('Unclear') }),
     field('class.note', 'label/5', '#cnote', 'Let interpreters write a note', { says: tick('Note') }),
     field('view', 'label/5', (k) => 'input[data-v="' + CSS.escape(k) + '"]', 'View', { keys: () => Array.from(document.querySelectorAll('main input[data-v]')).map((e) => e.dataset.v), infoKey: (k) => 'view.' + k, says: (v) => (v === 'on' ? 'Show the view' : 'Hide the view'), when: 'a raster is open' }),
@@ -168,20 +181,27 @@
   ];
 
   /* ---------------- Compare and report ---------------- */
+  /* a sampling record or the full points of a sample among the labels files, as js/compare.js tells them apart; '' for any other file */
+  async function samplingFile(file) {
+    if (file.size > 5e7) return '';
+    const t = (await file.text()).replace(/^\uFEFF/, ''), pts = (l) => (l.includes('stratum_code') && l.includes('point_id') && !l.includes('label') ? 'points' : '');
+    if (!/\.(geo)?json$/i.test(file.name)) return pts(t.slice(0, 4000).split(/\r?\n/)[0].split(/[,;\t]/).map((x) => x.replace(/"/g, '').trim()));
+    try { const o = JSON.parse(t), f = o && o.type === 'FeatureCollection' && (o.features || [])[0]; return o && o.kind === 'point-verification-sampling' ? 'record' : f && f.properties ? pts(Object.keys(f.properties)) : ''; } catch (e) { return ''; }
+  }
   const COMPARE = [
     file('map.file', 'compare/1', '#mfile', 'Classified map', { cls: filled(() => cmp().map), value: nameOf(() => cmp().map), says: (v) => 'Open the map ' + v }),
-    field('map.layer', 'compare/1', '#mlayer', 'Layer', { cls: 'ask', when: 'the file has several layers', says: set('the layer') }),
-    field('map.field', 'compare/1', '#mfield', 'Class field', { cls: 'ask', when: 'the map is made of polygons', says: set('the class field') }),
+    field('map.layer', 'compare/1', '#mlayer', 'Layer', { cls: always(matched), when: 'the file has several layers', says: set('the layer') }),
+    field('map.field', 'compare/1', '#mfield', 'Class field', { cls: always(matched), when: 'the map is made of polygons', says: set('the class field') }),
     ...crs('map.crs', 'compare/1', 'm1', 'Coordinate system of the map'),
     press('map.ready.load', 'compare/1', '#lcLoadGo', 'Load the map of the sampling record', { cls: 'ask', when: 'the sampling record used a ready map', says: () => 'Download the map of the sampling record' }),
-    file('labels.add', 'compare/2', '#lfile', 'Labels and records', { value: () => cmp().labels.map((L) => L.name).join(', '), says: (v) => 'Open ' + v }),
-    press('labels.remove', 'compare/2', by('data-rm'), 'Remove an interpreter', { keys: attrs('data-rm'), cls: 'ask', when: 'labels are open', says: (k) => 'Remove the labels of ' + PV.assist.clean((cmp().labels[+k] || {}).interp || 'this interpreter', 40) }),
+    file('labels.add', 'compare/2', '#lfile', 'Labels and records', { value: () => cmp().labels.map((L) => L.name).join(', '), says: (v) => 'Open ' + v, reads: samplingFile, takes: (kind) => (kind === 'record' ? told([takes(() => cmp().sampling), () => (cmp().design ? 'The design of step 5 is set from it.' : '')]) : kind === 'points' ? takes(() => cmp().samplingPts)() : '') }),
+    press('labels.remove', 'compare/2', people.el('data-rm'), 'Remove an interpreter', { keys: people.keys('data-rm'), cls: 'ask', when: 'labels are open', says: (k) => ['Remove the labels of ' + PV.assist.clean((people.get(k) || {}).interp || 'this interpreter', 40)] }),
     press('sampling.remove', 'compare/2', by('data-rmsamp'), 'Remove the sampling record or its points', { keys: attrs('data-rmsamp'), cls: 'ask', when: 'a sampling record is open', says: () => 'Remove the sampling file' }),
     field('labels.swap', 'compare/2', '#pswap', 'Swap x and y', { cls: 'ask', when: 'labels are open', says: tick('Swap x and y') }),
     ...crs('labels.crs', 'compare/2', 'p2', 'Coordinate system of the points'),
     press('disagreements.open', 'compare/2', '[data-resolve]', 'Resolve disagreements', { when: 'interpreters disagree' }),
-    press('mapping.recorded', 'compare/4', '#recnames', 'Names of the sampling record', { when: 'the sampling record names the classes' }),
-    press('mapping.preset', 'compare/4', '#wcpreset', 'Names of ESA WorldCover', { when: 'the map class is read at the points' }),
+    press('mapping.recorded', 'compare/4', '#recnames', 'Names of the sampling record', { cls: loses(typedNames(() => ((cmp().sampling || { obj: {} }).obj.strata || []).map((t) => String(t.code)))), when: 'the sampling record names the classes', says: () => 'Use the class names of the sampling record' }),
+    press('mapping.preset', 'compare/4', '#wcpreset', 'Names of ESA WorldCover', { cls: loses(typedNames(() => Object.keys(PV.mapclass.WORLDCOVER))), when: 'the map class is read at the points', says: () => 'Use the class names of ESA WorldCover' }),
     field('mapping.name', 'compare/4', by('data-nm'), 'Name of a map class', { keys: attrs('data-nm'), when: 'the map class is read at the points', says: set('the name of the map class') }),
     field('mapping.to', 'compare/4', by('data-map'), 'Reference class for a map class', { keys: attrs('data-map'), when: 'the map class is read at the points', says: set('the reference class') }),
     press('mapping.confirm', 'compare/4', '#confirmMap', 'Confirm the mapping', { cls: 'person', when: 'the map class is read at the points' }),
@@ -246,7 +266,7 @@
     o.classes = S.classes.slice(0, MAX_ROWS).map((c) => ({ name: c.name, key: c.key, description: c.guide || undefined }));
     o.unclear_offered = S.unclear;
     const found = PV.stacpanel && PV.stacpanel.results(12); if (found) o.images_found = found;
-    o.views = S.views.map(viewName); o.zoom_levels = S.mags.map((m) => PV.magLabel(m)); o.stretch_percent = [S.lo, S.hi];
+    o.views = S.views.map(viewName); o.esri_column = PV.columns.refOn(S) ? 'on' : 'off'; o.zoom_levels = S.mags.map((m) => PV.magLabel(m)); o.stretch_percent = [S.lo, S.hi];
     o.seed = S.seed; o.interpreter_id = S.interp || 'not typed yet';
     if (PV.aiInterp) { const st = PV.aiInterp.state(), c = PV.aiInterp.counts(); if (st.phase !== 'idle' || c.allDone) o.ai_labelling = { phase: st.phase, labelled: c.allDone || 0, points: c.all || 0, spent_usd: r(st.cost || 0) }; }
     return o;

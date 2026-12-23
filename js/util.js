@@ -217,12 +217,14 @@
   /* A file just copied in Windows can have a size of 0 for the browser until something has opened it: choosing it again
      reads it. Every file button of the pages is served here: a file that is chosen or dropped is seen before the page sees
      it, and an empty one goes no further. PV.emptyFile(files, inp) is for the ways that end in no such event (the file
-     window of the browser, js/session.js and js/app.js, and the work folder): true when a file is empty and the user was told.
+     window of the browser, js/session.js and js/app.js, and the work folder): true when the file is empty and the user was
+     told. A button for one file takes the first, so only that one counts; of several files the good ones open, and the page
+     names an empty one among them.
      The line stands under the file button; on the cards of the start page it is a short message. */
   PV.EMPTY = 'The browser sees this file as empty. Choose it again.';
   PV.emptyFile = function (files, inp) {
     document.querySelectorAll('[data-emptyfile]').forEach((e) => e.remove());
-    const l = Array.from(files || []); if (!l.some((f) => f && f.size === 0)) return false;
+    const l = Array.from(files || []).slice(0, inp && inp.multiple ? undefined : 1); if (!l.length || !l.every((f) => f && f.size === 0)) return false;
     const lab = inp && (inp.closest('label') || (inp.id && document.querySelector('label[for="' + inp.id + '"]')));
     const at = inp && (inp.closest('.drop') || (lab && !lab.matches('.path') && (lab.closest('.row, p, .or') || lab)));
     if (inp) inp.value = '';

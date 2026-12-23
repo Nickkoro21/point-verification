@@ -4,14 +4,15 @@
    goes in as if it was chosen. Only controls of the tables in js/assist_pages.js exist here. Who acts is decided when the
    action is about to run, from the table and the state of the page, never by the model:
      now     at once; for fields the line in the conversation has "Undo"
-     ask     a card first. Its button is a real click of the user, and the control of the page is pressed inside that click
+     ask     a card first. Its button is a real click of the user, and the control of the page is pressed inside that click.
+             At the click the card is written once more: when the page has changed and it would say something else, nothing is done
      person  the user alone: the control is brought into view with a ring around it
    The words on a card come from the tables and the page. Text of files and of the assistant stands in quotes and is cut.
    After an action the page is left to finish (settle), then the result tells what changed. In the labelling conversation a
    result holds fixed words only.
 
    Each function gets the kind of the conversation, its input and io, the conversation's side (js/ai_chat.js):
-     io.ask(card)   shows a card { title, text, lines, ok, onOk } and gives true or false
+     io.ask(card)   shows a card { title, text, lines, ok, onOk } and gives true or false. onOk may refuse the click: false
      io.stopped()   the user pressed Stop
      io.wait()      the page needs a while
      io.keep        what lasts as long as the conversation: allowNames, pictures; io.files the names given by find_files
@@ -26,7 +27,7 @@
   const quote = (s, n) => '"' + A.clean(s, n || 60) + '"';
   const say = (o) => JSON.stringify(A.tidy(o));
   const lower = (s) => String(s).trim().toLowerCase();
-  const NO = 'The user chose not to.', LATER = 'The page is still at work and goes on by itself. Read the page again later.';
+  const NO = 'The user chose not to.', LATER = 'The page is still at work and goes on by itself. Read the page again later.', CHANGED = 'The page changed while the card was open, so nothing was done. Read the page again.';
 
   /* ---------------- finding a control ---------------- */
   const sees = (e, k) => (k === 'blind' ? e.see !== 'project' : e.see !== 'blind');
@@ -42,10 +43,18 @@
   /* a button by the words on it, for the lines of the conversation */
   const shownName = (f) => { const t = A.clean(f.els[0].textContent || '', 60); return f.entry.kind === 'press' && t.length > 2 ? t : labelOf(f); };
   const whyOf = (e) => (typeof e.cls === 'function' && e.cls.why && e.cls() === 'ask' ? e.cls.why() : '');
-  /* what a card says about an action: a title, and maybe a line under it */
+  /* what a card says about an action: a title, and maybe sentences under it */
   function words(f, v) {
     const e = f.entry, s = e.says ? e.says(v == null && f.key !== '' ? f.key : v) : labelOf(f), p = Array.isArray(s) ? s : String(s).split(/\. (.*)/s);
-    return { title: p[0], text: [p[1] || '', whyOf(e)].filter(Boolean).map((x) => x.replace(/\.?$/, '.')).join(' ') };
+    const under = [p[1] || '', whyOf(e)].filter(Boolean).map((x) => x.replace(/\.?$/, '.'));
+    return { title: p[0], under, text: under.join(' ') };
+  }
+  /* a card, and its action inside the click. make() writes the card from the page as it is, null when its control is gone.
+     Gives null when the action was done, else the result to give back */
+  async function sure(io, make, o, act) {
+    const c = make(), was = JSON.stringify(c); let same = true; if (!c) return { error: CHANGED };
+    const ok = await io.ask(Object.assign({}, c, o, { onOk: () => { same = JSON.stringify(make()) === was; if (same && act) act(); return same; } }));
+    return ok ? null : same ? { text: NO } : { error: CHANGED };
   }
 
   /* ---------------- after an action ---------------- */
@@ -137,14 +146,14 @@
   const line = (f, v) => labelOf(f) + ': ' + plain(f, v);
 
   const setFields = (k, input, io) => keepFocus(async () => {
-    const L = input.changes, at = A.place(), was = snap(k), b = before(k), out = [], done = [];
+    const L = input.changes, at = A.place(), was = new Map(), is = new Map(), b = before(k), out = [], done = [], onCard = new Set();
     if (!L.length) return { error: 'No field was named.' };
     if (L.length > MAX_CHANGES) return { error: 'At most ' + MAX_CHANGES + ' fields in one call.' };
-    let yes = false, no = false, late = '';
+    let no = '', late = '';
     const told = (id, o) => out.push(Object.assign({ id: A.clean(id, 80) }, o));
     for (let i = 0; i < L.length; i++) {
       const id = L[i].id;
-      if (no || io.stopped()) { told(id, { result: no ? NO : 'not done: the user pressed Stop' }); continue; }
+      if (no || io.stopped()) { told(id, { result: no || 'not done: the user pressed Stop' }); continue; }
       if (A.kind() !== k || A.place() !== at) { told(id, { result: 'not done: the page changed' }); continue; }
       let f = get(id, k);
       if (f.error) { told(id, { result: f.error }); continue; }
@@ -155,31 +164,35 @@
       if (x.error) { told(id, { result: k === 'blind' ? 'This value does not fit' : x.error }); continue; }
       const old = now(f);
       if (alike(old, x.v)) { told(id, { result: 'It has this value already' }); continue; }
-      if (A.classOf(f.entry) === 'ask' && !yes) {
-        /* one card for this field and all that follow */
-        const rest = L.slice(i).map((c) => { const g = get(c.id, k); return g.error || g.entry.kind !== 'field' ? null : [g, fit(g, c.value)]; }).filter((q) => q && !q[1].error);
-        const w = words(f, f.els[0].type === 'checkbox' ? x.v : quote(plain(f, x.v), 80));
-        yes = await io.ask(rest.length > 1 ? { title: 'Change ' + rest.length + ' fields?', text: Array.from(new Set(rest.map((q) => (A.classOf(q[0].entry) === 'ask' ? whyOf(q[0].entry) : '')).filter(Boolean))).join(' '), lines: rest.map((q) => line(q[0], q[1].v)), ok: 'Change' } : { title: w.title + '?', text: w.text, ok: 'Change' });
-        if (!yes) { no = true; told(id, { result: NO }); continue; }
+      if (A.classOf(f.entry) === 'ask' && !onCard.has(f.id + '=' + x.v)) {
+        /* one card for this field and all that follow. The yes covers what stands on it and nothing else */
+        const rest = () => L.slice(i).map((c) => {
+          const g = get(c.id, k); if (g.error || g.entry.kind !== 'field' || A.classOf(g.entry) === 'person' || A.isOff(g)) return null;
+          const y = fit(g, c.value); return y.error || alike(now(g), y.v) ? null : { g, v: y.v, w: words(g, g.els[0].type === 'checkbox' ? y.v : quote(plain(g, y.v), 80)) };
+        }).filter(Boolean);
+        const R = rest(), q = await sure(io, () => { const l = rest(); return !l.length ? null : l.length > 1 ? { title: 'Change ' + l.length + ' fields?', text: Array.from(new Set(l.flatMap((y) => y.w.under))).join(' '), lines: l.map((y) => line(y.g, y.v)) } : { title: l[0].w.title + '?', text: l[0].w.text }; }, { ok: 'Change' });
+        if (q) { no = q.text || q.error; told(id, { result: no }); continue; }
+        R.forEach((y) => onCard.add(y.g.id + '=' + y.v));
         f = get(id, k); if (f.error) { told(id, { result: f.error }); continue; }
       }
-      const lab = labelOf(f); put(f, x.v); late = (await settle(io)) || late;
+      const lab = labelOf(f), card = onCard.has(f.id + '=' + x.v), s0 = card ? null : snap(k); put(f, x.v); late = (await settle(io)) || late;
+      /* for Undo: what this field changed, itself and in others. A field of the card has none: the user said yes to it */
+      if (!card && A.kind() === k) snap(k).forEach((z, q) => { const a = s0.get(q); if (a && (a.v !== z.v || a.own !== z.own)) { if (!was.has(q)) was.set(q, a); is.set(q, z); } });
       const g = A.kind() === k ? get(id, k) : { error: 1 }, v = g.error ? x.v : now(g);
-      done.push({ id, label: lab, to: v, text: lab + ': ' + (g.error ? A.clean(v, 80) : plain(g, v)) });
+      done.push({ id, card, text: lab + ': ' + (g.error ? A.clean(v, 80) : plain(g, v)) });
       told(id, k === 'blind' ? { result: 'set' } : { from: old, to: v, result: alike(v, x.v) ? 'set' : 'The page did not take this value as it is' });
     }
     if (A.kind() !== k) return { moved: true };
     const f1 = done.length && get(done[0].id, k); if (f1 && !f1.error) ring(done.map((d) => get(d.id, k)).filter((f) => !f.error).flatMap((f) => (f.els[0].type === 'radio' ? f.els.filter((x) => x.checked) : [f.els[0]])), 1600);
     const n = news(k, b), r = { text: k === 'blind' ? JSON.stringify(A.blind({ results: out, checks_changed: n.checks_changed })) : say(Object.assign({ results: out }, n, late ? { note: LATER } : {})) };
-    if (!done.length) return r;
-    const lines = done.map((d) => d.text);
-    if (!yes) { r.did = lines.length === 1 ? 'Set ' + lines[0] : { title: 'Set ' + lines.length + ' fields', lines }; r.undo = undoOf(k, at, was, done); }
+    const own = done.filter((d) => !d.card), lines = own.map((d) => d.text); if (!own.length) return r;
+    r.did = lines.length === 1 ? 'Set ' + lines[0] : { title: 'Set ' + lines.length + ' fields', lines }; r.undo = undoOf(k, at, was, is, own);
     return r;
   });
   /* sets back what one call changed, and what the page changed because of it. A field that has another value by now was
      changed again by somebody: it stays. Gives the line that the conversation then shows */
-  function undoOf(k, at, was, done) {
-    const is = snap(k), page = A.page();
+  function undoOf(k, at, was, is, done) {
+    const page = A.page();
     return () => keepFocus(async () => {
       const io = { stopped: () => false, wait: () => {} };
       if (A.page() !== page || A.kind() !== k) return '';
@@ -213,21 +226,19 @@
     if (cls === 'ask') {
       if (e.link && !/^https?:\/\/[^\s]+$/i.test(url)) return { error: 'There is no web address in the field.' };
       if (url.length > MAX_ADDRESS) return { error: 'This address is too long to show. The user presses the button on the page.' };
-      const w = words(f);
-      let same = false;
-      const ok = await io.ask({ title: w.title + '?', text: url || w.text, onOk: () => {      // the step may have been drawn again while the card was open: the control as it is now
-        const g = get(input.id, k), c = !g.error && g.els.find((x) => !x.disabled); same = !!c && !A.isOff(g) && (!e.link || e.link() === url); if (same) c.click();
-      } });
-      if (!ok) return { text: NO };
-      if (!same) return { error: 'The page changed while the card was open, so nothing was done.' };
+      const button = () => { const g = get(input.id, k); return !g.error && !A.isOff(g) && g.els.find((x) => !x.disabled) && g; };      // the step may have been drawn again while the card was open: the control as it is now
+      const q = await sure(io, () => { const g = button(), w = g && words(g), u = g && e.link ? e.link() : ''; return !g ? null : u && w.text ? { title: w.title + '?', text: w.text, lines: [u] } : { title: w.title + '?', text: u || w.text }; }, {}, () => button().els.find((x) => !x.disabled).click());
+      if (q) return q;
     } else el.click();
     const late = await settle(io); if (A.kind() !== k) return { moved: true, did: cls === 'ask' ? '' : did };
     return Object.assign(after(k, b, late ? { note: LATER } : {}), cls === 'ask' ? {} : { did });
   });
   /* a file button: the window of the browser opens inside the click on the card */
   async function chooseFile(k, f, io) {
-    const b = before(k), p0 = pageText(k), inp = f.els[0], lab = inp.closest('label') || (inp.id && document.querySelector('label[for="' + inp.id + '"]'));
-    if (!(await io.ask({ title: labelOf(f) + ': choose the file', text: whyOf(f.entry), ok: 'Choose file', no: 'Cancelled.', done: 'The file window was opened.', onOk: () => (lab || inp).click() }))) return { text: NO };
+    const b = before(k), p0 = pageText(k), field = () => { const g = get(f.id, k); return g.error || A.isOff(g) ? null : g; };
+    const q = await sure(io, () => { const g = field(); return g && { title: labelOf(g) + ': choose the file', text: whyOf(g.entry) }; }, { ok: 'Choose file', no: 'Cancelled.', done: 'The file window was opened.' },
+      () => { const inp = field().els[0]; (inp.closest('label') || (inp.id && document.querySelector('label[for="' + inp.id + '"]')) || inp).click(); });
+    if (q) return q;
     /* over when the page has changed and is calm. The window closed without a file: the page has the focus again and stays as it is */
     for (let idle = 0; idle < 30;) {
       await nap(100); if (io.stopped()) return { error: 'The user pressed Stop.' };
@@ -280,9 +291,12 @@
     const paths = known(io, input.field, input.name), f = q.f;
     if (!paths) return { error: 'find_files has not given this name for this control. Call it first.' };
     if (A.isOff(f)) return { error: 'It is locked now.' };
-    const cls = A.classOf(f.entry); if (cls === 'person') { ring(f.els); return { text: 'This one is for the user alone. It is marked on the page now.' }; }
+    const e = f.entry, kind = e.reads ? await e.reads(await WF().fileAt(paths[0])).catch(() => '') : '', lost = () => (kind ? e.takes(kind) : ''), cls = lost() ? 'ask' : A.classOf(e); if (cls === 'person') { ring(f.els); return { text: 'This one is for the user alone. It is marked on the page now.' }; }
     const b = before(k), p0 = pageText(k), id = f.els[0].id;
-    if (cls === 'ask') { const w = words(f, quote(input.name)); if (!(await io.ask({ title: w.title + '?', text: w.text, ok: 'Open' }))) return { text: NO }; }
+    if (cls === 'ask') {
+      const q = await sure(io, () => { const g = get(input.field, k); if (g.error || A.isOff(g)) return null; const w = words(g, quote(input.name)); return { title: w.title + '?', text: [w.text, lost()].filter(Boolean).join(' ') }; }, { ok: 'Open' });
+      if (q) return q;
+    }
     if (!(await WF().openOffer(id, paths))) return { error: 'This file could not be opened from the work folder.' };
     /* reading may begin a moment later: up to 5 s until the page shows anything new */
     for (let i = 0; i < 50 && !io.stopped() && A.kind() === k && !busy() && pageText(k) === p0 && errsNow().every((t) => b.errs.includes(t)); i++) await nap(100);
@@ -295,21 +309,22 @@
     const at = A.place(); if (k !== 'project') return { error: 'Not in this conversation.' };
     const rows = input.classes.map((c) => ({ code: A.clean(c.code, 20), name: A.clean(c.name, 60), guide: A.clean(c.description, 300) })).filter((c) => c.name);
     if (!rows.length || rows.length > MAX_LIST) return { error: 'The list needs 1 to ' + MAX_LIST + ' classes, each with a name.' };
-    let use = rows, unknown = [], set, why = '';
+    let use = rows, unknown = [], set, codesNow = () => '';
     if (at === 'sample/3') {
       const S = PV._smp.S, codes = new Set(S.classes.map((c) => String(c.code))); if (!codes.size) return { error: 'The classes of the map are not read yet.' };
+      codesNow = () => S.classes.map((c) => c.code).join();
       use = rows.filter((c) => codes.has(c.code)); unknown = rows.filter((c) => !codes.has(c.code)).map((c) => c.code || c.name);
       if (!use.length) return { error: 'None of these codes is on the map. Its codes are ' + Array.from(codes).slice(0, 40).join(', ') + '.' };
       if (new Set(use.map((c) => c.code)).size < use.length) return { error: 'A code stands twice in the list.' };
-      if (S.draw.state === 'done') why = 'The sample that is drawn is cleared.'; set = () => PV._smp.setClasses(use);
+      set = () => PV._smp.setClasses(use);
     } else if (at === 'label/5') {
-      const S = PV.state; if (rows.length < 2) return { error: 'A class list needs at least two classes.' };
+      if (rows.length < 2) return { error: 'A class list needs at least two classes.' };
       if (new Set(rows.map((c) => c.name)).size < rows.length) return { error: 'A name stands twice in the list.' };
-      if (Object.keys(S.labels || {}).length) why = 'Points are labelled already.'; else if (S.classes.some((c) => c.name)) why = 'It takes the place of the list that is there.';
       set = () => PV._ai.setClasses(use.map((c) => ({ name: c.name, key: c.code, guide: c.guide })));
     } else return { error: 'The class list is in sample/3 and in label/5. Go there first.' };
-    const b = before(k);
-    if (!(await io.ask({ title: 'Use this list of ' + use.length + (use.length === 1 ? ' class?' : ' classes?'), text: why, lines: use.map((c) => (c.code ? c.code + '  ' : '') + c.name + (c.guide ? ': ' + c.guide : '')), ok: 'Use it' }))) return { text: NO };
+    const b = before(k), list = PG.TABLE[A.page()].find((e) => e.id === 'class.file'), codes0 = codesNow();
+    const q = await sure(io, () => (codesNow() !== codes0 ? null : { title: 'Use this list of ' + use.length + (use.length === 1 ? ' class?' : ' classes?'), text: whyOf(list), lines: use.map((c) => (c.code ? c.code + '  ' : '') + c.name + (c.guide ? ': ' + c.guide : '')) }), { ok: 'Use it' });
+    if (q) return q;
     try { set(); } catch (e) { return { error: A.clean((e && e.message) || e, 300) }; }
     await settle(io); if (A.kind() !== k) return { moved: true };
     return after(k, b, { accepted: use.length, codes_not_on_the_map: unknown.length ? unknown : undefined });

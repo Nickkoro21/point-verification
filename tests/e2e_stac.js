@@ -342,6 +342,26 @@ async function handle(req) {
     const ms = await E(p, '({inside: PV.state.check.inside.length, overlay: PV.state.map && PV.state.map.status().overlay})');
     check(ms.inside === PTS_MOCK.n && ms.overlay === 'ready', 'step 4: all ' + ms.inside + ' points on valid pixels, preview on the map: ' + ms.overlay);
     await step(p, 4); await (await p.$('#cfile')).uploadFile(CLS); await sleep(200);
+    /* 0.5.0: the column Esri World Imagery is on from the start for an image found here, off for a file of one's own, and a
+       choice of the user stays whatever is opened afterwards */
+    const col = (q) => E(q || p, () => { const e = document.getElementById('vesri'); return (e ? (e.checked ? 'on' : 'off') : 'none') + ' ' + (PV.columns.refOn(PV.state) ? 'on' : 'off') + ' ' + PV.assistPages.data.label().esri_column; });
+    const other = async (own) => { await step(p, 0); if (own) { await E(p, 'window.__R = PV.state.R; window.__own = false'); await (await p.$('#rfile')).uploadFile(DEMO + '/sentinel2_l2a_lesvos_demo.tif'); await W(p, 'PV.state.R && PV.state.R !== window.__R && !PV.state.reading'); } else await E(p, 'PV._test.openRaster(window.__R)'); await sleep(150); await step(p, 4); };
+    const box = () => E(p, 'document.getElementById("vesri").closest("label").scrollIntoView({ block: "center" })').then(() => p.click('#vesri')).then(() => sleep(150));
+    const e0 = await E(p, '({ n: PV.state.views.length, pr: PV._test.projectObject().esri_imagery, line: document.getElementById("checkList").innerText.replace(/\\s+/g, " ") })');
+    check(await col() === 'on on on' && e0.pr === true && e0.n === 5 && /6 of at most 6 views/.test(e0.line) && /Esri World Imagery next to your image Needs the internet\. The place of each point is sent to Esri/.test(e0.line), 'found image: Esri World Imagery is ticked from the start, inside the six places, and the checks say that the place of each point goes to Esri');
+    await step(p, 0); await step(p, 4); const e1 = await col(); await other(true); const e2 = await col(), e2b = await E(p, 'PV._test.projectObject().esri_imagery'); await other(false); const e3 = await col();
+    check(e1 === 'on on on' && e2 === 'off off off' && e2b === undefined && e3 === 'on on on', 'nobody chose: it stays going back and forth, is off for a file of one\'s own, on again for the found image: ' + [e1, e2, e3].join(' | '));
+    await box(); const u0 = await col(); await step(p, 0); await step(p, 4); const u1 = await col(); await other(true); const u2 = await col(); await other(false); const u3 = await col();
+    check([u0, u1, u2, u3].every((x) => x === 'off off off'), 'unticked by the user: it stays off, going back and forth and with other images');
+    await E(p, 'PV._test.saveSetup()'); const kept = await E(p, () => { const l = PV.session.list('setup'); return l.length ? { id: l[0].id, esri: l[0].data.pr.esri_imagery, touched: l[0].data.esriTouched } : null; });
+    const without = await E(p, 'JSON.stringify(PV._test.projectObject())'), q6 = await openPage(null, true); fs.writeFileSync(DIR + '/project_noesri.json', without);
+    await (await q6.$('#projFile')).uploadFile(DIR + '/project_noesri.json'); await W(q6, 'document.getElementById("s-setup").classList.contains("on")'); await q6.click('#stacLoadGo'); await W(q6, 'PV.state.R || document.getElementById("stacLoadMsg")'); const g6 = await E(q6, '[!!PV.state.R, PV.state.esri, PV.columns.refOn(PV.state)].join()'); await q6.close();
+    check(!!kept && kept.esri === undefined && kept.touched === true && g6 === 'true,false,false', 'a project file saved without it opens without it, and the unfinished setup remembers the choice: ' + g6);
+    const back6 = await E(p, async () => { const S = PV.state, R = S.R, keep = [S.esri, S.esriTouched], out = [], pr = PV._test.projectObject(); const go = async (o) => { Object.assign(S, o); await PV._test.openRaster(R); out.push(S.esri); };
+      await go(PV.columns.read(pr)); await go(PV.columns.read(Object.assign({}, pr, { esri_imagery: true }))); await go(PV.columns.read(null)); const v = S.views, t = S.viewsTouched; S.views = PV.views.VIEWS.slice(0, 6).map((x) => x.k); S.viewsTouched = true; await go(PV.columns.read(null)); S.views = v; S.viewsTouched = t; [S.esri, S.esriTouched] = keep; return out.join(); });
+    check(back6 === 'false,true,true,false', 'read from a saved project it is what the project says; with nothing said it is on, but not over six views the user chose: ' + back6);
+    await step(p, 4); await box(); check(await col() === 'on on on', 'and the user can tick it again');
+    await step(p, 3); await W(p, 'PV.state.check.state === "done"');
     await step(p, 5); await p.type('#iid', 'coord-01'); await W(p, 'PV.state.stretchState === "done"');
     await E(p, 'window.__dl = []; PV.download = (name, text) => window.__dl.push({name, text})');
     await p.click('#psave'); await sleep(200);
@@ -379,6 +399,7 @@ async function handle(req) {
     await p.click('#stacLoadGo'); await W(p, 'PV.state.R || document.getElementById("stacLoadMsg")');
     const I = await E(p, '({fp: PV.state.R && PV.state.R.fingerprint, sha: PV.state.R && PV.state.R.contentSha, fails: [...document.querySelectorAll(".ck.fail")].map((e) => e.innerText.replace(/\\s+/g, " "))})');
     check(I.fp === proj.raster.fingerprint && I.sha === proj.raster.content_sha256 && !I.fails.some((f) => /project (raster|image)/.test(f)), 'the interpreter gets the same fingerprint and the same pixel checksum');
+    check(proj.esri_imagery === true && await E(p, 'PV.columns.refOn(PV.state)'), 'and the column Esri World Imagery, as the project has it');
     await p.close();
     /* the provider changed one pixel */
     mock.changed = true;

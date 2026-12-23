@@ -11,7 +11,7 @@
   const PV = (window.PV = window.PV || {});
   const $ = (id) => document.getElementById(id), esc = (s) => PV.esc(s);
   const AI = () => PV.ai, A = PV.assist;
-  const MAX_TOKENS = 4000, MAX_ROUNDS = 12, EFFORT = 'low', V = 2;
+  const MAX_TOKENS = 4000, MAX_ROUNDS = 12, EFFORT = 'low', V = 2, CARD_MS = 600;
   const SLOT = { project: 'pv1:chat:project', blind: 'pv1:chat:blind' };
   const PICTURE = 1600;                                      // tokens of one picture of at most 1000 x 1000 px, rounded up
   const CHARS = 2;                                           // characters per token, for text not counted yet: low on purpose, Greek needs about this many
@@ -25,14 +25,17 @@
   const chats = { project: fresh('project'), blind: fresh('blind') };
   const cur = () => chats[A.kind()];
   const files = { project: {}, blind: {} };                  // the names find_files gave, by control; only for as long as the page is open
-  let busy = null, abort = null, stopped = false, seq = 0, noStore = false, root = null, form = null, redSeen = '';
+  let busy = null, abort = null, stopped = false, runs = 0, seq = 0, noStore = false, root = null, form = null, redSeen = '';
 
   /* ---------------- the slots of the tab ---------------- */
   function save(c) {
     try {
       const log = c.log.filter((e) => (e.k !== 'card' || e.state !== 'open') && !e.wait).map((e) => ({ k: e.k, t: e.t, lines: e.k === 'tool' ? e.lines : undefined, title: e.title, state: e.state, done: e.done, no: e.no }));
       sessionStorage.setItem(SLOT[c.kind], JSON.stringify({ v: V, system: c.system, tools: c.tools, model: c.model, messages: c.messages, log, spent: c.spent, keep: c.keep, ctx: c.ctx, seen: c.seen, lastState: c.lastState, earlier: c.earlier, pending: c.pending, goOn: c.goOn }));
-    } catch (e) { if (!noStore) { noStore = true; say(c, { k: 'note', t: 'This browser does not keep the conversation. It ends when you leave this page.' }); } }
+    } catch (e) {
+      try { sessionStorage.removeItem(SLOT[c.kind]); } catch (x) { /* blocked */ }      // an older state would come back with less spent
+      if (!noStore) { noStore = true; say(c, { k: 'note', t: 'This browser does not keep the conversation. It ends when you leave this page.' }); }
+    }
   }
   function load(kind) {
     let o = null;
@@ -155,6 +158,7 @@
      after a change of page. A round that fails takes only itself back: what earlier rounds did has happened */
   async function turn(c, q) {
     busy = c; stopped = false; abort = new AbortController(); refresh();
+    const mine = ++runs, over = () => mine !== runs;                             // the page was left (pagehide): this turn does and stores nothing more
     const takeBack = () => { if (!q) return; c.messages.length = q.start; c.lastState = q.state; if ($('acIn') && cur() === c && !$('acIn').value) $('acIn').value = q.text; };
     const end = (t, first) => { if (first) takeBack(); say(c, { k: 'err', t }); };
     const left = (first) => { if (first) takeBack(); say(c, { k: 'note', t: 'Stopped: you moved to another part of the app.' }); };
@@ -168,6 +172,7 @@
         if (c.spent + AI().worstCost(model, nextTokens(c), MAX_TOKENS) > cap) return end('The next answer could pass your limit of ' + AI().money(cap) + '. Raise the limit under Change, or start a new conversation.', first);
         const bot = say(c, { k: 'bot', t: '' });
         const r = await AI().stream(body, { signal: abort.signal, onWait: (s, m) => { bot.wait = m + ' Retrying in ' + s + ' s…'; paintEntry(c, bot); } }, (t) => { bot.wait = ''; bot.t += t; paintEntry(c, bot); });
+        if (over()) return;
         bot.wait = '';
         c.spent += r.usd || 0; c.model = model;                                      // a broken or stopped answer is billed too
         const calls = [];
@@ -201,7 +206,7 @@
         for (let i = 0; i < uses.length; i++) {
           const u = uses[i];
           if (moved || stopped) { results.push(result(u.id, moved ? MOVED : 'The user pressed Stop before this ran.', true)); calls.push({ name: u.name, ok: false }); continue; }
-          let out = await runTool(c, u, bad[u.id]);
+          let out = await runTool(c, u, bad[u.id]); if (over()) return;
           if (out.leave) {
             c.pending = { id: u.id, place: out.place, done: results.slice(), rest: uses.slice(i + 1).map((x) => x.id) };
             const n = c.messages.length; c.messages.push({ role: 'assistant', content });
@@ -209,7 +214,7 @@
             save(c);
             window.dispatchEvent(new Event('pv:assist-leave'));                       // the panel stays open on the next page (js/ai_ui.js)
             location.href = out.leave;
-            await nap(4000);                                                         // still here: the user chose to stay when the browser asked
+            await nap(4000); if (over()) return;                                     // still here: the user chose to stay when the browser asked
             c.pending = null; c.messages.length = n; [c.ctx, c.seen, c.earlier] = was;
             out = { text: 'The user stayed on this page.' };
           }
@@ -224,9 +229,11 @@
       }
       say(c, { k: 'err', t: 'Stopped after ' + MAX_ROUNDS + ' steps. Ask again to go on.' });
     } finally {
-      busy = null; abort = null;
-      closeCards(c); save(c);
-      paint(); refresh();
+      if (!over()) {
+        busy = null; abort = null;
+        closeCards(c); save(c);
+        paint(); refresh();
+      }
     }
   }
   function stop() { stopped = true; if (abort) abort.abort(); Object.values(chats).forEach(closeCards); }
@@ -258,10 +265,29 @@
     c.goOn = false; turn(c, null);
   }
 
+  /* The browser may keep a page that was left in memory and show it again with Back. The conversation went on elsewhere
+     meanwhile: the turn of the page ends when it is left, and a page that comes back takes what the tab has now */
+  function hidden() {
+    if (!busy) return;
+    const c = busy, a = abort; runs++; busy = null; abort = null;
+    if (a) a.abort(); closeCards(c);
+  }
+  function back(e) {
+    if (!e.persisted) return;
+    if (!noStore) for (const k of Object.keys(chats)) {
+      chats[k] = fresh(k); files[k] = {}; load(k);
+      const c = chats[k], p = c.pending; c.pending = null; c.goOn = false;
+      if (p) { c.messages.push({ role: 'user', content: p.done.concat([p.id].concat(p.rest).map((id) => result(id, RELOADED, true))) }); save(c); }
+    }
+    paint(); refresh();
+  }
+  window.addEventListener('pagehide', hidden); window.addEventListener('pageshow', back);
+
   /* ---------------- a card that waits for the user ---------------- */
-  /* its texts are written by the app. It counts only at the place where it was made, and only for a real click */
+  /* its texts are written by the app. It counts only at the place where it was made, only for a real click, and not in the
+     moment it appears */
   function card(c, o) {
-    return new Promise((resolve) => { say(c, { k: 'card', title: o.title, text: o.text || '', lines: o.lines, ok: o.ok || 'OK', done: o.done || 'Done.', no: o.no || 'Cancelled.', onOk: o.onOk, at: A.place(), resolve, state: 'open' }); });
+    return new Promise((resolve) => { say(c, { k: 'card', title: o.title, text: o.text || '', lines: o.lines, ok: o.ok || 'OK', done: o.done || 'Done.', no: o.no || 'Cancelled.', onOk: o.onOk, at: A.place(), shown: Date.now(), resolve, state: 'open' }); });
   }
   function closeCards(c) { c.log.filter((e) => e.k === 'card' && e.state === 'open').forEach((e) => { e.state = 'no'; paintEntry(c, e); e.resolve(false); }); }
 
@@ -305,10 +331,10 @@
     if (e.k !== 'card' || e.state !== 'open') return;
     el.querySelector('[data-acok]').onclick = (ev) => {
       if (!ev.isTrusted || e.state !== 'open') return;
-      const here = A.place() === e.at;                       // the page moved on by itself: the card no longer says what would happen
-      e.state = here ? 'ok' : 'no'; if (!here) e.no = 'The page changed, so nothing was done.';
-      if (here && e.onOk) e.onOk();                          // inside the click, so the browser may open a window of its own
-      paintEntry(c, e); e.resolve(here);
+      if (Date.now() - e.shown < CARD_MS) return;             // the second half of a double click on the card before it
+      const here = A.place() === e.at, ok = here && !(e.onOk && e.onOk() === false);      // inside the click, so the browser may open a window of its own
+      e.state = ok ? 'ok' : 'no'; if (!ok) e.no = 'The page changed, so nothing was done.';      // the card no longer says what would happen
+      paintEntry(c, e); e.resolve(ok);
     };
     el.querySelector('[data-acno]').onclick = () => { e.state = 'no'; paintEntry(c, e); e.resolve(false); };
   }

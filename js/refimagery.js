@@ -1,5 +1,5 @@
 /* Point Verification: the Esri World Imagery around a point, as a reference next to the project image. AGPL-3.0-or-later
-   A satellite image of 10 to 30 m shows a building as one or two pixels. When the coordinator turns it on, the labelling
+   A satellite image of 10 to 30 m shows a building as one or two pixels. When it is on (step 5, js/columns.js), the labelling
    screen gets one more column: the World Imagery of the same ground as the image chips beside it, at every zoom level.
      tiles    <service>/tile/{z}/{y}/{x} (Web Mercator, 256 px, readable from any page). The zoom is the one whose pixels are
               about as fine as the screen, and never deeper than the imagery Esri has there. The tiles are turned and scaled

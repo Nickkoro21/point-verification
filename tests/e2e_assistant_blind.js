@@ -172,7 +172,7 @@ const CLASSES = ['Alpha', 'Beta', 'Gamma'], SEED = 7304177, NOTE = 'ZZNOTE_other
   await W(p, 'PV.state.stretch && PV.state.stretchState !== "running"');
   n = m.bodies.length; m.plan.push({ blocks: [use('go_to', { place: 'label/points' })] }, { blocks: [text('Good luck.')] }); await T.ask(p, 'Start', false);
   await W(p, 'document.querySelector("#acLog [data-acok]")', 20000); check(await at(p) === 'label/6 blind', 'go_to label/points asks first: "' + (await E(p, 'document.querySelector("#acLog .acc b").innerText')) + '"');
-  await p.click('#acLog [data-acok]'); await T.idle(p); await sleep(300);
+  await T.yes(p); await T.idle(p); await sleep(300);
   check(await at(p) === 'label/points blind' && m.bodies.length === n + 2, 'after the click labelling starts and the same conversation goes on');
   await everything(p, OWN); clean(n, 'labelling as interpreter');
 

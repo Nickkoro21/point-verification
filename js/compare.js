@@ -350,6 +350,7 @@
     for (const it of list) {
       const file = it.file;
       try {
+        if (!file.size) throw new Error(PV.EMPTY.replace(/\.$/, ''));
         const buf = await PV.readAgain(file, it.handle, (f) => f.arrayBuffer()), text = new TextDecoder('utf-8').decode(buf).replace(/^﻿/, '');
         const sha = await PV.sha256(buf);
         if (/\.(geo)?json$/i.test(file.name)) {

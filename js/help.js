@@ -58,7 +58,7 @@
       'It explains the page, and it can work on it: fill fields, press buttons, write a class list, open files of your work folder and go to another step. Filled fields have Undo.',
       'It asks with a card before it clears, replaces, downloads or saves something, sends a picture or opens another page. Nothing happens until you press the button on the card.',
       'It cannot label a point, confirm the class mapping, accept warnings, start an AI labelling run or delete files. It shows you where those buttons are.',
-      'While you label, it is a separate conversation that knows nothing about the map or the sampling plan.'] },
+      'A search for imagery sends your study area to the image catalogue. While you label, it is a separate conversation that knows nothing about the map or the sampling plan.'] },
     /* Share (js/share.js): step 6 of the labelling project */
     share: { title: 'Share this project', where: [['label', 0], ['label', 5]], lines: [
       'With a satellite image found in the app, or an image at a public address, you send one link that holds everything. The interpreter\'s page reads the image again and checks its pixels (at an address, a sample).',
@@ -135,6 +135,7 @@
     'views.esri': { title: 'Esri World Imagery', where: VIEWS, lines: [
       'High-resolution imagery of the same ground. It helps with buildings and roads in images of 10 to 30 m. It is of another date than your image, so not for crops, water or anything else that changes.',
       'The date is the capture date Esri states for the place of the point. The record keeps where it was on screen, with the dates.',
+      'It is on from the start for an image from "Find imagery"; untick it to leave it out. For an image of your own you tick it yourself.',
       'It needs the internet and sends the place of each point to Esri. An AI interpreter does not get it. Powered by Esri.'] }
   };
   /* sample.html, step 4: the usual targets, each with a word on what it means (the 95 % interval is about twice the error) */
