@@ -262,7 +262,7 @@ const GRID = () => { const R = PV.state.R; return { origin: [R.origin[0], R.orig
     check(PROJ.index_values.water.masks[0].sha256 === a.wm.sha256 && PROJ.raster.source.water_mask.sha256 === a.wm.sha256 && !/sig=/.test(JSON.stringify(PROJ)), 'the project file holds the checksum of the mask, and no token');
     await step(p, 0); await sleep(300);
     await p.click('#stepBody .stac-save [data-pv-savecopy]'); await W(p, '!PV.tiffwrite._UI.busy && (PV.tiffwrite._UI.last || PV.tiffwrite._UI.err)', 300000);
-    COPY = await downloaded(/^landsat-c2-l2_.*\.tif$/); fs.copyFileSync(DL + '/' + COPY, DIR + '/' + COPY);
+    COPY = await downloaded(/^landsat-c2-l2_.*\.tif$/); fs.writeFileSync(DIR + '/' + COPY, fs.readFileSync(DL + '/' + COPY));   // not copyFileSync: a file copied by Windows has a size of 0 for the browser until something has opened it
     const plain = await E(p, async () => { const R = PV.state.R, w = R.water; R.water = null; const o = await PV.tiffwrite.write(R, {}); R.water = w; return o.bytes; }), size = fs.statSync(DIR + '/' + COPY).size;
     check(size > plain && size - plain < 0.03 * plain + 2000, 'the GeoTIFF copy (' + COPY + ') is ' + (size - plain) + ' bytes larger with the mask inside (' + plain + ' without)');
     PAGE.copies.push({ file: COPY, kind: 'landsat', bands: 6, grid: s1.grid });

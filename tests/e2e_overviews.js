@@ -351,7 +351,7 @@ async function main() {
   for (const [f, label] of [[b1.file, 'the copy'], [S2, 'the original file']]) {
     p = await openPage('index.html', 'index');
     await (await p.$('#projFile')).uploadFile(DIR + '/project.json'); await W(p, 'document.getElementById("s-setup").classList.contains("on")');
-    /* the first access to a file just downloaded can give the browser 0 bytes for a moment (security software): choose it again */
+    /* a file copied by Windows has a size of 0 for the browser until something has opened it: choose it again */
     for (let k = 0; k < 4; k++) {
       await (await p.$('#rfile')).uploadFile(f); await W(p, '!!PV.state.R || !!PV.state.rasterErr');
       if (await E(p, '!!PV.state.R')) break;

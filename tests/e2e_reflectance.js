@@ -262,7 +262,7 @@ const OLD = async (k) => {
   const PTS = DIR + '/points_reflectance.csv';
   fs.writeFileSync(PTS, 'point_id,x,y,crs\n' + Object.keys(EXP.marks).map(mark).concat(demo.slice(0, 14).map((r) => [r[0], r[1], r[2]])).map((r) => r.concat(['EPSG:32635']).join(',')).join('\n') + '\n');
   const PTS3 = DIR + '/points_plain.csv';                   // the same points under another name (part 3 saves its own project file)
-  fs.copyFileSync(PTS, PTS3);
+  fs.writeFileSync(PTS3, fs.readFileSync(PTS));
   const PTS2 = DIR + '/points_s2.csv';                      // inside the Sentinel-2 window of 3 x 3 km
   fs.writeFileSync(PTS2, 'point_id,x,y,crs\n' + Array.from({ length: 12 }, (_, i) => ['S' + (i + 1), (S2.origin[0] + 405 + (i % 4) * 700).toFixed(1), (S2.origin[1] - 405 - Math.floor(i / 4) * 900).toFixed(1), 'EPSG:32635'].join(',')).join('\n') + '\n');
   let PROJECT = null, RECORD = null, LABELS = null, shaPacked = '', GRIDS = null;
@@ -651,7 +651,7 @@ const OLD = async (k) => {
       check(!!cp, '"Save a copy as GeoTIFF" saved ' + cp);
       await close(p);
       if (cp) {
-        fs.copyFileSync(DL + '/' + cp, DIR + '/' + cp);
+        fs.writeFileSync(DIR + '/' + cp, fs.readFileSync(DL + '/' + cp));   // not copyFileSync: a file copied by Windows has a size of 0 for the browser until something has opened it
         PAGE.copies.push({ file: cp, scale: 0.0001, offset: -0.1, add_offset: -1000, nodata: 0, ndvi: 'page_copy_ndvi.bin' });
         p = await coordinator();
         await useRaster(p, DIR + '/' + cp);
