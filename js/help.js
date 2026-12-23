@@ -70,7 +70,14 @@
       'By default it is n ÷ (2 × number of classes), at most 50, so it changes when n changes.',
       'Type a number to keep it. It can never be more than n ÷ number of classes.'] },
 
-    /* index.html: the views of step 5 and of the labelling screen (js/views.js computes them from the band values in the file) */
+    /* index.html, step 2: the scale and offset of a file that states none (js/views.js, js/app.js) */
+    'bands.values': { title: 'Scale and offset', where: [['label', 1]], lines: [
+      'Satellite products store reflectance as whole numbers: reflectance = value × scale + offset. An index needs the reflectance, because the offset does not cancel in it.',
+      'Take them from the documentation or the metadata of the product. Sentinel-2 L2A: 0.0001 and −0.1 from processing baseline 04.00 on, 0.0001 and 0 before. Landsat Collection 2 Level-2: 0.0000275 and −0.2.',
+      'They go to the bands with a colour or infrared role. Leave them out when the values are reflectance already, or plain image values.'] },
+
+    /* index.html: the views of step 5 and of the labelling screen (js/views.js makes an index from reflectance wherever the
+       scale and offset of its bands are known, so the thresholds below fit) */
     'view.ndvi': { title: 'NDVI', where: VIEWS, formula: 'NDVI = (NIR − Red) / (NIR + Red)', math: ndMath('NDVI', 'NIR', 'Red'), lines: [
       'From −1 to 1. Below 0: water and snow (clouds near 0). 0 to 0.2: bare soil, rock or built-up land. 0.2 to 0.5: sparse or dry vegetation. Above 0.5: dense green vegetation.',
       'Used to tell vegetation from everything else, and how green and dense it is.', THRESH] },
@@ -102,15 +109,27 @@
       'Used to tell trees from grass and buildings from flat surfaces of the same colour.'] },
     'view.dem': { title: 'Elevation (DEM)', where: VIEWS, lines: [
       'Height of the surface, in the unit of the file (usually metres above sea level).',
-      'Used for slopes, valleys and terraces. A surface model includes trees and buildings; a terrain model does not.'] }
+      'Used for slopes, valleys and terraces. A surface model includes trees and buildings; a terrain model does not.'] },
+
+    /* index.html, step 5 and the labelling screen: views changed at a point (js/columns.js), the reference column (js/refimagery.js) */
+    'views.open': { title: 'Views at a point', where: VIEWS, lines: [
+      'Off: every interpreter sees the same views at every point. On: an arrow beside the name of a view changes it, and + adds one more, up to six.',
+      'Every point still opens with the views of the project. The labels file and the record keep which views were on screen at each point.',
+      'An AI interpreter always gets the views of the project.'] },
+    'views.esri': { title: 'Esri World Imagery', where: VIEWS, lines: [
+      'High-resolution imagery of the same ground. It helps with buildings and roads in images of 10 to 30 m. It is of another date than your image, so not for crops, water or anything else that changes.',
+      'The date is the capture date Esri states for the place of the point. The record keeps where it was on screen, with the dates.',
+      'It needs the internet and sends the place of each point to Esri. An AI interpreter does not get it. Powered by Esri.'] }
   };
   /* sample.html, step 4: the usual targets, each with a word on what it means (the 95 % interval is about twice the error) */
   const SE_CHOICES = [
     { v: 0.01, t: 'precise, ± 2 percentage points' }, { v: 0.015, t: 'fairly precise, ± 3 percentage points' }, { v: 0.02, t: 'moderate, ± 4 percentage points' }, { v: 0.025, t: 'rough, ± 5 percentage points' }
   ];
-  /* an index view of bands stored with an offset (Sentinel-2 and Landsat of Find imagery): js/views.js computes the index
-     from the stored values: a negative offset pulls it towards 0 (the scale alone changes nothing in a ratio) */
-  const offsetLine = (off) => 'In this image the bands are stored with an offset (' + off + ') that the index does not remove, so its values sit ' + (off < 0 ? 'closer to 0' : 'further from 0') + ' than these thresholds.';
+  /* an index view of packed whole numbers whose scale and offset nothing states: js/views.js makes it from the values in
+     the file, and the thresholds above are those of reflectance */
+  const FILE_VALUES = 'In this image the index is made from the values in the file, which states no scale and offset, so these thresholds may not fit.';
+  /* an index view made from reflectance whose offset lets a band go below 0 (js/views.js: a negative one counts as 0) */
+  const BELOW_ZERO = 'Very dark water or shadow can have a reflectance below 0, which counts as 0 here: the index can then read 1 or −1, also over water.';
   /* the shell commands of "No overviews" */
   const CMD_WHERE = 'Run it in the OSGeo4W Shell of QGIS, or in a shell where GDAL is installed, in the folder of the file.';
 
@@ -202,5 +221,5 @@
     if (ok) { b.classList.add('dl-ok'); clearTimeout(b._t); b._t = setTimeout(() => b.classList.remove('dl-ok'), 3000); }
   }
 
-  PV.help = { TEXTS, SE_CHOICES, CMD_WHERE, THRESH, M, offsetLine, btn, open, close, text, forStep, cmd, copy, place, isOpen: () => !!anchor };
+  PV.help = { TEXTS, SE_CHOICES, CMD_WHERE, THRESH, M, FILE_VALUES, BELOW_ZERO, btn, open, close, text, forStep, cmd, copy, place, isOpen: () => !!anchor };
 })();

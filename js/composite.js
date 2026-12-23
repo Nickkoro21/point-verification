@@ -179,15 +179,20 @@
     stop(o.signal);
     const region = meet(boxIn(crs, scrs, base.bbox), boxIn(ll(), scrs, area));
     if (!region) throw fail('Your area does not overlap your image. Choose Around my image.', 'outside');
+    /* scale, offset and NoData of each band with their source, as for an image on its own (js/stac.js) */
+    const vals = await PV.stac.bandValues(src, f, sel, { signal: o.signal });
+    stop(o.signal);
     let bytes = 0;
     const bands = sel.map((b, i) => {
-      const hd = heads[i], rb = PV.stac.rasterBand(f, b), rx = hd.res[0], ry = hd.res[1];
+      const hd = heads[i], v = vals.bands[i], rx = hd.res[0], ry = hd.res[1];
       const c0 = Math.max(0, Math.floor((region[0] - hd.origin[0]) / rx) - MARGIN), c1 = Math.min(hd.w, Math.ceil((region[2] - hd.origin[0]) / rx) + MARGIN);
       const r0 = Math.max(0, Math.floor((region[3] - hd.origin[1]) / ry) - MARGIN), r1 = Math.min(hd.h, Math.ceil((region[1] - hd.origin[1]) / ry) + MARGIN);
       bytes += Math.max(0, c1 - c0) * Math.max(0, r1 - r0) * ((hd.img.fileDirectory.BitsPerSample || [16])[0] / 8);
-      return { name: b.name, asset: b.asset, href: cleanHref(f.assets[b.asset].href), index: b.index || 0, native_pixel: +Math.abs(rx).toPrecision(12),
-        nodata: rb.nodata != null ? rb.nodata : hd.nodata != null ? hd.nodata : null, scale: rb.scale != null ? rb.scale : null, offset: rb.offset != null ? rb.offset : null,
-        file_origin: [hd.origin[0], hd.origin[1]], file_pixel: [rx, ry], window: [c0, r0, c1, r1] };
+      const sb = Object.assign({ name: b.name, asset: b.asset, href: cleanHref(f.assets[b.asset].href), index: b.index || 0, native_pixel: +Math.abs(rx).toPrecision(12),
+        nodata: v.nodata != null ? v.nodata : hd.nodata != null ? hd.nodata : null, scale: v.scale != null ? v.scale : null, offset: v.offset != null ? v.offset : null,
+        file_origin: [hd.origin[0], hd.origin[1]], file_pixel: [rx, ry], window: [c0, r0, c1, r1] }, v.source ? { scale_source: v.source } : {});
+      if (PV.vraster.headerScale) PV.vraster.headerScale(sb, hd);
+      return sb;
     });
     if (bands.some((b) => b.window[2] <= b.window[0] || b.window[3] <= b.window[1])) throw fail('This image does not cover your image. Pick another image.', 'outside');
     if (bytes > BUDGET) {
@@ -196,9 +201,10 @@
       throw fail('Your area over your image is ' + (over ? PV.stac.sizeText(over) : 'large') + '. With ' + plural(sel.length, 'band') + ' the page can hold about ' + PV.stac.kmText(side) + ' × ' + PV.stac.kmText(side) + ' km of satellite pixels. Choose fewer bands, or draw a smaller area over your image.', 'big');
     }
     const p0 = f.properties || {};
-    return { kind: 'stac', api: src.api, provider: src.provider, collection: src.collection, title: src.title, item: f.id,
+    return Object.assign({ kind: 'stac', api: src.api, provider: src.provider, collection: src.collection, title: src.title, item: f.id,
       datetime: it.datetime || null, platform: it.platform || src.short, cloud_cover: it.cloud, signing: src.signing,
-      area_lonlat: area.map((v) => +v.toFixed(6)), crs: 'EPSG:' + code, bands, licence: src.licence, credit: src.credit((it.datetime || p0.datetime || '').slice(0, 4)) };
+      area_lonlat: area.map((v) => +v.toFixed(6)), crs: 'EPSG:' + code, bands, licence: src.licence, credit: src.credit((it.datetime || p0.datetime || '').slice(0, 4)),
+      values: vals.info }, vals.info.processing_baseline ? { processing_baseline: vals.info.processing_baseline } : {});
   }
 
   /* ---------------- reading the satellite pixels once ---------------- */
@@ -406,6 +412,7 @@
     try {
       const px = await readSat(sat, o);
       stop(o.signal);
+      if (PV.stac.completeValues) sat = await PV.stac.completeValues(sat, { signal: o.signal });   // a block of before 0.4.9 without the scale of its bands (js/stac.js)
       return make(base, crs, sat, method, px, o);
     } finally { opened.clear(); }
   }
@@ -594,11 +601,9 @@
   }
 
   /* a value at the point as a person ("At the point") and the AI read it: a satellite band with its scale and offset
-     (reflectance), an own band as stored */
-  function shownValue(R, b, x) {
-    const c = R && R.composite, nb = c ? c.base.bands : 0, s = c && b >= nb ? (c.satellite.bands || [])[b - nb] : null;
-    return s && s.scale != null && Number.isFinite(x) ? x * s.scale + (s.offset || 0) : x;
-  }
+     (reflectance); a band of the user's own image with the scale and offset its file states or the coordinator typed,
+     else as stored. One reader for every kind of image: js/views.js */
+  const shownValue = (R, b, x) => PV.views.shownValue(R, b, x);
 
   /* ---------------- checks ledger (Raster group) ---------------- */
   function checks(S) {
@@ -613,7 +618,7 @@
         const V = PV.views.byKey(k); if (!V || !V.fn) continue;
         const idx = V.req.map((r) => S.roles.indexOf(r));
         if (idx.some((i) => i >= nbB) && idx.some((i) => i >= 0 && i < nbB))
-          out.push({ st: 'warn', t: V.name + ' mixes your bands and satellite bands', d: 'An index needs its bands on one scale; the satellite values are kept as stored' + (sc.scale != null ? ' (scale ' + sc.scale + (sc.offset ? ', offset ' + sc.offset : '') + ')' : '') + '. Prefer a colour view.' });
+          out.push({ st: 'warn', t: V.name + ' mixes your bands and satellite bands', d: PV.views.indexHow(V, S.roles, R).how === 'reflectance' ? 'Both are reflectance here, but of two sensors on two dates. Prefer a colour view.' : 'An index needs its bands on one scale. ' + (sc.scale != null ? 'The satellite bands are reflectance here (scale ' + sc.scale + (sc.offset ? ', offset ' + sc.offset : '') + '); it is right only if your bands are reflectance too.' : 'The satellite values are kept as stored.') + ' Prefer a colour view.' });
       }
     }
     if (pr && pr.composite && R && R.fingerprint !== pr.fingerprint) {

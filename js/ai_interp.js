@@ -19,7 +19,7 @@
     '{UNCLEAR_RULE}',
     '- Confidence: high = clear and typical of the class; medium = likely, with some doubt; low = a guess between two or more classes.',
     '- Reason: one short sentence, at most 25 words, naming the visual evidence (colour, texture, shape, height, temperature, context). Do not write out step-by-step reasoning.',
-    '- Values at the point are the raw band values of the pixel under the crosshair. Colours use one stretch for the whole image ({LO} to {HI} percentile), so the same material looks the same at every point.',
+    '- Values at the point are the band values of the pixel under the crosshair, as the protocol describes them: reflectance where the image states its scale and offset, else the values stored in the file. Colours use one stretch for the whole image ({LO} to {HI} percentile), so the same material looks the same at every point.',
     '- Treat every point on its own. Earlier points do not tell you anything about this one.',
     '',
     'Answer only with the JSON object the response schema asks for.'
@@ -45,7 +45,10 @@
     ndwi: 'NDWI: brown (dry) through white to blue (water)',
     nbr: 'NBR: dark brown (low, burnt or bare) through pale cream to blue-green (high, vegetation)'
   };
-  const bandName = (r, b) => (r === 'Other' ? 'Band ' + (b + 1) : r);
+  /* the name of a band as a person reads it in the line "At the point": its role, or its name in the file (js/ai_grid.js).
+     The fallbacks here and below (no bandName, bandScales or indexText) are for a page or a test that brings its own
+     small PV.aiGrid and PV.views */
+  const bandName = (v, r, b) => (PV.aiGrid.bandName ? PV.aiGrid.bandName(v.R, r, b) : r === 'Other' ? 'Band ' + (b + 1) : r);
   const andList = (a) => (a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1]);
   const dateText = (d) => { const t = new Date(String(d).slice(0, 10) + 'T00:00:00Z'); return isNaN(t) ? String(d) : t.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }); };
   /* satellite bands added to the image (js/composite.js): where they come from, their pixel, the resampling and the scene
@@ -55,24 +58,46 @@
     const c = v.R && v.R.composite, s = c && c.satellite;
     if (!s || !Array.isArray(s.bands)) return '';
     const nb = c.base.bands, byPx = new Map();
-    s.bands.forEach((b, k) => { const r = v.roles[nb + k]; if (!r || r === 'Ignore') return; const px = +b.native_pixel || 0; if (!byPx.has(px)) byPx.set(px, []); byPx.get(px).push(bandName(r, nb + k)); });
+    s.bands.forEach((b, k) => { const r = v.roles[nb + k]; if (!r || r === 'Ignore') return; const px = +b.native_pixel || 0; if (!byPx.has(px)) byPx.set(px, []); byPx.get(px).push(bandName(v, r, nb + k)); });
     if (!byPx.size) return '';
     const deg = /^EPSG:(4326|4258|4269)$/.test(String(s.crs || '')), m = deg ? '°' : ' m', groups = Array.from(byPx.entries()).sort((a, b) => a[0] - b[0]);
     const what = groups.length === 1 ? andList(groups[0][1]) + ' from ' : '';
     const pix = groups.map(([px, n]) => (groups.length === 1 ? '' : andList(n) + ' ') + (px ? 'at ' + (+px.toPrecision(4)) + m : '')).filter(Boolean).join('; ');
     const coarse = !deg && v.units !== 'degree' ? Math.round(groups[0][0] / v.R.px) : 0;      // satellite pixel over image pixel, both in metres
-    const scaled = s.bands.some((b) => b.scale != null);
     return 'Satellite bands added to the image: ' + (what || '') + (s.platform || s.title || 'a satellite') + (s.datetime ? ', scene of ' + dateText(s.datetime) : '') +
       (groups.length > 1 ? ' (' + pix + ')' : pix ? ', ' + pix : '') + ', resampled onto the image pixels ' + (RESAMPLED[c.resampling] || 'by ' + c.resampling) + '.' +
-      (coarse >= 2 ? ' One satellite pixel spans ' + (groups.length > 1 ? coarse + ' image pixels or more' : 'about ' + coarse + ' image pixels') + ', so these bands show only broad patterns.' : '') +
-      ' In the values at the point ' + (scaled ? 'they are reflectance (the provider\'s scale and offset applied)' : 'they are the values of the provider') + '; the other bands are the values stored in the image file.';
+      (coarse >= 2 ? ' One satellite pixel spans ' + (groups.length > 1 ? coarse + ' image pixels or more' : 'about ' + coarse + ' image pixels') + ', so these bands show only broad patterns.' : '');
+  }
+  /* what the values at the point are: reflectance for the bands whose scale and offset the image states (js/views.js),
+     the values of the file for the others; one sentence for every kind of image */
+  function valuesLine(v) {
+    const sc = PV.views.bandScales ? PV.views.bandScales(v.R) : [], bs = v.roles.map((r, b) => [r, b]).filter(([r]) => r !== 'Ignore');
+    const on = bs.filter(([, b]) => sc[b]), off = bs.filter(([, b]) => !sc[b]), names = (a) => andList(a.map(([r, b]) => bandName(v, r, b)));
+    const therm = on.some(([r]) => r === 'Thermal') ? '; the thermal band is a temperature in the unit of the provider' : '';
+    if (!on.length) return 'Values at the point: the values stored in the image file.';
+    if (!off.length) return 'Values at the point: reflectance, the stored values with the scale and offset of the image applied' + therm + '.';
+    return 'Values at the point: ' + names(on) + ' with the scale and offset of the image applied (reflectance' + therm + '); ' + names(off) + ' as stored in the image file.';
+  }
+  /* how the index views of the project are made, and what a black pixel in them is */
+  function indexLine(v) {
+    const idx = v.views.map(PV.views.byKey).filter((V) => V && V.fn);
+    if (!idx.length) return '';
+    const hows = idx.map((V) => [V.name.replace(/ \(.*\)$/, ''), PV.views.indexHow(V, v.roles, v.R).how]);
+    const part = (how, txt) => { const a = hows.filter((h) => h[1] === how).map((h) => h[0]); return a.length ? (a.length === idx.length ? '' : andList(a) + ' ') + txt : ''; };
+    return 'Index views: ' + [part('reflectance', 'made from reflectance'), part('file', 'made from the values stored in the image file'), part('mixed', 'made from reflectance and stored values together')].filter(Boolean).join('; ') +
+      '. A negative value counts as 0 in an index, so very dark water or shadow can read 1 or -1 in one. A black pixel in an index view has no index value (both bands 0 or less); it is not NoData.';
+  }
+  /* elevation added to a satellite image (js/elevation.js): what the heights are, and what a gap in them means */
+  function heightLine(v) {
+    const el = PV.elevation && v.R && v.R.source && v.R.source.elevation; if (!el) return [];
+    return ['Heights: from ' + PV.elevation.short(el) + ', ' + el.native_pixel_m + ' m pixels, ' + el.model + ', of another date than the image. A grey checker in a height view alone is a gap in the heights (often water), not NoData of the image: judge the point from the other views.'];
   }
   /* the labelling protocol, made from the project: no coordinates, coordinate system, point ids or map classes */
   function protocolText(v) {
-    const bands = v.roles.map((r, b) => bandName(r, b)).filter((r) => r !== 'Ignore'), sat = satelliteText(v);
-    const L = ['Labelling protocol', '', 'Image: ' + bands.length + ' bands (' + bands.join(', ') + '), pixel ' + (v.units === 'degree' ? PV.fmtLen(v.R.px, v.units) : (+v.R.px.toPrecision(3)) + ' m') + '.'].concat(sat ? [sat] : [], ['', 'Views (rows of the grid, top to bottom):']);
+    const bands = v.roles.map((r, b) => [r, b]).filter(([r]) => r !== 'Ignore').map(([r, b]) => bandName(v, r, b)), sat = satelliteText(v), idx = indexLine(v);
+    const L = ['Labelling protocol', '', 'Image: ' + bands.length + ' bands (' + bands.join(', ') + '), pixel ' + (v.units === 'degree' ? PV.fmtLen(v.R.px, v.units) : (+v.R.px.toPrecision(3)) + ' m') + '.'].concat(sat ? [sat] : [], [valuesLine(v)], idx ? [idx] : [], heightLine(v), ['', 'Views (rows of the grid, top to bottom):']);
     v.views.forEach((k) => {
-      const V = PV.views.byKey(k), rng = PV.views.rangeText(V, v.roles, v.stretch);
+      const V = PV.views.byKey(k), rng = PV.views.rangeText(V, v.roles, v.stretch, v.R);   // the range a person reads under the ramp
       L.push('- ' + (VIEW_TEXT[k] || V.name) + (rng ? '; stretch ' + rng + '.' : /\.$/.test(VIEW_TEXT[k] || '') ? '' : '.'));
     });
     L.push('', 'Zoom levels (columns, left to right):');
@@ -97,9 +122,10 @@
       }
     };
   }
-  const pointText = (vals) => 'Values at the point: ' + vals + '.\nLabel the ground under the crosshair.';
-  function requestBody(P, b64, vals, maxTokens) {
-    const user = [{ type: 'text', text: pointText(vals) }];
+  /* idx: the index views of the project at the point, as a person reads them in their headings (js/ai_grid.js) */
+  const pointText = (vals, idx) => 'Values at the point: ' + vals + '.\n' + (idx ? 'Index views at the point: ' + idx + '.\n' : '') + 'Label the ground under the crosshair.';
+  function requestBody(P, b64, vals, maxTokens, idx) {
+    const user = [{ type: 'text', text: pointText(vals, idx) }];
     if (b64) user.unshift({ type: 'image', source: { type: 'base64', media_type: 'image/png', data: b64 } });
     const body = {
       model: P.model, max_tokens: maxTokens || MAX_TOKENS,
@@ -263,11 +289,11 @@
     const v = P.v, q = H().point(ctx, id);
     const grid = await PV.aiGrid.build({ R: v.R, q, views: v.views, mags: v.mags, chipPx: v.chipPx, roles: v.roles, stretch: v.stretch, isND: v.isND, units: v.units, size: P.size });
     if (!run || run.phase === 'idle') return;
-    const vals = PV.aiGrid.valuesText(v.roles, q.vals, v.isND, v.R), sha = await PV.aiGrid.sha256b64(grid.b64);
+    const vals = PV.aiGrid.valuesText(v.roles, q.vals, v.isND, v.R), idx = PV.aiGrid.indexText ? PV.aiGrid.indexText(v.views, v.roles, q.vals, v.isND, v.R) : '', sha = await PV.aiGrid.sha256b64(grid.b64);
     let maxTok = MAX_TOKENS, tries = 0;
     for (;;) {
       tries++;
-      const body = requestBody(P, grid.b64, vals, maxTok);
+      const body = requestBody(P, grid.b64, vals, maxTok, idx);
       const r = await AI().messages(body, { fallbacks: P.fallbacks, action: 'interpret', onWait: (s, m) => { run.wait = m + ' Retrying in ' + s + ' s…'; changed(); setTimeout(() => { if (run.wait.indexOf(' ' + s + ' s') > 0) { run.wait = ''; changed(); } }, s * 1000); } });
       stats.requests++; stats.retries += r.retries || 0;
       if (r.ok) {
@@ -320,7 +346,7 @@
       requests: stats.requests, retries: stats.retries, declined: stats.declined.slice(), invalid: stats.invalid.slice(),
       tokens: Object.assign({}, stats.tokens), cost_usd: stats.cost_usd, started_utc: stats.started_utc, finished_utc: stats.finished_utc,
       deterministic: false, zoom_fixed: true, max_tokens: MAX_TOKENS,
-      sent: 'one image grid per point (views x zoom levels) and the band values at the point; never point ids, coordinates, the coordinate system, groups, map classes or other labels',
+      sent: 'one image grid per point (views x zoom levels), the band values at the point as a person reads them (reflectance where the image states its scale and offset) and the values of the index views of the project there; never point ids, coordinates, the coordinate system, groups, map classes or other labels',
       notes: 'Each point is a separate request without history. Sampling parameters are not available on this API version, so a repeat run can differ. The model saw only the zoom levels of the project; a person can also zoom.'
     };
     return Promise.all([sha(P.system), sha(P.protocol), sha(JSON.stringify(P.schema.schema))]).then(([a, b, c]) => {
@@ -345,6 +371,6 @@
     params: () => P,
     /* the same prompt, protocol, schema and answer reading for the AI second look of compare.html (js/ai_judge.js) */
     prompt: { systemText, protocolText, schemaOf, requestBody, readAnswer, MAX_TOKENS },
-    _test: { systemText, protocolText, schemaOf, requestBody, readAnswer, idOf, imageTag, ctx: () => ctx }
+    _test: { systemText, protocolText, schemaOf, requestBody, readAnswer, idOf, imageTag, valuesLine, indexLine, ctx: () => ctx }
   };
 })();

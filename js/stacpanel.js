@@ -78,7 +78,7 @@
     const L = U.load, d = blk.datetime ? fmtDate(blk.datetime.slice(0, 10)) : '';
     const size = PV.stac.sizeText(blk.area_lonlat);
     return '<div class="stacload" id="stacLoad"><div class="stacload-t"><b>This project uses a satellite image</b><span class="muted">' +
-      esc([blk.platform, d, blk.bands.length + (blk.bands.length === 1 ? ' band' : ' bands'), size].filter(Boolean).join(', ') + ', from ' + blk.provider + '.') + '</span></div>' +
+      esc([blk.platform, d, blk.bands.length + (blk.bands.length === 1 ? ' band' : ' bands'), blk.elevation && PV.elevation ? 'elevation (' + PV.elevation.short(blk.elevation) + ')' : '', size].filter(Boolean).join(', ') + ', from ' + blk.provider + '.') + '</span></div>' +
       (L.busy ? '' : '<button class="btn pri" id="stacLoadGo">Load it</button>') + '</div>' +
       (L.busy ? progHtml('stacL', L.prog) : '') + (L.msg ? '<div class="note fail" id="stacLoadMsg">' + esc(L.msg) + '</div>' : '') +
       (L.busy ? '' : '<p class="muted stacload-or">Or open a GeoTIFF copy of it below, if the coordinator gave you one.</p>');
@@ -90,8 +90,9 @@
   /* the entry line under "or URL", and the panel when it is open */
   function entry(S) {
     if (S.role !== 'coord') return saveLine(S);
+    const elv = PV.elevation && !U.open ? PV.elevation.entry(S) : '';   // "add elevation to this image" (js/elevation.js)
     return '<div class="or stac-or"><span class="muted">or</span><button type="button" class="lnk" id="stacOpen" aria-expanded="' + U.open + '" aria-controls="stacPanel">find free satellite imagery</button></div>' +
-      (U.open ? '<section class="stac" id="stacPanel" aria-label="Find imagery"></section>' : saveLine(S));
+      (U.open ? '<section class="stac" id="stacPanel" aria-label="Find imagery"></section>' : elv + saveLine(S));
   }
   /* ---------------- a GeoTIFF copy of the image (js/tiffwrite.js) ---------------- */
   /* the line "Save a copy as GeoTIFF" under the Raster step, once a satellite image is in use. The user's image with
@@ -106,7 +107,7 @@
     const pr = projRaster(S);
     if (!PV.tiffwrite || !R || R.virtual || !pr || !pr.source || !pr.content_sha256 || R.fingerprint !== pr.fingerprint) return;
     const st = $('rstat'); if (st) st.textContent = 'Checking the pixels against the project image…';
-    if (await PV.tiffwrite.isCopyOf(R, pr)) { R.copyOf = pr.source; R.source = pr.source; }
+    if (await PV.tiffwrite.isCopyOf(R, pr)) { R.copyOf = pr.source; R.source = PV.stac.completeValues ? await PV.stac.completeValues(pr.source) : pr.source; }   // a source record of before 0.4.9 may lack the scale of its bands (js/stac.js)
     else if (!R.contentSha) R.contentSha = 'unreadable';
   }
 
@@ -448,6 +449,7 @@
     if ($('stacPanel')) paint();
     const g = $('stacLoadGo'); if (g) g.onclick = loadProject;
     const c = $('stacLCancel'); if (c) c.onclick = () => { if (U.load.abort) U.load.abort.abort(); };
+    if (PV.elevation) PV.elevation.wire(ctx);
     if (PV.composite) PV.composite.wire(ctx);                       // the card of a project that adds satellite bands (js/composite.js)
   }
 
@@ -463,6 +465,7 @@
       out.push({ st: 'pass', t: R.nb + (R.nb === 1 ? ' band' : ' bands') + ' at ' + px,
         d: [coarse.length ? 'Bands of ' + PV.vraster.fmtPx(coarse[0].native_pixel, R.crs) + (s.resampling === 'bilinear' ? ' are smoothed (bilinear).' : ' keep their pixels (nearest).') : '', fine.length ? 'Finer bands take the mean of their pixels.' : ''].filter(Boolean).join(' ') });
     }
+    if (PV.elevation) PV.elevation.checks(S).forEach((c) => out.push(c));
     if (R && !R.virtual && R.copyOf) out.push({ st: 'pass', t: 'Copy of the project image', d: 'This GeoTIFF has the same pixels as the satellite image of the project.' });
     if (R && pr && pr.content_sha256 && R.fingerprint === pr.fingerprint && R.contentSha && R.contentSha !== pr.content_sha256)
       out.push({ st: 'fail', t: 'Not the project image', d: R.virtual ? 'The image differs from the one the project was set up with (the provider changed the file). Ask the coordinator.'
@@ -472,6 +475,6 @@
   }
 
   /* the panel is open: its own action is the primary button of step 1, so js/app.js makes Continue plain */
-  const isOpen = () => !!(U.open && U.ctx && U.ctx.S.role === 'coord');
+  const isOpen = () => !!((U.open || (PV.elevation && PV.elevation.isOpen())) && U.ctx && U.ctx.S.role === 'coord');
   PV.stacpanel = { top, entry, wire, checks, checkCopy, isOpen, load: loadProject, _U: U, _paint: paint };   // load: the image of a project or saved setup, read again from its record
 })();

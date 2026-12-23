@@ -33,7 +33,7 @@
         { name: 'NIR', asset: 'nir08', rec: true }, { name: 'SWIR1', asset: 'swir16', rec: true }, { name: 'SWIR2', asset: 'swir22', rec: true }, { name: 'Thermal', asset: 'lwir11' }],
       licence: 'Landsat data, public domain (U.S. Geological Survey)', credit: () => 'Landsat data courtesy of the U.S. Geological Survey' },
     { id: 's2pc', more: true, label: 'Sentinel-2, 10 m, from Planetary Computer', short: 'Sentinel-2', api: PC, provider: PC_NAME, collection: 'sentinel-2-l2a', title: 'Sentinel-2 L2A',
-      clouds: true, dates: true, signing: 'planetary-computer', tile: 512, px: 10, bytes: 2, bands: S2_PC, licence: COPERNICUS, credit: (y) => 'Contains modified Copernicus Sentinel data ' + y },
+      clouds: true, dates: true, signing: 'planetary-computer', tile: 512, px: 10, bytes: 2, bands: S2_PC, values: 's2-product', licence: COPERNICUS, credit: (y) => 'Contains modified Copernicus Sentinel data ' + y },
     { id: 'naip', more: true, label: 'Aerial photos, USA only (NAIP)', short: 'NAIP', api: PC, provider: PC_NAME, collection: 'naip', title: 'NAIP aerial imagery',
       clouds: false, dates: false, signing: 'planetary-computer', tile: 512, px: 0.6, bytes: 1,
       bands: [{ name: 'Red', asset: 'image', index: 0, rec: true, tc: true }, { name: 'Green', asset: 'image', index: 1, rec: true, tc: true },
@@ -234,6 +234,124 @@
     return href.split('?')[0] + '?' + t;
   }
 
+  /* ---------------- scale, offset and NoData of the bands of a scene ----------------
+     The files hold surface reflectance packed as whole numbers: reflectance = value x scale + offset. Where the numbers
+     come from, per source:
+       raster:bands of the STAC item        Landsat Collection 2 (0.0000275, -0.2; temperature 0.00341802, 149 K) and
+                                            Sentinel-2 Collection 1 of Earth Search (0.0001, -0.1)
+       the product metadata of the scene    Sentinel-2 of Planetary Computer, whose items state nothing: MTD_MSIL2A.xml
+                                            gives BOA_QUANTIFICATION_VALUE (10000) and BOA_ADD_OFFSET per band (-1000 in
+                                            products of processing baseline 04.00 and later; no list = no offset), and
+                                            NoData (0), which the newer band files do not declare
+       the processing baseline              only when that file cannot be read: below 04.00 no offset, from 04.00 on
+                                            -1000. Baseline 04.00 itself before 25 January 2022 stays unknown: scenes
+                                            with and without the offset exist there
+     The date of the scene alone never decides: reprocessed older scenes carry the offset. */
+  const S2_ORDER = ['B1', 'B2', 'B3', 'B4', 'B5', 'B6', 'B7', 'B8', 'B8A', 'B9', 'B10', 'B11', 'B12'];
+  const s2Band = (asset) => String(asset || '').toUpperCase().replace(/^B0(\d)$/, 'B$1');
+  const META_MS = 30000;
+  /* MTD_MSIL2A.xml: {quant, offsets: {B4: -1000, ...} or null when the product has no list, nodata, baseline}; null when
+     the text is not such a file */
+  function parseS2Product(xml) {
+    xml = String(xml || '');
+    const q = /<BOA_QUANTIFICATION_VALUE\b[^>]*>\s*([-+0-9.eE]+)\s*</.exec(xml);
+    if (!q || !(+q[1] > 0)) return null;
+    const ids = {};
+    let m, offsets = null;
+    const reB = /<Spectral_Information\b([^>]*)>/g;
+    while ((m = reB.exec(xml))) { const i = /\bbandId="(\d+)"/.exec(m[1]), b = /\bphysicalBand="([A-Za-z0-9]+)"/.exec(m[1]); if (i && b) ids[i[1]] = b[1].toUpperCase(); }
+    const reO = /<BOA_ADD_OFFSET\b([^>]*)>\s*([-+0-9.eE]+)\s*</g;
+    while ((m = reO.exec(xml))) { const i = /\bband_id="(\d+)"/.exec(m[1]); if (!i || !Number.isFinite(+m[2])) continue; offsets = offsets || {}; offsets[ids[i[1]] || S2_ORDER[+i[1]] || ''] = +m[2]; }
+    const nd = /<SPECIAL_VALUE_TEXT>\s*NODATA\s*<\/SPECIAL_VALUE_TEXT>\s*<SPECIAL_VALUE_INDEX>\s*(-?\d+)\s*</.exec(xml);
+    const pb = /<PROCESSING_BASELINE>\s*([0-9.]+)\s*</.exec(xml);
+    return { quant: +q[1], offsets, nodata: nd ? +nd[1] : null, baseline: pb ? pb[1] : null };
+  }
+  /* a signal that stops with the caller's own (Cancel) or after ms, whichever comes first: a small request that does not
+     answer must not hold the image back. done() when the request is over */
+  function limited(signal, ms) {
+    const ac = new AbortController(), timer = setTimeout(() => ac.abort(), ms), stop = () => ac.abort();
+    if (signal) { if (signal.aborted) ac.abort(); else signal.addEventListener('abort', stop, { once: true }); }
+    return { signal: ac.signal, done: () => { clearTimeout(timer); if (signal) signal.removeEventListener('abort', stop); } };
+  }
+  /* a small text file of a scene (its product metadata), signed when its storage needs it; gives up after META_MS */
+  async function readText(href, signing, signal) {
+    if (offline()) throw new Error('offline');
+    const lim = limited(signal, META_MS);
+    try {
+      let url = signing ? await sign(href) : href, res = await fetch(url, { signal: lim.signal });
+      if ((res.status === 403 || res.status === 409) && signing) { url = await sign(href, url); res = await fetch(url, { signal: lim.signal }); }
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      return await res.text();
+    } finally { lim.done(); }
+  }
+  /* the processing baseline of a Sentinel-2 item as a number (5.11), from its property or from the product name (N0511) */
+  function s2Baseline(p) {
+    const a = parseFloat(p['s2:processing_baseline']);
+    if (Number.isFinite(a)) return a;
+    const m = /_N(\d{2})(\d{2})_/.exec(String(p['s2:product_uri'] || ''));
+    return m ? +m[1] + +m[2] / 100 : null;
+  }
+  /* The scale, offset and NoData of the chosen bands of a scene (sel: the band entries of the source), each with its
+     source ('product metadata', 'processing baseline', 'STAC item'; null: nobody states them, the band is read as
+     stored), and what was read (info, kept in the source block). A read that fails is never an error here: the next
+     source in line is used, and info says so. o: {signal} */
+  async function bandValues(src, f, sel, o) {
+    o = o || {};
+    const p = f.properties || {};
+    const bands = sel.map((b) => { const rb = rasterBand(f, b); return { scale: rb.scale != null ? +rb.scale : null, offset: rb.scale != null ? +(rb.offset || 0) : null, nodata: rb.nodata != null ? rb.nodata : null, source: rb.scale != null ? 'STAC item' : null }; });
+    const info = {};
+    if (p['s2:processing_baseline'] != null) info.processing_baseline = String(p['s2:processing_baseline']);
+    /* Earth Search marks the items whose values already have the offset taken out, while raster:bands still states it
+       (its old collection sentinel-2-l2a): applying it again would bias every band */
+    if (p['earthsearch:boa_offset_applied'] === true) {
+      bands.forEach((v) => { if (v.scale != null) v.offset = 0; });
+      info.note = 'the provider has already removed the offset from the values (earthsearch:boa_offset_applied)';
+      return { bands, info };
+    }
+    if (!src || src.values !== 's2-product') return { bands, info };
+    const a = (f.assets || {})['product-metadata'] || (f.assets || {}).product_metadata;
+    let meta = null;
+    if (a && a.href) {
+      try { meta = parseS2Product(await readText(a.href, src.signing, o.signal)); }
+      catch (e) { if (o.signal && o.signal.aborted) throw new DOMException('Stopped', 'AbortError'); meta = null; }
+    }
+    if (meta) {
+      Object.assign(info, { values_from: 'product metadata', metadata_file: String(a.href).split('?')[0], quantification: meta.quant, offset_list: !!meta.offsets });
+      if (meta.baseline) info.processing_baseline = meta.baseline;
+      sel.forEach((b, i) => {
+        const off = meta.offsets ? meta.offsets[s2Band(b.asset)] : 0;
+        bands[i] = off == null ? { scale: null, offset: null, nodata: meta.nodata, source: null }      // a list that leaves this band out
+          : { scale: 1 / meta.quant, offset: off / meta.quant, nodata: meta.nodata != null ? meta.nodata : bands[i].nodata, source: 'product metadata' };
+      });
+      return { bands, info };
+    }
+    const pb = s2Baseline(p), t = Date.parse(p.datetime || '');
+    const off = pb == null ? null : pb < 4 ? 0 : pb < 4.005 && !(t >= Date.UTC(2022, 0, 25)) ? null : -1000;
+    Object.assign(info, { values_from: off == null ? 'not known' : 'processing baseline', fallback: true });
+    if (off == null) info.note = pb == null ? 'the product metadata could not be read and the item states no processing baseline' : 'the product metadata could not be read; baseline 04.00 before 25 January 2022 exists with and without the offset';
+    sel.forEach((b, i) => { bands[i] = off == null ? { scale: null, offset: null, nodata: 0, source: null } : { scale: 1 / 10000, offset: off / 10000, nodata: 0, source: 'processing baseline' }; });
+    return { bands, info };
+  }
+  /* A source block written before 0.4.9 for a source whose items state no scale (Sentinel-2 of Planetary Computer): its
+     numbers are read now, from the item and its product metadata. Gives the block to use: a copy with the numbers, or
+     the block itself when nothing is missing or nothing could be read (the bands are then read as stored). Its NoData
+     stays as the project has it, so the points of the project stay the same. */
+  async function completeValues(blk, o) {
+    const src = sourceOf(blk);
+    if (!blk || blk.values || !src || src.values !== 's2-product' || !Array.isArray(blk.bands) || !blk.bands.some((b) => b.scale == null) || !blk.item) return blk;
+    const lim = limited(o && o.signal, META_MS);
+    try {
+      const f = await fetchJson(blk.api + '/collections/' + blk.collection + '/items/' + encodeURIComponent(blk.item), { signal: lim.signal }, src.provider);
+      if (!f || !f.assets) return blk;
+      const v = await bandValues(src, f, blk.bands.map((b) => ({ asset: b.asset, index: b.index || 0 })), o);
+      return Object.assign({}, blk, { bands: blk.bands.map((b, i) => (b.scale == null && v.bands[i].scale != null ? Object.assign({}, b, { scale: v.bands[i].scale, offset: v.bands[i].offset, scale_source: v.bands[i].source }) : b)),
+        values: Object.assign(v.info, { read: 'when the project was opened; the project was made before these numbers were kept' }) }, v.info.processing_baseline ? { processing_baseline: v.info.processing_baseline } : {});
+    } catch (e) {
+      if (o && o.signal && o.signal.aborted) throw new DOMException('Stopped', 'AbortError');
+      return blk;
+    } finally { lim.done(); }
+  }
+
   /* a short tag of the sensor of an image found here, for file names and the AI id (s2, l89, naip, dem): two runs or two
      projects on the same points with images of two sensors never share a name. '' for anything else */
   const SENSOR_TAGS = [[/^sentinel-2/, 's2'], [/^landsat/, 'l89'], [/^naip$/, 'naip'], [/^cop-dem/, 'dem']];
@@ -244,5 +362,6 @@
   }
 
   PV.stac = { SOURCES, source, sourceOf, search, more, dedupe, coverage, inGeom, sizeKm, sizeText, kmText, epsgOf, crsFor, nativePixel, bytesOf, rasterBand, sign, blobKey, sensorTag,
+    bandValues, completeValues, parseS2Product, s2Baseline,
     searchBody, fail, _tokens: tokens, ES, PC, PC_SAS };
 })();

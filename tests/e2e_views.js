@@ -1,0 +1,386 @@
+// Point Verification: the views of the labelling screen changed at a point (js/columns.js) and the Esri World Imagery
+// column (js/refimagery.js). AGPL-3.0-or-later
+// Usage: node tests/e2e_views.js [mock|live|all]      (default mock; needs puppeteer-core, Edge or Chrome, and a Python with GDAL)
+//   mock  no network: the tiles and the dates of Esri are answered by the test
+//         1. a project with nothing turned on: the labelling screen, the labels file and the record as before
+//         2. views at a point: another view in a column, "+", up to six, Remove, Reset, what is kept, both layouts
+//         3. the project file (an interpreter, a file of before), the setup kept in the browser, a labels file read again
+//         4. the reference column: the right ground at the right scale, the dates, the zoom, no connection, the record
+//         5. the AI interpreter gets the views of the project and no reference column
+//         6. compare.html reads the longer labels file, and the report names both
+//   live  the real service: the imagery and its date at a point of the demo, from a page on file:// and from an https page
+// PV_PROFILE: a folder for the browser profile. PV_PARTS=1,4: only these parts (2 makes the files 3 and 6 read).
+const puppeteer = require('puppeteer-core');
+const fs = require('fs');
+const path = require('path');
+const zlib = require('zlib');
+const { execFileSync } = require('child_process');
+
+const MODE = (process.argv[2] || 'mock').toLowerCase();
+const ROOT = path.resolve(__dirname, '..').replace(/\\/g, '/'), DEMO = ROOT + '/demo', DIR = ROOT + '/tests/_shots/views', DL = DIR + '/dl';
+const EDGE = process.env.PV_BROWSER || 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
+const PY = process.env.PV_PYTHON || 'C:/Program Files/ArcGIS/Pro/bin/Python/envs/arcgispro-py3/python.exe';
+const PARTS = process.env.PV_PARTS ? process.env.PV_PARTS.split(',').map(Number) : null, part = (k) => !PARTS || PARTS.includes(k);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let fails = 0, n = 0;
+const check = (ok, what) => { n++; if (!ok) fails++; console.log((ok ? '  ok    ' : '  FAIL  ') + what); };
+
+/* ---------------- the mock of the imagery ----------------
+   Dark tiles with three marks per demo point, placed from longitude and latitude computed by GDAL, never by the page: red at
+   the point, green 100 m east of it on the grid of the image, blue 100 m south of it. */
+const SVC = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer';
+const mock = { log: [], marks: [], only: '', tiles: 'normal', dates: 'normal', deepest: 19, delay: 0 };
+const CRC = (() => { const t = new Int32Array(256); for (let i = 0; i < 256; i++) { let c = i; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[i] = c; } return t; })();
+function png(w, h, rgb) {
+  const crc = (b) => { let c = -1; for (const x of b) c = CRC[(c ^ x) & 255] ^ (c >>> 8); return (c ^ -1) >>> 0; };
+  const chunk = (t, d) => { const o = Buffer.alloc(12 + d.length); o.writeUInt32BE(d.length, 0); o.write(t, 4, 'latin1'); d.copy(o, 8); o.writeUInt32BE(crc(o.subarray(4, 8 + d.length)), 8 + d.length); return o; };
+  const ih = Buffer.alloc(13); ih.writeUInt32BE(w, 0); ih.writeUInt32BE(h, 4); ih[8] = 8; ih[9] = 2;
+  const raw = Buffer.alloc(h * (1 + 3 * w)); for (let y = 0; y < h; y++) rgb.copy(raw, y * (1 + 3 * w) + 1, y * 3 * w, (y + 1) * 3 * w);
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ih), chunk('IDAT', zlib.deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
+}
+const merc = (lon, lat) => { const s = Math.sin(lat * Math.PI / 180); return [lon / 360 + 0.5, 0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)]; };
+function tilePng(z, y, x) {
+  if (z > mock.deepest) return png(256, 256, Buffer.alloc(256 * 256 * 3, 204));      // what Esri sends where it has no imagery at this depth
+  const b = Buffer.alloc(256 * 256 * 3, 40), S = 256 * 2 ** z;
+  for (const m of mock.marks) if (!mock.only || m.id === mock.only) for (const [k, c] of [['p', 0], ['e', 1], ['s', 2]]) {
+    const q = merc(m[k][0], m[k][1]), px = q[0] * S - x * 256, py = q[1] * S - y * 256, r = 3;
+    if (px < -r || py < -r || px > 256 + r || py > 256 + r) continue;
+    for (let j = Math.max(0, Math.floor(py - r)); j <= Math.min(255, py + r); j++) for (let i = Math.max(0, Math.floor(px - r)); i <= Math.min(255, px + r); i++) if ((i + 0.5 - px) ** 2 + (j + 0.5 - py) ** 2 <= r * r) { b[(j * 256 + i) * 3 + c] = 255; }
+  }
+  return png(256, 256, b);
+}
+const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*' };
+async function handle(req) {
+  const url = req.url(), u = url.split('?')[0];
+  if (/^(file|data|blob):/.test(url)) return req.continue();
+  mock.log.push(u);
+  const json = (o) => req.respond({ status: 200, headers: Object.assign({ 'Content-Type': 'application/json' }, CORS), body: JSON.stringify(o) });
+  const t = /\/World_Imagery\/MapServer\/tile\/(\d+)\/(\d+)\/(\d+)$/.exec(u);
+  if (t) {
+    if (mock.tiles === 'fail') return req.abort('failed');
+    if (mock.delay) await sleep(mock.delay);
+    return req.respond({ status: 200, headers: Object.assign({ 'Content-Type': 'image/png' }, CORS), body: tilePng(+t[1], +t[2], +t[3]) });
+  }
+  if (u === SVC + '/4/query') {
+    if (mock.dates === 'fail') return req.abort('failed');
+    if (mock.dates === 'moved') return json({ error: { code: 400, message: 'Invalid layer' } });
+    return json({ features: [{ attributes: { SRC_DATE: 20240506, SRC_RES: 0.5, NICE_NAME: 'Vivid', NICE_DESC: 'Vantor', MinMapLevel: 12, MaxMapLevel: 19, DrawOrder: 80, ReleaseName: 'R04' } }, { attributes: { SRC_DATE: null, SRC_RES: 15, NICE_NAME: 'TerraColor NextGen', NICE_DESC: 'Earthstar Geographics', MinMapLevel: 0, MaxMapLevel: 11, DrawOrder: 70, ReleaseName: null } }] });
+  }
+  if (u === SVC + '/identify') {
+    if (mock.dates === 'fail') return req.abort('failed');
+    return json({ results: [{ layerId: 0, layerName: 'World Imagery', attributes: { 'DATE (YYYYMMDD)': '19990101' } }, { layerId: 7, layerName: 'Citations', attributes: { 'DATE (YYYYMMDD)': '20230102', 'RESOLUTION (M)': '0.3', FROM_CACHE_LEVEL: '0', TO_CACHE_LEVEL: '19', SOURCE: 'Vantor', DRAW_ORDER: '80' } }] });
+  }
+  return req.abort('blockedbyclient');
+}
+
+(async () => {
+  fs.mkdirSync(DIR, { recursive: true }); fs.rmSync(DL, { recursive: true, force: true }); fs.mkdirSync(DL, { recursive: true });
+  /* the points of the demo and two marks beside each, in longitude and latitude, by GDAL */
+  const code = 'import json,sys,csv\nfrom osgeo import osr\nosr.UseExceptions()\na=osr.SpatialReference();a.ImportFromEPSG(32635);b=osr.SpatialReference();b.ImportFromEPSG(4326)\nfor s in (a,b): s.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)\nt=osr.CoordinateTransformation(a,b)\no=[]\nfor r in csv.DictReader(open(sys.argv[1])):\n x,y=float(r["x"]),float(r["y"])\n o.append({"id":r["pid"],"p":t.TransformPoint(x,y)[:2],"e":t.TransformPoint(x+100,y)[:2],"s":t.TransformPoint(x,y-100)[:2]})\nprint(json.dumps(o))';
+  mock.marks = JSON.parse(execFileSync(PY, ['-I', '-W', 'ignore', '-c', code, DEMO + '/points_demo_utm.csv']).toString());
+  const opts = { executablePath: EDGE, headless: 'new', args: [], defaultViewport: { width: 1366, height: 768 }, protocolTimeout: 600000, timeout: 180000 };
+  if (process.env.PV_PROFILE) { opts.userDataDir = path.join(process.env.PV_PROFILE, 'views_' + Date.now()); fs.mkdirSync(opts.userDataDir, { recursive: true }); }
+  const browser = await puppeteer.launch(opts);
+  /* the download folder of the whole browser, set before any page opens and again after a page closes */
+  const bs = await browser.target().createCDPSession();
+  const dlFolder = () => bs.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: DL.replace(/\//g, '\\') });
+  await dlFolder();
+  const errs = [];
+  async function open(file, live) {
+    const p = await browser.newPage();
+    p.setDefaultNavigationTimeout(120000);
+    p.on('pageerror', (e) => errs.push(file + ' pageerror: ' + e.message));
+    p.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource|net::ERR/.test(m.text())) errs.push(file + ' console: ' + m.text()); });
+    p.on('dialog', (d) => d.accept().catch(() => {}));
+    if (!live) { await p.setRequestInterception(true); p.on('request', (r) => handle(r).catch((e) => console.log('mock error', e.message))); }
+    await p.goto('file:///' + ROOT + '/' + file, { timeout: 120000 });
+    await p.evaluate(() => { localStorage.clear(); localStorage.setItem('pv1:basemap', 'none'); });
+    await p.reload({ timeout: 120000 });
+    return p;
+  }
+  const close = async (p) => { await p.close({ runBeforeUnload: false }); await dlFolder(); };
+  const W = (p, e, t) => p.waitForFunction(e, { timeout: t || 120000, polling: 100 });
+  const E = (p, f, ...a) => p.evaluate(f, ...a);
+  const step = async (p, i) => { await E(p, (k) => document.querySelector('[data-step="' + k + '"]').click(), i); await sleep(150); };
+  const shot = (p, name) => p.screenshot({ path: DIR + '/' + name + '.png' });
+  /* a coordinator with the Sentinel-2 demo and its points, at step 5 */
+  async function coordinator(live) {
+    const p = await open('index.html', live);
+    await p.click('#pathCoord');
+    await (await p.$('#rfile')).uploadFile(DEMO + '/sentinel2_l2a_lesvos_demo.tif'); await W(p, '!!PV.state.R'); await sleep(150);
+    await step(p, 2); await (await p.$('#pfile')).uploadFile(DEMO + '/points_demo_utm.csv'); await W(p, '!!PV.state.built'); await sleep(150);
+    await E(p, () => { const c = document.getElementById('pconf'); if (c) c.click(); }); await sleep(150);
+    await step(p, 3); await W(p, 'PV.state.check.state === "done"');
+    await step(p, 4); await (await p.$('#cfile')).uploadFile(DEMO + '/classes_demo.json'); await W(p, 'PV.state.classes.length > 2'); await sleep(200);
+    return p;
+  }
+  const views = (p, l) => E(p, (w) => { document.querySelectorAll('[data-v]').forEach((c) => { if (c.checked && !w.includes(c.dataset.v)) c.click(); }); document.querySelectorAll('[data-v]').forEach((c) => { if (!c.checked && w.includes(c.dataset.v)) c.click(); }); }, l);
+  const drawn = (p) => W(p, 'document.querySelector("#s-label.on") && document.querySelectorAll("#rows canvas").length && !document.querySelector("#rows .chip:not(.ref) .ld")');
+  const refDone = (p) => W(p, '!document.querySelector("#rows .chip.ref .ld") || [...document.querySelectorAll("#rows .chip.ref .ld")].every((l) => !/Loading/.test(l.textContent))');
+  async function start(p, id) {
+    await step(p, 5); await W(p, 'PV.state.stretchState === "done"'); await sleep(150);
+    for (let k = 0; k < 4 && await E(p, 'PV.state.interp') !== id; k++) { await p.$eval('#iid', (e) => { e.value = ''; }); await p.type('#iid', id); await sleep(200); }
+    await W(p, '!document.getElementById("startBtn").disabled'); await p.click('#startBtn'); await drawn(p); await sleep(200);
+  }
+  const heads = (p) => E(p, () => [...document.querySelectorAll('#rows .mlab:not(.zl) > b')].map((b) => [...b.childNodes].filter((x) => x.nodeType === 3).map((x) => x.textContent).join('').trim()));
+  const pickIn = async (p, sel, k) => { await p.select(sel, k); await sleep(100); await drawn(p); await sleep(120); };
+  const label = async (p, key, conf) => { await E(p, () => document.activeElement && document.activeElement.blur()); await p.keyboard.press(key); await p.keyboard.press(conf || 'h'); await sleep(80); await p.keyboard.press('Enter'); await sleep(250); await drawn(p); };
+  const csvOf = (p) => E(p, () => Papa.parse(PV._test.labelsCsv().trim(), { header: true }));
+  const record = (p) => E(p, () => JSON.parse(PV._test.recordJson()));
+
+  if (MODE === 'mock' || MODE === 'all') {
+    let p;
+    if (part(1)) {
+      console.log('1. nothing turned on');
+      p = await coordinator();
+      const s5 = await E(p, () => ({ open: document.getElementById('vopen').checked, esri: document.getElementById('vesri').checked, keys: Object.keys(PV._test.projectObject()) }));
+      check(!s5.open && !s5.esri && !s5.keys.includes('view_choice') && !s5.keys.includes('esri_imagery'), 'both choices of step 5 are off by default and leave nothing in the project file');
+      mock.log.length = 0;
+      await start(p, 'plain-01');
+      const a = await E(p, () => ({ sel: document.querySelectorAll('#rows select').length, ref: document.querySelectorAll('#rows .ref').length, cols: PV.state.cols.join(), views: PV.state.views.join(), corner: document.getElementById('zcorner').innerHTML, plus: document.querySelectorAll('.addv').length }));
+      check(a.sel === 0 && a.ref === 0 && a.plus === 0 && a.cols === a.views && a.corner === '', 'the labelling screen has no arrow, no "+" and no reference column');
+      await label(p, '1');
+      const r = await csvOf(p), rec = await record(p);
+      check(r.meta.fields.join() === 'point_id,label,confidence,timestamp_utc,interpreter_id,order,note,x,y,crs,replaces,used,attr_x,attr_y,attr_stratum' && !rec.views_seen && !rec.reference_imagery && !('views' in (await E(p, () => Object.values(PV.state.labels)[0]))), 'the labels file, the record and the saved label are those of before: ' + r.meta.fields.join(' '));
+      check(!mock.log.some((u) => /arcgisonline/.test(u)), 'nothing is asked of Esri');
+      await close(p);
+    }
+
+    if (part(2)) {
+      console.log('2. views at a point');
+      p = await coordinator();
+      await views(p, ['rgb', 'cir', 'swir', 'ndvi']);
+      await p.click('#vopen'); await sleep(100);
+      check(await E(p, () => /4 of at most 6 views Interpreters may change them at a point\./.test(document.getElementById('checkList').innerText.replace(/\s+/g, ' ')) && PV._test.projectObject().view_choice === 'interpreter'), 'turned on: the checks say so and the project file keeps it');
+      await p.click('[data-help="views.open"]'); await sleep(120);
+      check(await E(p, () => document.getElementById('vopen').checked && /Every point still opens with the views of the project/.test(document.getElementById('pvHelp').innerText)), 'the info button explains it and does not tick the box'); await p.keyboard.press('Escape');
+      await start(p, 'cols-01');
+      const pid = await E(p, 'PV.state.order[PV.state.I]');
+      const o = await E(p, () => ({ n: document.querySelectorAll('#rows select[data-col]').length, opts: [...document.querySelector('[data-col="3"]').options].map((x) => x.value), lab: document.querySelector('[data-col="3"]').getAttribute('aria-label') }));
+      check(o.n === 5 && o.opts.join() === ',ndre,gndvi,ndwi,nbr' && o.lab === 'Show another view instead of NDVI', 'an arrow beside each of the four names and one "+"; the list has the views the image allows that are not on screen: ' + o.opts.join(' '));
+      /* a class chosen and a note typed stay while a view changes; a digit typed in the list is not a class */
+      await p.keyboard.press('2'); await p.type('#lnote', 'by the road'); await E(p, () => document.getElementById('lnote').blur());
+      await p.focus('[data-col="3"]'); await p.keyboard.press('5'); await sleep(80);
+      const kept0 = await E(p, 'PV.state.pend && PV.state.pend.l');
+      await pickIn(p, '[data-col="3"]', 'ndwi');
+      const b = await E(p, () => {
+        const S = PV.state, V = PV.views.byKey('ndwi'), cv = document.querySelector('#rows canvas[data-v="ndwi"][data-j="0"]'), lab = document.querySelector('#rows [data-val="ndwi"]').closest('.mlab');
+        return { cols: S.cols.join(), views: S.views.join(), pend: S.pend && S.pend.l, note: document.getElementById('lnote').value, val: document.querySelector('[data-val="ndwi"]').textContent, want: PV.views.valueText(V, S.byId.get(S.order[S.I]).vals, S.roles, (x) => PV.raster.isND(S.R, x), S.R), range: lab.innerText.replace(/\s+/g, ' '), rw: PV.views.rangeText(V, S.roles, S.stretch, S.R), chg: lab.classList.contains('chg'), corner: document.getElementById('zcorner').innerText, focus: document.activeElement.tagName, w: cv.width };
+      });
+      check(kept0 !== undefined && b.cols === 'rgb,cir,swir,ndwi' && b.views === 'rgb,cir,swir,ndvi' && b.val === b.want && b.range.includes(b.rw) && b.chg, 'NDVI to NDWI: heading, value (' + b.val + ') and range are those of the new view; the views of the project stay as they are');
+      check(b.pend && b.note === 'by the road' && b.focus !== 'SELECT', 'the class chosen (' + b.pend + ') and the note stay, and the keys are free again');
+      const im = await E(p, async () => {
+        const S = PV.state, q = S.byId.get(S.order[S.I]), chip = await PV.raster.readChip(S.R, q.col, q.row, S.zoom[0], S.chipPx), t = document.createElement('canvas');
+        PV.views.render(t, chip, PV.views.byKey('ndwi'), S.roles, S.stretch, (x) => PV.raster.isND(S.R, x), S.R);
+        const g = (c) => PV.sha256(c.getContext('2d').getImageData(0, 0, c.width, c.height).data.buffer.slice(0));
+        return (await g(t)) === (await g(document.querySelector('#rows canvas[data-v="ndwi"][data-j="0"]')));
+      });
+      check(im, 'the image in the column is the NDWI of the point, pixel for pixel');
+      check(b.corner === 'Reset views', 'the corner offers "Reset views"');
+      await pickIn(p, '[data-col="+"]', 'nbr'); await pickIn(p, '[data-col="+"]', 'ndre');
+      const six = await E(p, () => ({ cols: PV.state.cols.join(), plus: document.querySelectorAll('[data-col="+"]').length, w: document.querySelector('.matrix').scrollWidth <= document.querySelector('.matrix').clientWidth + 1, rem: [...document.querySelector('[data-col="5"]').options].map((x) => x.textContent) }));
+      check(six.cols === 'rgb,cir,swir,ndwi,nbr,ndre' && six.plus === 0 && six.w && six.rem.includes('Remove this view'), 'two more with "+": six on screen, all of them in the window, and no further "+"');
+      await shot(p, '2_six_1366');
+      check(!(await E(p, () => PV.columns.choose(PV.state, '4', 'rgb') || PV.columns.choose(PV.state, '+', 'gndvi') || PV.columns.choose(PV.state, '4', 'thermal') || PV.columns.choose(PV.state, '0', '-'))), 'a view twice, a seventh, a view without its band, or no view at all in a column of the project: refused');
+      await pickIn(p, '[data-col="4"]', '-');
+      check((await E(p, 'PV.state.cols.join()')) === 'rgb,cir,swir,ndwi,ndre' && (await heads(p)).length === 5, 'a column that was added can be removed');
+      await E(p, () => PV._test.zoomBy(0, 1)); await sleep(200);
+      check((await E(p, 'document.getElementById("zcorner").innerText')) === 'Reset', 'with the zoom changed as well the corner says "Reset"');
+      await label(p, '1');
+      const next = await E(p, () => ({ id: PV.state.order[PV.state.I], cols: PV.state.cols.join(), corner: document.getElementById('zcorner').innerHTML }));
+      check(next.id !== pid && next.cols === 'rgb,cir,swir,ndvi' && next.corner === '', 'the next point opens with the views and the zoom of the project');
+      await pickIn(p, '[data-col="0"]', 'gndvi'); await p.click('#zreset'); await sleep(200); await drawn(p);
+      check((await E(p, 'PV.state.cols.join()')) === 'rgb,cir,swir,ndvi', '"Reset views" brings the views of the project back');
+      const pid2 = next.id; await label(p, '3');
+      const pid3 = await E(p, 'PV.state.order[PV.state.I]'); await label(p, '4');
+      const c = await csvOf(p), row = (id) => c.data.find((r) => r.point_id === id), rec = await record(p);
+      check(c.meta.fields.indexOf('views_seen') === c.meta.fields.indexOf('used') + 1 && row(pid).views_seen === 'rgb cir swir ndvi ndre ndwi nbr' && row(pid2).views_seen === 'rgb cir swir ndvi gndvi' && row(pid3).views_seen === 'rgb cir swir ndvi' && c.data.filter((r) => !r.label).every((r) => r.views_seen === ''),
+        'the labels file keeps every view that was on screen at each point: ' + row(pid).views_seen + ' | ' + row(pid2).views_seen + ' | ' + row(pid3).views_seen);
+      check(rec.views_seen.points_changed === 2 && Object.keys(rec.views_seen.per_point).sort().join() === [pid, pid2].sort().join() && rec.views_seen.project.join() === 'rgb,cir,swir,ndvi' && rec.project.views.join() === 'rgb,cir,swir,ndvi' && rec.zoom.points_zoomed === 1, 'the record lists the two points where the views were changed, beside the zoom');
+      /* a second look at a saved point: what was on screen adds up */
+      await E(p, (id) => { PV.state.I = PV.state.order.indexOf(id); return PV._test.showPoint(); }, pid3); await drawn(p);
+      await pickIn(p, '[data-col="1"]', 'nbr'); await label(p, '5');
+      check((await csvOf(p)).data.find((r) => r.point_id === pid3).views_seen === 'rgb cir swir ndvi nbr', 'a label saved again keeps what was seen before as well');
+      fs.writeFileSync(DIR + '/cols_labels.csv', await E(p, () => PV._test.labelsCsv())); fs.writeFileSync(DIR + '/cols_record.json', JSON.stringify(await record(p)));
+      fs.writeFileSync(DIR + '/cols_project.json', JSON.stringify(await E(p, () => PV._test.projectObject())));
+      fs.writeFileSync(DIR + '/cols_expect.json', JSON.stringify({ pid, pid2, pid3 }));
+      /* few views: the page puts the views in rows; the arrow and the "+" work there too */
+      await E(p, () => PV.go('setup')); await sleep(200); await step(p, 4); await views(p, ['rgb', 'ndvi']); await start(p, 'cols-02');
+      const lay = await E(p, () => ({ rows: !!document.querySelector('#rows .colh'), plus: document.querySelectorAll('.addv select').length }));
+      await pickIn(p, '[data-col="+"]', 'cir');
+      check(lay.rows && lay.plus === 1 && (await E(p, () => PV.state.cols.join() + ' ' + document.querySelectorAll('#rows canvas[data-v="cir"]').length)) === 'rgb,ndvi,cir 3', 'two views stand in rows: "+" under them adds a third row of three images');
+      await shot(p, '2_rows_1366');
+      await close(p);
+    }
+
+    if (part(3)) {
+      console.log('3. the project file, the kept setup, a labels file read again');
+      const pr = fs.readFileSync(DIR + '/cols_project.json', 'utf8'), X = JSON.parse(fs.readFileSync(DIR + '/cols_expect.json', 'utf8'));
+      const asInterp = async (text, id) => {
+        const q = await open('index.html');
+        await E(q, (t) => { PV._test.applyProject(JSON.parse(t)); PV.go('setup'); }, text); await sleep(150);
+        await (await q.$('#rfile')).uploadFile(DEMO + '/sentinel2_l2a_lesvos_demo.tif'); await W(q, '!!PV.state.R'); await step(q, 2);
+        await (await q.$('#pfile')).uploadFile(DEMO + '/points_demo_utm.csv'); await W(q, '!!PV.state.built'); await step(q, 3); await W(q, 'PV.state.check.state === "done"');
+        await step(q, 4); const lock = await E(q, () => ({ dis: document.getElementById('vopen').disabled, on: document.getElementById('vopen').checked }));
+        await step(q, 5); return { q, lock };
+      };
+      let { q, lock } = await asInterp(pr);
+      check(lock.dis && lock.on, 'an interpreter sees the choice, locked');
+      await (await q.$('#limp')).uploadFile(DIR + '/cols_labels.csv', DIR + '/cols_record.json'); await W(q, 'PV.state.importLab || PV.state.importErr'); await sleep(200);
+      await W(q, '!document.getElementById("startBtn").disabled'); await q.click('#startBtn'); await drawn(q);
+      const back = await csvOf(q), rec = await record(q);
+      check(back.data.find((r) => r.point_id === X.pid).views_seen === 'rgb cir swir ndvi ndre ndwi nbr' && rec.views_seen.points_changed === 3, 'labels read on another computer keep the views seen at each point');
+      check((await E(q, () => document.querySelectorAll('#rows select[data-col]').length)) > 0, 'and the interpreter can change views');
+      await close(q);
+      const old = JSON.parse(pr); delete old.view_choice; old.version = '0.4.8';
+      ({ q, lock } = await asInterp(JSON.stringify(old)));
+      await q.type('#iid', 'old-01'); await W(q, '!document.getElementById("startBtn").disabled'); await q.click('#startBtn'); await drawn(q);
+      check(!lock.on && (await E(q, () => document.querySelectorAll('#rows select').length === 0 && !PV._test.projectObject().view_choice)), 'a project file without the key (0.4.8 and before) is locked, as before');
+      await close(q);
+      p = await coordinator(); await p.click('#vopen'); await p.click('#vesri').catch(() => {}); await sleep(600);
+      await E(p, () => PV._test.saveSetup());
+      const kept = await E(p, () => { const e = PV.session.list('setup')[0], d = e && e.data.pr; return d ? [d.view_choice, d.esri_imagery] : null; });
+      const res = await E(p, () => { const e = PV.session.list('setup')[0]; PV.state.viewsOpen = false; PV.state.esri = false; const r = PV.columns.read(e.data.pr); return [r.viewsOpen, r.esri]; });
+      check(!!kept && kept.join() === 'interpreter,true' && res.join() === 'true,true', 'an unfinished setup keeps both choices');
+      await close(p);
+    }
+
+    if (part(4)) {
+      console.log('4. the Esri World Imagery column');
+      p = await coordinator();
+      await views(p, ['rgb', 'cir', 'ndvi', 'swir', 'ndre', 'ndwi']);
+      await p.click('#vesri'); await sleep(150);
+      check(await E(p, () => !document.getElementById('vesri').checked && !PV.state.esri && /one of the 6 places/.test(document.getElementById('toast').textContent)), 'with six views ticked the column is refused: it takes one of the six places');
+      await views(p, ['rgb', 'cir', 'ndvi']); await p.click('#vesri'); await sleep(150);
+      const c0 = await E(p, () => document.getElementById('checkList').innerText.replace(/\s+/g, ' '));
+      check(/4 of at most 6 views/.test(c0) && /Esri World Imagery next to your image Needs the internet\. The place of each point is sent to Esri; the capture dates go into the record\./.test(c0), 'turned on: one line in the checks says what it needs and what is sent');
+      await E(p, () => document.getElementById('vesri').scrollIntoView({ block: 'center' })); await shot(p, '4_step5_1366');
+      /* only the marks of the first point: the marks of its neighbours would touch them at the far zoom */
+      mock.only = await E(p, () => { PV.state.seed = 7; return PV.shuffle(PV._test.labelSet().map((q) => q.id), 7)[0]; });
+      mock.log.length = 0;
+      await start(p, 'esri-01'); await refDone(p); await sleep(200);
+      const pid = await E(p, 'PV.state.order[PV.state.I]'), mk = mock.marks.find((m) => m.id === pid);
+      const g = await E(p, async () => {
+        const S = PV.state, out = [];
+        for (const cv of document.querySelectorAll('#rows canvas[data-ref]')) {
+          const j = +cv.dataset.ref, q = S.byId.get(S.order[S.I]), chip = await PV.raster.readChip(S.R, q.col, q.row, S.zoom[j], S.chipPx), n = cv.width, d = cv.getContext('2d').getImageData(0, 0, n, n).data;
+          /* the centre of the pixels of one colour nearest to where the mark should be */
+          const at = (c, ex, ey) => { let sx = 0, sy = 0, w = 0; for (let y = Math.max(0, Math.floor(ey - 9)); y < Math.min(n, ey + 9); y++) for (let x = Math.max(0, Math.floor(ex - 9)); x < Math.min(n, ex + 9); x++) { const i = 4 * (y * n + x), v = d[i + c] - (d[i] + d[i + 1] + d[i + 2] - d[i + c]) / 2; if (v > 40) { sx += (x + 0.5) * v; sy += (y + 0.5) * v; w += v; } } return w ? [sx / w - ex, sy / w - ey] : null; };
+          const cx = chip.cx / chip.n * n, cy = chip.cy / chip.n * n, k = 100 / chip.extent * n;
+          out.push({ mag: S.zoom[j], n, p: at(0, cx, cy), e: at(1, cx + k, cy), s: at(2, cx, cy + k), k, title: cv.parentElement.title });
+        }
+        const lab = document.querySelector('#rows .mlab.ref');
+        return { out, head: lab.innerText.replace(/\s+/g, ' '), cross: document.querySelectorAll('#rows .chip.ref svg').length };
+      });
+      const off = (v) => (v ? Math.hypot(v[0], v[1]) : 99);
+      check(!!mk && g.out.length === 3 && g.out.every((o, i) => off(o.p) < (i < 2 ? 1.5 : 2.5)) && g.cross === 3 && pid === mock.only, 'the point lies under the crosshair at every zoom level (off by ' + g.out.map((o) => off(o.p).toFixed(2)).join(', ') + ' px of ' + g.out[0].n + ')');
+      check([g.out[0], g.out[1]].every((o) => off(o.e) < 1.5 && off(o.s) < 1.5), '100 m east and 100 m south on the grid of the image are where they should be: scale and direction are those of the images beside it (off by ' + [g.out[0], g.out[1]].map((o) => off(o.e).toFixed(2) + ' and ' + off(o.s).toFixed(2)).join('; ') + ' px)');
+      check(/^Esri World Imagery ?i? 6 May 2024 Powered by Esri$/.test(g.head.replace(/\s+/g, ' ')), 'the heading: "' + g.head + '"');
+      check(/^Captured 6 May 2024, 0\.500 m pixels, Vantor$/.test(g.out[0].title), 'each image names its own date, pixels and source: "' + g.out[0].title + '"');
+      await shot(p, '4_label_1366'); await p.setViewport({ width: 1920, height: 1080 }); await sleep(500); await drawn(p); await refDone(p); await sleep(300); await shot(p, '4_label_1920'); await p.setViewport({ width: 1366, height: 768 }); await sleep(500); await drawn(p); await refDone(p);
+      /* the far zoom has other imagery, without a date */
+      const far = await E(p, () => ({ z: PV.refImagery.atZoom([{ date: 'a', min: 12, max: 19, order: 80 }, { date: '', min: 0, max: 11, order: 70 }], 11).date, up: PV.refImagery.atZoom([{ date: 'a', min: 12, max: 17, order: 80 }], 19).date }));
+      check(far.z === '' && far.up === 'a', 'the date is that of the imagery drawn at the zoom, not of another one at the same place');
+      const z0 = mock.log.filter((u) => /tile/.test(u)).length;
+      await E(p, () => PV._test.zoomBy(0, 1)); await sleep(200); await drawn(p); await refDone(p); await sleep(150);
+      check(mock.log.filter((u) => /tile/.test(u)).length > z0 && (await E(p, () => document.querySelector('canvas[data-ref="0"]').getAttribute('aria-label'))) === 'Esri World Imagery, ×8', 'the zoom of a level moves this column with the others');
+      check(mock.log.filter((u) => /4\/query/.test(u)).length <= 2, 'the date is asked once per point (' + mock.log.filter((u) => /4\/query/.test(u)).length + ')');
+      await label(p, '1'); await refDone(p);
+      /* no answer from Esri: the label can be saved, and the record says it was not on screen */
+      mock.tiles = 'fail'; mock.dates = 'fail'; await E(p, () => { PV.refImagery._metas.clear(); PV.refImagery._tiles.clear(); window.Image0 = window.Image; window.Image = function () { const o = {}; Object.defineProperty(o, 'src', { set: () => setTimeout(() => o.onerror && o.onerror(), 5) }); return o; }; }); await p.click('#lnext'); await drawn(p); await refDone(p); await sleep(200);   // a page keeps the images it has shown, whatever the network does: every tile fails here
+      const no = await E(p, () => ({ id: PV.state.order[PV.state.I], t: [...document.querySelectorAll('.chip.ref')].map((c) => c.innerText.trim()), d: document.getElementById('refDate').textContent }));
+      check(no.t.every((t) => t === 'Not available now') && no.d === 'not shown', 'no answer: "' + no.t[0] + '" in the column, nothing else changes');
+      await shot(p, '4_none_1366');
+      await label(p, '2'); await E(p, () => { window.Image = window.Image0; });
+      await p.setOfflineMode(true); await p.click('#lnext'); await drawn(p); await refDone(p); await sleep(200);
+      check((await E(p, () => document.querySelector('.chip.ref').innerText.trim())) === 'No connection', 'offline: "No connection"');
+      await p.setOfflineMode(false);
+      /* tiles without a date, and a service whose layers have other numbers */
+      mock.tiles = 'normal'; await E(p, () => { PV.refImagery._metas.clear(); PV.refImagery._tiles.clear(); }); await p.click('#lnext'); await drawn(p); await refDone(p); await sleep(150);
+      const nd = await E(p, () => ({ d: document.getElementById('refDate').textContent, ok: !document.querySelector('.chip.ref .ld'), id: PV.state.order[PV.state.I] }));
+      check(nd.ok && nd.d === 'date not known', 'imagery without its metadata is shown, and the heading says "' + nd.d + '"'); await label(p, '3');
+      mock.dates = 'moved'; await p.click('#lnext'); await drawn(p); await refDone(p); await sleep(150);
+      check((await E(p, () => document.getElementById('refDate').textContent)) === '2 Jan 2023', 'when the layer of the dates has moved, the service is asked as a whole and the layer is found by its name');
+      mock.dates = 'normal'; mock.deepest = 15; await E(p, () => { PV.refImagery._tiles.clear(); }); await p.click('#lnext'); await drawn(p); await refDone(p); await sleep(150);
+      const gz = await E(p, () => { const S = PV.state, e = S.saw.get(S.order[S.I]).esri; const cv = document.querySelector('canvas[data-ref="0"]'), d = cv.getContext('2d').getImageData(2, 2, 1, 1).data; return { z: e.levels['×4'].zoom, grey: d[0] }; });
+      check(gz.z === 15 && gz.grey < 100, 'where Esri has no imagery that deep it sends a grey tile: the zoom above it is drawn instead (level ' + gz.z + ', value ' + gz.grey + ')');
+      mock.deepest = 19;
+      const c = await csvOf(p), rec = await record(p), cell = (id) => c.data.find((r) => r.point_id === id).esri_imagery_date;
+      check(!c.meta.fields.includes('views_seen') && cell(pid) === '2024-05-06' && cell(no.id) === 'not shown' && cell(nd.id) === 'shown, date not known', 'the labels file: ' + [pid, no.id, nd.id].map((i) => cell(i)).join(' | '));
+      const R = rec.reference_imagery;
+      check(rec.project.esri_imagery === true && R.service === 'Esri World Imagery' && R.credit === 'Powered by Esri' && R.points_shown === 2 && R.points_not_shown.join() === no.id && R.dates.join() === '2024-05-06' && R.per_point[pid].levels['×8'].date === '2024-05-06', 'the record: on screen at ' + R.points_shown + ' points, not at ' + R.points_not_shown.length + ', capture dates ' + R.dates.join(', '));
+      /* an image with fine pixels gets no such choice; the date of the project image stands in the heading when it is known */
+      const us = await E(p, () => { const R0 = PV.state.R, U = PV.refImagery.usable; return [U(R0, PV.state.rasterCrs), U(Object.assign({}, R0, { px: 0.05 }), PV.state.rasterCrs), U(Object.assign({}, R0, { px: 0.0003 }), { units: 'degree', def: '+proj=longlat' }), PV.refImagery.day(PV.refImagery.imageDate({ source: { datetime: '2026-07-31T09:00:00Z' } }))]; });
+      check(us.join() === 'true,false,true,31 Jul 2026', 'offered for pixels of 2 m and more (10 m yes, 5 cm no, 0.0003 degrees yes); the heading can name the date of the image: ' + us[3]);
+      fs.writeFileSync(DIR + '/esri_record.json', JSON.stringify(rec));
+
+      if (part(5)) {
+        console.log('5. the AI interpreter');
+        mock.log.length = 0;
+        const ai = await E(p, async () => {
+          PV.state.viewsOpen = true; PV.state.cols = ['rgb', 'cir', 'ndwi'];
+          const v = PV._ai.view(), ctx = await PV._ai.session('ai-test'), id = ctx.order[0], q = PV._ai.point(ctx, id);
+          const g = await PV.aiGrid.build({ R: v.R, q, views: v.views, mags: v.mags, chipPx: v.chipPx, roles: v.roles, stretch: v.stretch, isND: v.isND, units: v.units, size: 'small' });
+          PV._ai.setLabel(ctx, id, { label: PV.state.classes[0].name, confidence: 'high', note: '' });
+          const f = PV._ai.files(ctx), row = Papa.parse(f.csv.trim(), { header: true }).data.find((r) => r.point_id === id);
+          const text = PV.aiInterp.prompt.systemText(v) + PV.aiInterp.prompt.protocolText(v);
+          return { views: v.views.join(), h: g.h, want: PV.aiGrid.layout(3, 3, 'small').h, row: [row.views_seen, row.esri_imagery_date], rec: [f.record.views_seen.points_changed, f.record.views_seen.note, f.record.reference_imagery.points_shown, f.record.reference_imagery.note], text };
+        });
+        check(ai.views === 'rgb,cir,ndvi' && ai.h === ai.want && !mock.log.some((u) => /arcgisonline/.test(u)) && /Labelling protocol/.test(ai.text) && !/Esri|World Imagery/.test(ai.text), 'the views and the image grid of the AI interpreter are those of the project, whatever is on screen; nothing of Esri goes in');
+        check(ai.row.join('|') === 'rgb cir ndvi|not given to the AI' && ai.rec[0] === 0 && /gets the views of the project/.test(ai.rec[1]) && ai.rec[2] === 0 && /does not get it/.test(ai.rec[3]), 'its labels file and record say so: ' + ai.row.join(' | '));
+      }
+      await close(p);
+    }
+
+    if (part(6)) {
+      console.log('6. compare.html');
+      p = await open('compare.html');
+      const X = JSON.parse(fs.readFileSync(DIR + '/cols_expect.json', 'utf8'));
+      /* the synthetic labels of the demo, with the two new columns and a record of this version, as interpreter A */
+      const src = Papa_parse(fs.readFileSync(DEMO + '/synthetic_labels_interp-A.csv', 'utf8')), rec = JSON.parse(fs.readFileSync(DEMO + '/synthetic_record_interp-A.json', 'utf8')), er = JSON.parse(fs.readFileSync(DIR + '/esri_record.json', 'utf8')), cr = JSON.parse(fs.readFileSync(DIR + '/cols_record.json', 'utf8'));
+      const at = src.head.indexOf('attr_stratum');
+      fs.writeFileSync(DIR + '/synthetic_labels_interp-A.csv', [src.head.slice(0, at).concat(['views_seen', 'esri_imagery_date'], src.head.slice(at))].concat(src.rows.map((r) => r.slice(0, at).concat(['rgb cir nbr', '2024-05-06'], r.slice(at)))).map((r) => r.map((c) => (/[",]/.test(c) ? '"' + c + '"' : c)).join(',')).join('\r\n') + '\r\n');
+      Object.assign(rec, { views_seen: cr.views_seen, reference_imagery: Object.assign({}, er.reference_imagery, { points_shown: 58, dates: ['2023-08-01', '2024-05-06'] }) }); rec.project.views = ['rgb', 'cir', 'swir', 'ndvi'];
+      fs.writeFileSync(DIR + '/synthetic_record_interp-A.json', JSON.stringify(rec));
+      await (await p.$('#mfile')).uploadFile(DEMO + '/worldcover_2021_v200_lesvos_demo.tif'); await W(p, 'PV._cmp.S.map'); await step(p, 1);
+      await (await p.$('#lfile')).uploadFile(DIR + '/synthetic_labels_interp-A.csv', DEMO + '/synthetic_labels_interp-B.csv', DIR + '/synthetic_record_interp-A.json', DEMO + '/synthetic_record_interp-B.json');
+      await W(p, 'PV._cmp.S.labels.length === 2 && PV._cmp.S.labels.every((L) => L.record)'); await sleep(400);
+      const L = await E(p, () => PV._cmp.S.labels.map((x) => [x.interp, x.rows.size, x.bad.length]));
+      check(L.map((x) => x.join(':')).join() === 'interp-A:60:0,interp-B:60:0' || (L[0][1] === 60 && !L[0][2]), 'a labels file with the new columns is read like any other: ' + L.map((x) => x.join(' ')).join('; '));
+      await step(p, 2); await W(p, 'PV.cmpState.sample.state === "done"'); await step(p, 3); if (await p.$('#confirmMap')) await p.click('#confirmMap'); await sleep(200);
+      await step(p, 4); await p.click('#dstrat'); await W(p, 'PV._cmp.S.areasState !== "running"'); await step(p, 5);
+      const ok = await W(p, 'PV.cmpState.html || document.getElementById("wack")', 60000).then(() => true, () => false);
+      const html = ok ? await E(p, () => PV.cmpState.html || '') : '';
+      const txt = html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+      check(/Views rgb, cir, swir, ndvi ?; other views on screen at 3 points/.test(txt) && /Reference imagery Esri World Imagery next to the image at 58 points ?, captured 2023-08-01 to 2024-05-06\. Powered by Esri/.test(txt), 'the report names both in the record of that interpreter' + (html ? ': "' + (/(Views rgb.{0,190})/.exec(txt) || ['', ''])[1] + '"' : ' (no report: ' + JSON.stringify(await E(p, () => PV._cmp.blocking())) + ')'));
+      check((txt.match(/Reference imagery/g) || []).length === 1, 'and says nothing about them for a record without them');
+      await close(p);
+    }
+  }
+
+  if (MODE === 'live' || MODE === 'all') {
+    console.log('LIVE');
+    const p = await coordinator(true);
+    await views(p, ['rgb', 'cir', 'ndvi']); await p.click('#vesri'); await start(p, 'live-01'); await refDone(p); await sleep(500);
+    const r = await E(p, () => ({ d: document.getElementById('refDate').textContent, e: PV.state.saw.get(PV.state.order[PV.state.I]).esri, off: document.querySelectorAll('.chip.ref.off').length, var: (() => { const c = document.querySelector('canvas[data-ref="0"]'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let s = 0, q = 0; for (let i = 0; i < d.length; i += 4) { s += d[i]; q += d[i] * d[i]; } const n = d.length / 4; return Math.sqrt(q / n - (s / n) ** 2); })() }));
+    check(r.off === 0 && /^\d{1,2} \w{3} \d{4}$/.test(r.d) && r.var > 5, 'the real imagery and its capture date from a page on file://: ' + r.d + ', levels ' + Object.entries(r.e.levels).map(([k, v]) => k + ' zoom ' + v.zoom + ' ' + v.date + ' ' + v.resolution_m + ' m').join('; '));
+    await shot(p, 'live_1366');
+    await close(p);
+    const h = await browser.newPage(); await h.setRequestInterception(true);
+    h.on('request', (q) => { if (q.url().startsWith('https://pv-test.example/')) q.respond({ status: 200, contentType: 'text/html', body: '<!doctype html><title>t</title>' }); else q.continue(); });
+    await h.goto('https://pv-test.example/');
+    const hr = await E(h, async (S) => { const a = await fetch(S + '/4/query?geometry=2.35220%2C48.85660&geometryType=esriGeometryPoint&f=json&returnGeometry=false&inSR=4326&spatialRel=esriSpatialRelIntersects&outFields=SRC_DATE,MinMapLevel,MaxMapLevel'), j = await a.json(), t = await fetch(S + '/tile/12/1409/2074'); return { n: j.features.length, d: j.features.map((f) => f.attributes.SRC_DATE), t: t.status, ty: t.headers.get('content-type') }; }, SVC).catch((e) => ({ err: e.message }));
+    check(hr.n > 0 && hr.t === 200, 'the dates and a tile read from an https page: ' + JSON.stringify(hr));
+    await h.close();
+  }
+  check(!errs.length, 'no error in the pages' + (errs.length ? ': ' + errs.slice(0, 5).join(' | ') : ''));
+  await browser.close();
+  console.log(fails ? '\n' + fails + ' of ' + n + ' checks FAILED' : '\nall ' + n + ' checks passed');
+  process.exit(fails ? 1 : 0);
+})().catch((e) => { console.error('test error', e); process.exit(2); });
+
+/* a small CSV reader for the demo files (quotes, no line breaks inside a field) */
+function Papa_parse(text) {
+  const rows = text.trim().split(/\r?\n/).map((l) => { const out = []; let c = '', q = false; for (const ch of l) { if (ch === '"') q = !q; else if (ch === ',' && !q) { out.push(c); c = ''; } else c += ch; } out.push(c); return out; });
+  return { head: rows[0], rows: rows.slice(1) };
+}

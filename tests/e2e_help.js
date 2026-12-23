@@ -7,8 +7,9 @@
 // plan, which still prints on one A4 page; the list of target standard errors keeps 0.01 by default and gives the same n
 // as the own value of the same number; one line says what the page changed by itself. index.html: the formula of every
 // index view against what js/views.js computes, "x and y (longitude, latitude)" for points in degrees, the reprojection
-// as a tick, the values at the point with the scale and offset of the file and the band names from the file, the offset
-// line of an index view, the gdaladdo command with the name of the file and Copy. compare.html: a class of 0.003 ha is
+// as a tick, the values at the point with the scale and offset of the file and the band names from the file, an index
+// view made from that reflectance (tests/e2e_reflectance.js has the numbers), the gdaladdo command with the name of the
+// file and Copy. compare.html: a class of 0.003 ha is
 // not 0.00, and long file names show the part that differs with the full name in a tooltip.
 // Needs no network (every request that is not a local file is refused). Downloads go to tests/_shots/help/dl.
 // PV_PROFILE: a folder for the browser profile (default: a temporary one of puppeteer).
@@ -269,9 +270,12 @@ const check = (ok, what) => { n++; if (!ok) fails++; console.log((ok ? '  ok    
   const vb = await E(p, () => [...document.querySelectorAll('.vw [data-help]')].map((b) => ({ id: b.dataset.help, more: b.dataset.helpMore || '' })));
   const vids = vb.map((x) => x.id);
   check(['view.cir', 'view.ndvi', 'view.gndvi', 'view.ndwi', 'view.thermal', 'view.ndsm', 'view.dem', 'view.swir', 'view.ndre', 'view.nbr'].every((i) => vids.includes(i)) && !vids.includes('view.rgb'), 'step 5: an info button beside every view where a line helps (' + vids.length + '), none for true colour');
-  const offLine = await E(p, () => PV.help.offsetLine(-0.1));
-  check(vb.filter((x) => /^view\.(ndvi|gndvi|ndwi|ndre|nbr)$/.test(x.id)).every((x) => x.more === offLine) && vb.filter((x) => !/^view\.(ndvi|gndvi|ndwi|ndre|nbr)$/.test(x.id)).every((x) => !x.more),
-    'the index views of this image (bands stored with an offset of -0.1) add one line: "' + offLine + '"');
+  /* since 0.4.9 an index is made from reflectance where the image states scale and offset, so the thresholds of the texts fit.
+     One line is added where the offset lets a band go below 0; a file of whole numbers without scale and offset gets
+     another one (tests/e2e_reflectance.js) */
+  const below = await E(p, () => PV.help.BELOW_ZERO), idxView = (x) => /^view\.(ndvi|gndvi|ndwi)$/.test(x.id);
+  check(vb.filter(idxView).length === 3 && vb.filter(idxView).every((x) => x.more === below) && vb.filter((x) => !idxView(x)).every((x) => !x.more) && (await E(p, () => typeof PV.help.offsetLine)) === 'undefined',
+    'the index views of this image (scale 0.0001 and offset -0.1 in its metadata) are made from reflectance and add one line: "' + below + '"; an index whose bands the image does not have adds none');
   for (const x of vb) await tryButton(p, x.id, 'step 5', x.more);
   await E(p, () => document.querySelector('.vw [data-help="view.ndvi"]').scrollIntoView({ block: 'center' })); await sleep(100);
   const before = await E(p, 'document.querySelector("[data-v=ndvi]").checked');
@@ -300,29 +304,32 @@ const check = (ok, what) => { n++; if (!ok) fails++; console.log((ok ? '  ok    
   await p.click('#startBtn'); await W(p, 'document.querySelector("#s-label.on") && document.querySelectorAll("#rows canvas").length && !document.querySelector("#rows .ld")', 60000); await sleep(600);
   const at = await E(p, () => {
     const S = PV.state, q = S.byId.get(S.order[S.I]), v = q.vals, line = document.getElementById('vals').innerText.replace(/\s+/g, ' ');
-    return { line, want: ['Blue', 'Green', 'Red', 'NIR', 'NIR narrow'].map((nm, b) => nm + ' ' + PV.fmt(v[b] * 0.0001 - 0.1)), raw: v.map((x) => PV.fmt(x)), tip: document.querySelector('#vals span[title]') ? document.querySelector('#vals span[title]').title : '', ai: PV.aiGrid.valuesText(S.roles, v, (x) => PV.raster.isND(S.R, x), S.R) };
+    return { line, want: ['Blue', 'Green', 'Red', 'NIR', 'NIR narrow'].map((nm, b) => nm + ' ' + PV.fmt(v[b] * 0.0001 - 0.1)), raw: v.map((x) => PV.fmt(x)), tip: document.querySelector('#vals span[title]') ? document.querySelector('#vals span[title]').title : '', ai: PV.aiGrid.valuesText(S.roles, v, (x) => PV.raster.isND(S.R, x), S.R),
+      aiWant: ['Blue', 'Green', 'Red', 'NIR', 'NIR narrow'].map((nm, b) => nm + ' ' + String(+(v[b] * 0.0001 - 0.1).toPrecision(5))).join(', ') };
   });
   check(at.want.every((w) => at.line.includes(w)) && !/Band 5/.test(at.line) && at.raw.every((r) => !at.line.includes(' ' + r + ' ')), '"At the point" shows reflectance (the scale and offset of the file) and the band name "NIR narrow": "' + at.line + '"');
   check(/^Stored \d+, scale 0\.0001, offset -0\.1$/.test(at.tip), 'the stored value is in the tooltip: "' + at.tip + '"');
-  console.log('         (the AI interpreter still gets the stored values, as its protocol says: ' + at.ai + ')');
-  /* the heading of an index of bands stored with an offset says so, and its tooltip gives the index of the reflectance */
+  check(at.ai === at.aiWant, 'the AI interpreter gets the same reflectance and the same band names: ' + at.ai);
+  /* the heading of an index of such bands is the index of the reflectance, with no remark; its tooltip names the numbers.
+     The order of the points is random: the first point whose two bands differ (where they are equal both numbers are 0) */
+  await E(p, () => { const S = PV.state, n = S.roles.indexOf('NIR'), r = S.roles.indexOf('Red'); S.I = Math.max(0, S.order.findIndex((id) => { const v = S.byId.get(id).vals; return Math.abs(v[n] - v[r]) > 0.1 * v[r]; })); return PV._test.showPoint(); }); await W(p, '!document.querySelector("#rows .ld")', 60000); await sleep(300);
   const ix = await E(p, () => {
     const S = PV.state, v = S.byId.get(S.order[S.I]).vals, el = document.querySelector('[data-val="ndvi"]'), b = (r) => v[S.roles.indexOf(r)], nd = (n, r) => PV.fmt((n - r) / (n + r)), s = (x) => x * 0.0001 - 0.1;
     return { text: el.innerText.trim(), title: el.title, stored: nd(b('NIR'), b('Red')), refl: nd(s(b('NIR')), s(b('Red'))) };
   });
-  check(ix.text === ix.stored + ' (stored values)' && ix.title.includes('it would be ' + ix.refl + '.'), 'the heading of NDVI: "' + ix.text + '", and the tooltip gives the one from reflectance (' + ix.refl + ')');
-  /* a single band reads the same in its heading, its range and the line "At the point"; the AI requests keep the stored values */
+  check(ix.text === ix.refl && ix.text !== ix.stored && ix.title === 'From reflectance: scale 0.0001, offset -0.1, from the GeoTIFF metadata.', 'the heading of NDVI: "' + ix.text + '" (from the stored integers it would be ' + ix.stored + '); tooltip: "' + ix.title + '"');
+  /* a single band reads the same in its heading, its range and the line "At the point" */
   const th = await E(p, () => {
     const V = PV.views, T = V.byKey('thermal'), R = { nb: 1, source: { bands: [{ scale: 0.00341802, offset: 149 }] } }, no = () => false, str = { band: [[44324, 50697]] };
-    const sat = (offset) => ({ composite: { base: { bands: 3 }, satellite: { bands: [{ name: 'nir', scale: 0.0001, offset }, { name: 'swir22', scale: 0.0001, offset }] } } }), roles = ['Red', 'Green', 'Blue', 'NIR', 'SWIR2'];
-    return { val: V.valueText(T, [49080], ['Thermal'], no, R), line: PV.fmt(V.shownValue(R, 0, 49080)), range: V.rangeText(T, ['Thermal'], str, R), ai: V.rangeText(T, ['Thermal'], str),
-      nbr: V.offsetOf(V.byKey('nbr'), sat(-0.2), roles), ndvi: V.offsetOf(V.byKey('ndvi'), sat(-0.2), roles), none: V.offsetOf(V.byKey('nbr'), sat(0), roles) };
+    const sat = (scale) => ({ nb: 5, base: { isFloat: true }, composite: { base: { bands: 3 }, satellite: { bands: [{ name: 'nir', scale, offset: -0.2 }, { name: 'swir22', scale, offset: -0.2 }] } } }), roles = ['Red', 'Green', 'Blue', 'NIR', 'SWIR2'];
+    return { val: V.valueText(T, [49080], ['Thermal'], no, R), line: PV.fmt(V.shownValue(R, 0, 49080)), range: V.rangeText(T, ['Thermal'], str, R), raw: V.rangeText(T, ['Thermal'], str),
+      nbr: V.indexHow(V.byKey('nbr'), roles, sat(0.0000275)), ndvi: V.indexHow(V.byKey('ndvi'), roles, sat(0.0000275)), none: V.indexHow(V.byKey('nbr'), roles, sat(null)) };
   });
-  check(th.val === '316.8' && th.val === th.line && th.range === '300.5 to 322.3' && th.ai === '44324 to 50697', 'a thermal band with scale and offset: ' + th.val + ' in its heading and in the line, range ' + th.range + ' (the AI requests: ' + th.ai + ')');
-  check(th.nbr === -0.2 && th.ndvi === null && th.none === null, 'satellite bands added to an image: the offset line for an index of satellite bands alone (NBR), not for one that mixes both (NDVI)');
+  check(th.val === '316.8' && th.val === th.line && th.range === '300.5 to 322.3' && th.raw === '44324 to 50697', 'a thermal band with scale and offset: ' + th.val + ' in its heading and in the line, range ' + th.range + ' (stored: ' + th.raw + ')');
+  check(th.nbr.how === 'reflectance' && th.ndvi.how === 'mixed' && !th.ndvi.packed && th.none.how === 'file' && th.none.packed, 'satellite bands added to an image: an index of satellite bands alone (NBR) is made from reflectance, one that takes a band from each source (NDVI) is "mixed", and satellite bands without a scale are values in the file');
   const lb = await E(p, () => [...document.querySelectorAll('#rows .mlab [data-help]')].map((b) => b.dataset.help));
   check(lb.includes('view.cir') && lb.includes('view.ndvi') && !lb.includes('view.rgb'), 'the labelling screen has the same info buttons beside the names of the views: ' + lb.join(', '));
-  for (const id of ['view.cir', 'view.ndvi']) await tryButton(p, id, 'labelling', id === 'view.ndvi' ? offLine : '');
+  for (const id of ['view.cir', 'view.ndvi']) await tryButton(p, id, 'labelling', id === 'view.ndvi' ? below : '');
   await shot(p, 'index_labelling_popover');
   await p.keyboard.press('Escape'); await sleep(100);
   check(await E(p, () => { const b = document.querySelector('#rows [data-help="view.ndvi"]'); b.click(); const was = !document.getElementById('pvHelp').hidden; document.getElementById('lnext').click(); return was; }) && await W(p, '!document.querySelector(\'[data-help][aria-expanded="true"]\') && document.getElementById("pvHelp").hidden', 5000).then(() => true, () => false),
