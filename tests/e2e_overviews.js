@@ -351,7 +351,13 @@ async function main() {
   for (const [f, label] of [[b1.file, 'the copy'], [S2, 'the original file']]) {
     p = await openPage('index.html', 'index');
     await (await p.$('#projFile')).uploadFile(DIR + '/project.json'); await W(p, 'document.getElementById("s-setup").classList.contains("on")');
-    await (await p.$('#rfile')).uploadFile(f); await W(p, '!!PV.state.R'); await sleep(300);
+    /* the first access to a file just downloaded can give the browser 0 bytes for a moment (security software): choose it again */
+    for (let k = 0; k < 4; k++) {
+      await (await p.$('#rfile')).uploadFile(f); await W(p, '!!PV.state.R || !!PV.state.rasterErr');
+      if (await E(p, '!!PV.state.R')) break;
+      await sleep(1500);
+    }
+    await W(p, '!!PV.state.R', 5000); await sleep(300);
     const I = await E(p, () => ({ checks: document.getElementById('checkList').innerText.replace(/\s+/g, ' '), roles: PV.state.roles.slice(), links: [...document.querySelectorAll('.pv-ovr')].length, ovr: PV.state.R.ovr.length }));
     check(!/Not the project raster/.test(I.checks) && JSON.stringify(I.roles) === JSON.stringify(proj.roles) && (I.ovr ? I.links === 0 : I.links > 0), 'interpreter with ' + label + ': it is the raster of the project (roles from the project' + (I.ovr ? '' : '; the link is offered') + ')');
     if (!I.ovr) {

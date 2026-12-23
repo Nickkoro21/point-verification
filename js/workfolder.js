@@ -31,7 +31,9 @@
    PV.workfolder.fresh(handles)        remembered file handles; those inside the folder come back with one question
    PV.workfolder.make(dir, role, extra)  the subfolders and the README.txt in any folder handle; extra: more lines of it (js/share.js)
    PV.workfolder.writeNew(dir, name, bytes)  a new file; never over one that is there
-   PV.workfolder.take(dir, role)       use this folder from now on
+   PV.workfolder.take(dir, role, lent) use this folder from now on; lent: in this tab only, until giveBack() (js/share.js)
+   PV.workfolder.giveBack()            the folder that made way for a lent one is the work folder again
+   PV.workfolder.lost()                the folder was found missing: the panel offers to choose it again
    The event "pv-workfolder" on document says that the folder was set, connected or dropped. */
 (function () {
   'use strict';
@@ -169,15 +171,20 @@
     if (was && ['map', 'sample', 'report'].some((d) => names.has(d))) was = 'coord';      // it names the map class, whatever the text says
     return { n, was };
   }
-  async function take(dir, role) {
+  let OWN = null;                                             // the folder that is remembered, while a lent one is used
+  async function take(dir, role, lent) {
     const sub = await make(dir, role);
+    OWN = lent ? OWN || Object.assign({}, ST) : null;
     Object.assign(ST, { dir, name: dir.name, role, state: 'on', gone: false, sub, keep: sub });
     cache.clear(); wrote.clear(); UI.older.clear();
     Object.assign(UI, { choose: false, ask: null, tree: true, err: '', busy: false });
     fire();
+    if (lent) { PV.toast('Your labels are saved in ' + dir.name + '.', 3000); return; }      // the rest was said before Start (js/share.js)
     await idb('readwrite', (s) => s.put({ dir, role, name: dir.name, sub, made: new Date().toISOString() }, 'folder'));
     PV.toast('Work folder ready: ' + dir.name + '. Results are saved there from now on.', 5000);
   }
+  /* after a save that still runs: its files stay together */
+  const giveBack = () => (OWN ? inTurn(() => { if (!OWN) return; Object.assign(ST, OWN); OWN = null; cache.clear(); wrote.clear(); UI.older.clear(); Object.assign(UI, { choose: false, ask: null, tree: false, err: '' }); fire(); }) : Promise.resolve());
   /* the window that asks for the folder, inside the click */
   async function choose(role) {
     if (!CAN || UI.busy) return;
@@ -194,6 +201,7 @@
     UI.busy = false; UI.answered++; paint();
   }
   async function forget() {
+    if (OWN) { await giveBack(); PV.toast('Your work folder is ' + ST.name + ' again.', 4000); return; }
     Object.assign(ST, { dir: null, name: '', state: 'none', gone: false, sub: {}, keep: {} });
     Object.assign(UI, { choose: false, ask: null, tree: false, err: '' });
     cache.clear(); wrote.clear(); fire();
@@ -625,5 +633,5 @@
   })();
 
   PV.workfolder = { can: () => CAN, active: () => ST.state !== 'none', state: () => ST.state, name: () => ST.name, role: () => ST.role, ready: () => ST.ready,
-    save, writeBlob, writeNew, dirFor, fits, names, fresh, make, take, unlock, forget, choose, list, readmeText, keyOf, nameIn, numbered, NAMES, DIRS, ROLES, README, INPUTS, NOFOLDER, _ST: ST, _UI: UI, _decorate: decorate };
+    save, writeBlob, writeNew, dirFor, fits, names, fresh, make, take, giveBack, lost: () => setGone(true), unlock, forget, choose, list, readmeText, keyOf, nameIn, numbered, NAMES, DIRS, ROLES, README, INPUTS, NOFOLDER, _ST: ST, _UI: UI, _decorate: decorate };
 })();

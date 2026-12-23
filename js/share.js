@@ -80,14 +80,19 @@
   /* ---------------- the points: ids, coordinates and the spare-point columns, nothing else ---------------- */
   const OPAQUE = /^G[BCDFGHJKLMNPQRSTVWXZ]{3,5}$/;            // the group codes of "Design a sample" (js/sampling.js groupCodes)
   const KEEP = /^(crs|backup|group|order)$/i;
-  /* the columns of a points file an interpreter must not get. P: its id and coordinate columns {idField, csv} */
+  /* The columns of a points file an interpreter must not get. P: its id and coordinate columns {idField, csv}. "group" and
+     "order" tie spare points to the others: they say nothing about a class only as "Design a sample" writes them, beside a
+     column "backup", the order on the spare points alone (js/sampling.js toInterpreterCsv). */
   function extraOf(t, P) {
     const rows = Papa.parse(String(t).replace(/^\uFEFF/, ''), { skipEmptyLines: 'greedy' }).data, head = (rows.shift() || []).map((h) => String(h)), out = [];
     const own = [P.idField, P.csv && P.csv.xField, P.csv && P.csv.yField].filter(Boolean);
+    const cell = (r, i) => String(r[i] == null ? '' : r[i]).trim(), bi = head.findIndex((h) => h.trim().toLowerCase() === 'backup');
+    const spares = bi >= 0 && rows.every((r) => /^(0|1|true|false|yes|no|)$/i.test(cell(r, bi)));
     head.forEach((h, i) => {
-      const v = () => rows.map((r) => String(r[i] == null ? '' : r[i]).trim()), k = h.trim().toLowerCase();
+      const k = h.trim().toLowerCase();
       if (own.includes(h) && head.indexOf(h) === i) return;
-      const ok = KEEP.test(h.trim()) && head.indexOf(h) === i && (k === 'crs' ? new Set(v()).size <= 1 : k === 'backup' ? v().every((x) => /^(0|1|true|false|yes|no|)$/i.test(x)) : k === 'order' ? v().every((x) => /^\d*$/.test(x)) : v().every((x) => !x || OPAQUE.test(x)));
+      const ok = KEEP.test(h.trim()) && head.indexOf(h) === i && (k === 'crs' ? new Set(rows.map((r) => cell(r, i))).size <= 1 : spares && (k === 'backup' ||
+        rows.every((r) => { const x = cell(r, i); return k === 'group' ? !x || OPAQUE.test(x) : PV.points.isSpare(r[bi]) ? /^\d*$/.test(x) : !x; })));
       if (!ok) out.push(h.trim() || 'a column without a name');
     });
     if (rows.some((r) => r.length > head.length)) out.push('cells without a column');
@@ -144,13 +149,33 @@
   }
 
   /* ---------------- what is shared ---------------- */
-  const local = (u) => { try { return /^(localhost|127\.|\[::1\]|0\.0\.0\.0)/i.test(new URL(u).host) || !/^https?:$/.test(new URL(u).protocol); } catch (e) { return true; } };
+  /* a computer of its own network: this one, a private or link-local address, a name without a dot or of a local network */
+  const near = (h) => /^(127|10|0|192\.168|169\.254|172\.(1[6-9]|2\d|3[01])|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7]))\.|^\[/.test(h) || !/\../.test(h) || /\.(localhost|local|lan|internal|intranet|home|corp|test|arpa)\.?$/i.test(h);
+  /* An address that others can use too: https (the public page may not read an http image), a public server, and nothing
+     after the "?" that may be a key under a name js/app.js urlSecret does not know (a value of more than 8 characters). */
+  const forAll = (u) => { try { const x = new URL(u); return x.protocol === 'https:' && !near(x.hostname) && !Array.from(x.searchParams).some(([k, v]) => v.length > 8 || k.length > 24); } catch (e) { return false; } };
   /* where an interpreter gets the image: 'catalogue' (read again from its record), 'url' (a public address), 'file' (the coordinator's own) */
   function imageOf() {
     const R = S.R;
     if (R.source && !R.composite) return { kind: 'catalogue' };
     const u = H.urlKept(S.rasterUrl), b = R.composite ? R.base : R;
-    return u && !local(u) ? { kind: 'url', url: u } : { kind: 'file', name: b.name, size: b.size || null };
+    return u && forAll(u) ? { kind: 'url', url: u } : { kind: 'file', name: b.name, size: b.size || null };
+  }
+  /* A checksum of the pixels of 16 windows of 32 x 32 spread over the image, for an image whose file the page does not have
+     (it was opened from an address): the same for every copy of the image, and read in a moment. Empty when all of them are
+     NoData, which would say nothing. */
+  const seen = new WeakMap();
+  async function pixels(R) {
+    if (seen.has(R)) return seen.get(R);
+    const parts = [enc('pv-pixels-1|' + R.fingerprint)], w = Math.min(32, R.W), h = Math.min(32, R.H);
+    let data = false;
+    for (let i = 0; i < 16; i++) {
+      const x = Math.floor(((i % 4) + 0.5) * R.W / 4 - w / 2), y = Math.floor((Math.floor(i / 4) + 0.5) * R.H / 4 - h / 2), a = Math.max(0, Math.min(R.W - w, x)), b = Math.max(0, Math.min(R.H - h, y));
+      for (const d of Array.from(await R.img.readRasters({ window: [a, b, a + w, b + h], interleave: false }))) { if (!data) data = d.some((v) => !PV.raster.isND(R, v)); parts.push(d); }
+    }
+    const sum = data ? await PV.sha256(await new Blob(parts).arrayBuffer()) : '', out = /^[0-9a-f]{64}$/.test(sum) ? sum : '';
+    seen.set(R, out);
+    return out;
   }
   function shared(t) {
     const pr = Object.assign(JSON.parse(JSON.stringify(H.projectObject())), { for_role: 'interpreter' });
@@ -161,7 +186,7 @@
   }
   const noTime = (o) => JSON.stringify(o, (k, v) => (k === 'created' || k === 'loaded_utc' ? undefined : v));
   /* the address of the app for others: this page, or the public one when the page is open from a file or a test server */
-  const site = () => (/^https?:$/.test(location.protocol) && !local(location.href) ? location.href.split(/[?#]/)[0].replace(/index\.html$/, '') : SITE);
+  const site = () => (/^https?:$/.test(location.protocol) && !near(location.hostname) ? location.href.split(/[?#]/)[0].replace(/index\.html$/, '') : SITE);
 
   /* ---------------- a shared project that is opened: every value has the type the page expects ----------------
      A link can come from anyone, so nothing in it is taken as it is: numbers are numbers, and "<" or ">" stand only in
@@ -199,6 +224,7 @@
     const x = extraOf(o.points.text, o.project.points);
     if (x.length) throw fail(NOTBLIND(x), 'notblind');
     if (o.image && o.image.url != null && !/^https?:\/\//.test(o.image.url)) throw fail(BAD, 'bad');
+    if (o.image && o.image.pixels != null && !/^[0-9a-f]{64}$/.test(o.image.pixels)) throw fail(BAD, 'bad');
     o.points.n = count(o.points.text, o.project);
     return o;
   }
@@ -219,27 +245,29 @@
   const html = () => (S.role === 'coord' && U.open ? '<section class="share" id="sharePanel" aria-label="Share this project">' + body() + '</section>' : '');
   const ownFile = () => { const b = S.R && (S.R.composite ? S.R.base : S.R); return b && b.blob ? b.blob : null; };
   const inFolder = () => !!(PV.workfolder && PV.workfolder.active() && PV.workfolder.role() === 'coord');
+  const GONE = 'The work folder is not where it was. Choose it again, then press Make the folder.';
   function body() {
     const T = U.state, info = PV.help && PV.help.TEXTS && PV.help.TEXTS.share ? PV.help.btn('share') : '';
     let h = '<div class="share-h"><b>Share this project</b>' + info + '</div>';
     if (!T) return h + '<p class="muted">Getting it ready…</p>';
-    const err = U.msg ? '<div class="note fail" role="alert">' + esc(U.msg) + '</div>' : '';
+    const err = U.msg ? '<div class="note fail" role="alert">' + esc(U.msg) + (U.msg === GONE ? '<div class="row"><button type="button" class="btn" data-wf-pick>Choose it again</button></div>' : '') + '</div>' : '';      // the button is the one of the panel of js/workfolder.js
     if (T.kind === 'todo') return h + '<p>' + esc(T.msg) + '</p>';
     if (T.kind === 'points') return h + '<p>' + esc(T.msg) + '</p><div class="row"><button type="button" class="btn" id="shPts">Make a points file without them</button><span class="muted">The project then uses it. Your file stays as it is.</span></div>' + err;
     const file = (t) => '<button type="button" class="lnk" id="shFile">' + t + '</button>';
     if (T.kind === 'link') return h + '<p>Each interpreter opens the link, types an id and starts labelling.</p>' +
-      '<div class="row"><input class="inp" id="shLink" readonly aria-label="Link to this project" value="' + esc(T.link) + '"><button type="button" class="btn" id="shCopy">Copy the link</button></div>' +
+      '<div class="row"><input class="inp" id="shLink" readonly aria-label="Link to this project" value="' + esc(T.link) + '"><button type="button" class="btn" id="shCopy" aria-live="polite">Copy the link</button></div>' +
       '<p class="muted" id="shLen">' + esc(T.len) + '</p><p>' + file('Save it as a small file instead') + '</p>' + err;
     if (T.kind === 'long') return h + '<p id="shLen">' + esc(T.len) + '</p><div class="row"><button type="button" class="btn" id="shFile">Save the file to send</button></div>' +
       '<p class="muted">The interpreter opens it with "Open project file" on ' + esc(site()) + '</p>' + err;
     /* the image is a file of the coordinator */
     const nm = '<b>' + esc(T.image.name) + '</b>', M = U.made;
-    if (!T.canDir || !T.hasFile) return h + '<p>The image ' + nm + (T.hasFile ? ' is your own file.' : ' was opened from an address that others cannot use.') + ' Save the project as one small file, and send it with the image.</p><div class="row"><button type="button" class="btn" id="shFile">Save the file to send</button></div>' + err;
+    const busy = U.busy ? '<div class="stac-prog"><div class="stac-prog-t"><span id="shPmsg">' + esc(U.busy) + '</span>' + (U.abort ? '<button type="button" class="btn sm" id="shCancel">Cancel</button>' : '') + '</div><div class="prog"><i id="shPbar" style="width:0"></i></div></div>' : '';
+    if (!T.canDir || !T.hasFile) return h + '<p>The image ' + nm + (T.hasFile ? ' is your own file.' : ' was opened from an address that others cannot use.') + ' Save the project as one small file, and send it with the image.</p>' + (busy || '<div class="row"><button type="button" class="btn" id="shFile">Save the file to send</button></div>' + err);
     h += '<p>The image ' + nm + ' is your own file, so the project is shared as a folder: ' + PACK + '.</p>';
-    if (U.busy) return h + '<div class="stac-prog"><div class="stac-prog-t"><span id="shPmsg">' + esc(U.busy) + '</span><button type="button" class="btn sm" id="shCancel">Cancel</button></div><div class="prog"><i id="shPbar" style="width:0"></i></div></div>';
+    if (busy) return h + busy;
     h += '<label class="tog"><input type="checkbox" id="shImg"' + (U.copy ? ' checked' : '') + '> Put a copy of the image in it' + (T.image.size ? ' <span class="muted">(' + sizeText(T.image.size) + ')</span>' : '') + '</label>' +
       '<div class="row"><button type="button" class="btn" id="shDir">Make the folder</button><span class="muted">' + (inFolder() ? 'In your work folder ' + esc(PV.workfolder.name()) + '.' : 'The browser asks where to make it.') + '</span></div>';
-    if (M && M.sig === T.sig) h += '<div class="note" id="shMade">' + esc(M.say) + '</div>';
+    if (M && M.sig === T.sig) h += '<div class="note" id="shMade" role="status">' + esc(M.say) + '</div>';
     return h + '<p>' + file('Or save one small file, and send it with the image') + '</p>' + err;
   }
   /* what the panel shows now; asked again after every change of the setup */
@@ -262,6 +290,9 @@
         return;
       }
       const o = shared(t), im = o.image;
+      if (im.kind !== 'catalogue' && !ownFile()) {            // no file to take a checksum of: a sample of its pixels
+        try { const p = await pixels(S.R.composite ? S.R.base : S.R); if (p) im.pixels = p; } catch (e) { console.warn('share', e); throw fail('The image could not be read from its address. Check your connection, then close Share and open it again.', 'net'); }
+      }
       if (im.kind === 'file') { set({ kind: 'file', sig, o, image: im, hasFile: !!ownFile(), canDir: !!(PV.workfolder && PV.workfolder.can()) }); return; }
       const link = site() + '#share=' + (await code(o)), n = link.length;
       if (n > LINK_MAX) { set({ kind: 'long', sig, o, link, len: 'With ' + plural(S.built.pts.length, 'point') + ' the link would be ' + num(n) + ' characters long, too long for some mail programs. Send a small file instead.' }); return; }
@@ -279,16 +310,40 @@
     on('shPts', async (e) => { const b = e.currentTarget; b.disabled = true; U.msg = ''; try { await usePointsFor(b); } catch (x) { console.warn('share', x); U.msg = 'The points file could not be made: ' + text(x); paint(); } });
     on('shCopy', () => copyLink(T.link));
     if ($('shLink')) $('shLink').onfocus = (e) => e.target.select();
-    on('shFile', (e) => PV.save(e.currentTarget, [{ name: S.P.name.replace(/\.[^.]+$/, '') + '_share.json', text: JSON.stringify(T.o, null, 1), mime: 'application/json', same: noTime(T.o), dir: 'project' }]));
+    on('shFile', () => saveFile(T));
     if ($('shImg')) $('shImg').onchange = (e) => { U.copy = e.target.checked; };
     on('shDir', () => makeFolder(T));
     on('shCancel', () => { if (U.abort) U.abort.abort(); });
   }
+  /* the shared project with the checksum of the coordinator's own file in it */
+  const stamps = new WeakMap();
+  async function stamped(T) {
+    const o = JSON.parse(JSON.stringify(T.o)), file = ownFile();
+    if (o.image.kind !== 'file' || !file) return { o, file: null, st: null };
+    const st = stamps.get(file) || await PV.readAgain(file, S.handles.raster, stamp);
+    stamps.set(file, st);
+    o.project.raster.file = Object.assign({ name: o.image.name }, st);
+    return { o, file, st };
+  }
+  /* one small file. The checksum of a large image takes a moment, so a work folder is asked for first, inside the click */
+  async function saveFile(T) {
+    if (U.busy) return;
+    U.msg = '';
+    let o = null;
+    try {
+      if (PV.workfolder && PV.workfolder.active()) await PV.workfolder.unlock();
+      if (T.kind === 'file' && ownFile() && !stamps.has(ownFile())) { U.busy = 'Checking the image…'; paint(); }
+      o = (await stamped(T)).o;
+    } catch (e) { console.warn('share', e); U.msg = 'The page cannot read the image file. Open it again in step 1.'; }
+    U.busy = ''; paint();
+    if (o) await PV.save($('shFile'), [{ name: o.points.name.replace(/\.[^.]+$/, '') + '_share.json', text: JSON.stringify(o, null, 1), mime: 'application/json', same: noTime(o), dir: 'project' }]);
+  }
   async function copyLink(link) {
     let ok = false;
     try { await navigator.clipboard.writeText(link); ok = true; } catch (e) { const i = $('shLink'); if (i) { i.focus(); i.select(); try { ok = document.execCommand('copy'); } catch (x) { ok = false; } } }
-    PV.toast(ok ? 'Link copied. Paste it in a message to each interpreter.' : 'Press Ctrl + C to copy the selected link.', 4500);
-    const b = $('shCopy'); if (ok && b) { b.classList.add('dl-ok'); setTimeout(() => b.classList.remove('dl-ok'), 5000); }
+    const b = $('shCopy'), l = $('shLen');                    // said in the panel: a message at the bottom would cover its lines
+    if (!ok) { if (l) l.textContent = 'Press Ctrl + C to copy the selected link.'; return; }
+    if (b) { b.textContent = 'Copied'; b.classList.add('dl-ok'); clearTimeout(b._t); b._t = setTimeout(() => { b.textContent = 'Copy the link'; b.classList.remove('dl-ok'); }, 5000); }
   }
 
   /* ---------------- the folder for the interpreters ---------------- */
@@ -315,9 +370,9 @@
     U.busy = 'Checking the image…'; paint();
     let part = null;
     try {
-      const o = JSON.parse(JSON.stringify(T.o)), st = file ? await PV.readAgain(file, S.handles.raster, stamp) : null;
+      let o, st;
+      try { ({ o, st } = await stamped(T)); } catch (e) { console.warn('share', e); }
       if (!st) throw fail('The page cannot read the image file. Open it again in step 1.', 'image');
-      o.project.raster.file = Object.assign({ name: o.image.name }, st);
       const pName = S.P.name, jName = pName.replace(/\.[^.]+$/, '') + '_project.json', want = noTime(o.project);
       let dir = null, name = '', done = false;
       for (let k = 1; k <= 200; k++) {
@@ -344,12 +399,14 @@
       }
       const at = (inFolder() ? W.name() + '/' : '') + name;
       U.made = { sig: T.sig, name, say: (done ? 'Already there: ' : 'Made ') + at + '. Send the whole folder to each interpreter (as a zip, or on a drive).' + (withImg ? '' : ' The image is not in it: the interpreter puts ' + o.image.name + ' in its folder "images".') };
-      PV.toast((done ? 'Already there: ' : 'Folder ready: ') + at + '.', 4500);
     } catch (e) {
       if (part) { try { await part[0].removeEntry(part[1]); } catch (x) { /* the part of the copy this click made */ } }
       const stopped = ac.signal.aborted || (e && e.name === 'AbortError');
       if (!stopped) console.warn('share', e);
-      U.msg = stopped ? 'Stopped. The folder is not ready to send.' : e && e.name === 'QuotaExceededError' ? 'There is not enough room on that disk for the image. Free some space, or make the folder without the image.' : (e && e.userMsg) || 'The folder could not be written: ' + text(e);
+      const gone = !stopped && e && e.name === 'NotFoundError';
+      if (gone && inFolder()) W.lost();                       // the button Work folder at the top says so too
+      U.msg = gone ? (inFolder() ? GONE : 'That place is not there any more. Press Make the folder and choose another one.')
+        : stopped ? 'Stopped. The folder is not ready to send.' : e && e.name === 'QuotaExceededError' ? 'There is not enough room on that disk for the image. Free some space, or make the folder without the image.' : (e && e.userMsg) || 'The folder could not be written: ' + text(e);
     }
     U.busy = ''; U.abort = null; paint();
     const m = $('shMade') || $('sharePanel'); if (m) m.scrollIntoView({ block: 'nearest' });
@@ -423,10 +480,20 @@
       if (!f) { j.busy = ''; j.need = true; paintJoin(); return; }
       file = f.file; handle = f.handle;
     }
-    if (!R && file) { j.busy = 'Checking the image…'; paintJoin(); await right(pr, file, handle); if (!still()) return; j.file = { file, handle }; S.handles.raster = handle || null; }
+    if (!R && file) { j.busy = 'Checking the image…'; paintJoin(); const sure = await right(j, file, handle); if (!still()) return; j.sure = sure; j.file = { file, handle }; S.handles.raster = handle || null; }
     await H.openRaster(R || file || j.image.url);
     if (!still()) return;
     if (!S.R) throw fail(HERE + S.rasterErr, 'raster');
+    if (r.source) j.sure = !!r.content_sha256;                // read again above, or a GeoTIFF copy compared pixel by pixel (js/stacpanel.js checkCopy)
+    else if (!R && !file) {                                   // from its address
+      const want = j.image.pixels;
+      if (want && S.R.fingerprint === (r.composite ? r.composite.base : r).fingerprint) {
+        let p; try { p = await pixels(S.R); } catch (e) { console.warn('share', e); throw fail(HERE + 'its address stopped answering.', 'raster'); }
+        if (!still()) return;
+        if (p !== want) throw fail('The image at its address is not the one the project was set up with (its pixels changed). Ask the coordinator for the image file and choose it here.', 'changed');
+      }
+      j.sure = !!want;
+    }
     if (r.composite && S.R.fingerprint !== r.fingerprint) {   // the satellite bands of the project, on the image that is open now
       const h = S.handles.raster, u = S.rasterUrl;
       let C;
@@ -446,14 +513,21 @@
     j.ready = true; j.busy = ''; paintJoin();
     if (j.want) start();
   }
-  /* is this file the image of the project: its grid, and the checksum the coordinator's page wrote down */
-  async function right(pr, file, handle) {
-    const want = pr.raster.composite ? pr.raster.composite.base : pr.raster, f = pr.raster.file;
+  /* Is this file the image of the project: its grid, and the checksum the coordinator's page wrote down (of the file, or of a
+     sample of its pixels). True when a checksum was compared, false when there was only the grid. */
+  async function right(j, file, handle) {
+    const pr = j.project, want = pr.raster.composite ? pr.raster.composite.base : pr.raster, f = pr.raster.file;
     const R = await PV.readAgain(file, handle, (x) => PV.raster.open(x));
     if (R.fingerprint !== want.fingerprint) throw fail(file.name + ' is not the image of the project (' + want.name + '): its size, bands or position differ. Choose ' + want.name + '.', 'other');
-    if (!f || !/^[0-9a-f]{64}$/.test(f.sha256 || '')) return;
+    const OTHERPIX = file.name + ' lies in the right place but has other contents than the image of the project (its checksum differs). Choose the file the coordinator gave you.';
+    if (!f || !/^[0-9a-f]{64}$/.test(f.sha256 || '')) {
+      if (!j.image.pixels) return false;
+      if ((await pixels(R)) !== j.image.pixels) throw fail(OTHERPIX, 'other');
+      return true;
+    }
     const st = file.size === f.size ? await PV.readAgain(file, handle, stamp) : null;
-    if (!st || (st.sha256 !== f.sha256 && st.sha256 !== 'unavailable')) throw fail(file.name + ' lies in the right place but has other contents than the image of the project (its checksum differs). Choose the file the coordinator gave you.', 'other');
+    if (!st || (st.sha256 !== f.sha256 && st.sha256 !== 'unavailable')) throw fail(OTHERPIX, 'other');
+    return st.sha256 !== 'unavailable';
   }
   function start() {
     const j = J; if (!j) return;
@@ -461,7 +535,8 @@
     if (!j.ready) { j.want = true; paintJoin(); return; }
     if (H.blocking()) { const c = H.checks().find((x) => x.st === 'fail' || x.st === 'pend'); j.want = false; j.msg = c.t + '. ' + c.d; paintJoin(); return; }
     j.started = true; j.want = false;
-    if (j.dir && PV.workfolder) PV.workfolder.take(j.dir, 'interp').catch((e) => console.warn('share', e));      // the labels go to the shared folder from now on
+    const W = PV.workfolder;                                  // the labels go to the shared folder from now on; the folder of a whole assessment only makes way for this labelling
+    if (j.dir && W) W.take(j.dir, 'interp', W.active() && W.role() === 'coord').catch((e) => console.warn('share', e));
     H.go('label');
   }
   /* "Not now": the start page, with this project on a card; what was open in this tab before is there too */
@@ -472,7 +547,8 @@
     if (!j.started && !j.ask) {
       H.applyProject(j.project);
       Object.assign(S, { role: 'coord', project: null, roles: [], classes: [], unclear: true, note: true, views: [], viewsTouched: false, mags: [4, 1, 0.25], chipPx: 160, lo: 2, hi: 98, stretch: null, stretchKey: '', stretchState: 'idle',
-        seed: PV.newSeed(), interp: '', spares: null, rasterCrs: null, pointsCrs: null, crsConfirmed: false, swap: false, step: 0, visited: new Set([0]), share: null });
+        seed: PV.newSeed(), interp: '', spares: null, rasterCrs: null, pointsCrs: null, crsConfirmed: false, swap: false, step: 0, visited: new Set([0]), share: null,
+        typed: null, typedOpen: false, idxUp: null, idxEarlier: null, viewsOpen: false, esri: false });
       H.newSetup();
     }
     H.go('start');
@@ -487,7 +563,7 @@
     let h = '<div class="muted">Shared project</div><h1>' + esc(title(j)) + '</h1><p>For every point you see the same views and choose one of ' + names.length + ' classes: ' + esc(names.slice(0, 8).join(', ')) + (names.length > 8 ? ' and ' + (names.length - 8) + ' more' : '') + '. Everything is set up.</p>';
     /* the image: one line, or what is missing */
     if (j.busy) h += '<div class="stac-prog"><div class="stac-prog-t"><span id="jPmsg">' + esc(j.busy) + '</span></div><div class="prog"><i id="jPbar" style="width:0"></i></div></div>';
-    else if (j.ready) h += '<p class="jok"><span aria-hidden="true">✓</span> The image is ready and is the one of the project.</p>';
+    else if (j.ready) h += '<p class="jok"><span aria-hidden="true">✓</span> ' + (j.sure ? 'The image is ready and is the one of the project.' : 'The image is ready. Its size and position are those of the project; the project holds no checksum of its pixels.') + '</p>';
     const pick = '<label class="btn" for="jFile">Choose the image</label><input type="file" id="jFile" accept=".tif,.tiff,image/tiff" hidden>', f = pr.raster.file || j.image || {};
     if (!j.busy && j.need) h += '<div class="note" id="jNeed">This project needs the image <b>' + esc(img) + '</b>' + (f.size ? ' (' + sizeText(f.size) + ')' : '') + ' from the coordinator.' + (j.dir ? ' Put it in the folder "images" of ' + esc(j.dir.name) + ', or choose it here.' : '') + '<div class="row">' + pick + '</div></div>';
     if (j.msg) h += '<div class="note fail" role="alert" id="jMsg">' + esc(j.msg) + '<div class="row">' + (j.code2 === 'net' || (j.code2 === 'raster' && j.image.url) ? '<button type="button" class="btn" id="jAgain">Try again</button>' : '') + (['changed', 'other', 'raster', 'check'].includes(j.code2) || (j.code2 === 'net' && pr.raster.source) ? pick : '') + '</div></div>';
@@ -495,7 +571,7 @@
     h += '<div class="row jid"><label for="jId"><b>Your interpreter id</b></label><input class="inp" id="jId" value="' + esc(S.interp) + '" placeholder="interp-02" autocomplete="off" maxlength="60"><button type="button" class="btn pri" id="jStart"' + (can ? '' : ' disabled') + '>' + (S.interp.trim() && prev.some((e) => e.interp === S.interp.trim()) ? 'Continue labelling' : 'Start labelling') + '</button></div>' +
       '<p class="muted" id="jHint">' + esc(hint(j)) + '</p>';
     const old = d && d.active() && j.dir && d.name() !== j.dir.name ? d.name() : '';
-    if (d && j.dir) h += '<p class="muted">Your labels are saved in ' + esc(j.dir.name) + '/labels' + (old ? ', in place of the work folder ' + esc(old) + ', which stays as it is' : '') + '.</p>';
+    if (d && j.dir) h += '<p class="muted">Your labels are saved in ' + esc(j.dir.name) + '/labels' + (!old ? '' : d.role() === 'coord' ? '. Your work folder ' + esc(old) + ' is used again when you go back to the start page' : ', in place of the work folder ' + esc(old) + ', which stays as it is') + '.</p>';
     if (PV.ai) h += '<details class="jai" id="jAi"' + (j.ai ? ' open' : '') + '><summary>Use the AI assistant <span class="muted">(optional)</span></summary>' + (PV.ai.connected() ? '<p id="jKeyOk">Connected. Open it with the AI button at the top.</p>'
       : '<p class="muted">Open a small text file with one line, ANTHROPIC_API_KEY=your key. The key stays in the memory of this tab and is gone when you close it. Use a separate key with a spending limit.</p><div class="row"><label class="btn sm" for="jKey">Open the key file</label><input type="file" id="jKey" accept=".env,.txt,text/plain" hidden><span class="muted" id="jKeyMsg" role="status">' + esc(j.keyMsg || '') + '</span></div>') + '</details>';
     return h + '<p><button type="button" class="lnk" id="jLeave">Not now: go to the start page</button></p>';
@@ -533,6 +609,7 @@
   }
   /* the start page: a link that could not be opened says why; a shared project that was put aside waits on a card */
   function startCard() {
+    if (PV.workfolder && $('s-start').classList.contains('on')) PV.workfolder.giveBack();
     let c = $('shareCard'); const paths = document.querySelector('#s-start .paths');
     const wait = J && J.away && !J.started;
     if (!NOTE && !wait) { if (c) c.remove(); return; }
@@ -618,7 +695,7 @@
     let pts = null;
     for (const x of s.project.concat(s.root)) { const f = await s.get(x); if (f.size < 5e7 && (await PV.sha256(await f.arrayBuffer())) === pr.points.sha256) { pts = { name: x[0], file: f, handle: s.handle(x) }; break; } }
     if (!pts) throw fail('The points file of this project (' + pr.points.name + ') is not in the folder. Ask the coordinator to send the folder again.', 'points');
-    const P = await PV.points.parse(pts.file), bad = P.format === 'CSV' ? extraOf(await pts.file.text(), pr.points) : P.fields.filter((f) => f !== pr.points.idField && !KEEP.test(f.trim()));
+    const P = await PV.points.parse(pts.file), bad = P.format === 'CSV' ? extraOf(await pts.file.text(), pr.points) : P.fields.filter((f) => f !== pr.points.idField && !/^crs$/i.test(f.trim()));
     if (bad.length) throw fail(NOTBLIND(bad), 'notblind');
     if (P.format === 'CSV') pts.n = count(await pts.file.text(), pr);
     begin({ from: 'folder', dir: s.dir, project: pr, pts, image: { kind: pr.raster.source ? 'catalogue' : 'file', name: nameOfImage({ project: pr }) }, look });
@@ -637,6 +714,7 @@
     }
     const go = () => { if (/^#share=/.test(location.hash)) openCode(location.hash.slice(1)); };
     window.addEventListener('hashchange', go);                // a link pasted in the address bar of this tab
+    document.addEventListener('pv-workfolder', () => { if (!U.open || U.busy) return; U.msg = ''; paint(); });      // the panel names the work folder
     /* the interpreter put the image in the folder and came back to the page */
     window.addEventListener('focus', () => { const j = J; if (j && j.need && !j.busy && !j.away && j.dir && $('s-join').classList.contains('on')) image(j).catch((e) => stopped(j, e)); });
     go();
@@ -647,5 +725,5 @@
     if (!J.taking && !J.ask && S.project !== J.project) { adopt(J); return; }
     J.away = false; J.prev = before(J.project); paintJoin();
   }
-  PV.share = { KIND, V, LINK_MAX, LINK_CHAT, SITE, PACK, code, read, check, typed, extraOf, pointsFor, stamp, open, again, openFolder, button, html, wire, boot, show, startCard, waiting, hash, can: () => !!J, site, _U: U, _J: () => J };
+  PV.share = { KIND, V, LINK_MAX, LINK_CHAT, SITE, PACK, code, read, check, typed, extraOf, pointsFor, stamp, pixels, forAll, open, again, openFolder, button, html, wire, boot, show, startCard, waiting, hash, can: () => !!J, site, _U: U, _J: () => J };
 })();

@@ -182,7 +182,7 @@
     const anchor = location.hash && !parse(location.hash) ? document.getElementById(location.hash.slice(1)) : null;
     if (anchor) { if (anchor.tagName === 'DETAILS') { anchor.open = true; anchor.scrollIntoView(); } try { H.replaceState({ pv: last }, '', location.href); } catch (e) { /* see write */ } }
     else write(last, false);
-    const seen = () => { const p = here(); if (p !== last) { last = p; write(p, true); } };
+    const seen = () => { const p = here(); if (p !== last) { last = p; const own = opts.hash && opts.hash(p); write(p, !(own && location.hash === '#' + own)); } };      // a pasted link is a place in the history already
     const obs = new MutationObserver(seen);
     const watch = () => {
       const sl = document.getElementById('stepList'); if (sl) obs.observe(sl, { childList: true });
