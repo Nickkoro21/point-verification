@@ -83,7 +83,7 @@
       if (k === 'blind') {
         const L = PG.BLIND_LINES.find((x) => x.t.test(c.t));
         if (!L) { hidden++; continue; }
-        rows.push({ state: STATE[c.st], title: L.say || c.t, detail: (L.d && c.d) || undefined });
+        rows.push({ state: STATE[c.st], title: L.say || c.t, detail: (L.d && (c.s != null ? c.s : c.d)) || undefined });   // s: the fixed text where the detail names a file
       } else rows.push({ state: STATE[c.st], about: c.g, title: c.t, detail: (c.s != null ? c.s : c.d) || undefined, command: c.a ? textOf(c.a) : undefined });   // s: what the assistant gets in place of a detail that lists points
     }
     return { rows, hidden };

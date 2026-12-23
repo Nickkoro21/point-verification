@@ -307,17 +307,17 @@ const show = (x) => (Number.isNaN(x) ? 'NaN' : +x.toFixed(4));
     check(!/Satellite bands/.test(pt.alone), 'the protocol of the image alone has no such line');
     /* 0.4.2: the AI interpreter id says the image had satellite bands; labels of a run made before (id without the tag) move to it */
     const ids = await E(p, async () => {
-      const T = PV.aiInterp._test, swir = { composite: { bands: [{ name: 'Red', from: 'image' }, { name: 'S2 SWIR1', from: 'Sentinel-2' }], satellite: { bands: [{ name: 'SWIR1' }, { name: 'SWIR2' }] } } };
-      const ctx0 = await PV._ai.session('ai-opus-5-5');
+      const T = PV.aiInterp._test, base = 'ai-' + PV.ai.settings.model.replace(/^claude-/, ''), swir = { composite: { bands: [{ name: 'Red', from: 'image' }, { name: 'S2 SWIR1', from: 'Sentinel-2' }], satellite: { bands: [{ name: 'SWIR1' }, { name: 'SWIR2' }] } } };
+      const ctx0 = await PV._ai.session(base);
       localStorage.setItem(ctx0.storeKey, JSON.stringify({ P2: { label: 'Tree', confidence: 'high', note: '', ts: '2026-12-01T10:00:00.000Z', order: 1 } }));
       localStorage.setItem(ctx0.storeKey + ':ai', JSON.stringify({ requests: 1, cost_usd: 0.0123 }));
       await PV.aiInterp.prepare();
-      const st = PV.aiInterp.state(), c = T.ctx(), out = { tag: T.imageTag(PV.state.R), swir: T.imageTag(swir), none: T.imageTag(PV.state.R.base), id: st.id, label: c.labels.P2 && c.labels.P2.label, cost: st.cost, old: localStorage.getItem(ctx0.storeKey), key: c.storeKey };
+      const st = PV.aiInterp.state(), c = T.ctx(), out = { base, tag: T.imageTag(PV.state.R), swir: T.imageTag(swir), none: T.imageTag(PV.state.R.base), id: st.id, label: c.labels.P2 && c.labels.P2.label, cost: st.cost, old: localStorage.getItem(ctx0.storeKey), key: c.storeKey };
       [c.storeKey, c.storeKey + ':ai', c.storeKey + ':repl', c.storeKey + ':zoom'].forEach((k) => localStorage.removeItem(k));
       return out;
     });
-    check(ids.tag === 's2-7bands' && ids.swir === 's2swir' && ids.none === '' && ids.id === 'ai-opus-5-5-s2-7bands', 'AI interpreter id with what it saw: ' + ids.id + ' (SWIR 1 and 2 alone: ai-opus-5-5-' + ids.swir + '; the image alone: no tag)');
-    check(ids.label === 'Tree' && ids.cost === 0.0123 && ids.old === null && /:ai-opus-5-5-s2-7bands$/.test(ids.key), 'labels and costs of an AI run made before 0.4.2 (id without the tag) move to the new id in this browser');
+    check(ids.tag === 's2-7bands' && ids.swir === 's2swir' && ids.none === '' && ids.id === ids.base + '-s2-7bands', 'AI interpreter id with what it saw: ' + ids.id + ' (SWIR 1 and 2 alone: ' + ids.base + '-' + ids.swir + '; the image alone: no tag)');
+    check(ids.label === 'Tree' && ids.cost === 0.0123 && ids.old === null && ids.key.endsWith(':' + ids.base + '-s2-7bands'), 'labels and costs of an AI run made before 0.4.2 (id without the tag) move to the new id in this browser');
     ck = await checksText(p);
     check(!/mixes your bands/.test(ck), 'without the index view the warning goes');
     await E(p, 'window.__dl = []; PV.download = (name, text) => window.__dl.push({name, text})');
