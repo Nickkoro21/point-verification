@@ -12,26 +12,35 @@
   const VERSION = '2026-10-21';
 
   /* prices in USD per million tokens: input, output, cache read, cache write (5 minutes).
-     outPer: output tokens to expect per point at each effort, thinking included. Measured on 17/12/2026 (drone image,
-     5 views x 3 zoom levels): the pilot, 50 points a run, gave Opus medium 130, 133 and 143 (and 120 on 16/12), Opus high
-     259 (second look, 19 points), Sonnet medium 85, Haiku medium 300 (and 358 on 16/12); the review, 10 to 20 points a
-     run, gave Opus low 74, Sonnet low 85, medium 85 and high 87 (Sonnet hardly thinks at any effort), Haiku low 111,
-     medium 327 and high 436. The values sit a little above these means. Fable is not measured: it keeps the guess of 0.4. */
+     outPer: output tokens to expect per point at each effort, thinking included, a little above the means measured on a
+     drone image (5 views x 3 zoom levels). On 23/12/2026: Sonnet 5.6 low 74, medium 168 (50 points), high 226; Opus 5.6
+     low 75, medium 76 (30 points), high 121. On 17/12/2026: Haiku 5.5 low 111, medium 300 to 327, high 436. Ten to
+     twenty points where no number is given. Fable is not measured: it keeps the guess of 0.4. */
   const MODELS = [
-    { id: 'claude-opus-5-5', name: 'Claude Opus 5.5', note: 'best results', in: 4, out: 20, cr: 0.2, cw: 5, effort: 'medium', fallbacks: true, outPer: { low: 80, medium: 135, high: 260 } },
-    { id: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5', note: 'good, about half the price', in: 2, out: 10, cr: 0.1, cw: 2.5, effort: 'high', fallbacks: true, outPer: { low: 85, medium: 85, high: 90 } },
+    { id: 'claude-sonnet-5-6', name: 'Claude Sonnet 5.6', note: 'the usual choice', in: 2, out: 10, cr: 0.1, cw: 2.5, effort: 'medium', fallbacks: true, outPer: { low: 75, medium: 170, high: 230 } },
+    { id: 'claude-opus-5-6', name: 'Claude Opus 5.6', note: 'about twice the price', in: 4, out: 20, cr: 0.2, cw: 5, effort: 'medium', fallbacks: true, outPer: { low: 75, medium: 80, high: 125 } },
     { id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5', note: 'cheapest, for a quick try', in: 0.1, out: 0.5, cr: 0.01, cw: 0.125, effort: 'medium', fallbacks: false, outPer: { low: 120, medium: 320, high: 450 }, over: { at: 100000, in: 0.5, out: 2.5, cr: 0.05, cw: 0.625 } },
-    { id: 'claude-fable-5-2', name: 'Claude Fable 5.2', note: 'most capable, about three times the cost of Opus', in: 8, out: 40, cr: 0.2, cw: 10, effort: 'high', fallbacks: true, outPer: { low: 210, medium: 300, high: 600 } }
+    { id: 'claude-fable-5-2', name: 'Claude Fable 5.2', note: 'most capable, about four times the price', in: 8, out: 40, cr: 0.2, cw: 10, effort: 'high', fallbacks: true, outPer: { low: 210, medium: 300, high: 600 } }
   ];
   const DEFAULT_MODEL = MODELS[0].id;
-  /* the models of the assistant (js/ai_chat.js), a list of its own: a run of the AI interpreter can be repeated with the
-     model it was made with, whatever the assistant uses. Low effort: short answers with small tools */
-  const ASSIST = [
-    { id: 'claude-haiku-5-5', name: 'Haiku 5.5', note: 'cheapest' },
-    { id: 'claude-sonnet-5-6', name: 'Sonnet 5.6', note: 'up to 20 times the price', in: 2, out: 10, cr: 0.1, cw: 2.5 },
-    { id: 'claude-opus-5-6', name: 'Opus 5.6', note: 'up to 40 times the price', in: 4, out: 20, cr: 0.2, cw: 5 }
+  /* not offered any more, or only reached when Anthropic retries a declined point on another model: names and prices for the
+     cost of such an answer, and for the default effort in the ids of earlier runs */
+  const PAST = [
+    { id: 'claude-opus-5-5', name: 'Claude Opus 5.5', in: 4, out: 20, cr: 0.2, cw: 5, effort: 'medium' },
+    { id: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5', in: 2, out: 10, cr: 0.1, cw: 2.5, effort: 'high' },
+    { id: 'claude-opus-5', name: 'Claude Opus 5', in: 5, out: 25, cr: 0.5, cw: 6.25, effort: 'high' },
+    { id: 'claude-opus-4-8', name: 'Claude Opus 4.8', in: 5, out: 25, cr: 0.5, cw: 6.25, effort: 'high' },
+    { id: 'claude-sonnet-5', name: 'Claude Sonnet 5', in: 2, out: 10, cr: 0.2, cw: 2.5, effort: 'high' }
   ];
-  const model = (id) => MODELS.find((m) => m.id === id) || ASSIST.find((m) => m.id === id) || MODELS[0];
+  /* the models of the assistant (js/ai_chat.js), a list of its own beside that of the AI interpreter. Low effort: short
+     answers with small tools */
+  const ASSIST = [
+    { id: 'claude-sonnet-5-6', name: 'Sonnet 5.6', note: 'the usual choice' },
+    { id: 'claude-opus-5-6', name: 'Opus 5.6', note: 'about twice the price' },
+    { id: 'claude-haiku-5-5', name: 'Haiku 5.5', note: 'cheapest, weaker on method' }
+  ];
+  const known = (id) => MODELS.find((m) => m.id === id) || PAST.find((m) => m.id === id);
+  const model = (id) => known(id) || MODELS[0];
   /* the prices of a request: some models cost more when the whole prompt is longer than a limit (over.at tokens) */
   const rates = (m, prompt) => (m.over && prompt > m.over.at ? m.over : m);
   const EFFORTS = ['low', 'medium', 'high'];
@@ -45,7 +54,7 @@
   const settings = Object.assign({ model: DEFAULT_MODEL, effort: '', cap: 2, image: 'standard', fallbacks: false, workspace: '' }, stored);
   delete settings.cap_per_run_usd;
   if (Number.isFinite(stored.cap_per_run_usd) && stored.cap_per_run_usd > 0) settings.cap = stored.cap_per_run_usd;
-  if (!MODELS.some((m) => m.id === settings.model)) settings.model = DEFAULT_MODEL;
+  if (!MODELS.some((m) => m.id === settings.model)) { settings.model = DEFAULT_MODEL; settings.effort = ''; }      // saved with a model that is not offered any more
   const effortOf = () => (EFFORTS.includes(settings.effort) ? settings.effort : model(settings.model).effort);
   function setSettings(o) {
     Object.assign(settings, o);
@@ -117,7 +126,7 @@
     let usd = 0;
     const t = { input: 0, output: 0, thinking: 0, cache_read: 0, cache_write: 0 };
     for (const it of its) {
-      const m = model(it.model || requested);
+      const m = known(it.model) || model(requested);
       const i = it.input_tokens || 0, o = it.output_tokens || 0, cr = it.cache_read_input_tokens || 0, cw = it.cache_creation_input_tokens || 0;
       const p = rates(m, i + cr + cw);
       t.input += i; t.output += o; t.cache_read += cr; t.cache_write += cw;
@@ -131,7 +140,7 @@
   /* output tokens to expect per point, learnt from earlier runs (only numbers are kept) */
   function outEstimate(id, effort) {
     const learnt = readLS(LS_OUT, {})[id + '|' + effort];
-    const m = model(id);
+    const m = MODELS.find((x) => x.id === id) || MODELS[0];
     return learnt && learnt.n >= 5 ? Math.round(learnt.avg) : m.outPer[effort] || m.outPer[m.effort];
   }
   function learnOut(id, effort, avg, n) {

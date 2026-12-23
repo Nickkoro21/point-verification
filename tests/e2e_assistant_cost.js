@@ -20,24 +20,24 @@ const near = (a, b) => Math.abs(a - b) < 1e-9;
   const u1 = { in: 1200, out: 150, cr: 3000, cw: 800 };
   m.plan.push(Object.assign({ blocks: [text('Hello.')] }, u1)); await T.ask(p, 'Hello');
   const b = m.bodies[0];
-  check(b.model === 'claude-haiku-5-5' && b.stream === true && b.max_tokens === 4000 && b.output_config.effort === 'low' && b.cache_control.type === 'ephemeral' && b.tool_choice.type === 'auto' && !['temperature', 'top_p', 'top_k', 'thinking', 'fallbacks'].some((k) => k in b), 'the request: Haiku 5.5, low effort, streamed, at most 4000 tokens, cached, without fields the models refuse');
+  check(b.model === 'claude-sonnet-5-6' && b.stream === true && b.max_tokens === 4000 && b.output_config.effort === 'low' && b.cache_control.type === 'ephemeral' && b.tool_choice.type === 'auto' && !['temperature', 'top_p', 'top_k', 'thinking', 'fallbacks'].some((k) => k in b), 'the request: Sonnet 5.6, low effort, streamed, at most 4000 tokens, cached, without fields the models refuse');
   check(b.tools.map((t) => t.name).join() === 'read_page,explain,go_to,set_fields,press,find_files,open_file,set_class_list,read_image' && b.tools.every((t) => t.strict === true && t.eager_input_streaming === true && t.input_schema.additionalProperties === false && t.input_schema.required.join() === Object.keys(t.input_schema.properties).join()), 'nine tools with strict schemas: ' + b.tools.map((t) => t.name).join(', '));
-  check(near(await spent(), usd(PRICES['claude-haiku-5-5'], u1)), 'cost of the answer: ' + (await spent()).toFixed(7) + ' US dollars, as the price list says');
-  check(/^\$0\.000 of \$1\.00 · Haiku 5\.5$/.test(await E(p, 'document.getElementById("acCost").innerText')), 'the line under the question box: "' + (await E(p, 'document.getElementById("acCost").innerText')) + '"');
+  check(near(await spent(), usd(PRICES['claude-sonnet-5-6'], u1)), 'cost of the answer: ' + (await spent()).toFixed(7) + ' US dollars, as the price list says');
+  check(/^\$0\.006 of \$1\.00 · Sonnet 5\.6$/.test(await E(p, 'document.getElementById("acCost").innerText')), 'the line under the question box: "' + (await E(p, 'document.getElementById("acCost").innerText')) + '"');
   const calc = await E(p, () => ['claude-haiku-5-5', 'claude-sonnet-5-6', 'claude-opus-5-6'].map((id) => [PV.ai.worstCost(id, 100000, 1000), PV.ai.worstCost(id, 100001, 1000), PV.ai.usageOf({ input_tokens: 60000, cache_read_input_tokens: 40001, output_tokens: 100 }, id).usd]));
   const WR = (r) => Math.max(r[0], r[3]), worst = (r, n) => (n * WR(r) + 1000 * r[1]) / 1e6, bill = (r) => (60000 * r[0] + 40001 * r[2] + 100 * r[1]) / 1e6;
   check(Object.values(PRICES).every((r, i) => near(calc[i][0], worst(r, 100000)) && near(calc[i][1], worst(i ? r : LONG, 100001)) && Math.abs(calc[i][2] - bill(i ? r : LONG)) < 1e-6), 'above 100 000 tokens Haiku 5.5 costs five times as much, in the bill and in the estimate; the other two do not change');
 
   /* ---------- 2. models and settings ---------- */
   await p.click('#acChange'); await sleep(100);
-  check(await E(p, '[...document.querySelectorAll("#asModel option")].map((o) => o.value).join()') === Object.keys(PRICES).join(), 'three models to choose from, the cheapest first');
-  for (const id of ['claude-sonnet-5-6', 'claude-opus-5-6']) {
+  check(await E(p, '[...document.querySelectorAll("#asModel option")].map((o) => o.value).join()') === 'claude-sonnet-5-6,claude-opus-5-6,claude-haiku-5-5', 'three models to choose from, the default first');
+  for (const id of ['claude-opus-5-6', 'claude-haiku-5-5']) {
     await p.select('#asModel', id); await sleep(100); const s0 = await spent(); m.plan.push(Object.assign({ blocks: [text('Hi.')] }, u1)); await T.ask(p, 'Now with ' + id);
     check(last().model === id && near(await spent() - s0, usd(PRICES[id], u1)) && T.extendsBody(m.bodies[m.bodies.length - 2], last()), id + ': the same conversation goes on, at its own price');
   }
   await p.select('#asModel', 'claude-haiku-5-5');
   const set = await E(p, '({ a: JSON.parse(localStorage.getItem("pv1:asset")), i: PV.ai.settings.model, e: PV.ai.effortOf(), cap: PV.ai.settings.cap, list: PV.ai.MODELS.map((x) => x.id).join() })');
-  check(set.a.model === 'claude-haiku-5-5' && set.a.cap === 1 && set.i === 'claude-opus-5-5' && set.e === 'medium' && set.cap === 2 && !/5-6/.test(set.list), 'the assistant has settings of its own; those of the AI interpreter are as before (' + set.i + ', ' + set.e + ', cap ' + set.cap + ')');
+  check(set.a.model === 'claude-haiku-5-5' && set.a.cap === 1 && set.i === 'claude-sonnet-5-6' && set.e === 'medium' && set.cap === 2 && set.list === 'claude-sonnet-5-6,claude-opus-5-6,claude-haiku-5-5,claude-fable-5-2', 'the assistant has settings of its own; those of the AI interpreter are as before (' + set.i + ', ' + set.e + ', cap ' + set.cap + ')');
 
   /* ---------- 3. the limit ---------- */
   await p.$eval('#asCap', (e) => { e.value = '0.0005'; e.dispatchEvent(new Event('change', { bubbles: true })); }); await sleep(100);
@@ -91,7 +91,7 @@ const near = (a, b) => Math.abs(a - b) < 1e-9;
   /* ---------- 7. a key without Haiku; the trace ---------- */
   const tr = (await E(p, 'PV.ai.traceText("chat")')).trim().split('\n').map((x) => JSON.parse(x));
   check(near(tr.reduce((a, x) => a + (x.usd || 0), 0), await spent()) && !(await E(p, 'PV.ai.traceText()')).includes('"chat"') && !/Turn in circles|Hello/.test(JSON.stringify(tr)), 'the trace of the assistant: ' + tr.length + ' lines, their sum is the cost of the conversation, and no text of it');
-  const q = await m.attach(await browser.newPage()); m.models = ['claude-sonnet-5-6', 'claude-opus-5-5']; await q.goto(T.url('sample.html')); await T.connect(q); m.plan.push({ blocks: [text('Hi.')] }); await T.ask(q, 'Hello');
+  const q = await m.attach(await browser.newPage()); m.models = ['claude-sonnet-5-6', 'claude-opus-5-6']; await q.goto(T.url('sample.html')); await T.connect(q); m.plan.push({ blocks: [text('Hi.')] }); await T.ask(q, 'Hello');
   check(last().model === 'claude-sonnet-5-6' && /Sonnet 5\.6/.test(await E(q, 'document.getElementById("acCost").innerText')) && await E(q, 'PV.ai.assist.model') === 'claude-haiku-5-5', 'a key that may not use Haiku: the first model it may use, named under the question box');
   check(!m.errs.length && !m.other.length, 'no JavaScript error and no request to another address' + (m.errs.concat(m.other).length ? ': ' + m.errs.concat(m.other).slice(0, 3).join(' | ') : ''));
   await C.end(browser);

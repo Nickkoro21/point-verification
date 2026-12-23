@@ -72,7 +72,7 @@ async function answer(r) {
   net.log.push(r.method() + ' ' + u);
   if (LIVE) return r.continue();
   if (r.method() === 'OPTIONS') return r.respond({ status: 204, headers: CORS, body: '' });
-  if (u.startsWith('https://api.anthropic.com/v1/models')) { net.auth.push(r.headers().authorization || ''); return r.respond({ status: 200, headers: Object.assign({ 'Content-Type': 'application/json' }, CORS), body: JSON.stringify({ data: [{ id: 'claude-opus-5-5' }, { id: 'claude-haiku-5-5' }] }) }); }
+  if (u.startsWith('https://api.anthropic.com/v1/models')) { net.auth.push(r.headers().authorization || ''); return r.respond({ status: 200, headers: Object.assign({ 'Content-Type': 'application/json' }, CORS), body: JSON.stringify({ data: [{ id: 'claude-sonnet-5-6' }, { id: 'claude-haiku-5-5' }] }) }); }
   if (u.startsWith('https://img.example.org/')) { if (net.down) return r.abort('failed'); return bytes(r, own(net.other || 0)); }
   const a = u.startsWith(HOST) && (/\/([a-z]+)\.tif/.exec(u) || [])[1], f = a && (net.changed ? CHANGED : FILES)[a];
   if (!f || net.down) return r.abort('failed');

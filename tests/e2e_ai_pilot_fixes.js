@@ -21,28 +21,23 @@ fs.mkdirSync(DIR, { recursive: true });
 /* 30 demo points that say their coordinate system */
 fs.writeFileSync(PTS, 'point_id,x,y,crs\n' + fs.readFileSync(DEMO + '/points_demo_utm.csv', 'utf8').trim().split(/\r?\n/).slice(1, 31).map((l) => { const c = l.split(','); return [c[0], c[1], c[2], 'EPSG:32635'].join(','); }).join('\n') + '\n');
 
-/* ---------- 6. the estimate against the pilot of 17/12/2026 (numbers from its run summaries and traces) ---------- */
-/* each run: 50 points (19 for the second look), the fixed prefix the page counted, the tokens of one point (image 2460 + 90),
-   and the cost Anthropic billed (the sum of the usage of every answer) */
-const PILOT = [
-  { run: 'Opus medium, drone image', model: 'claude-opus-5-5', effort: 'medium', n: 50, prefix: 1849, usd: 0.66684, old: '$0.68' },
-  { run: 'Opus medium, drone image again', model: 'claude-opus-5-5', effort: 'medium', n: 50, prefix: 1849, usd: 0.67052, old: '$0.68' },
-  { run: 'Opus medium, drone image with SWIR', model: 'claude-opus-5-5', effort: 'medium', n: 50, prefix: 1858, usd: 0.684763, old: '$0.68' },
-  { run: 'Sonnet medium, drone image', model: 'claude-sonnet-5-5', effort: 'medium', n: 50, prefix: 1849, usd: 0.311065, old: '$0.38' },
-  { run: 'Haiku medium, drone image', model: 'claude-haiku-5-5', effort: 'medium', n: 50, prefix: 1849, usd: 0.021393, old: '$0.02' },
-  { run: 'Opus high, second look', model: 'claude-opus-5-5', effort: 'high', n: 19, prefix: 1849, usd: 0.308111, old: '$0.30' }
-];
-/* the review of 0.4.2 (17/12/2026), 10 to 20 points a run on the same drone image. warm: the run found its prefix already in
-   the cache of an earlier run (no cache write), so the cost of a first run is the bill plus that write (1837 tokens) */
-const REVIEW = [
-  { run: 'Opus low', model: 'claude-opus-5-5', effort: 'low', n: 10, prefix: 1849, usd: 0.129292, old: '+6.4 %' },
-  { run: 'Sonnet low', model: 'claude-sonnet-5-5', effort: 'low', n: 10, prefix: 1849, usd: 0.061362, warm: true, old: '+6.2 %' },
-  { run: 'Sonnet medium', model: 'claude-sonnet-5-5', effort: 'medium', n: 20, prefix: 1849, usd: 0.127049, old: '+3.1 %' },
-  { run: 'Sonnet high (its default)', model: 'claude-sonnet-5-5', effort: 'high', n: 15, prefix: 1849, usd: 0.09236, warm: true, old: '+21.8 %' },
-  { run: 'Haiku low', model: 'claude-haiku-5-5', effort: 'low', n: 10, prefix: 1849, usd: 0.00329, warm: true, old: '+27.5 %' },
-  { run: 'Haiku medium', model: 'claude-haiku-5-5', effort: 'medium', n: 10, prefix: 1849, usd: 0.004583, old: '+2.2 %' },
-  { run: 'Haiku medium, with SWIR', model: 'claude-haiku-5-5', effort: 'medium', n: 10, prefix: 1997, usd: 0.004494, old: '+5.0 %' },
-  { run: 'Haiku high', model: 'claude-haiku-5-5', effort: 'high', n: 10, prefix: 1849, usd: 0.004914, warm: true, old: '+28.9 %' }
+/* ---------- 6. the estimate against real runs (numbers from their records) ---------- */
+/* Sonnet 5.6 and Opus 5.6 on 23/12/2026, Haiku 5.5 on 17/12/2026, all on the same drone image: the points of the run, the
+   fixed prefix, the tokens of one point (image 2460 + 90), and the cost Anthropic billed (the sum of the usage of every
+   answer). warm: the run found its prefix already in the cache of an earlier run (no cache write), so the cost of a first
+   run is the bill plus that write */
+const RUNS = [
+  { run: 'Sonnet 5.6 medium', model: 'claude-sonnet-5-6', effort: 'medium', n: 50, prefix: 1987, usd: 0.350576, warm: true },
+  { run: 'Sonnet 5.6 low', model: 'claude-sonnet-5-6', effort: 'low', n: 10, prefix: 1987, usd: 0.060752, warm: true },
+  { run: 'Sonnet 5.6 high', model: 'claude-sonnet-5-6', effort: 'high', n: 10, prefix: 1987, usd: 0.075922, warm: true },
+  { run: 'Opus 5.6 medium', model: 'claude-opus-5-6', effort: 'medium', n: 30, prefix: 1987, usd: 0.375412 },
+  { run: 'Opus 5.6 low', model: 'claude-opus-5-6', effort: 'low', n: 10, prefix: 1987, usd: 0.121734, warm: true },
+  { run: 'Opus 5.6 high', model: 'claude-opus-5-6', effort: 'high', n: 10, prefix: 1987, usd: 0.130874, warm: true },
+  { run: 'Haiku 5.5 medium, pilot', model: 'claude-haiku-5-5', effort: 'medium', n: 50, prefix: 1849, usd: 0.021393 },
+  { run: 'Haiku 5.5 low', model: 'claude-haiku-5-5', effort: 'low', n: 10, prefix: 1849, usd: 0.00329, warm: true },
+  { run: 'Haiku 5.5 medium', model: 'claude-haiku-5-5', effort: 'medium', n: 10, prefix: 1849, usd: 0.004583 },
+  { run: 'Haiku 5.5 medium, with SWIR', model: 'claude-haiku-5-5', effort: 'medium', n: 10, prefix: 1997, usd: 0.004494 },
+  { run: 'Haiku 5.5 high', model: 'claude-haiku-5-5', effort: 'high', n: 10, prefix: 1849, usd: 0.004914, warm: true }
 ];
 function aiCore(stored) {
   const ls = new Map(), ss = new Map();
@@ -56,27 +51,25 @@ function aiCore(stored) {
 }
 function estimates() {
   const { AI } = aiCore();
-  const out = PILOT.map((r) => { const e = AI.estimate({ model: r.model, n: r.n, prefix: r.prefix, perPoint: 2550, out: AI.outEstimate(r.model, r.effort) }); return Object.assign({ est: e.usd, upTo: e.upTo, over: e.usd / r.usd - 1 }, r); });
-  out.forEach((r) => console.log('         ' + r.run.padEnd(36) + ' measured $' + r.usd.toFixed(4) + '  estimate $' + r.est.toFixed(4) + ' (' + (r.over >= 0 ? '+' : '') + (100 * r.over).toFixed(1) + ' %), shown ' + AI.money(r.est) + ' (0.4.1 showed ' + r.old + ')'));
-  check(out.every((r) => r.over >= -0.025 && r.over <= 0.08), 'the estimates of the six pilot runs are within -2.5 % and +8 % of what Anthropic billed (0.4.1: Sonnet medium +22 %)');
-  const son = out.find((r) => /Sonnet/.test(r.run));
-  check(AI.outEstimate('claude-sonnet-5-5', 'medium') === 85 && son.over < 0.05, 'Sonnet medium: 85 output tokens a point as measured (0.4.1 assumed 150); the estimate is ' + (100 * son.over).toFixed(1) + ' % high');
-  check(out.every((r) => r.upTo >= r.usd), 'every "up to" covers the cost that was billed');
-  const rv = REVIEW.map((r) => {
-    const m = AI.model(r.model), cold = r.usd + (r.warm ? (1837 * (m.cw - m.cr)) / 1e6 : 0);
+  const out = RUNS.map((r) => {
+    const m = AI.model(r.model), cold = r.usd + (r.warm ? (r.prefix * (m.cw - m.cr)) / 1e6 : 0);
     const e = AI.estimate({ model: r.model, n: r.n, prefix: r.prefix, perPoint: 2550, out: AI.outEstimate(r.model, r.effort) });
     return Object.assign({ est: e.usd, upTo: e.upTo, cold, over: e.usd / cold - 1 }, r);
   });
-  rv.forEach((r) => console.log('         review: ' + r.run.padEnd(28) + ' first-run cost $' + r.cold.toFixed(4) + '  estimate $' + r.est.toFixed(4) + ' (' + (r.over >= 0 ? '+' : '') + (100 * r.over).toFixed(1) + ' %; the build that was reviewed, against the bill: ' + r.old + ')'));
-  check(rv.every((r) => r.over >= -0.025 && r.over <= 0.08 && r.upTo >= r.cold), 'the estimates of the eight review runs (every effort of Opus, Sonnet and Haiku) are within -2.5 % and +8 % of their cost, and "up to" covers it');
-  const p = ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-fable-5-2'].map((m) => AI.EFFORTS.map((e) => AI.outEstimate(m, e)));
-  check(p.every((a) => a[0] <= a[1] && a[1] <= a[2]) && p[0][1] === 135 && p[0][2] === 260 && p[2][1] === 320, 'output tokens a point by model and effort (low, medium, high): ' + p.map((a) => a.join('/')).join(', '));
+  out.forEach((r) => console.log('         ' + r.run.padEnd(28) + ' first-run cost $' + r.cold.toFixed(4) + '  estimate $' + r.est.toFixed(4) + ' (' + (r.over >= 0 ? '+' : '') + (100 * r.over).toFixed(1) + ' %), shown ' + AI.money(r.est)));
+  check(out.every((r) => r.over >= -0.025 && r.over <= 0.08 && r.upTo >= r.cold), 'the estimates of the eleven real runs (every effort of Sonnet 5.6, Opus 5.6 and Haiku 5.5) are within -2.5 % and +8 % of their cost, and "up to" covers it');
+  const p = ['claude-sonnet-5-6', 'claude-opus-5-6', 'claude-haiku-5-5', 'claude-fable-5-2'].map((m) => AI.EFFORTS.map((e) => AI.outEstimate(m, e)));
+  check(p.every((a) => a[0] <= a[1] && a[1] <= a[2]) && p[0][1] === 170 && p[1][1] === 80 && p[2][1] === 320, 'output tokens a point by model and effort (low, medium, high): ' + p.map((a) => a.join('/')).join(', '));
   /* finding 7: the cap per run has a clear name in storage; the field of 0.4.1 is still read */
-  const old = aiCore({ model: 'claude-sonnet-5-5', effort: 'medium', cap: 0.7, image: 'standard' });
+  const old = aiCore({ model: 'claude-sonnet-5-5', effort: 'high', cap: 0.7, image: 'standard' });
   old.AI.setSettings({ cap: 1.5 });
   const saved = JSON.parse(old.ls.get('pv1:aiset')), fresh = aiCore(saved);
   check(old.AI.settings.cap === 1.5 && saved.cap_per_run_usd === 1.5 && !('cap' in saved) && fresh.AI.settings.cap === 1.5 && aiCore({ cap: 0.7 }).AI.settings.cap === 0.7 && fresh.AI.effortOf() === 'medium',
     'the cap is stored as cap_per_run_usd; settings saved by 0.4.1 (cap: 0.7) are still read');
+  check(old.AI.settings.model === 'claude-sonnet-5-6' && old.AI.effortOf() === 'medium' && old.AI.model('claude-opus-5-5').name === 'Claude Opus 5.5' && !old.AI.MODELS.some((m) => /-5-5$/.test(m.id) && !/haiku/.test(m.id)),
+    'settings saved with a model that is not offered any more (Sonnet 5.5, high): the new default at its own effort; the name of an earlier model is still known');
+  const fb = old.AI.usageOf({ iterations: [{ model: 'claude-opus-5-6', input_tokens: 1000, output_tokens: 10 }, { model: 'claude-opus-4-8', input_tokens: 1000, output_tokens: 100 }] }, 'claude-opus-5-6');
+  check(Math.abs(fb.usd - (1000 * 4 + 10 * 20 + 1000 * 5 + 100 * 25) / 1e6) < 1e-6, 'a declined point that Anthropic tries again on another model is counted at the prices of both ($' + fb.usd.toFixed(4) + ')');
 }
 
 /* ---------- the mock of the Anthropic API inside the page: models, count_tokens, labels and the assistant's streams ---------- */
@@ -101,7 +94,7 @@ async function attachMock(page) {
     if (!u.startsWith('https://api.anthropic.com')) return req.continue();
     if (req.method() === 'OPTIONS') return req.respond({ status: 204, headers: CORS_H, body: '' });
     const json = (o) => req.respond({ status: 200, headers: Object.assign({}, CORS_H, { 'content-type': 'application/json', 'request-id': 'req_x' }), body: JSON.stringify(o) });
-    if (/\/v1\/models/.test(u)) return json({ data: ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'].map((id) => ({ id, type: 'model' })), has_more: false });
+    if (/\/v1\/models/.test(u)) return json({ data: ['claude-sonnet-5-6', 'claude-opus-5-6', 'claude-haiku-5-5'].map((id) => ({ id, type: 'model' })), has_more: false });
     if (/count_tokens/.test(u)) return json({ input_tokens: 1904 });
     const body = JSON.parse(req.postData() || '{}');
     if (body.stream) return chatReply(req, body);
@@ -148,36 +141,36 @@ async function attachMock(page) {
   const pickModel = (id) => E(p, (v) => { const r = document.querySelector('input[name="aiModel"][value="' + v + '"]'); r.checked = true; r.dispatchEvent(new Event('change')); }, id);
   const pickEffort = (e) => p.select('#aiEffort', e);
   await p.click('#aiChange'); await sleep(150);
-  await pickModel('claude-sonnet-5-5');
+  await pickModel('claude-opus-5-6');
   const e0 = await E(p, '({ v: document.getElementById("aiEffort").value, opts: [...document.getElementById("aiEffort").options].map((o) => o.textContent) })');
-  await pickEffort('medium'); await p.click('#aiDone'); await sleep(300);
+  await pickEffort('high'); await p.click('#aiDone'); await sleep(300);
   const s1 = await E(p, '({ e: PV.ai.effortOf(), set: PV.ai.settings.effort, model: PV.ai.settings.model, line: document.querySelector(".aiset span").innerText })');
-  check(e0.v === 'high' && e0.opts.join(',') === 'Low,Medium,High (default)' && s1.model === 'claude-sonnet-5-5' && s1.e === 'medium' && s1.set === 'medium' && /Claude Sonnet 5\.5 · Medium effort/.test(s1.line),
-    'Sonnet, then Medium: the effort stays medium ("' + s1.line + '"); 0.4.1 ran it at high');
+  check(e0.v === 'medium' && e0.opts.join(',') === 'Low,Medium (default),High' && s1.model === 'claude-opus-5-6' && s1.e === 'high' && s1.set === 'high' && /Claude Opus 5\.6 · High effort/.test(s1.line),
+    'Opus, then High: the effort stays high ("' + s1.line + '"); 0.4.1 ran a model at its default');
   await W(p, '/Label with AI|Describe the classes/.test(document.getElementById("aiBody").innerText)', 60000);
   if (await E(p, '!!document.getElementById("aiGuideSkip")')) { await p.click('#aiGuideSkip'); await sleep(200); }
   await W(p, 'PV.aiInterp.state().id && /About \\$/.test(document.getElementById("aiBody").innerText)', 30000);
   const st1 = await E(p, '({ id: PV.aiInterp.state().id, effort: PV.aiInterp.params().effort })');
-  check(st1.id === 'ai-sonnet-5-5-medium' && st1.effort === 'medium', 'the run and its estimate use medium: interpreter id ' + st1.id);
+  check(st1.id === 'ai-opus-5-6-high' && st1.effort === 'high', 'the run and its estimate use high: interpreter id ' + st1.id);
   await p.click('#aiChange'); await sleep(150);
-  await pickEffort('low'); await pickModel('claude-opus-5-5');
+  await pickEffort('low'); await pickModel('claude-sonnet-5-6');
   const e2 = await E(p, '({ v: document.getElementById("aiEffort").value, opts: [...document.getElementById("aiEffort").options].map((o) => o.textContent) })');
   await p.click('#aiDone'); await sleep(300);
-  check(e2.v === 'low' && e2.opts.join(',') === 'Low,Medium (default),High' && await E(p, 'PV.ai.effortOf()') === 'low', 'Low, then Opus: the effort chosen first stays low; the list marks the default of Opus (' + e2.opts.join(', ') + ')');
+  check(e2.v === 'low' && e2.opts.join(',') === 'Low,Medium (default),High' && await E(p, 'PV.ai.effortOf()') === 'low', 'Low, then Sonnet: the effort chosen first stays low; the list marks the default of Sonnet (' + e2.opts.join(', ') + ')');
   await p.click('#aiChange'); await sleep(150);
   await pickEffort('medium'); await p.click('#aiDone'); await sleep(300);
   check(await E(p, 'PV.ai.settings.effort === "" && PV.ai.effortOf() === "medium"'), 'the default effort of a model is not kept as a choice, so the next model starts at its own default');
   await p.screenshot({ path: DIR + '/1_effort.png' });
   /* an effort saved earlier (not chosen in this editor) is kept too when the model changes (review of 0.4.2) */
   const effortAfter = async (models) => { await p.click('#aiChange'); await sleep(150); for (const m of models) await pickModel(m); await p.click('#aiDone'); await sleep(300); return E(p, '({ e: PV.ai.effortOf(), m: PV.ai.settings.model })'); };
-  await p.click('#aiChange'); await sleep(150); await pickModel('claude-sonnet-5-5'); await pickEffort('medium'); await p.click('#aiDone'); await sleep(300);
-  const k1 = await effortAfter(['claude-opus-5-5', 'claude-sonnet-5-5']);
-  check(k1.m === 'claude-sonnet-5-5' && k1.e === 'medium', 'saved Sonnet medium, then Opus and Sonnet again without touching the effort: still ' + k1.e);
-  await p.click('#aiChange'); await sleep(150); await pickModel('claude-opus-5-5'); await pickEffort('low'); await p.click('#aiDone'); await sleep(300);
+  await p.click('#aiChange'); await sleep(150); await pickModel('claude-opus-5-6'); await pickEffort('high'); await p.click('#aiDone'); await sleep(300);
+  const k1 = await effortAfter(['claude-sonnet-5-6', 'claude-opus-5-6']);
+  check(k1.m === 'claude-opus-5-6' && k1.e === 'high', 'saved Opus high, then Sonnet and Opus again without touching the effort: still ' + k1.e);
+  await p.click('#aiChange'); await sleep(150); await pickModel('claude-opus-5-6'); await pickEffort('low'); await p.click('#aiDone'); await sleep(300);
   const k2 = await effortAfter(['claude-haiku-5-5']);
   check(k2.m === 'claude-haiku-5-5' && k2.e === 'low', 'saved Opus low, then Haiku: still ' + k2.e);
-  await p.click('#aiChange'); await sleep(150); await pickModel('claude-opus-5-5'); await pickEffort('medium'); await p.click('#aiDone'); await sleep(300);
-  check(await E(p, 'PV.ai.settings.model === "claude-opus-5-5" && PV.ai.settings.effort === ""'), 'back to Opus at its default effort for the next checks');
+  await p.click('#aiChange'); await sleep(150); await pickModel('claude-sonnet-5-6'); await pickEffort('medium'); await p.click('#aiDone'); await sleep(300);
+  check(await E(p, 'PV.ai.settings.model === "claude-sonnet-5-6" && PV.ai.settings.effort === ""'), 'back to Sonnet at its default effort for the next checks');
 
   /* ---------- 7. the assistant: its own limit, and the state of that moment with a question ---------- */
   console.log('--- 7. the assistant and the cap ---');

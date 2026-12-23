@@ -36,8 +36,8 @@ fs.writeFileSync(DIR + '/nokey.env', 'OPENAI=xyz\n');
 const CLASSES = JSON.parse(fs.readFileSync(DEMO + '/classes_demo.json', 'utf8')).classes.map((c) => c.name);
 
 /* ---- the mock of the Anthropic API ---- */
-const PRICE = { in: 4, out: 20, cr: 0.2, cw: 5 };      // claude-opus-5-5
-const M = { bodies: [], answers: {}, valuesToId: {}, models: ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'], calls: 0, cacheWritten: false, usd: 0, queue: [], seen: [] };
+const PRICE = { in: 2, out: 10, cr: 0.1, cw: 2.5 };      // claude-sonnet-5-6
+const M = { bodies: [], answers: {}, valuesToId: {}, models: ['claude-sonnet-5-6', 'claude-opus-5-6', 'claude-haiku-5-5'], calls: 0, cacheWritten: false, usd: 0, queue: [], seen: [] };
 const CORS_H = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': 'GET, POST, OPTIONS', 'access-control-expose-headers': '*' };
 function reply(req, status, json, extra) {
   return req.respond({ status, headers: Object.assign({}, CORS_H, { 'content-type': 'application/json', 'request-id': 'req_test_' + (++M.calls) }, extra || {}), body: JSON.stringify(json) });
@@ -47,17 +47,17 @@ function message(text, o) {
   const cw = M.cacheWritten ? 0 : 1884, cr = M.cacheWritten ? 1884 : 0, out = o.out || 70;
   M.cacheWritten = true;
   M.usd += (2512 * PRICE.in + out * PRICE.out + cr * PRICE.cr + cw * PRICE.cw) / 1e6;
-  return { id: 'msg_test', type: 'message', role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'thinking', thinking: '' }, { type: 'text', text }],
+  return { id: 'msg_test', type: 'message', role: 'assistant', model: 'claude-sonnet-5-6', content: [{ type: 'thinking', thinking: '' }, { type: 'text', text }],
     stop_reason: o.stop || 'end_turn', stop_details: o.stop === 'refusal' ? { type: 'refusal', category: 'cyber', explanation: '' } : null,
     usage: { input_tokens: 2512, output_tokens: out, cache_read_input_tokens: cr, cache_creation_input_tokens: cw, output_tokens_details: { thinking_tokens: 0 } } };
 }
 const answer = (label, conf) => JSON.stringify({ label, confidence: conf || 'high', reason: 'Test answer from the mock.' });
 /* the assistant: one planned answer, streamed (tests/assistant_mock.js) */
-const CH = { bodies: [], plan: [], sent: [], usd: 0, n: 0 }, HAIKU = { in: 0.1, out: 0.5, cr: 0.01, cw: 0.125 };
+const CH = { bodies: [], plan: [], sent: [], usd: 0, n: 0 }, CP = { in: 2, out: 10, cr: 0.1, cw: 2.5 };
 function chatReply(req, body) {
   CH.bodies.push(body);
   const n = ++CH.n, plan = Object.assign({ blocks: [A.text('OK.')], in: 900, out: 40, cw: n === 1 ? 1500 : 0, cr: n === 1 ? 0 : 1500 }, CH.plan.shift()), a = A.sse(plan, n, body.model);
-  CH.usd += (plan.in * HAIKU.in + plan.out * HAIKU.out + plan.cr * HAIKU.cr + plan.cw * HAIKU.cw) / 1e6;
+  CH.usd += (plan.in * CP.in + plan.out * CP.out + plan.cr * CP.cr + plan.cw * CP.cw) / 1e6;
   CH.sent.push(a.blocks);
   return req.respond({ status: 200, headers: Object.assign({}, CORS_H, { 'content-type': 'text/event-stream', 'request-id': 'req_chat_' + n }), body: a.body });
 }
@@ -133,7 +133,7 @@ async function attachMock(page) {
   check(await E(p, 'document.getElementById("aiRemember").checked'), '"Remember until I close this tab" is ticked at first: every page of the app is a page load of its own');
   await (await p.$('#aiKeyFile')).uploadFile(DIR + '/key.env'); await W(p, 'PV.ai.connected()', 10000); await sleep(150);
   const k1 = await E(p, '({ ss: sessionStorage.getItem("pv1:ak") === ' + JSON.stringify(KEY) + ', btn: document.getElementById("aiBtn").innerText, body: document.getElementById("aiBody").innerText })');
-  check(k1.ss && /Claude Opus 5\.5 · Medium effort · Cap \$2\.00 per run/.test(k1.body), '.env file with comments, export and quotes: connected, remembered in sessionStorage, settings line "' + k1.body.split('\n')[0] + '"');
+  check(k1.ss && /Claude Sonnet 5\.6 · Medium effort · Cap \$2\.00 per run/.test(k1.body), '.env file with comments, export and quotes: connected, remembered in sessionStorage, settings line "' + k1.body.split('\n')[0] + '"');
   const sh = M.seen.find((s) => /models/.test(s.url) && s.auth.includes('Bearer'));
   check(!!sh && sh.browser === 'true' && sh.version === '2026-10-21', 'requests carry Authorization: Bearer, anthropic-version 2026-10-21 and the direct browser access header');
   await p.click('#aiChange'); await sleep(150);
@@ -178,9 +178,14 @@ async function attachMock(page) {
   await ip.close();
   await W(p, 'PV.aiInterp.state().prefixCounted', 10000);
   const est = await E(p, '(() => { const P = PV.aiInterp.params(); return { prefix: P.prefix, per: P.perPoint, lay: P.lay, text: document.getElementById("aiBody").innerText, pilot: document.getElementById("aiPilot").value, n: PV.aiInterp.counts().allLeft, money: PV.ai.money }; })()');
-  const usd5 = ((1884 * 5 + 4 * 1884 * 0.2 + 5 * est.per * 4 + 5 * 135 * 20) / 1e6) * 1.03;      // Opus medium: 135 output tokens a point (pilot of 17/12), 3 % for retries and spare points
+  const usd5 = ((1884 * 2.5 + 4 * 1884 * 0.1 + 5 * est.per * 2 + 5 * 170 * 10) / 1e6) * 1.03;      // Sonnet 5.6 medium: 170 output tokens a point (pilot of 23/12), 3 % for retries and spare points
   const money = (u) => '$' + (u >= 0.995 ? u.toFixed(2) : u >= 0.01 ? u.toFixed(2) : u.toFixed(3));
   check(est.prefix === 1884 && est.per === est.lay.tokens + 90 && est.n === 34 && est.pilot === '25', 'estimate inputs: prefix 1884 tokens from count_tokens, ' + est.per + ' tokens per point (image ' + est.lay.w + ' x ' + est.lay.h + '), 34 points, pilot 25 by default');
+  const ra = await E(p, () => {
+    const read = PV.aiInterp._test.readAnswer, t = (label) => ({ type: 'text', text: JSON.stringify({ label, confidence: 'high', reason: 'x' }) }), names = ['Water', 'Forest'];
+    return [read({ content: [t('Water')], stop_reason: 'end_turn' }, names), read({ content: [t('Water')], stop_reason: 'schema_enforcement_failed' }, names), read({ content: [{ type: 'text', text: '{"label":"Wa' }, t('Forest')], stop_reason: 'end_turn' }, names)].map((x) => x && x.label);
+  });
+  check(ra.join() === 'Water,,Forest', 'an answer that did not fit the schema (schema_enforcement_failed) is not read, so the point is asked once more; with more than one text block the last one counts');
   await p.$eval('#aiPilot', (el) => { el.value = '5'; el.dispatchEvent(new Event('change')); }); await sleep(200);
   const t5 = await body(p);
   check(t5.includes('About ' + money(usd5) + ' for 5 points') && /Cap: \$2\.00 per run/.test(t5), 'the estimate for a pilot of 5 equals the formula: ' + (t5.match(/About[^\n]*/) || [''])[0]);
@@ -230,14 +235,14 @@ async function attachMock(page) {
   await p.click('#aiDlLabels'); await p.click('#aiDlRecord'); await p.click('#aiTrace'); await sleep(400);
   const dl = await E(p, 'window.__dl.slice()');
   const csv = dl.find((f) => /_labels\.csv$/.test(f.name)), rec = dl.find((f) => /_record\.json$/.test(f.name)), tr = dl.find((f) => /_trace\.jsonl$/.test(f.name));
-  check(csv && csv.name === 'ai_points_ai-opus-5-5_labels.csv' && rec && rec.name === 'ai_points_ai-opus-5-5_record.json' && tr && tr.name === 'ai_points_ai-opus-5-5_trace.jsonl', 'file names: ' + dl.map((f) => f.name).join(', '));
+  check(csv && csv.name === 'ai_points_ai-sonnet-5-6_labels.csv' && rec && rec.name === 'ai_points_ai-sonnet-5-6_record.json' && tr && tr.name === 'ai_points_ai-sonnet-5-6_trace.jsonl', 'file names: ' + dl.map((f) => f.name).join(', '));
   const head = csv.text.split('\r\n')[0];
   check(head === 'point_id,label,confidence,timestamp_utc,interpreter_id,order,note,x,y,crs,replaces,used,attr_x,attr_y,attr_crs,attr_backup,attr_group,attr_order', 'the labels CSV has the columns of a person\'s labels CSV');
   const lines = csv.text.trim().split('\r\n').slice(1).map((l) => l.split(','));
-  check(lines.length === 35 && lines.every((l) => l[4] === 'ai-opus-5-5') && lines.filter((l) => l[1]).length === 4 && lines.find((l) => l[0] === spareFor)[10] === pilot[0], '35 rows (34 points + the spare point in use, which replaces ' + pilot[0] + '), 4 labelled, interpreter_id ai-opus-5-5');
+  check(lines.length === 35 && lines.every((l) => l[4] === 'ai-sonnet-5-6') && lines.filter((l) => l[1]).length === 4 && lines.find((l) => l[0] === spareFor)[10] === pilot[0], '35 rows (34 points + the spare point in use, which replaces ' + pilot[0] + '), 4 labelled, interpreter_id ai-sonnet-5-6');
   const R = JSON.parse(rec.text), T = tr.text.trim().split('\n').map((l) => JSON.parse(l));
   const tusd = T.reduce((a, e) => a + e.usd, 0);
-  check(R.kind === 'point-verification-record' && R.interpreter_id === 'ai-opus-5-5' && R.ai && R.ai.model === 'claude-opus-5-5' && R.ai.effort === 'medium' && R.ai.requests === 8 && R.ai.declined[0] === pilot[1] && R.ai.invalid[0] === pilot[4] && R.ai.deterministic === false && R.ai.zoom_fixed === true && /^[0-9a-f]{64}$/.test(R.ai.protocol_sha256), 'the record is a normal record with an "ai" block: model, effort, 8 requests, declined and invalid points, hashes of prompt, protocol and schema');
+  check(R.kind === 'point-verification-record' && R.interpreter_id === 'ai-sonnet-5-6' && R.ai && R.ai.model === 'claude-sonnet-5-6' && R.ai.effort === 'medium' && R.ai.requests === 8 && R.ai.declined[0] === pilot[1] && R.ai.invalid[0] === pilot[4] && R.ai.deterministic === false && R.ai.zoom_fixed === true && /^[0-9a-f]{64}$/.test(R.ai.protocol_sha256), 'the record is a normal record with an "ai" block: model, effort, 8 requests, declined and invalid points, hashes of prompt, protocol and schema');
   check(Math.abs(R.ai.cost_usd - M.usd) < 1e-5 && Math.abs(tusd - M.usd) < 1e-5 && R.ai.tokens.cache_write === 1884 && R.ai.tokens.cache_read === 1884 * 7, 'cost from the usage of each answer: record ' + R.ai.cost_usd.toFixed(6) + ' = trace ' + tusd.toFixed(6) + ' = mock ' + M.usd.toFixed(6) + ' USD; the cache was written once and read 7 times');
   check(T.length === 8 && T.every((e) => e.action === 'interpret' && /^[0-9a-f]{64}$/.test(e.image_sha256) && !('image' in e)) && T.filter((e) => e.stop_reason === 'refusal').length === 1, 'the trace: one line per request, with the image hash only');
   check(R.project.classes[0].guide && /Labelling protocol/.test(R.ai.protocol_text), 'the record keeps the class descriptions and the protocol text');
@@ -248,15 +253,15 @@ async function attachMock(page) {
   /* ---------- 5. the rest: 429, 529, a lost connection, then the cap ---------- */
   await E(p, 'window.__dl = []');
   M.queue.push({ status: 429, headers: { 'retry-after': '1' }, json: { type: 'error', error: { type: 'rate_limit_error', message: 'rate' } } });
-  await p.click('#aiChange'); await p.$eval('#aiCap', (el) => (el.value = '0.2')); await p.click('#aiDone'); await sleep(200);
-  check(/Cap \$0\.20 per run/.test(await body(p)) && /This is more than your cap/.test(await body(p)), 'a cap below the estimate is said before the start');
+  await p.click('#aiChange'); await p.$eval('#aiCap', (el) => (el.value = '0.1')); await p.click('#aiDone'); await sleep(200);
+  check(/Cap \$0\.10 per run/.test(await body(p)) && /This is more than your cap/.test(await body(p)), 'a cap below the estimate is said before the start');
   const nb1 = M.bodies.length;
   await p.click('#aiContinue');
   await W(p, '/slow down\\. Retrying in 1 s/.test(document.getElementById("aiBody").innerText)', 10000);
   check(true, '429 with retry-after: "Anthropic asks us to slow down. Retrying in 1 s…"');
   await W(p, 'PV.aiInterp.state().phase !== "running"', 60000);
   const r5 = await E(p, '({ st: PV.aiInterp.state(), text: document.getElementById("aiBody").innerText })');
-  check(r5.st.phase === 'capped' && r5.st.spentRun <= 0.2 && /The next point could pass your cap of \$0\.20\. Raise the cap or stop here; \d+ labels are saved\./.test(r5.text), 'the cap stops the run before it is passed: spent ' + r5.st.spentRun.toFixed(4) + ' of $0.20 (' + (M.bodies.length - nb1) + ' requests)');
+  check(r5.st.phase === 'capped' && r5.st.spentRun <= 0.1 && /The next point could pass your cap of \$0\.10\. Raise the cap or stop here; \d+ labels are saved\./.test(r5.text), 'the cap stops the run before it is passed: spent ' + r5.st.spentRun.toFixed(4) + ' of $0.10 (' + (M.bodies.length - nb1) + ' requests)');
   await p.screenshot({ path: DIR + '/ai_6_capped.png' });
   M.fail = { status: 529 };                        // every request answers 529 until the run pauses
   await p.click('#aiChange2'); await p.$eval('#aiCap', (el) => (el.value = '5')); await p.click('#aiDone'); await sleep(150);
@@ -296,22 +301,22 @@ async function attachMock(page) {
   const c = await openPage('compare.html');
   await (await c.$('#mfile')).uploadFile(DEMO + '/worldcover_2021_v200_lesvos_demo.tif'); await W(c, 'PV.cmpState.map || PV.cmpState.mapErr');
   await step(c, 1);
-  await (await c.$('#lfile')).uploadFile(DIR + '/ai_points_ai-opus-5-5_labels.csv', DIR + '/ai_points_ai-opus-5-5_record.json', DIR + '/ai_points_interp-h_labels.csv', DIR + '/ai_points_interp-h_record.json');
+  await (await c.$('#lfile')).uploadFile(DIR + '/ai_points_ai-sonnet-5-6_labels.csv', DIR + '/ai_points_ai-sonnet-5-6_record.json', DIR + '/ai_points_interp-h_labels.csv', DIR + '/ai_points_interp-h_record.json');
   await W(c, 'PV.cmpState.labels.length===2 && PV.cmpState.records.length===2', 30000); await sleep(300);
   const cl = await E(c, '({ ids: PV.cmpState.labels.map((L) => L.interp), err: PV.cmpState.labelsErr, fails: PV._cmp.checks().filter((x) => x.st === "fail").map((x) => x.t) })');
-  check(cl.ids.join(',') === 'ai-opus-5-5,interp-h' && !cl.err && !cl.fails.length, 'compare.html reads the AI labels and record as one more interpreter, next to the person (' + cl.ids.join(', ') + ')');
+  check(cl.ids.join(',') === 'ai-sonnet-5-6,interp-h' && !cl.err && !cl.fails.length, 'compare.html reads the AI labels and record as one more interpreter, next to the person (' + cl.ids.join(', ') + ')');
   await step(c, 2); await W(c, 'PV.cmpState.sample.state==="done"||PV.cmpState.sample.state==="error"'); await sleep(200);
   await step(c, 3); await c.click('#confirmMap'); await sleep(150);
   await step(c, 4); await c.click('#dsrs'); await sleep(300);
   await step(c, 5); await W(c, 'PV.cmpState.html', 60000); await sleep(800);
   const rp = await E(c, '(() => { const M = PV.cmpState.model; const g = M.agreement[0]; return { n: M.interpreters.length, common: g && g.common, a: g && g.a, b: g && g.b, body: document.getElementById("rframe").contentDocument.body.innerText }; })()');
-  check(rp.n === 2 && rp.a === 'ai-opus-5-5' && rp.b === 'interp-h' && rp.common >= 3, 'the report computes agreement between the AI interpreter and the person on their common points (' + rp.common + ')');
-  check(/AI interpreter/.test(rp.body) && /Claude Opus 5\.5/.test(rp.body), 'the report names the AI interpreter and its model');
+  check(rp.n === 2 && rp.a === 'ai-sonnet-5-6' && rp.b === 'interp-h' && rp.common >= 3, 'the report computes agreement between the AI interpreter and the person on their common points (' + rp.common + ')');
+  check(/AI interpreter/.test(rp.body) && /Claude Sonnet 5\.6/.test(rp.body), 'the report names the AI interpreter and its model');
   await c.screenshot({ path: DIR + '/ai_9_compare.png' });
 
   /* ---------- 7. Resolve disagreements in compare.html: a person decides, a blind AI second look helps ---------- */
   const rd = (f) => fs.readFileSync(DIR + '/' + f, 'utf8').trim().split(/\r?\n/).slice(1).map((l) => l.split(','));
-  const labA = new Map(rd('ai_points_ai-opus-5-5_labels.csv').map((r) => [r[0], r[1]])), labH = new Map(rd('ai_points_interp-h_labels.csv').map((r) => [r[0], r[1]]));
+  const labA = new Map(rd('ai_points_ai-sonnet-5-6_labels.csv').map((r) => [r[0], r[1]])), labH = new Map(rd('ai_points_interp-h_labels.csv').map((r) => [r[0], r[1]]));
   const disIds = [...labA.keys()].filter((id) => labA.get(id) && labH.get(id) && labA.get(id).toLowerCase() !== labH.get(id).toLowerCase()).sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
   await step(c, 1); await sleep(200);
   const l7 = await E(c, 'document.getElementById("stepBody").innerText');
@@ -333,12 +338,12 @@ async function attachMock(page) {
   check(!r7b.err && /from the record of/.test(r7b.from || ''), 'the raster opens; views, zoom levels and stretch come from a project record of step 2 ("' + r7b.from + '")');
   await W(c, '/About \\$/.test(document.getElementById("aiBody").innerText)', 10000);
   const j1 = await body(c);
-  check(/Claude Opus 5\.5, high effort\. About \$[\d.]+ for \d+ points/.test(j1) && /Claude Opus 5\.5 · High effort/.test(j1) && /Same model as ai-opus-5-5\. A model tends to side with its own labels; choose another model under Change\./.test(j1), 'the second look: Claude Opus 5.5 at high effort by default, with an estimate, and one line that it is the model of ai-opus-5-5 (at another effort)' + (process.env.PV_DEBUG ? ' [' + j1 + ']' : ''));
+  check(/Claude Sonnet 5\.6, high effort\. About \$[\d.]+ for \d+ points/.test(j1) && /Claude Sonnet 5\.6 · High effort/.test(j1) && /Same model as ai-sonnet-5-6\. A model tends to side with its own labels; choose another model under Change\./.test(j1), 'the second look: Claude Sonnet 5.6 at high effort by default, with an estimate, and one line that it is the model of ai-sonnet-5-6 (at another effort)' + (process.env.PV_DEBUG ? ' [' + j1 + ']' : ''));
   await E(c, 'PV.ai.setSettings({ effort: "medium" })'); await sleep(300);
-  check(/Same model as ai-opus-5-5\./.test(await body(c)), 'at medium effort too: "Same model as ai-opus-5-5. A model tends to side with its own labels; choose another model under Change."');
-  await E(c, 'PV.ai.setSettings({ model: "claude-sonnet-5-5", effort: "" })'); await sleep(300);
+  check(/Same model as ai-sonnet-5-6\./.test(await body(c)), 'at medium effort too: "Same model as ai-sonnet-5-6. A model tends to side with its own labels; choose another model under Change."');
+  await E(c, 'PV.ai.setSettings({ model: "claude-opus-5-6", effort: "" })'); await sleep(300);
   check(!/Same model as/.test(await body(c)), 'with another model (Sonnet) the line goes');
-  await E(c, 'PV.ai.setSettings({ model: "claude-opus-5-5" })'); await sleep(300);
+  await E(c, 'PV.ai.setSettings({ model: "claude-sonnet-5-6" })'); await sleep(300);
   await E(c, 'PV.ai.setSettings({ effort: "" })'); await sleep(300);
   const ansLab = {};
   disIds.forEach((id, k) => { ansLab[id] = CLASSES[(k + 2) % CLASSES.length]; M.answers[id] = [k === 1 ? { stop: 'refusal' } : { label: ansLab[id], conf: 'medium' }]; });
@@ -349,7 +354,7 @@ async function attachMock(page) {
   const jsent = JSON.stringify(jb, (k, v) => (k === 'data' ? '<image>' : v));
   const leakIds = rows.map((r) => r[0]).filter((id) => jsent.includes(id)), leakCo = COORDS.filter((x) => jsent.includes(x));
   check(jb.length === disIds.length && jb.every((b) => b.output_config.effort === 'high' && b.messages.length === 1 && b.messages[0].content[0].type === 'image'), 'one request per disagreement (' + jb.length + '), with the image grid, effort high, no history');
-  check(!leakIds.length && !leakCo.length && !/interp-h|ai-opus-5-5|Test answer from the mock|EPSG|32635/.test(jsent), 'blind: no request carries a label of an interpreter, an interpreter id, a note, a point id, a coordinate or the coordinate system');
+  check(!leakIds.length && !leakCo.length && !/interp-h|ai-sonnet-5-6|Test answer from the mock|EPSG|32635/.test(jsent), 'blind: no request carries a label of an interpreter, an interpreter id, a note, a point id, a coordinate or the coordinate system');
   check(jb[0].system[0].text === b1.system[0].text && jb[0].system[1].text === b1.system[1].text && JSON.stringify(jb[0].output_config.format) === JSON.stringify(b1.output_config.format), 'the second look uses the same prompt, protocol and schema as the AI interpreter');
   const r7c = await E(c, '(() => { const J = PV.aiJudge._test.J; return { second: J.second, sel: document.querySelectorAll(".rsdec .cb.sel").length, marks: document.querySelectorAll(".rsdec .aimark").length, declined: /declined this point/.test(document.getElementById("rsBody").innerText), dec: Object.keys(J.decisions).length }; })()');
   check(Object.keys(r7c.second).length === disIds.length && r7c.second[disIds[1]].declined && r7c.declined && r7c.second[disIds[0]].label === ansLab[disIds[0]], 'every point has its second look; the refusal shows as "declined this point"' + (process.env.PV_DEBUG ? ' [' + JSON.stringify(r7c) + ']' : ''));
@@ -392,7 +397,7 @@ async function attachMock(page) {
   const t1 = await E(c, '({ log: document.getElementById("acLog").innerText, step: PV.cmpState.step, html: document.getElementById("acLog").innerHTML })');
   check(cb.length === 3 && t1.step === 5 && /Read the checks/.test(t1.log) && /Opened step 6 of "Compare and report"/.test(t1.log) && /<li>step 4 is open<\/li>/.test(t1.html), 'a tool loop of 3 requests: read_page, go_to (the page moves to Report), then the answer with its list');
   const b0c = cb[0];
-  check(b0c.model === 'claude-haiku-5-5' && await E(c, 'PV.ai.settings.model') === 'claude-opus-5-5' && b0c.tools.map((t) => t.name).join(',') === 'read_page,explain,go_to,set_fields,press,find_files,open_file,set_class_list,read_image', 'the assistant asks Haiku 5.5 while the second look keeps its own model; its tools: ' + b0c.tools.map((t) => t.name).join(', '));
+  check(b0c.model === 'claude-sonnet-5-6' && await E(c, 'PV.ai.settings.model') === 'claude-sonnet-5-6' && b0c.tools.map((t) => t.name).join(',') === 'read_page,explain,go_to,set_fields,press,find_files,open_file,set_class_list,read_image', 'the assistant asks Sonnet 5.6, its own setting; its tools: ' + b0c.tools.map((t) => t.name).join(', '));
   const am = cb[1].messages[3], tr1 = cb[1].messages[4].content[0], appS = JSON.parse(tr1.content);
   check(am.role === 'assistant' && JSON.stringify(am.content) === JSON.stringify(CH.sent[nc0]) && tr1.type === 'tool_result' && tr1.tool_use_id === CH.sent[nc0][2].id, 'the answer goes back unchanged, thinking block and signature included, with the result of its call');
   check(appS.place.startsWith('compare/') && appS.lines.length > 3 && !COORDS.some((x) => JSON.stringify(cb).includes(x)), 'read_page: the lines of the Checks; no coordinates in any request');
