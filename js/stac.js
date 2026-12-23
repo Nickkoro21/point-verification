@@ -333,7 +333,7 @@
     sel.forEach((b, i) => { bands[i] = off == null ? { scale: null, offset: null, nodata: 0, source: null } : { scale: 1 / 10000, offset: off / 10000, nodata: 0, source: 'processing baseline' }; });
     return { bands, info };
   }
-  /* A source block written before 0.4.9 for a source whose items state no scale (Sentinel-2 of Planetary Computer): its
+  /* A source block written before 0.5.0 for a source whose items state no scale (Sentinel-2 of Planetary Computer): its
      numbers are read now, from the item and its product metadata. Gives the block to use: a copy with the numbers, or
      the block itself when nothing is missing or nothing could be read (the bands are then read as stored). Its NoData
      stays as the project has it, so the points of the project stay the same. */

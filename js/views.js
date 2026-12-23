@@ -77,7 +77,7 @@
      inputs(): reflectance where the scale and offset of the bands are known). A pixel with a negative band stays out of
      the sample of an index: its index is the end of the range by rule (-1 or 1, or no value), not a measurement, and a
      sea of such pixels would take the ramp away from the land. So do the pixels of a vegetation index that are water by
-     the provider's mask. Before 0.4.9 the same pixels stayed out as well, because
+     the provider's mask. Before 0.5.0 the same pixels stayed out as well, because
      their index fell outside -1 to 1. */
   function stretch(samples, roles, lo, hi, isND, R) {
     const band = samples.map((a) => {
@@ -220,7 +220,7 @@
     } catch (e) { return null; }
   }
   /* the band of a source block (js/vraster.js, js/composite.js): scale_source as js/stac.js writes it; a block of before
-     0.4.9 has none, and its numbers came from the STAC item */
+     0.5.0 has none, and its numbers came from the STAC item */
   const BLOCK_SRC = { 'product metadata': SRC.product, 'processing baseline': SRC.baseline, 'STAC item': SRC.stac, 'GeoTIFF metadata': SRC.file };
   const sceneScale = (sb) => (sb && sb.scale != null ? { scale: +sb.scale, offset: +(sb.offset || 0), source: BLOCK_SRC[sb.scale_source] || SRC.stac } : null);
   /* the scale and offset of each band with their source, null for a band read as it is stored. A satellite image of Find
@@ -342,7 +342,7 @@
     return out;
   }
   /* the index stretches of a project file: a file whose index views come from reflectance keeps them under "index" and
-     leaves "view" empty, so a copy of the app from before 0.4.9, which would draw the index of the stored values with them,
+     leaves "view" empty, so a copy of the app from before 0.5.0, which would draw the index of the stored values with them,
      fails to draw instead of showing wrong colours. In memory the stretch always has them under "view" */
   const stretchOut = (st, key) => (st && key ? Object.assign({}, st, { view: {}, index: st.view }) : st);
   const stretchIn = (st) => { if (!st || !st.index) return st || null; const o = Object.assign({}, st, { view: st.index }); delete o.index; return o; };

@@ -107,7 +107,7 @@
     const pr = projRaster(S);
     if (!PV.tiffwrite || !R || R.virtual || !pr || !pr.source || !pr.content_sha256 || R.fingerprint !== pr.fingerprint) return;
     const st = $('rstat'); if (st) st.textContent = 'Checking the pixels against the project image…';
-    if (await PV.tiffwrite.isCopyOf(R, pr)) { R.copyOf = pr.source; R.source = PV.stac.completeValues ? await PV.stac.completeValues(pr.source) : pr.source; }   // a source record of before 0.4.9 may lack the scale of its bands (js/stac.js)
+    if (await PV.tiffwrite.isCopyOf(R, pr)) { R.copyOf = pr.source; R.source = PV.stac.completeValues ? await PV.stac.completeValues(pr.source) : pr.source; }   // a source record of before 0.5.0 may lack the scale of its bands (js/stac.js)
     else if (!R.contentSha) R.contentSha = 'unreadable';
   }
 

@@ -131,7 +131,7 @@
   }
   /* The stretch the grid is drawn with: the project's. Its index views are made from reflectance wherever the scale and
      offset of the bands are known (js/views.js), with the two numbers the coordinator typed, if any. A record of before
-     0.4.9 holds an index stretch made from the stored values: it is computed again here, as the labelling page does, and
+     0.5.0 holds an index stretch made from the stored values: it is computed again here, as the labelling page does, and
      one line under the raster says that the interpreters of that record saw other colours. */
   async function indexStretch(pr) {
     const R = J.R, iv = pr.index_values;
@@ -145,7 +145,7 @@
     const how = pr.views.map(PV.views.byKey).filter((V) => V && V.fn).map((V) => PV.views.indexHow(V, pr.roles, R).how);
     if (!how.some((h) => iv || h !== 'file')) return;       // no index view of the project shows the change
     J.st.note = iv ? ' The scale and offset of the bands of this image are not those of the record, so the index views were stretched again here.'
-      : ' Index views are drawn from reflectance here; version ' + (pr.version || 'before 0.4.9') + ', which wrote the record, drew them from the stored values, so its interpreters saw other colours in them.';
+      : ' Index views are drawn from reflectance here; version ' + (pr.version || 'before 0.5.0') + ', which wrote the record, drew them from the stored values, so its interpreters saw other colours in them.';
   }
   function checkLater() {
     if (!unchecked()) return;

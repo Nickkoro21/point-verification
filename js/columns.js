@@ -7,7 +7,7 @@
    project.
    The second thing kept here is the reference column (js/refimagery.js): esri_imagery in the project file, and per label
    whether it was on screen, with the capture dates.
-   A project without these two keys (every project of before 0.4.9) behaves, and is written, exactly as before. When a choice
+   A project without these two keys (every project of before 0.5.0) behaves, and is written, exactly as before. When a choice
    is turned off after labels were made, the labels file and the record still say what those labels were made with. */
 (function () {
   'use strict';

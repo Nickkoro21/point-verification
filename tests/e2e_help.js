@@ -270,7 +270,7 @@ const check = (ok, what) => { n++; if (!ok) fails++; console.log((ok ? '  ok    
   const vb = await E(p, () => [...document.querySelectorAll('.vw [data-help]')].map((b) => ({ id: b.dataset.help, more: b.dataset.helpMore || '' })));
   const vids = vb.map((x) => x.id);
   check(['view.cir', 'view.ndvi', 'view.gndvi', 'view.ndwi', 'view.thermal', 'view.ndsm', 'view.dem', 'view.swir', 'view.ndre', 'view.nbr'].every((i) => vids.includes(i)) && !vids.includes('view.rgb'), 'step 5: an info button beside every view where a line helps (' + vids.length + '), none for true colour');
-  /* since 0.4.9 an index is made from reflectance where the image states scale and offset, so the thresholds of the texts fit.
+  /* since 0.5.0 an index is made from reflectance where the image states scale and offset, so the thresholds of the texts fit.
      One line is added where the offset lets a band go below 0; a file of whole numbers without scale and offset gets
      another one (tests/e2e_reflectance.js). For NDVI and GNDVI the line says what black is there (tests/e2e_water.js) */
   const below = await E(p, () => PV.help.BELOW_ZERO), black = await E(p, () => PV.views.blackHelp(PV.views.byKey('ndvi'), PV.state.roles, PV.state.R)), idxView = (x) => /^view\.(ndvi|gndvi|ndwi)$/.test(x.id);

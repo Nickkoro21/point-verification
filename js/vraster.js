@@ -131,7 +131,7 @@
       area_lonlat: area.map((v) => +v.toFixed(6)),
       resampling: mixed ? (o.resampling === 'bilinear' ? 'bilinear' : 'nearest') : 'none', downsampling: finer ? 'average' : 'none',
       bands, licence: src.licence, credit: src.credit((it.datetime || p0.datetime || '').slice(0, 4)),
-      values: vals.info                          // where the scale and offset of the bands were read (also the mark of a block of 0.4.9 or later)
+      values: vals.info                          // where the scale and offset of the bands were read (also the mark of a block of 0.5.0 or later)
     }, wm ? { water_mask: wm } : {}, vals.info.processing_baseline ? { processing_baseline: vals.info.processing_baseline } : {});   // water_mask: js/water.js; its checksum comes with the pixels
   }
   /* a band whose scale nobody stated so far: SCALE and OFFSET in the GDAL metadata of its file, when it has them */
@@ -348,7 +348,7 @@
     let lv = { bands: arrays, w: W, h: H };
     while (Math.max(lv.w, lv.h) > OVR_STOP) { lv = halve(lv.bands, lv.w, lv.h, outNd); ovr.push({ img: memImg(lv.bands, lv.w, lv.h, outNd), factor: W / lv.w }); }
     opened.clear(); kept.clear();
-    /* a block made before 0.4.9 for a source whose items state no scale: the numbers are read now (js/stac.js) */
+    /* a block made before 0.5.0 for a source whose items state no scale: the numbers are read now (js/stac.js) */
     if (PV.stac.completeValues) blk = await PV.stac.completeValues(blk, { signal: o.signal });
     const dtype = DTYPE(arrays[0]), nodata = outNd != null ? outNd : null;
     const R = {

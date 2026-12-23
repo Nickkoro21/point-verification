@@ -131,6 +131,7 @@
   const readable = async (file) => { try { await file.slice(0, 8).arrayBuffer(); return true; } catch (e) { return false; } };
   async function open(source) {
     const isFile = typeof source !== 'string';
+    if (isFile && !source.size) { const er = new Error('This file is empty, or not completely downloaded yet. Choose it again.'); er.notTiff = true; throw er; }
     /* a file that is not a TIFF fails here with a message of the library ("Invalid byte order value"); the pages say it plainly */
     let tiff, img;
     try {

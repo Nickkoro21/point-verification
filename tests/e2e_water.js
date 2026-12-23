@@ -342,7 +342,7 @@ const GRID = () => { const R = PV.state.R; return { origin: [R.origin[0], R.orig
       /* a project from before the mask */
       const old = JSON.parse(JSON.stringify(PROJ)); delete old.index_values.water; delete old.raster.source.water_mask; old.index_values.summary = 'from reflectance'; fs.writeFileSync(DIR + '/project_before.json', JSON.stringify(old));
       const o48 = JSON.parse(JSON.stringify(old)); o48.version = '0.4.8'; delete o48.index_values; o48.stretch.view = o48.stretch.index; delete o48.stretch.index; fs.writeFileSync(DIR + '/project_048.json', JSON.stringify(o48));
-      for (const [f, what] of [['project_before.json', 'a project of 0.4.9 in the making'], ['project_048.json', 'a project of 0.4.8']]) {
+      for (const [f, what] of [['project_before.json', 'a project of 0.5.0 in the making'], ['project_048.json', 'a project of 0.4.8']]) {
         mock.log = []; p = await interpreter(DIR + '/' + f); await loadIt(p); await stretchReady(p); const e1 = await E(p, DUMP, 'ndvi', ND, NV, null); await useFile(p, DIR + '/' + COPY); await stretchReady(p); const e2 = await E(p, DUMP, 'ndvi', ND, NV, null); s = await ready(p);
         check(s.role === 'interp' && s.sha === LIVE.sha && !s.w && !s.bad && s.dis === false && e1.noValue === e2.noValue && e1.sha === e2.sha && e1.noValue < d.noValue && !mock.log.some((x) => /qa_pixel/.test(x)) && !/fail|warn/.test(s.line),
           what + ', without a mask: opens as before, asks for no quality file, and the scene and a copy that has a mask show the same: ' + e1.noValue + ' pixels below 0 black, not the ' + d.noValue + ' of the project with the mask');

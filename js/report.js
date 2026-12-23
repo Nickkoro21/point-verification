@@ -952,7 +952,7 @@
             : (pt.spare_points_left_out || []).length ? '<span class="num">' + pt.spare_points_left_out.length + '</span> of <span class="num">' + esc(pt.spare_points) + '</span> left out by choice' : 'all <span class="num">' + esc(pt.spare_points) + '</span> labelled by choice') : '') : null) +
         row('Imagery the interpreter saw', pr.raster && pr.raster.name ? esc(imageryText(pr.raster)) : null) +
         row('Views', pr.views ? esc(pr.views.join(', ')) + viewsSeen(o) : null) + refSeen(o) + row('Zoom levels', pr.mags ? esc(pr.mags.join(', ')) : null) + row('Stretch', pr.lo != null ? esc(pr.lo + ' to ' + pr.hi + ' %, one for the whole image') : null) +
-        (pr.index_values && pr.index_values.summary ? row('Index views', esc(pr.index_values.summary)) : '') +   // how they were made (js/views.js); a record without it (before 0.4.9, or no index view) gets no row
+        (pr.index_values && pr.index_values.summary ? row('Index views', esc(pr.index_values.summary)) : '') +   // how they were made (js/views.js); a record without it (before 0.5.0, or no index view) gets no row
         row('Classes offered', pr.classes ? esc(pr.classes.map((c) => c.name).join(', ')) + (pr.unclear ? ', and ' + UNCLEAR : '') : null) + '</tbody></table></div>';
     }
     if (I.some((x) => x.record)) h += '</div>';

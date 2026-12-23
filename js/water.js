@@ -10,7 +10,7 @@
    Two interpreters of one project must see the same pixels black, so the project decides, not the network of the day:
    the project file holds the checksum of every mask in use (index_values.water), and settle() compares it with the mask
    of the image that was opened. The same: used. Missing or different: labelling waits (js/app.js) while a view that needs
-   it is on. A project without a mask (its coordinator could not read it, or it was made before 0.4.9): nobody gets one.
+   it is on. A project without a mask (its coordinator could not read it, or it was made before 0.5.0): nobody gets one.
 
    R.water, on a raster of js/raster.js, js/vraster.js or js/composite.js:
      masks  [{of: 'image' or 'satellite', asset, class or bit, sha256, water_pixels, pixels, ...}]
@@ -148,7 +148,7 @@
 
   /* the masks behind a view: their numbers in R.water.masks (js/views.js) */
   const masksFor = (R, bands) => (R && R.water ? Array.from(new Set(bands.map((b) => R.water.of[b]))).filter((i) => i >= 0) : []);
-  /* a satellite image of the kind that has a mask, in a file without one: a copy saved before 0.4.9, or made elsewhere
+  /* a satellite image of the kind that has a mask, in a file without one: a copy saved before 0.5.0, or made elsewhere
      (known by the collection or the scene its GDAL metadata names) */
   function lostBy(R) {
     if (!R || R.virtual || R.water || !PV.stac || !R.img || !R.img.getGDALMetadata) return null;

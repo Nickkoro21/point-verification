@@ -237,7 +237,7 @@
     } catch (e) { /* storage blocked: no labels to speak of */ }
     return false;
   }
-  /* A project or setup whose index stretch was made from other numbers than this image has now: saved before 0.4.9, when
+  /* A project or setup whose index stretch was made from other numbers than this image has now: saved before 0.5.0, when
      an index was made from the stored values (kind 'earlier'), or with another scale and offset. The stretch of the index
      views is computed again, the band stretch stays the project's, and one line of the checks says so (yellow when labels
      of the project exist in this browser). */
@@ -357,7 +357,7 @@
         todo: ['Open this step once: the app places every point on the raster and reads the pixel under it.', interp ? 'Check that the points land on the image.' : 'If points land outside, change the coordinate system of the points or swap the two coordinates.'],
         limits: ['Points outside the raster or on NoData are left out and listed in the project record.', 'The background map is only there to help you see the place. Its tiles come from Esri or OpenStreetMap; choose None to ask for no tiles.'] },
       { status: interp ? 'check' : 'required',
-        purpose: interp ? 'The classes and views of the project. They are locked, so every interpreter sees the same.' : 'The classes interpreters choose from, and the views, zoom levels and stretch they look at.',
+        purpose: interp ? 'The classes and views of the project. They are locked, so every interpreter starts from the same.' : 'The classes interpreters choose from, and the views, zoom levels and stretch they look at.',
         accepts: interp ? '' : ['Class list, if you do not want to type it: JSON (.json) or CSV (.csv, .txt)'],
         needs: interp ? '' : ['JSON: {"classes": [{"name": "Tree", "key": "1"}]} or a plain list of names', 'CSV: one class per line, the key in a second column if you want', 'at least two classes'],
         todo: interp ? 'Nothing to change.' : ['Type at least two classes or load a list. Each class gets a one-character key.', 'The views, zoom levels and stretch are filled in from the band roles and the pixel size. Change them if you need to.'],
@@ -371,7 +371,7 @@
     ];
   }
   PV.guide.onSkip((page) => { if (page === GPAGE && $('s-setup').classList.contains('on')) renderStep(); });
-  const lockNote = () => (S.role === 'interp' ? '<div class="note">These settings come from the project file and are locked, so every interpreter sees the same views.</div>' : '');
+  const lockNote = () => (S.role === 'interp' ? '<div class="note">These settings come from the project file and are locked, so every interpreter starts from the same views.</div>' : '');
   function crsRow(c, id, canChange) {
     if (!c) return '<b>not set</b> <span class="src assumed">unknown</span>' + (canChange ? ' <button class="btn sm lockable" data-chg="' + id + '">Set</button>' : '');
     return '<div class="crsrow"><b>' + esc(PV.crs.label(c)) + '</b> ' + esc(c.name) + ' <span class="src' + (/assumed|set by you/.test(c.source) ? ' assumed' : '') + '">' + esc(c.source) + '</span>' +
@@ -760,7 +760,7 @@
       }
       /* the same grid and pixels: the band roles, the coordinate system and the views chosen so far stay */
       if (keep && R.fingerprint === keep.fingerprint) { R.builtFrom = keep.name; R.builtSaved = keep.saved || ''; if (!pr) { S.roles = keep.roles; S.rasterCrs = keep.crs; S.views = keep.views; } }
-      /* the stretch of the index views was made from other numbers (a project of before 0.4.9): made again (js/views.js). Only
+      /* the stretch of the index views was made from other numbers (a project of before 0.5.0): made again (js/views.js). Only
          for the image of the project itself: the user's own image waits for its satellite bands, another file is refused */
       syncTyped();
       if (pr && pr.stretch && R.fingerprint === pr.raster.fingerprint && ((pr.index_values && pr.index_values.key) || '') !== PV.views.valuesKey(R, S.roles)) indexUpgrade(pr);

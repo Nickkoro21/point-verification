@@ -450,7 +450,7 @@
       const px = await readSat(sat, o);
       stop(o.signal);
       if (px.water) sat = Object.assign({}, sat, { water_mask: px.water.entry });   // with its checksum
-      if (PV.stac.completeValues) sat = await PV.stac.completeValues(sat, { signal: o.signal });   // a block of before 0.4.9 without the scale of its bands (js/stac.js)
+      if (PV.stac.completeValues) sat = await PV.stac.completeValues(sat, { signal: o.signal });   // a block of before 0.5.0 without the scale of its bands (js/stac.js)
       return make(base, crs, sat, method, px, o);
     } finally { opened.clear(); }
   }
