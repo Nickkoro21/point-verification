@@ -96,7 +96,8 @@ const check = (ok, what) => { n++; if (!ok) fails++; console.log((ok ? '  ok    
       check(g.boxes === 1 && g.title === 'What goes here' && g.tag === expect[i] && g.purpose.length > 20, label + ' step ' + (i + 1) + ' ' + NAMES[i] + ': box with tag ' + g.tag + ', after ' + g.first);
       check(g.skip === 0, label + ' step ' + (i + 1) + ': no Skip button (' + g.tag + ')');
       check(!/\u2014/.test(g.text), label + ' step ' + (i + 1) + ': no em-dash');
-      if (FILES[i] && (label === 'coordinator' || i !== 4)) {
+      if (FILES[i] && label === 'interpreter' && i !== 4) check(!g.dl['Accepted files'] && !g.demo.length && /^Open the /.test(g.dl['What to do'] || ''), label + ' step ' + (i + 1) + ': the box says which file to open, not the formats and demo files of the coordinator: ' + g.dl['What to do']);
+      else if (FILES[i] && label === 'coordinator') {
         const acc = g.dl['Accepted files'] || '';
         check(FILES[i].every((x) => acc.includes(x)) && !!g.dl['The file needs'], label + ' step ' + (i + 1) + ': accepted files name ' + FILES[i].join(', ') + ' and say what the file needs');
         check(g.demo.length > 0 && g.demo.every((h) => /^demo\//.test(h) && fs.existsSync(path.join(ROOT, decodeURI(h)))), label + ' step ' + (i + 1) + ': "Try it with" names demo files that exist: ' + g.demo.map((h) => h.slice(5)).join(', '));

@@ -447,6 +447,7 @@ const GRID = () => { const R = PV.state.R; return { origin: [R.origin[0], R.orig
       check(m.btn && m.t === 'The project draws water black by the provider\'s mask, and it could not be read now. Press Load the project image to try again.', 'without the quality file the second look does not start: "' + m.t + '"');
       await c.click('#rsLoadImg'); await W(c, 'document.querySelectorAll(".rscard img").length >= 3', 120000); await sleep(400);
       const same = await E(c, async (G) => {
+        { const T = PV.aiJudge._test; for (const q of T.split().dis) await T.image(q); }
         const J = PV.aiJudge._test.J, out = {}, px = async (s) => { const im = new Image(); im.src = 'data:image/png;base64,' + s; await im.decode(); const cv = document.createElement('canvas'); cv.width = im.width; cv.height = im.height; const c = cv.getContext('2d'); c.drawImage(im, 0, 0); return c.getImageData(0, 0, im.width, im.height).data; };
         for (const id of Object.keys(G)) { const a = await px(G[id].b64), b = await px(J.imgs[id].b64); let k = 0, mx = 0; for (let i = 0; i < a.length; i++) { const v = Math.abs(a[i] - b[i]); if (v) { k++; mx = Math.max(mx, v); } } out[id] = { k, mx, len: a.length === b.length, idx: J.imgs[id].idx === G[id].idx }; }
         out.prot = PV.aiJudge._test.params().protocol; return out;

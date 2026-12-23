@@ -588,6 +588,6 @@
     traceName: () => stem() + '_ai-second-look_trace.jsonl',
     /* for the assistant (js/assist.js): no labels, no coordinates */
     summary: () => { sync(); const d = split().dis; return { interpreters: interpreters().length, disagreements: d.length, decided: d.filter((p) => J.decisions[p.id]).length, second_looks: Object.keys(J.second).length, raster_open: !!J.R, screen_open: J.open }; },
-    _test: { J, split, decidedCsv, decisionsJson, sameModel, params }
+    _test: { J, split, decidedCsv, decisionsJson, sameModel, params, image }
   };
 })();

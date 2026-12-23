@@ -158,6 +158,8 @@ async function handle(req) {
     await shot(p, '1_panel'); await p.click('#elvClose'); await sleep(100);
     mock.log.length = 0;
     const m1 = await addElevation(p, 'cop30'), B = await state(p), c1 = await checks(p);
+    const gone1 = A.views.filter((k) => !B.views.includes(k)), toast1 = await E(p, 'document.getElementById("toast").textContent');
+    check(gone1.join() === 'gndvi' && /^Elevation added\. .* It takes the place of GNDVI among the views\.$/.test(toast1), 'the message names the view that made room: "' + toast1 + '"');
     const L1 = mock.log.slice(), files1 = new Set(L1.filter((l) => /\.tif$/.test(l)).map((l) => path.basename(l)));
     check(m1 === '' && B.names.join() === 'Blue,Green,Red,NIR,DSM' && B.roles.join() === 'Blue,Green,Red,NIR,DEM' && B.dtype === 'Float32' && B.nodata === 'NaN', 'one band more, DSM with the role DEM: ' + B.name + ', ' + B.dtype + ', NoData ' + B.nodata + (m1 ? ' ' + m1 : ''));
     check(B.views.includes('dem') && !(await E(p, () => PV.views.available(PV.state.roles).some((v) => v.k === 'ndsm'))), 'an elevation view is ticked, and no height above ground is offered from a surface model alone: ' + B.views.join(', '));

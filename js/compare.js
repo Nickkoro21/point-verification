@@ -322,7 +322,9 @@
     const p = obj.points || {}, n = obj.labels || {}, rows = Array.from(L.rows.values()), set = +p.labelled_set, main = rows.filter((r) => !r.replaces).length, off = new Set([].concat(p.outside_raster || [], p.on_nodata || []).map(String));
     if (rows.some((r) => off.has(r.id))) return null;
     const last = rows.reduce((m, r) => Math.max(m, +r.order || 0), 0), whole = last === rows.length || last === main;
-    if (p.labelled_set != null && (main > set || whole) && Math.abs(main - set) > (+p.spare_points || 0)) return null;   // a spare point in use is not one of the points of the project
+    /* a file with part of the points of an AI run says so itself: every label was made between its start and the export */
+    const from = obj.ai && obj.ai.started_utc, part = from && main < set && rows.every((r) => !r.ts || (r.ts >= from && r.ts <= obj.exported));
+    if (p.labelled_set != null && (main > set || whole) && !part && Math.abs(main - set) > (+p.spare_points || 0)) return null;   // a spare point in use is not one of the points of the project
     const names = new Set(obj.project.classes.map((c) => c.name)), done = rows.filter((r) => r.label), cls = done.filter((r) => String(r.label).trim().toLowerCase() !== UNCLEAR.toLowerCase());
     if (cls.length && !cls.some((r) => names.has(r.label))) return null;
     return n.done === done.length && ['high', 'medium', 'low'].every((c) => n[c] == null || n[c] === done.filter((r) => r.confidence === c).length) ? 1 : 0;

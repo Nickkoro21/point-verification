@@ -744,7 +744,7 @@ const OLD = async (k) => {
       await c.click('[data-resolve]'); await W(c, 'document.querySelector("#s-resolve.on")', 10000); await sleep(300);
       await (await c.$('#rsFiles')).uploadFile(DIR + '/l9_packed.tif');
       await W(c, 'document.querySelectorAll(".rscard img").length >= 3', 120000); await sleep(400);
-      const j = await E(c, async () => { const J = PV.aiJudge._test.J, o = {}; for (const id of Object.keys(J.imgs)) { const m = J.imgs[id]; o[id] = { sha: m.b64 ? await PV.aiGrid.sha256b64(m.b64) : '', b64: m.b64, vals: m.vals, idx: m.idx }; } return { o, from: (document.querySelector('.rsfrom') || {}).innerText, err: (document.querySelector('#rsBody .err') || {}).innerText || '', prot: PV.aiJudge._test.params().protocol, sys: PV.aiJudge._test.params().system }; });
+      const j = await E(c, async () => { { const T = PV.aiJudge._test; for (const q of T.split().dis) await T.image(q); } const J = PV.aiJudge._test.J, o = {}; for (const id of Object.keys(J.imgs)) { const m = J.imgs[id]; o[id] = { sha: m.b64 ? await PV.aiGrid.sha256b64(m.b64) : '', b64: m.b64, vals: m.vals, idx: m.idx }; } return { o, from: (document.querySelector('.rsfrom') || {}).innerText, err: (document.querySelector('#rsBody .err') || {}).innerText || '', prot: PV.aiJudge._test.params().protocol, sys: PV.aiJudge._test.params().system }; });
       const ids = ['M_usgs', 'D003', 'M_plus1'];
       const g = {};
       for (const id of ids) g[id] = j.o[id] && j.o[id].b64 ? await sameGrid(c, GRIDS[id], j.o[id], id) : { same: false, text: 'none' };
@@ -765,7 +765,7 @@ const OLD = async (k) => {
       await c2.click('[data-resolve]'); await W(c2, 'document.querySelector("#s-resolve.on")', 10000); await sleep(300);
       await (await c2.$('#rsFiles')).uploadFile(DIR + '/l9_packed.tif');
       await W(c2, 'document.querySelectorAll(".rscard img").length >= 3', 120000); await sleep(400);
-      const j2 = await E(c2, async () => { const J = PV.aiJudge._test.J, m = J.imgs.M_usgs; return { sha: await PV.aiGrid.sha256b64(m.b64), b64: m.b64, from: (document.querySelector('.rsfrom') || {}).innerText.trim(), st: J.st.stretch.view.ndvi }; }), g2 = await sameGrid(c2, GRIDS.M_usgs, j2, 'M_usgs_048');
+      const j2 = await E(c2, async () => { { const T = PV.aiJudge._test; for (const q of T.split().dis) await T.image(q); } const J = PV.aiJudge._test.J, m = J.imgs.M_usgs; return { sha: await PV.aiGrid.sha256b64(m.b64), b64: m.b64, from: (document.querySelector('.rsfrom') || {}).innerText.trim(), st: J.st.stretch.view.ndvi }; }), g2 = await sameGrid(c2, GRIDS.M_usgs, j2, 'M_usgs_048');
       check(g2.same && Math.abs(j2.st[0] - L9.stretch.ndvi[0]) < 1e-9 && /Index views are drawn from reflectance here; version 0\.4\.8, which wrote the record, drew them from the stored values, so its interpreters saw other colours in them\.$/.test(j2.from),
         'a record of 0.4.8: the index views are stretched again from reflectance, and one line says that its interpreters saw other colours: "' + j2.from + '"');
       await close(c2);

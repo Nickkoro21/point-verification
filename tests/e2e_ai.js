@@ -318,9 +318,11 @@ async function attachMock(page) {
   const rd = (f) => fs.readFileSync(DIR + '/' + f, 'utf8').trim().split(/\r?\n/).slice(1).map((l) => l.split(','));
   const labA = new Map(rd('ai_points_ai-sonnet-5-6_labels.csv').map((r) => [r[0], r[1]])), labH = new Map(rd('ai_points_interp-h_labels.csv').map((r) => [r[0], r[1]]));
   const disIds = [...labA.keys()].filter((id) => labA.get(id) && labH.get(id) && labA.get(id).toLowerCase() !== labH.get(id).toLowerCase()).sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
+  /* "Interpreters disagree on 3 points; 1 more has no two class labels.": two labels that differ, one of them Unclear, are counted apart, as in the report */
+  const disagree = (t) => { const m = /Interpreters disagree on (\d+) points?(?:; (\d+) more ha(?:s|ve) no two class labels)?\./.exec(t); return m ? +m[1] + (+m[2] || 0) : -1; };
   await step(c, 1); await sleep(200);
   const l7 = await E(c, 'document.getElementById("stepBody").innerText');
-  check(disIds.length >= 3 && l7.includes('Interpreters disagree on ' + disIds.length + ' points.') && /Resolve them/.test(l7), 'step 2 has one line: "Interpreters disagree on ' + disIds.length + ' points. Resolve them"');
+  check(disIds.length >= 3 && disagree(l7) === disIds.length && /Resolve them/.test(l7), 'step 2 has one line: "Interpreters disagree on ' + disIds.length + ' points. Resolve them"');
   await c.click('#aiBtn'); await sleep(200);
   await c.type('#aiKey', KEY); await c.click('#aiConnect'); await W(c, 'PV.ai.connected()', 10000); await sleep(300);
   const j0 = await body(c);
@@ -376,7 +378,7 @@ async function attachMock(page) {
   check(djson.name === 'ai_points_decided-adj-01_decisions.json' && DJ.kind === 'point-verification-decisions' && DJ.blind === false && DJ.points.length === disIds.length && DJ.points[0].ai_second_look.label === ansLab[disIds[0]] && DJ.points[0].decision.adjudicator === 'adj-01' && DJ.ai.blind === true && Math.abs(DJ.ai.cost_usd - usdJ) < 1e-5 && /^[0-9a-f]{64}$/.test(DJ.ai.protocol_sha256), 'decisions JSON: every label, the AI second look, the decision and who made it; AI cost ' + DJ.ai.cost_usd.toFixed(6) + ' = mock ' + usdJ.toFixed(6) + ' USD');
   await c.click('#rsUse'); await W(c, 'PV.cmpState.labels.length === 3', 10000); await sleep(300);
   const r7d = await E(c, '({ ids: PV.cmpState.labels.map((L) => L.interp), setup: !!document.querySelector("#s-setup.on"), step: PV.cmpState.step, text: document.getElementById("stepBody").innerText })');
-  check(r7d.ids.includes('decided-adj-01') && r7d.setup && r7d.step === 1 && r7d.text.includes('Interpreters disagree on ' + disIds.length + ' points.'), '"Use the decided labels in this comparison" adds interpreter decided-adj-01 and goes back to step 2; the decided labels are not counted as a disagreement');
+  check(r7d.ids.includes('decided-adj-01') && r7d.setup && r7d.step === 1 && disagree(r7d.text) === disIds.length, '"Use the decided labels in this comparison" adds interpreter decided-adj-01 and goes back to step 2; the decided labels are not counted as a disagreement');
   await step(c, 2); await W(c, 'PV.cmpState.sample.state==="done"||PV.cmpState.sample.state==="error"', 30000); await sleep(200);
   await step(c, 3); if (await c.$('#confirmMap')) await c.click('#confirmMap'); await sleep(150);
   await step(c, 4); if (await c.$('#dsrs')) await c.click('#dsrs'); await sleep(300);
