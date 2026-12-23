@@ -36,7 +36,7 @@
      answers with small tools */
   const ASSIST = [
     { id: 'claude-sonnet-5-6', name: 'Sonnet 5.6', note: 'the usual choice' },
-    { id: 'claude-opus-5-6', name: 'Opus 5.6', note: 'about twice the price' },
+    { id: 'claude-opus-5-6', name: 'Opus 5.6', note: 'about twice the price, a long session can pass {limit}' },
     { id: 'claude-haiku-5-5', name: 'Haiku 5.5', note: 'cheapest, weaker on method' }
   ];
   const known = (id) => MODELS.find((m) => m.id === id) || PAST.find((m) => m.id === id);

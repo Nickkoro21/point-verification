@@ -11,7 +11,7 @@
   const PV = (window.PV = window.PV || {});
   const $ = (id) => document.getElementById(id), esc = (s) => PV.esc(s);
   const AI = () => PV.ai, A = PV.assist;
-  const MAX_TOKENS = 4000, MAX_ROUNDS = 12, EFFORT = 'low', V = 3, CARD_MS = 600;
+  const MAX_TOKENS = 4000, MAX_ROUNDS = 12, EFFORT = 'low', V = 4, CARD_MS = 600;
   const SLOT = { project: 'pv1:chat:project', blind: 'pv1:chat:blind' };
   const PICTURE = 1600;                                      // tokens of one picture of at most 1000 x 1000 px, rounded up
   const CHARS = 2;                                           // characters per token, for text not counted yet: low on purpose, Greek needs about this many
@@ -19,6 +19,8 @@
   const LAST = 6, LAST_CHARS = 1500;                         // the exchanges that a shortened conversation keeps, as plain text
   const OLD_CHARS = 400, OLD_ALL = 8000;                     // of the older ones only what the user wrote: of each message, and of all together
   const OLD_NOTE = 'This conversation was shortened. The answers before the last ' + LAST + ' exchanges were cut; of what came before only the messages of the user are here. When the user asks about something that is not here, say so: do not say that it was never said.';
+  const APP_CHARS = 240, APP_ALL = 4000;                     // and in the project conversation the app's own lines of what was set or approved: of each, and of all together
+  const APP_NOTE = ' done_in_the_app lists what was set or approved, the newest last. Take numbers from there or from the page; the page may have changed since.';
   const SEPARATE = 'This is a separate conversation. While points are labelled, the assistant does not know the map or the sampling plan.';
   const MOVED = 'The user moved to a place with a conversation of its own. Nothing about that place is known here.';
   const RELOADED = 'The page changed before this ran.';
@@ -125,8 +127,16 @@
     const add = JSON.stringify(c.messages.slice(c.ctx ? c.seen : 0), (k, v) => (v && v.type === 'base64' ? (pics++, 0) : v)).length + (c.ctx ? 0 : c.system.length + JSON.stringify(c.tools).length);
     return c.ctx + Math.ceil(add / CHARS) + pics * PICTURE + (c.ctx ? 0 : 400);
   }
+  /* the app's own lines: fields that were set, cards that the user approved. An address loses what follows a question mark: it can hold a password */
+  function doneLines(c) {
+    const l = c.log.filter((e) => (e.k === 'tool' && e.set) || (e.k === 'card' && e.state === 'ok' && e.done !== PV.assistAct.WINDOW))
+      .map((e) => ((e.k === 'card' ? 'Approved: ' + e.title : e.t) + (e.lines ? ' ' + e.lines.join('; ') : '')).replace(/(https?:\/\/[^\s?#]+)[?#][^\s;]*/g, '$1')).map((t) => (t.length > APP_CHARS ? t.slice(0, APP_CHARS - 1) + '…' : t));
+    let n = 0, i = l.length; while (i > 0 && n + l[i - 1].length <= APP_ALL) n += l[--i].length;
+    return l.slice(i);
+  }
   /* a long conversation starts again in its slot: the fixed texts, and in the first result as plain text its last exchanges and
-     what the user wrote before them. What the user said is what was agreed; the page itself is read anew */
+     what the user wrote before them, and in the project conversation what was set and approved. What the user said is what
+     was agreed; the page itself is read anew */
   function fold(c) {
     const ex = [];
     for (const e of c.log) {
@@ -136,7 +146,8 @@
     let old = ex.slice(0, -LAST).map((x) => (x.user.length > OLD_CHARS ? x.user.slice(0, OLD_CHARS) + '…' : x.user));
     const most = old.length ? Math.floor(OLD_ALL / old.length) : 0;      // too many: all of them shorter, and the short ones whole, before any is left out
     if (old.join('').length > OLD_ALL) old = old.map((t) => (t.length > most ? t.slice(0, Math.max(20, most - 1)) + '…' : t)).slice(-Math.floor(OLD_ALL / 21));
-    Object.assign(c, { system: null, tools: null, messages: [], ctx: 0, seen: 0, lastState: '', earlier: { note: OLD_NOTE, older_messages_of_the_user: old, last_exchanges: ex.slice(-LAST) } });
+    const did = c.kind === 'project' ? doneLines(c) : [];
+    Object.assign(c, { system: null, tools: null, messages: [], ctx: 0, seen: 0, lastState: '', earlier: Object.assign({ note: OLD_NOTE + (did.length ? APP_NOTE : ''), older_messages_of_the_user: old }, did.length ? { done_in_the_app: did } : {}, { last_exchanges: ex.slice(-LAST) }) });
     say(c, { k: 'note', t: 'This conversation is long: older answers are no longer sent to the assistant, your own messages are.' });
   }
   async function ask(text) {
@@ -302,12 +313,22 @@
   function closeCards(c) { c.log.filter((e) => e.k === 'card' && e.state === 'open').forEach((e) => { e.state = 'no'; paintEntry(c, e); e.resolve(false); }); }
 
   /* ---------------- drawing ---------------- */
-  /* simple text: paragraphs, lists (a numbered one keeps its numbers), bold and code. No links and no images, so an answer cannot open or load an address */
+  /* simple text: paragraphs, lists (a numbered one keeps its numbers), tables, bold, slanted and code. No links and no images, so an answer cannot open or load an address */
   function md(t) {
-    const inline = (s) => esc(s).replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/`([^`]+)`/g, '<code>$1</code>');
-    const out = []; let list = null, tag = '';
+    const marks = (s) => s.replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/(^|[^\p{L}\p{N}*])\*([^\s*_.](?:[^*]*[^\s*])?)\*(?![\p{L}\p{N}*_])/gu, '$1<i>$2</i>');
+    const inline = (s) => esc(s).split(/`([^`]+)`/).map((x, i) => (i % 2 ? '<code>' + x + '</code>' : marks(x))).join('');
+    /* lines that begin with | : a head only where the line under it says so; a head or a line alone is a plain line */
+    const isRule = (l) => /^[\s|:-]*-[\s|:-]*$/.test(l), cells = (l) => l.trim().replace(/^\||\|$/g, '').split('|').map((x) => x.trim());
+    const table = (L) => {
+      const head = L.length > 1 && isRule(L[1]), rows = L.filter((l) => !isRule(l)).map(cells).filter((r, i) => (head && !i) || r.some(Boolean));
+      if (rows.length < 2) return rows.length ? '<p>' + rows[0].filter(Boolean).map(inline).join(', ') + '</p>' : '';
+      return '<table>' + rows.map((r, i) => '<tr>' + r.map((x) => { const g = head && !i && rows[0].some(Boolean) ? 'th' : 'td'; return '<' + g + '>' + inline(x) + '</' + g + '>'; }).join('') + '</tr>').join('') + '</table>';
+    };
+    const out = []; let list = null, tag = '', tab = [];
     const shut = () => { if (list) out.push('<' + tag + '>' + list.join('') + '</' + tag + '>'); list = null; };
-    for (const line of String(t).split('\n')) {
+    for (const line of String(t).split('\n').concat('')) {
+      if (/^\s*\|/.test(line)) { shut(); tab.push(line); continue; }
+      if (tab.length) { out.push(table(tab)); tab = []; }
       const m = /^\s*(?:[-*•]|(\d{1,4})[.)])\s+(.*)$/.exec(line);
       if (m) { const g = m[1] ? 'ol' : 'ul'; if (g !== tag) shut(); if (!list) list = []; tag = g; list.push('<li' + (m[1] ? ' value="' + (+m[1]) + '"' : '') + '>' + inline(m[2]) + '</li>'); continue; }
       shut();
@@ -371,6 +392,8 @@
   function unsay(c, e) { c.log = c.log.filter((x) => x !== e); const d = $(e.id); if (d) d.remove(); }
   function paintEntry(c, e) { const d = $(e.id); if (!d || cur() !== c) return; d.innerHTML = entryHtml(e); wireEntry(c, e, d); scroll(); }
   function scroll() { const log = $('acLog'); if (log && log.lastElementChild && cur().log.length) log.lastElementChild.scrollIntoView({ block: 'nearest' }); }
+  /* the open card with its buttons, whatever else takes room in the panel */
+  function showCard() { const b = document.querySelector('#acLog [data-acok]'); if (b) { b.closest('.aicard').scrollIntoView({ block: 'nearest' }); b.parentElement.scrollIntoView({ block: 'nearest' }); } }
   function hint(t) { const h = $('acHint'); if (h) { h.textContent = t; h.hidden = !t; } }
 
   /* el: the conversation; box: the part under it that stays in place (question, cost, model) */
@@ -392,6 +415,7 @@
   function later() {
     if (!$('acIn').value.trim()) return;
     queued = true; hint(busy.log.some((e) => e.k === 'card' && e.state === 'open') ? 'Answer the card first. Your text is sent after that.' : 'Your text is sent when this answer is done.');
+    showCard();                                              // the line takes room from the conversation above it
   }
   function unqueue() { if (queued) { queued = false; hint(''); } }
   /* the red lines of the Checks column, as the page shows them */

@@ -121,8 +121,14 @@ const C = T.counter(), check = C.check, SLOT = 'pv1:chat:project';
   check(await E(k, 'window.__kept') === true && m.bodies.length === n8 && !(await E(k, 'PV.aiChat.busy()')) && /On the sample page now/.test(await T.log(k)), 'Back after the assistant opened another page: the page that waited there asks nothing by itself (' + (m.bodies.length - n8) + ' requests)');
   await T.ask(k, 'And now?'); check(m.bodies.length === n8 + 1 && !T.pairs(m.bodies[n8].messages).length, 'the next question is one request, with every call answered');
   /* a card open, and an answer on its way, when the page is left */
-  m.plan.push({ blocks: [use('go_to', { place: 'compare/1' })] }); await T.ask(k, 'Open compare', false); await k.waitForSelector('#acLog [data-acok]'); const b8 = await slotK(); await k.goto(U + 'compare.html'); await sleep(300); await k.goBack(); await sleep(800);
-  const a8 = await slotK(); check(await E(k, 'window.__kept') === true && !(await E(k, 'PV.aiChat.busy()')) && !(await k.$('#acLog [data-acok]')) && a8.messages.length === b8.messages.length && a8.spent === b8.spent, 'a page left with a card open: the turn is over when it comes back, and it writes nothing old into the storage'); m.plan.length = 0;
+  /* the browser may drop a page that it kept, for reasons of its own (little free memory): then the step is done again */
+  let b8, a8, keptK = false;
+  for (let i = 0; i < 5 && !keptK; i++) {
+    m.plan.push({ blocks: [use('go_to', { place: 'compare/1' })] }); await T.ask(k, 'Open compare', false); await k.waitForSelector('#acLog [data-acok]'); b8 = await slotK(); await k.goto(U + 'compare.html'); await sleep(300); await k.goBack(); await sleep(800);
+    a8 = await slotK(); keptK = await E(k, 'window.__kept') === true; m.plan.length = 0;
+  }
+  check(keptK, 'the browser kept a page with an open card (without that the next line proves nothing)');
+  check(!(await E(k, 'PV.aiChat.busy()')) && !(await k.$('#acLog [data-acok]')) && a8.messages.length === b8.messages.length && a8.spent === b8.spent, 'a page left with a card open: the turn is over when it comes back, and it writes nothing old into the storage');
   n8 = m.bodies.length; await T.ask(k, 'Still there?'); check(m.bodies.length === n8 + 1 && !T.pairs(m.bodies[n8].messages).length, 'and the conversation goes on');
   await k.close(); srv.close(); }
 
