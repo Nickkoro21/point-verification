@@ -71,8 +71,11 @@
       const r = pxs[i], wn = (W * p) / r, hn = (H * p) / r, t = src.tile || 512;
       dl += (Math.ceil(wn / t) + 1) * (Math.ceil(hn / t) + 1) * t * t * PV.stac.bytesOf(f, b) * 0.5;   // whole tiles, about half size after compression
     });
+    /* the water mask read with it (js/water.js): classes pack to about a tenth; one byte per pixel in memory */
+    const wm = src.water && PV.water && PV.water.wanted(sel.map((b) => b.name)) ? src.water : null;
+    if (wm) { const t = src.tile || 512; dl += (Math.ceil(W * p / wm.px / t) + 1) * (Math.ceil(H * p / wm.px / t) + 1) * t * t * wm.bytes * 0.1; }
     const side = Math.sqrt(BUDGET / (sel.length * bytes)) * p;
-    return { W, H, crs, pixel: p, mem, dl, nb: sel.length, fits: mem <= BUDGET, small: Math.min(W, H) < MIN_PX,
+    return { W, H, crs, pixel: p, mem, mask: wm ? W * H : 0, dl, nb: sel.length, fits: mem <= BUDGET, small: Math.min(W, H) < MIN_PX,
       limitText: crs.units === 'degree' ? '' : PV.stac.kmText(side / 1000) + ' × ' + PV.stac.kmText(side / 1000) + ' km', pixelText: fmtPx(p, crs) };
   }
   /* the message when the area does not fit: area size, what fits, what to do */
@@ -119,7 +122,7 @@
     if (W * H * bands.length * bytes > BUDGET) throw fail(tooBigText(e, area), 'big');
     if (Math.min(W, H) < MIN_PX) throw fail(tooSmallText, 'small');
     const mixed = bands.some((b) => b.native_pixel > p * (1 + 1e-9)), finer = bands.some((b) => b.native_pixel < p * (1 - 1e-9));
-    const p0 = f.properties || {};
+    const p0 = f.properties || {}, wm = PV.water && PV.water.entry(src, f, bands.map((b) => b.name));
     return Object.assign({
       kind: 'stac', api: src.api, provider: src.provider, collection: src.collection, title: src.title, item: f.id,
       datetime: it.datetime || null, platform: it.platform || src.short, cloud_cover: it.cloud, signing: src.signing,
@@ -129,7 +132,7 @@
       resampling: mixed ? (o.resampling === 'bilinear' ? 'bilinear' : 'nearest') : 'none', downsampling: finer ? 'average' : 'none',
       bands, licence: src.licence, credit: src.credit((it.datetime || p0.datetime || '').slice(0, 4)),
       values: vals.info                          // where the scale and offset of the bands were read (also the mark of a block of 0.4.9 or later)
-    }, vals.info.processing_baseline ? { processing_baseline: vals.info.processing_baseline } : {});
+    }, wm ? { water_mask: wm } : {}, vals.info.processing_baseline ? { processing_baseline: vals.info.processing_baseline } : {});   // water_mask: js/water.js; its checksum comes with the pixels
   }
   /* a band whose scale nobody stated so far: SCALE and OFFSET in the GDAL metadata of its file, when it has them */
   function headerScale(b, h) {
@@ -302,8 +305,20 @@
     }
     /* elevation added to the image (js/elevation.js): its bands are read again from the files of the block, on this grid */
     const el = blk.elevation ? await PV.elevation.read(blk.elevation, { crs, W, H, origin: [x0, yt], res: [p, -p], px: p }, o) : null;
-    return assemble(blk, arrays, outNd, el, crs, o);
+    let wet = null;
+    if (blk.water_mask && PV.water) { if (o.onProgress) o.onProgress('Reading the water mask', 0.9); wet = await waterOf(blk, o); stop(o.signal); blk = Object.assign({}, blk, { water_mask: wet.entry }); }
+    const R = await assemble(blk, arrays, outNd, el, crs, o);
+    if (wet && wet.got) PV.water.attach(R, wet.got.data, Object.assign(PV.water.infoOf(blk, wet.entry, 'image'), { sha256: wet.got.sha256, water_pixels: wet.got.water_pixels }), blk.bands.length);
+    return R;
   }
+  /* the water mask of a scene (js/water.js) on the grid of its block, nearest neighbour: {entry, got} */
+  const waterOf = (blk, o) => PV.water.fetchMask(blk.water_mask, async (signal) => {
+    const e = blk.water_mask, g = blk.grid, W = g.width, H = g.height, p = g.pixel, h = await openBand(e.href, 'water mask', blk.signing, signal), r = Math.abs(h.res[0]), ry = Math.abs(h.res[1]);
+    const map = { u0: (g.origin[0] + 0.5 * p - h.origin[0]) / r - 0.5, du: p / r, v0: (h.origin[1] - (g.origin[1] - 0.5 * p)) / ry - 0.5, dv: p / ry };
+    const win = [Math.floor(map.u0) - 1, Math.floor(map.v0) - 1, Math.ceil(map.u0 + (W - 1) * map.du) + 2, Math.ceil(map.v0 + (H - 1) * map.dv) + 2];
+    const d = await h.img.readRasters({ window: win, samples: [0], interleave: false, fillValue: 0, signal });
+    return { data: resampleBand(PV.water.bitsOf(d[0], e), win[2] - win[0], win[3] - win[1], win, map, W, H, 'nearest', null, 0, Uint8Array), w: W, h: H };
+  }, o && o.signal);
   /* the raster in memory from the pixels of its bands. el: the elevation bands to join to them ({arrays, sha}), or null */
   async function assemble(blk, arrays, outNd, el, crs, o) {
     const g = blk.grid, W = g.width, H = g.height, p = g.pixel, x0 = g.origin[0], yt = g.origin[1];
@@ -364,8 +379,9 @@
     const got = el ? await PV.elevation.read(el, PV.elevation.gridOf(R), o) : null, when = blk.loaded_utc;
     const R2 = await assemble(blk, arrays, nd != null ? nd : undefined, got, crs, o || {});
     if (when) R2.source.loaded_utc = when;                  // the moment the image was read
+    if (R.water && R.water.full) PV.water.attach(R2, R.water.full, R.water.masks[0], n);   // the same water mask (js/water.js)
     return R2;
   }
 
-  PV.vraster = { withElevation, estimate, plan, build, tooBigText, tooSmallText, BUDGET, MIN_PX, _resampleBand: resampleBand, _memImg: memImg, _opened: opened, fmtPx, headerScale };
+  PV.vraster = { withElevation, estimate, plan, build, waterOf, tooBigText, tooSmallText, BUDGET, MIN_PX, _resampleBand: resampleBand, _memImg: memImg, _opened: opened, fmtPx, headerScale };
 })();

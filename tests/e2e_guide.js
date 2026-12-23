@@ -181,6 +181,23 @@ const check = (ok, what) => { n++; if (!ok) fails++; console.log((ok ? '  ok    
   const wc = await page2.evaluate((csv, many) => { const t = (text, name) => { try { return 'accepted ' + PV._test.parseClasses(text, name).length; } catch (e) { return e.message; } }; return [t(csv, 'points.csv'), t(many, 'many.csv'), t('Tree,1\nBuilding,2\nWater', 'ok.csv')]; },
     fs.readFileSync(path.join(DEMO, 'points_demo_utm.csv'), 'utf8'), Array.from({ length: 31 }, (_, i) => 'Class ' + (i + 1)).join('\n'));
   check(/does not look like a class list: it has \d+ columns/.test(wc[0]) && /at most 30/.test(wc[1]) && wc[2] === 'accepted 3', 'a points CSV given as the class list is refused ("' + wc[0] + '"), and so is a list of 31 classes; a real list still loads');
+  /* a class list with a header is read by its header, as sample.html reads it */
+  const cl = await page2.evaluate(async () => {
+    const keep = PV.state.classes, t = (text, name) => { try { return PV._test.parseClasses(text, name || 'c.csv').map((c) => c.key + ':' + c.name + (c.guide ? '=' + c.guide : '')).join(' '); } catch (e) { return e.message; } };
+    const o = { code: t('code,name\n10,Tree cover\n20,Shrubland\n80,Water'), value: t('Value,Label\r\n1,Tree\r\n2,Water\r\n'), key: t('code,name,key\n10,Tree,t\n80,Water,w'), swap: t('name,code\nTree,1\nWater,2'), long: t('name,code\nTree,10\nWater,80'),
+      desc: t('code,name,description\n10,Tree,"Crowns, any height"\n80,Water,Sea and lakes'), desc2: t('class,description\nTree,Crowns\nWater,Sea'), bare: t('10,Tree\n80,Water'), only: t('code,value\n10,20\n30,40'),
+      old1: t('name,key\nTree,t\nWater,w'), old2: t('Tree\nWater'), old3: t('class\nTree\nWater'), old4: t('Tree,1\nBuilding,2\nWater'), old5: t('Tree,t\nWater,w'),
+      json: t('[{"name":"Tree","key":"t","guide":"Crowns"},{"name":"Water","key":"w"}]', 'c.json'), pts: t('id,label,x,y\n1,Tree,2,3\n2,Water,4,5'), four: t('a,b,c,d\n1,2,3,4\n5,6,7,8') };
+    PV.state.classes = keep; return o;
+  });
+  check(cl.code === '1:Tree cover 2:Shrubland 3:Water' && cl.value === '1:Tree 2:Water' && cl.key === 't:Tree w:Water' && cl.swap === '1:Tree 2:Water' && cl.long === '1:Tree 2:Water' && cl.bare === '1:Tree 2:Water', 'a class list with a code column gives its names, not its codes: "' + cl.code + '"; a code of one character is the key, a key column wins: ' + JSON.stringify([cl.value, cl.key, cl.swap, cl.long, cl.bare]));
+  check(cl.desc === '1:Tree=Crowns, any height 2:Water=Sea and lakes' && cl.desc2 === '1:Tree=Crowns 2:Water=Sea' && cl.json === 't:Tree=Crowns w:Water', 'a description column goes to the class guide: "' + cl.desc + '"');
+  check(cl.old1 === 't:Tree w:Water' && cl.old2 === '1:Tree 2:Water' && cl.old3 === '1:Tree 2:Water' && cl.old4 === '1:Tree 2:Building 3:Water' && cl.old5 === 't:Tree w:Water', 'the lists that worked before read the same: ' + JSON.stringify([cl.old1, cl.old2, cl.old3, cl.old4, cl.old5]));
+  check(/it has 4 columns/.test(cl.pts) && /it has 4 columns/.test(cl.four) && /has no name column/.test(cl.only), 'files that are no class list are refused as before: "' + cl.pts + '"; two columns of codes: "' + cl.only + '"');
+  fs.writeFileSync(path.join(OUT, 'classes_code_name.csv'), 'code,name,description\n10,Tree cover,Crowns\n80,Water,Sea and lakes\n');
+  await step(page2, 4); await (await page2.$('#cfile')).uploadFile(path.join(OUT, 'classes_code_name.csv')); await W(page2, 'PV.state.classes.length === 2'); await sleep(300);
+  const cu = await page2.evaluate(() => ({ c: PV.state.classes.map((c) => c.name + '/' + c.guide).join('|'), t: (document.querySelector('.toast, #toast') || {}).textContent || '', page: document.getElementById('stepBody').innerHTML.includes('Tree cover') }));
+  check(cu.c === 'Tree cover/Crowns|Water/Sea and lakes' && cu.page && /2 class descriptions read too/.test(cu.t), 'chosen on the page: "' + cu.c + '"; the page says "' + cu.t + '"');
   await page2.close();
 
   /* ---------- interpreter: steps from the project file ---------- */

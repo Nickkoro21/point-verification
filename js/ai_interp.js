@@ -85,7 +85,15 @@
     const hows = idx.map((V) => [V.name.replace(/ \(.*\)$/, ''), PV.views.indexHow(V, v.roles, v.R).how]);
     const part = (how, txt) => { const a = hows.filter((h) => h[1] === how).map((h) => h[0]); return a.length ? (a.length === idx.length ? '' : andList(a) + ' ') + txt : ''; };
     return 'Index views: ' + [part('reflectance', 'made from reflectance'), part('file', 'made from the values stored in the image file'), part('mixed', 'made from reflectance and stored values together')].filter(Boolean).join('; ') +
-      '. A negative value counts as 0 in an index, so very dark water or shadow can read 1 or -1 in one. A black pixel in an index view has no index value (both bands 0 or less); it is not NoData.';
+      '.' + blackLine(v, idx.filter((V) => V.veg), true) + blackLine(v, idx.filter((V) => !V.veg), false);
+  }
+  /* black in the vegetation indices, and in the other two: as the legend and the info button say it to a person */
+  function blackLine(v, Vs, veg) {
+    if (!Vs.length) return '';
+    const names = andList(Vs.map((V) => V.name.replace(/ \(.*\)$/, '')));
+    if (!veg) return ' In ' + names + ' a negative value counts as 0, so very dark water or shadow can read 1 or -1; black there means no value (both bands 0 or less), not NoData.';
+    const mask = Vs.some((V) => PV.views.masksOf(V, v.roles, v.R).length);
+    return ' Black in ' + names + ' means no value: ' + (mask ? 'water by the mask of the image provider, or too dark to compute (a band below 0)' : 'too dark to compute (a band below 0: very dark water or shadow)') + '. It is not NoData, and it is no reason by itself for a class or for Unclear.';
   }
   /* elevation added to a satellite image (js/elevation.js): what the heights are, and what a gap in them means */
   function heightLine(v) {

@@ -171,7 +171,7 @@
   function viewHelp(V) {
     if (!PV.help || !PV.help.TEXTS['view.' + V.k]) return '';
     const h = V.fn && S.R && V.req.every((r) => S.roles.includes(r)) ? PV.views.indexHow(V, S.roles, S.R) : {};
-    return PV.help.btn('view.' + V.k, { more: h.packed ? PV.help.FILE_VALUES : h.below0 ? PV.help.BELOW_ZERO : V.band && PV.elevation ? PV.elevation.helpLine(S.R, V.k) : '' });
+    return PV.help.btn('view.' + V.k, { more: V.veg ? [h.packed ? PV.help.FILE_VALUES : '', PV.views.blackHelp(V, S.roles, S.R)].filter(Boolean).join(' ') : h.packed ? PV.help.FILE_VALUES : h.below0 ? PV.help.BELOW_ZERO : V.band && PV.elevation ? PV.elevation.helpLine(S.R, V.k) : '' });
   }
   /* ---------------- index views from reflectance (js/views.js) ---------------- */
   /* the scale and offset the coordinator typed, on the raster that is open, in step with the band roles */
@@ -188,15 +188,31 @@
     /* no pixel of the sample has an index value: the offset was typed as the stored number (-1000), not as reflectance */
     const idx = S.views.map(PV.views.byKey).filter((V) => V && V.fn), none = (S.stretch && S.stretchKey === stretchKey() && S.stretch.no_index_value) || [], dead = idx.filter((V) => none.includes(V.k));
     if (dead.length) out.push({ st: 'warn', t: (dead.length === idx.length ? 'Indices' : dead.map((V) => V.name.replace(/ \(.*\)$/, '')).join(', ')) + ': no pixel has a value',
-      d: 'With this scale and offset both bands are 0 or less everywhere. The offset is in reflectance, for example -0.1, not -1000.' + (S.typed && canType ? ' Change it in step 2.' : '') });
+      d: S.typed || idx.some((V) => !V.veg) ? 'With this scale and offset both bands are 0 or less everywhere. The offset is in reflectance, for example -0.1, not -1000.' + (S.typed && canType ? ' Change it in step 2.' : '') : 'A band is below 0 in every pixel sampled, so the view is black.' });
     /* aerial photos: the provider has no reflectance to give, and nothing is missing */
     const sb = R.source || (R.composite && !PV.views.packed(R, 0) ? R.composite.satellite : null), photo = !!sb && !!PV.stac && (PV.stac.sourceOf(sb) || {}).values === 'brightness';
     if (idx.length !== dead.length || !dead.length) PV.views.indexLines(R, S.roles, S.views).forEach((l) => out.push(photo && l.how === 'file' ? { st: 'pass', t: l.t, d: 'Aerial photos hold brightness, not reflectance.' } : { st: l.fallback || l.packed ? 'warn' : 'pass', t: l.t,
       d: l.d + (l.how === 'file' && l.packed && canType ? ' If they are reflectance packed as whole numbers (a satellite product), type its scale and offset in step 2.' : '') + (l.how === 'file' && note ? ' ' + note.charAt(0).toUpperCase() + note.slice(1) + '.' : '') }));
+    waterChecks(idx).forEach((c) => out.push(c));
     const u = idxShown();
     if (u && u.kind === 'earlier') out.push({ st: u.labels ? 'warn' : 'pass', t: 'Index views now come from reflectance', d: 'Saved by version ' + u.from + ', which made them from the stored values. Their stretch was computed again.' + (u.labels ? ' Labels made before saw the earlier colours.' : '') });
     else if (u) out.push({ st: 'warn', t: 'Index views differ from the project', d: 'The scale and offset of the bands of this image are not those of the project file, so the stretch of the index views was computed again here. Ask the coordinator.' });
     return out;
+  }
+  /* the line about water in the vegetation indices (js/water.js): the mask in use, or why there is none. idx: the index
+     views in use. A mask that differs from the project's stops labelling where a view needs it */
+  function waterChecks(idx) {
+    const R = S.R, W = PV.water, veg = idx.filter((V) => V.veg), names = veg.map((V) => V.name).join(', ');
+    if (!W) return [];
+    if (R.waterBad) return veg.length || (S.viewsOpen && PV.views.available(S.roles).some((V) => V.veg)) ? [{ st: 'fail', t: R.waterBad === 'changed' ? 'Not the water mask of the project' : 'The water mask of the project is missing', d: W.badText(R) }] : [];
+    if (!veg.length) return [];
+    const on = veg.filter((V) => PV.views.masksOf(V, S.roles, R).length), below = ' or a band below 0';
+    if (on.length) {
+      const m = R.water.masks.filter((x, i) => on.some((V) => PV.views.masksOf(V, S.roles, R).includes(i)));
+      return [{ st: 'pass', t: 'Water is black in ' + on.map((V) => V.name).join(', '), d: 'By the provider\'s mask (' + m.map((x) => W.ruleText(x) + (x.pixels ? ', ' + (+(100 * x.water_pixels / x.pixels).toFixed(1)) + ' %' : '')).join('; ') + ')' + below + '.' }];
+    }
+    if (PV.views.waterLost(R)) return [{ st: 'warn', t: 'Water mask not read', d: 'Only pixels with a band below 0 are black in ' + names + '. Load the image again to try once more.' }];
+    return W.lostBy(R) ? [{ st: 'pass', t: 'No water mask in this file', d: 'Only pixels with a band below 0 are black in ' + names + '.' }] : [];
   }
   /* the change of indexUpgrade, where an index view in use shows it (a composite project of a drone image whose NDVI takes
      two bands of the drone looks as it did): null otherwise */
@@ -627,7 +643,7 @@
       $('cnote').onchange = (e) => { S.note = e.target.checked; };
       $('cfile').onchange = async (e) => {
         const f = e.target.files[0]; if (!f) return;
-        try { S.classes = parseClasses(await f.text(), f.name); sortClasses(); rerender(); } catch (err) { $('cerr').textContent = err.message; }
+        try { S.classes = parseClasses(await f.text(), f.name); sortClasses(); rerender(); const n = S.classes.filter((c) => c.guide).length; if (n) PV.toast(n + (n === 1 ? ' class description' : ' class descriptions') + ' read too. Interpreters see them under Class guide.', 5000); } catch (err) { $('cerr').textContent = err.message; }
       };
       document.querySelectorAll('[data-v]').forEach((c) => (c.onchange = () => {
         S.viewsTouched = true;
@@ -671,23 +687,36 @@
     S.classes = S.classes.map((c, i) => [c, i]).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map((x) => x[0]);
     return S.classes.some((c, i) => c !== before[i]);
   }
+  /* the columns of a CSV class list by its header, as sample.html reads them (js/sample.js, readClassList), plus a
+     description; null: no such header. A file with coordinates or ids is a points file, whatever else it holds */
+  function classColumns(row) {
+    const head = row.map((h) => String(h).trim().toLowerCase()), ix = (re) => head.findIndex((h) => re.test(h));
+    const c = { name: ix(/^(name|class|label)$/), code: ix(/^(code|value)$/), key: ix(/^key$/), guide: ix(/^(description|guide)$/) };
+    if (head.length > 2 && head.some((h) => /^(x|y|lon|lat|lng|long|longitude|latitude|easting|northing|crs|fid|id|.*_id)$/.test(h))) return null;
+    if (c.name < 0 && c.code >= 0 && head.length > 1) throw new Error('This CSV has no name column. Use the columns code,name.');
+    return c.name >= 0 && (c.name === 0 || c.code >= 0 || c.key >= 0) && (head.length < 3 || c.code >= 0 || c.key >= 0 || c.guide >= 0) ? c : null;
+  }
   function parseClasses(text, name) {
     let list = [];
     if (/\.json$/i.test(name)) {
       let j = JSON.parse(text); if (j && !Array.isArray(j)) j = j.classes || [];
-      list = j.map((c) => (typeof c === 'string' ? { name: c } : { name: c.name || c.label || c.class, key: c.key != null ? String(c.key) : undefined }));
+      list = j.map((c) => (typeof c === 'string' ? { name: c } : { name: c.name || c.label || c.class, key: c.key != null ? String(c.key) : undefined, guide: c.guide || c.description }));
     } else {
       const rows = Papa.parse(text.trim(), { skipEmptyLines: true }).data;
-      const wide = rows.reduce((m, r) => Math.max(m, r.length), 0);
-      if (wide > 2) throw new Error('This does not look like a class list: it has ' + wide + ' columns. Use one class per line, with its key in a second column if you want.');
-      if (rows.length && /^(name|class|label)$/i.test(String(rows[0][0]).trim())) rows.shift();
-      list = rows.map((r) => ({ name: String(r[0]).trim(), key: r[1] != null ? String(r[1]).trim() : undefined }));
+      const wide = rows.reduce((m, r) => Math.max(m, r.length), 0), at = rows.length ? classColumns(rows[0]) : null, cell = (r, i) => (i >= 0 && r[i] != null ? String(r[i]).trim() : undefined);
+      if (wide > 2 && !at) throw new Error('This does not look like a class list: it has ' + wide + ' columns. Use one class per line, with its key in a second column if you want.');
+      /* without a header: a name per line with its key, or a code and a name (10,Tree) when every line reads so */
+      const coded = !at && rows.every((r) => /^-?\d+$/.test(cell(r, 0)) && cell(r, 1) && !/^-?\d+$/.test(cell(r, 1))) && rows.some((r) => cell(r, 1).length > 1);
+      const c = at || (coded ? { name: 1, code: 0, key: -1, guide: -1 } : { name: 0, code: -1, key: 1, guide: -1 });
+      if (at) rows.shift();
+      const k = c.key >= 0 ? c.key : c.code >= 0 ? c.code : c.guide < 0 && c.name === 0 ? 1 : -1;      // a code of one character is the key, as in a file of name,code
+      list = rows.map((r) => ({ name: cell(r, c.name) || '', key: cell(r, k), guide: cell(r, c.guide) }));
     }
     list = list.filter((c) => c.name);
     if (list.length < 2) throw new Error('The file needs at least two classes.');
     if (list.length > MAX_CLASSES) throw new Error('This file lists ' + list.length + ' classes. A class list can hold at most ' + MAX_CLASSES + ', because every class needs its own key.');
     const out = [];
-    for (const c of list) { const k = c.key && c.key.length === 1 ? c.key : ''; out.push({ name: String(c.name), key: k }); }
+    for (const c of list) { const k = c.key && c.key.length === 1 ? c.key : ''; out.push(Object.assign({ name: String(c.name), key: k }, c.guide && String(c.guide).trim() ? { guide: String(c.guide).trim() } : {})); }   // guide: the "Class guide" of the labelling screen, which an AI interpreter reads too
     out.forEach((c) => { if (!c.key) { S.classes = out; c.key = nextKey(); } });
     return out;
   }
@@ -707,6 +736,9 @@
       /* an image of Find imagery read again with the same pixels: the setup keeps the moment it was first read, as sample.html does */
       if (want && RS.data.builtFrom && !R.virtual && R.name === want.name && R.ovr.length) { R.builtFrom = RS.data.builtFrom; R.builtSaved = RS.data.builtSaved || ''; }   // a copy with overviews built here
       if (want && want.source && R.virtual && R.source && want.content_sha256 && R.contentSha === want.content_sha256 && want.source.loaded_utc) R.source.loaded_utc = want.source.loaded_utc;
+      /* the project decides about the water masks (js/water.js): the same as it was made with, or labelling waits */
+      const pr0 = S.role === 'interp' && S.project ? S.project : S.resume && S.resume.project;
+      if (PV.water && pr0 && pr0.raster && R.fingerprint === pr0.raster.fingerprint) await PV.water.settle(R, pr0);
       /* the settings come from the project file (interpreter), or from the saved project being continued when this is its raster */
       const pr = S.role === 'interp' && S.project ? S.project : S.resume && R.fingerprint === S.resume.project.raster.fingerprint ? S.resume.project : null;
       const baseFp = (x) => (x ? (x.composite && x.base ? x.base.fingerprint : x.fingerprint) : '');
@@ -1281,7 +1313,7 @@
     const drawn = PV.views.render(cv, chip, PV.views.byKey(cv.dataset.v), S.roles, S.stretch, isND, S.R);
     /* an index view with pixels that have no value (black): beside its range, what the black is, only then */
     const lab = drawn && drawn.noValue ? document.querySelector('#rows [data-val="' + cv.dataset.v + '"]') : null, rng = lab && lab.closest('.mlab').querySelector('.num.muted');
-    if (rng && !rng.querySelector('.noval')) rng.insertAdjacentHTML('beforeend', ' <span class="noval" title="Both bands are 0 or less as reflectance there (very dark water or shadow), so the index has no value. It is not NoData."><i aria-hidden="true"></i>no value</span>');
+    if (rng && !rng.querySelector('.noval')) rng.insertAdjacentHTML('beforeend', ' <span class="noval" title="' + esc(PV.views.blackText(PV.views.byKey(cv.dataset.v), S.roles, S.R)) + '"><i aria-hidden="true"></i>no value</span>');
     const box = cv.parentElement, ld = box.querySelector('.ld'), old = box.querySelector('svg');
     if (ld) ld.remove(); if (old) old.remove();
     box.insertAdjacentHTML('beforeend', crossSvg((100 * chip.cx) / chip.n, (100 * chip.cy) / chip.n));
@@ -1366,7 +1398,7 @@
       el.textContent = txt; el.removeAttribute('title');
       if (!v.fn) return;
       const h = PV.views.indexHow(v, S.roles, S.R);
-      if (txt === 'no value') el.title = 'Both bands are 0 or less as reflectance here (very dark water or shadow), so the index has no value.';
+      if (/no value$/.test(txt)) el.title = PV.views.blackText(v, S.roles, S.R);
       else if (h.packed) { el.insertAdjacentHTML('beforeend', ' <span class="stored">(file values)</span>'); el.title = 'Made from the values in the file: the image states no scale and offset.'; }
       else if (h.how === 'reflectance') el.title = 'From reflectance: ' + PV.views.howText(v, S.roles, S.R).text + '.';
     });

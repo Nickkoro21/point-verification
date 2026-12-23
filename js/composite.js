@@ -200,11 +200,22 @@
       const side = Math.sqrt(BUDGET / dens) / 1000 * (scrs.units === 'degree' ? 111.32 : 1), over = meet(boxIn(crs, ll(), base.bbox), area);
       throw fail('Your area over your image is ' + (over ? PV.stac.sizeText(over) : 'large') + '. With ' + plural(sel.length, 'band') + ' the page can hold about ' + PV.stac.kmText(side) + ' × ' + PV.stac.kmText(side) + ' km of satellite pixels. Choose fewer bands, or draw a smaller area over your image.', 'big');
     }
+    /* the water mask of the scene (js/water.js): its window like that of a band; a file that does not open is left out */
+    let wm = PV.water && PV.water.entry(src, f, sel.map((b) => b.name), true);
+    if (wm && wm.href) {
+      const lim = PV.stac.limited(o.signal, 30000);
+      try {
+        const hd = await Promise.race([openFile(wm.href, 'water mask', src.signing, lim.signal), new Promise((_, no) => lim.signal.addEventListener('abort', () => no(new Error('no answer')), { once: true }))]), rx = hd.res[0], ry = hd.res[1];
+        Object.assign(wm, { native_pixel: +Math.abs(rx).toPrecision(12), file_origin: [hd.origin[0], hd.origin[1]], file_pixel: [rx, ry],
+          window: [Math.max(0, Math.floor((region[0] - hd.origin[0]) / rx) - MARGIN), Math.max(0, Math.floor((region[3] - hd.origin[1]) / ry) - MARGIN), Math.min(hd.w, Math.ceil((region[2] - hd.origin[0]) / rx) + MARGIN), Math.min(hd.h, Math.ceil((region[1] - hd.origin[1]) / ry) + MARGIN)] });
+      } catch (e) { stop(o.signal); wm = PV.water.gone(wm); }
+      finally { lim.done(); }
+    }
     const p0 = f.properties || {};
     return Object.assign({ kind: 'stac', api: src.api, provider: src.provider, collection: src.collection, title: src.title, item: f.id,
       datetime: it.datetime || null, platform: it.platform || src.short, cloud_cover: it.cloud, signing: src.signing,
       area_lonlat: area.map((v) => +v.toFixed(6)), crs: 'EPSG:' + code, bands, licence: src.licence, credit: src.credit((it.datetime || p0.datetime || '').slice(0, 4)),
-      values: vals.info }, vals.info.processing_baseline ? { processing_baseline: vals.info.processing_baseline } : {});
+      values: vals.info }, wm ? { water_mask: wm } : {}, vals.info.processing_baseline ? { processing_baseline: vals.info.processing_baseline } : {});
   }
 
   /* ---------------- reading the satellite pixels once ---------------- */
@@ -227,9 +238,16 @@
       return { name: b.name, data: d[0], w: win[2] - win[0], h: win[3] - win[1], c0: win[0], r0: win[1], ox: hd.origin[0], oy: hd.origin[1], rx, ry, nd: b.nodata != null ? b.nodata : hd.nodata };
     });
     if (o.onProgress) o.onProgress('Checking the pixels', 0.95);
+    /* the water mask at its own pixels: null where it cannot be read, or where the provider moved the file */
+    const water = sat.water_mask && PV.water ? await PV.water.fetchMask(sat.water_mask, async (signal) => {
+      const e = sat.water_mask, win = e.window, hd = await openFile(e.href, 'water mask', sat.signing, signal), tol = 1e-6 * Math.abs(hd.res[0]);
+      if (Math.abs(hd.origin[0] - e.file_origin[0]) > tol || Math.abs(hd.origin[1] - e.file_origin[1]) > tol || Math.abs(hd.res[0] - e.file_pixel[0]) > tol) return null;
+      const d = await hd.img.readRasters({ window: win, samples: [0], interleave: false, signal });
+      return { data: PV.water.bitsOf(d[0], e), w: win[2] - win[0], h: win[3] - win[1], c0: win[0], r0: win[1], ox: hd.origin[0], oy: hd.origin[1], rx: hd.res[0], ry: hd.res[1], nd: null };
+    }, o.signal) : null;
     const parts = [];
     for (const s of out) parts.push(s.w + 'x' + s.h + ':' + (await PV.sha256(new Uint8Array(s.data.buffer, s.data.byteOffset, s.data.byteLength))));
-    return { bands: out, sha: await PV.sha256(new TextEncoder().encode('pv-satellite-1|' + parts.join(','))) };
+    return { bands: out, water, sha: await PV.sha256(new TextEncoder().encode('pv-satellite-1|' + parts.join(','))) };
   }
 
   /* ---------------- the composite raster ---------------- */
@@ -297,9 +315,10 @@
         step /= 2;
       }
     }
-    /* the satellite bands at the pixels (cols x rows) of a level: one Float32Array per band, NaN for NoData */
-    function satAt(fx, fy, cols, rows) {
-      const ow = cols.length, oh = rows.length, n = ow * oh, sc = scales(fx, fy);
+    /* the satellite bands at the pixels (cols x rows) of a level: one Float32Array per band, NaN for NoData. L, smps: other
+       rasters of the scene and their samplers (the water mask) in place of the bands */
+    function satAt(fx, fy, cols, rows, L, smps) {
+      const ow = cols.length, oh = rows.length, n = ow * oh, sc = L ? { smp: smps } : scales(fx, fy), SB = L || px.bands;
       const X = new Float64Array(ow), Y = new Float64Array(oh);
       for (let i = 0; i < ow; i++) X[i] = base.origin[0] + (cols[i] + 0.5) * base.res[0] * fx;
       for (let j = 0; j < oh; j++) Y[j] = base.origin[1] + (rows[j] + 0.5) * base.res[1] * fy;
@@ -377,6 +396,23 @@
       return Object.assign({}, lv, { img: { getWidth: () => sw, getHeight: () => sh, readRasters: async () => out } });
     }
 
+    /* the water masks (js/water.js): that of the user's image (a GeoTIFF copy of a scene) for its bands, that of this scene
+       for the satellite bands, nearest neighbour at the same pixel centres */
+    function waterOf(R) {
+      const bw = base.water, g = px.water && px.water.got, nBase = bw ? bw.masks.length : 0;
+      if (!bw && !g) return null;
+      const smp = g ? [sampler(g, 'nearest', 1, 1)] : null;
+      return {
+        masks: (bw ? bw.masks : []).concat(g ? Object.assign(PV.water.infoOf(sat, px.water.entry, 'satellite'), { sha256: g.sha256, water_pixels: g.water_pixels }) : []),
+        of: Array.from({ length: R.nb }, (_, b) => (b < nbB ? (bw ? bw.of[b] : -1) : g ? nBase : -1)),
+        read: async (k, o) => {
+          const out = bw ? await bw.read(k, o) : []; if (!g) return out;
+          const im = k < 0 ? base.img : base.ovr[k].img, w = im.getWidth(), h = im.getHeight(), win = (o && o.window) || [0, 0, w, h], pk = pick(win, (o && o.width) || win[2] - win[0], (o && o.height) || win[3] - win[1]);
+          return out.concat(Uint8Array.from(satAt(base.W / w, base.H / h, pk.cols, pk.rows, [g], smp)[0], (v) => (v === 1 ? 1 : 0)));
+        }
+      };
+    }
+
     const name = base.name + ' + ' + (sat.platform || short) + (sat.datetime ? ' ' + sat.datetime.slice(0, 10) : '') + ' (' + plural(nS, 'band') + ')';
     const fingerprint = [base.W, base.H, nbB + nS, dtype, base.origin[0].toFixed(4), base.origin[1].toFixed(4), base.px.toPrecision(8)].join('|') + '|+' + method + ':' + px.sha.slice(0, 16);
     const block = {
@@ -402,6 +438,7 @@
       coarse: { can: () => PV.raster.canCoarse(base), level: coarse },
       _satAt: satAt, _mesh: same ? null : meshXY, _scales: scales, _sat: SB
     };
+    if (PV.water) R.water = waterOf(R);
     return R;
   }
 
@@ -412,6 +449,7 @@
     try {
       const px = await readSat(sat, o);
       stop(o.signal);
+      if (px.water) sat = Object.assign({}, sat, { water_mask: px.water.entry });   // with its checksum
       if (PV.stac.completeValues) sat = await PV.stac.completeValues(sat, { signal: o.signal });   // a block of before 0.4.9 without the scale of its bands (js/stac.js)
       return make(base, crs, sat, method, px, o);
     } finally { opened.clear(); }
@@ -490,6 +528,8 @@
       const np = Math.min.apply(null, sel.map((b) => PV.stac.nativePixel(f, b) || srcOf(U).px)), side = Math.sqrt(BUDGET / (sel.length * 2)) * np / 1000;
       return { why: 'Your area over your image is ' + PV.stac.sizeText(box) + '. With ' + plural(sel.length, 'band') + ' the page can hold about ' + PV.stac.kmText(side) + ' × ' + PV.stac.kmText(side) + ' km of satellite pixels. Choose fewer bands, or draw a smaller area over your image.' };
     }
+    const wm = srcOf(U).water;                              // the water mask read with them (js/water.js): classes pack to about a tenth
+    if (wm && PV.water && PV.water.wanted(sel.map((b) => b.name), true)) dl += ((wk * 1000 / wm.px + 2 * MARGIN) / t + 1) * ((hk * 1000 / wm.px + 2 * MARGIN) / t + 1) * t * t * wm.bytes * 0.1 + 65536;
     return { dl, mem, W: R.W, H: R.H, px: pxText(R.px, S.rasterCrs) };
   }
   function estText(U) {
@@ -562,7 +602,7 @@
   }
   function top(S) {
     const pr = projRaster(S);
-    if (!pr || !pr.composite || (S.R && S.R.fingerprint === pr.fingerprint)) return '';
+    if (!pr || !pr.composite || (S.R && S.R.fingerprint === pr.fingerprint && !(S.R.waterBad && S.R.composite))) return '';   // without the water mask of the project the card stays, to try again
     if (L.msg && !L.busy && L.forR !== S.R) Object.assign(L, { msg: '', mismatch: false });   // another file opened since: the old message no longer applies
     const c = pr.composite, nm = c.base.name, ok = isBase(S.R, c);
     let h = '<div class="stacload" id="cmpLoad"><div class="stacload-t"><b>This project adds satellite bands to your image</b><span class="muted">' + esc(what(c)) + '</span></div>' +
@@ -584,7 +624,7 @@
       const R = await rebuild(S.R, pr.composite, { signal: ac.signal, onProgress: prog });
       Object.assign(L, { busy: false, prog: null, abort: null });
       await openKeep(ctx, R);
-      PV.toast('The satellite bands are loaded.', 3000);
+      PV.toast(S.R && S.R.waterBad ? 'The satellite bands are loaded, without the water mask of the project. See the checks.' : 'The satellite bands are loaded.', S.R && S.R.waterBad ? 6000 : 3000);
     } catch (e) {
       const stopped = e && e.name === 'AbortError';
       Object.assign(L, { busy: false, prog: null, abort: null, forR: S.R, mismatch: !!(e && e.code === 'changed'), msg: stopped ? 'Stopped. Nothing was kept.' : String((e && e.userMsg) || (e && e.message) || e) });

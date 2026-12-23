@@ -119,8 +119,15 @@
         else { J.R.copyOf = pr.raster.source; J.R.source = PV.stac && PV.stac.completeValues ? await PV.stac.completeValues(pr.raster.source) : pr.raster.source; J.R._pvScales = null; }   // the scale and offset of its bands as the project has them, as on the labelling page
       }
       if (J.fileErr && fromCatalogue() && J.R && !J.R.virtual && !(J.R.contentSha && J.R.contentSha === pr.raster.content_sha256)) J.R = null;   // keeps "Load the project image" in view
+      if (!J.fileErr && J.R) await waterCheck(pr);
       if (!J.fileErr && J.R) { await indexStretch(pr); J.okR = J.R; J.okPr = pr; J.imgs = {}; J.P = null; }
     } finally { J.verifying = false; J.loading = false; J.loadMsg = ''; }
+  }
+  /* the water masks of the record (js/water.js): the second look shows the same black pixels, or says why it cannot */
+  async function waterCheck(pr) {
+    if (!PV.water) return;
+    await PV.water.settle(J.R, pr);
+    if (J.R.waterBad && pr.views.some((k) => (PV.views.byKey(k) || {}).veg)) { J.fileErr = PV.water.badText(J.R, true); if (fromCatalogue()) J.R = null; }   // keeps "Load the project image" in view
   }
   /* The stretch the grid is drawn with: the project's. Its index views are made from reflectance wherever the scale and
      offset of the bands are known (js/views.js), with the two numbers the coordinator typed, if any. A record of before
@@ -165,7 +172,7 @@
     try {
       const R = await PV.vraster.build(pr.raster.source, { onProgress: prog });
       if (pr.raster.content_sha256 && R.contentSha !== pr.raster.content_sha256) J.fileErr = 'The image read from the catalogue is not the project image (its pixels changed). Ask the coordinator for a GeoTIFF copy.';
-      else { J.R = R; J.imgs = {}; J.P = null; await indexStretch(pr); J.okR = R; J.okPr = pr; }
+      else { J.R = R; J.imgs = {}; J.P = null; await waterCheck(pr); if (!J.fileErr) { await indexStretch(pr); J.okR = R; J.okPr = pr; } }
     } catch (e) {
       J.fileErr = 'The project image could not be loaded: ' + String((e && e.userMsg) || (e && e.message) || e).replace(/\.$/, '') + '. Check your connection, or ask the coordinator for a GeoTIFF copy.';
       if (PV.vraster._opened) PV.vraster._opened.clear();

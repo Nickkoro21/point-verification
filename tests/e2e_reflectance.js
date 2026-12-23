@@ -274,11 +274,12 @@ const OLD = async (k) => {
     const f0 = await E(p, () => {
       const V = PV.views, nd = V.byKey('ndvi'), R = { nb: 2, nodata: 0, isFloat: false, source: { bands: [{ scale: 2.75e-5, offset: -0.2 }, { scale: 2.75e-5, offset: -0.2 }] } }, roles = ['NIR', 'Red'], isND = (x) => x === 0;
       const at = (a, b, r) => V.indexAt(nd, [a, b], roles, isND, r), txt = (a, b, r) => V.valueText(nd, [a, b], roles, isND, r);
-      return { usgs: at(20545, 10655, R), raw: at(20545, 10655, null), neg: at(8000, 7000, R), neg2: at(7000, 8000, R), none: Number.isNaN(at(7000, 7100, R)), nodata: at(0, 9000, R) === null, t: [txt(20545, 10655, R), txt(7000, 7100, R), txt(0, 9000, R), txt(8000, 7000, R)],
+      return { usgs: at(20545, 10655, R), raw: at(20545, 10655, null), neg: at(8000, 7000, R), neg2: at(7000, 8000, R), none: Number.isNaN(at(7000, 7100, R)), nodata: at(0, 9000, R) === null, t: [txt(20545, 10655, R), txt(7000, 7100, R), txt(0, 9000, R), txt(8000, 7000, R)], w: [[8000, 7000], [7000, 8000], [7000, 7100]].map(([a, b]) => V.valueText(V.byKey('ndwi'), [b, a], ['NIR', 'Green'], isND, R)),
         how: V.indexHow(nd, roles, R), how0: V.indexHow(nd, roles, { nb: 2, isFloat: false }), howF: V.indexHow(nd, roles, { nb: 2, isFloat: true }), key: V.valuesKey(R, roles), key0: V.valuesKey({ nb: 2, isFloat: true }, roles), text: V.howText(nd, roles, R).text, black: V.NO_VALUE };
     });
     check(Math.abs(f0.usgs - 0.594) < 5e-4 && Math.abs(f0.raw - 0.317) < 5e-4, 'Landsat DN 20545 and 10655 with scale 0.0000275 and offset -0.2: NDVI ' + f0.usgs.toFixed(4) + ' (from the integers it was ' + f0.raw.toFixed(4) + ')');
-    check(f0.neg === 1 && f0.neg2 === -1 && f0.none && f0.nodata && JSON.stringify(f0.t) === '["0.594","no value","NoData","1.00"]', 'a negative reflectance counts as 0: red below 0 gives 1, NIR below 0 gives -1, both below 0 give no value, DN 0 is NoData: ' + JSON.stringify(f0.t));
+    check((f0.neg == null || f0.neg !== f0.neg) && (f0.neg2 == null || f0.neg2 !== f0.neg2) && f0.none && f0.nodata && JSON.stringify(f0.t) === '["0.594","below zero, no value","NoData","below zero, no value"]', 'NDVI has no value where red, NIR or both are below 0, and says so; DN 0 is NoData: ' + JSON.stringify(f0.t));
+    check(JSON.stringify(f0.w) === '["1.00","-1.00","no value"]', 'NDWI is as it was: a negative reflectance counts as 0 (NIR below 0 gives 1, Green below 0 gives -1), and both below 0 give no value: ' + JSON.stringify(f0.w));
     check(f0.how.how === 'reflectance' && !f0.how.packed && f0.how0.how === 'file' && f0.how0.packed && f0.howF.how === 'file' && !f0.howF.packed && f0.key === '0:0.0000275,-0.2;1:0.0000275,-0.2' && f0.key0 === '' && JSON.stringify(f0.black) === '[0,0,0]',
       'the index is from reflectance where the bands have scale and offset, else from the values in the file ("packed" for whole numbers); the key of the stretch names the numbers: ' + f0.key);
     check(f0.text === 'scale 0.0000275, offset -0.2, from the STAC item', 'in words: "' + f0.text + '"');
@@ -331,14 +332,14 @@ const OLD = async (k) => {
       await show(p, 'M_novalue');
       h = await heading(p, 'ndvi');
       const cen = await E(p, () => { const cv = document.querySelector('#rows canvas[data-v="ndvi"][data-j="0"]'), d = cv.getContext('2d').getImageData(Math.floor(cv.width / 2), Math.floor(cv.height / 2), 1, 1).data; return [d[0], d[1], d[2]]; });
-      check(h.text === 'no value' && /0 or less as reflectance/.test(h.title) && h.note === 'no value' && JSON.stringify(cen) === '[0,0,0]', 'red and NIR both below 0: the heading reads "' + h.text + '", the pixel is black, and the legend beside the range names the black: "' + h.note + '"');
+      check(h.text === 'below zero, no value' && h.title === 'Black: a band is below 0 (very dark water or shadow), so the index has no value. It is not NoData.' && h.note === 'no value' && JSON.stringify(cen) === '[0,0,0]', 'red and NIR both below 0: the heading reads "' + h.text + '", the pixel is black, and the legend beside the range names the black: "' + h.note + '"');
       await shot(p, '1_no_value_1366');
       await p.setViewport({ width: 1920, height: 1080 }); await sleep(600); await show(p, 'M_novalue'); await shot(p, '1_no_value_1920');
       await p.setViewport({ width: 1366, height: 768 }); await sleep(600);
       await show(p, 'M_plus1'); h = await heading(p, 'ndvi'); at = await atPoint(p);
       const hp = h.text;
-      await show(p, 'M_minus1'); h = await heading(p, 'ndvi');
-      check(hp === '1.00' && h.text === '-1.00' && /Red -0\.00[0-9]/.test(at), 'red below 0 reads NDVI ' + hp + ', NIR below 0 reads ' + h.text + '; the line "At the point" keeps the real reflectance (' + (/Red -0\.\d+/.exec(at) || [''])[0] + ')');
+      await show(p, 'M_minus1'); h = await heading(p, 'ndvi'); const hb = await heading(p, 'nbr');
+      check(hp === 'below zero, no value' && h.text === 'below zero, no value' && hb.text === '-1.00' && /Red -0\.00[0-9]/.test(at), 'red below 0: NDVI reads "' + hp + '", NIR below 0: the same, while NBR reads ' + hb.text + ' as before; the line "At the point" keeps the real reflectance (' + (/Red -0\.\d+/.exec(at) || [''])[0] + ')');
       await show(p, 'M_nodata_one_band'); h = await heading(p, 'ndvi');
       const ord = await E(p, 'PV.state.order.slice()');
       check(h.text === 'NoData' && !ord.includes('M_nodata'), 'DN 0 in NIR alone: NDVI reads NoData (decided on the stored value); the point where every band is 0 is left out as before');
@@ -346,8 +347,8 @@ const OLD = async (k) => {
       const thn = await heading(p, 'thermal');
       check(/^-?\d\.\d{3}$|^-?1\.00$/.test(h.text) && !thn.note, 'an ordinary point: NDVI ' + h.text + '; a view that is not an index never gets the legend of the black pixels');
       await shot(p, '1_point_1366');
-      const hm = await E(p, () => (document.querySelector('#rows [data-help="view.ndvi"]') || { dataset: {} }).dataset.helpMore || ''), below = await E(p, () => PV.help.BELOW_ZERO);
-      check(hm === below && /below 0, which counts as 0 here/.test(hm), 'the info button of NDVI adds one line for bands that can go below 0: "' + hm + '"');
+      const hm = await E(p, () => (document.querySelector('#rows [data-help="view.ndvi"]') || { dataset: {} }).dataset.helpMore || ''), hw = await E(p, () => (document.querySelector('#rows [data-help="view.ndwi"]') || { dataset: {} }).dataset.helpMore || ''), below = await E(p, () => PV.help.BELOW_ZERO);
+      check(hm === 'Black: a band is below 0 (very dark water or shadow), so the index has no value. It is not NoData.' && hw === below && /below 0, which counts as 0 here/.test(hw), 'the info button of NDVI adds the sentence of the legend: "' + hm + '"; that of NDWI says what a value below 0 does there');
       await p.click('#rows [data-help="view.ndvi"]'); await sleep(300); await shot(p, '1_help_1366'); await p.keyboard.press('Escape'); await sleep(150);
       /* what an AI interpreter gets: the same values, names and index image */
       const ai = await E(p, async () => {
@@ -357,12 +358,12 @@ const OLD = async (k) => {
           text: body.messages[0].content[0].text, sha: await PV.aiGrid.sha256b64(g.b64), b64: g.b64, w: g.w, hh: g.h };
       });
       check(!/raw band values/.test(ai.sys) && /Values at the point are the band values of the pixel under the crosshair, as the protocol describes them: reflectance where the image states its scale and offset, else the values stored in the file\./.test(ai.sys), 'the system prompt no longer says "raw band values"');
-      check(/Values at the point: reflectance, the stored values with the scale and offset of the image applied; the thermal band is a temperature in the unit of the provider\./.test(ai.prot) && /Index views: made from reflectance\. A negative value counts as 0 in an index, so very dark water or shadow can read 1 or -1 in one\. A black pixel in an index view has no index value \(both bands 0 or less\); it is not NoData\./.test(ai.prot),
+      check(/Values at the point: reflectance, the stored values with the scale and offset of the image applied; the thermal band is a temperature in the unit of the provider\./.test(ai.prot) && /Index views: made from reflectance\. Black in NDVI means no value: too dark to compute \(a band below 0: very dark water or shadow\)\. It is not NoData, and it is no reason by itself for a class or for Unclear\. In NDWI and NBR a negative value counts as 0, so very dark water or shadow can read 1 or -1; black there means no value \(both bands 0 or less\), not NoData\./.test(ai.prot),
         'the protocol says what the values are and what a black pixel in an index view is');
       const rng = (/NDVI: [^\n]*stretch ([^\n]*)\./.exec(ai.prot) || [])[1], rngT = (/Thermal: [^\n]*stretch ([^\n]*)\./.exec(ai.prot) || [])[1];
       check(rng === st.view.ndvi.map((x) => (Math.abs(x) >= 1 ? x.toFixed(2) : x.toFixed(3))).join(' to ') && /^\d{3}\.\d to \d{3}\.\d$/.test(rngT || ''), 'the protocol gives the ranges a person reads under the ramps: NDVI ' + rng + ', thermal ' + rngT + ' (kelvin)');
-      check(/NIR 0\.36499/.test(ai.vals) && /Red 0\.0930/.test(ai.vals) && /Thermal \d{3}\.\d/.test(ai.vals) && !/20545|10655/.test(ai.vals) && ai.idx === 'NDVI 0.594, NDWI ' + ai.idx.split('NDWI ')[1] && /^NDVI no value, /.test(ai.idx2),
-        'the values of the request are reflectance and kelvin, not the stored integers: ' + ai.vals + '; index views: ' + ai.idx);
+      check(/NIR 0\.36499/.test(ai.vals) && /Red 0\.0930/.test(ai.vals) && /Thermal \d{3}\.\d/.test(ai.vals) && !/20545|10655/.test(ai.vals) && ai.idx === 'NDVI 0.594, NDWI ' + ai.idx.split('NDWI ')[1] && /^NDVI below zero, no value; NDWI no value; NBR no value$/.test(ai.idx2),
+        'the values of the request are reflectance and kelvin, not the stored integers: ' + ai.vals + '; index views: ' + ai.idx + '; where they have no value: ' + ai.idx2);
       check(ai.text === 'Values at the point: ' + ai.vals + '.\nIndex views at the point: ' + ai.idx + '.\nLabel the ground under the crosshair.', 'the text of a request: values, index views, the question');
       GRIDS = { M_usgs: ai };
       /* a few labels, the record and the project file */
@@ -375,7 +376,7 @@ const OLD = async (k) => {
       const iv = PROJECT.index_values;
       check(!!iv && iv.key === '1:0.0000275,-0.2;2:0.0000275,-0.2;3:0.0000275,-0.2;5:0.0000275,-0.2', 'the record says how the index values were made; the key of the stretch names the bands of the index views (Green, Red, NIR, SWIR2): "' + (iv && iv.key) + '"');
       const red = iv.bands.find((b) => b.role === 'Red'), tb = iv.bands.find((b) => b.role === 'Thermal');
-      check(iv.summary === 'from reflectance (scale 0.0000275, offset -0.2, from the GeoTIFF metadata)' && red.scale === 2.75e-5 && red.offset === -0.2 && red.source === 'the GeoTIFF metadata' && red.band === 3 && tb.scale === 0.00341802 && iv.nodata === 0 && /negative reflectance counts as 0/.test(iv.negative_reflectance) && /before scale and offset/.test(iv.nodata_rule) && iv.views.ndvi === 'reflectance' && !iv.typed && !iv.earlier,
+      check(iv.summary === 'from reflectance (scale 0.0000275, offset -0.2, from the GeoTIFF metadata)' && red.scale === 2.75e-5 && red.offset === -0.2 && red.source === 'the GeoTIFF metadata' && red.band === 3 && tb.scale === 0.00341802 && iv.nodata === 0 && /in NDVI, NDRE and GNDVI a pixel with a negative reflectance in either band has no value; in NDWI and NBR a negative reflectance counts as 0/.test(iv.negative_reflectance) && !iv.water && /before scale and offset/.test(iv.nodata_rule) && iv.views.ndvi === 'reflectance' && !iv.typed && !iv.earlier,
         'with the numbers per band and their source, NoData, the rule for negative values and the formula: "' + iv.summary + '"');
       check(PROJECT.stretch.index && Math.abs(PROJECT.stretch.index.ndvi[0] - st.view.ndvi[0]) < 1e-12 && JSON.stringify(PROJECT.stretch.view) === '{}' && Array.isArray(PROJECT.stretch.band),
         'the index stretch is kept under "index" and "view" is left empty, so a copy of the app from before this version cannot draw the new numbers with the old formula');
@@ -640,7 +641,7 @@ const OLD = async (k) => {
       /* its project file, for the old project below */
       await step(p, 3); await W(p, 'PV.state.check.state === "done"'); await step(p, 5); await sleep(300);
       await p.click('#psave'); const pcf = await downloaded(/^points_s2_.*project\.json$/), pcPr = pcf ? JSON.parse(fs.readFileSync(DL + '/' + pcf, 'utf8')) : null;
-      check(!!pcPr && pcPr.index_values.summary === 'from reflectance (scale 0.0001, offset -0.1, from the product metadata)' && pcPr.raster.source.item === PCI.A.id && pcPr.raster.source.processing_baseline === '05.11' && pcPr.raster.source.bands.every((b) => b.scale_source === 'product metadata' && b.nodata === 0) && !/sig=|st=mock/.test(JSON.stringify(pcPr)),
+      check(!!pcPr && pcPr.index_values.summary === 'from reflectance (scale 0.0001, offset -0.1, from the product metadata); the provider\'s water mask could not be read' && pcPr.raster.source.water_mask.sha256 === null && pcPr.raster.source.item === PCI.A.id && pcPr.raster.source.processing_baseline === '05.11' && pcPr.raster.source.bands.every((b) => b.scale_source === 'product metadata' && b.nodata === 0) && !/sig=|st=mock/.test(JSON.stringify(pcPr)),
         'its project file names the item, the processing baseline, and scale, offset, NoData and their source per band, and holds no token: "' + (pcPr && pcPr.index_values.summary) + '"');
       fs.writeFileSync(DIR + '/page_copy_ndvi.bin', c6.buf);
       /* the GeoTIFF copy of the scene gives the same index image */

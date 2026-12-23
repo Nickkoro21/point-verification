@@ -39,6 +39,10 @@ fs.copyFileSync(DEMO + '/' + LABELS[0], DIR + '/files/' + LABELS[0]);
 
 (async () => {
   const browser = await puppeteer.launch({ executablePath: EDGE, headless: 'new', args: ['--allow-file-access-from-files'], defaultViewport: { width: 1366, height: 768 }, protocolTimeout: 600000, timeout: 180000 });
+  /* the download folder of the whole browser, set at launch on the browser itself. Set by a page it goes away with that page,
+     at a moment nobody waits for, and a file saved just then lands in the Downloads folder of the user */
+  const bs = await browser.target().createCDPSession();
+  await bs.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: (DIR + '/dl').replace(/\//g, '\\') });
   const errs = [], dialogs = [], refused = [];
   async function openPage(file) {
     const p = await browser.newPage();
@@ -47,8 +51,6 @@ fs.copyFileSync(DEMO + '/' + LABELS[0], DIR + '/files/' + LABELS[0]);
     p.on('dialog', (d) => { dialogs.push(d.type()); d.accept().catch(() => {}); });     // "Leave site?": the test answers Leave
     await p.setRequestInterception(true);
     p.on('request', (r) => { try { const u = r.url(); if (/^(file|data|blob|about):/.test(u)) return r.continue(); refused.push(u); return r.abort('blockedbyclient'); } catch (e) { /* page closed */ } });
-    const cdp = await p.createCDPSession();
-    await cdp.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: (DIR + '/dl').replace(/\//g, '\\') });   // set for every page: a closed page takes the setting with it
     await p.goto('file:///' + ROOT + '/' + file, { timeout: 120000 });
     await p.evaluate(() => { localStorage.setItem('pv1:basemap', 'none'); });
     return p;
@@ -323,9 +325,14 @@ fs.copyFileSync(DEMO + '/' + LABELS[0], DIR + '/files/' + LABELS[0]);
   /* ======================= 8. small things ======================= */
   console.log('8. a changed file is saved again, the title of a printed frame, a token request that hangs');
   p = await openPage('sample.html'); await clearAll(p);
-  const big = 'x'.repeat(60000);
+  const big = 'x'.repeat(60000), T8 = Date.now() - 1000;
   let r = await E(p, async (t) => { const one = await PV.save(null, [{ name: 'edges_changed.txt', text: t }]); const two = await PV.save(null, [{ name: 'edges_changed.txt', text: t.slice(0, 30011) + 'y' + t.slice(30012) }]); const three = await PV.save(null, [{ name: 'edges_changed.txt', text: t }]); return [one.saved.length, two.saved.length, three.saved.length, three.skipped.length]; }, big);
   check(JSON.stringify(r) === '[1,1,0,1]', 'a long file with one character changed is a new file and is saved at once; the unchanged one is "Already saved"');
+  /* five more, each saved at the moment another page closes: every file in the folder of the test */
+  for (let i = 0; i < 5; i++) { const q = await openPage('sample.html'); const gone = q.close(); await E(p, (j) => PV.save(null, [{ name: 'edges_closing_' + j + '.txt', text: 'x'.repeat(60000 + j) }]), i); await gone; }
+  const landed = () => fs.readdirSync(DIR + '/dl').filter((f) => /^edges_c.*\.txt$/.test(f) && fs.statSync(DIR + '/dl/' + f).size >= 60000 && fs.statSync(DIR + '/dl/' + f).mtimeMs >= T8);
+  for (let t = 0; t < 40 && landed().length < 6; t++) await sleep(250);
+  check(landed().length === 6, 'the ' + landed().length + ' files saved here are all in the folder of the test, also the five saved while another page closed: ' + landed().join(', '));
   r = await E(p, async () => {
     const f = document.createElement('iframe'); f.srcdoc = '<title>Old title</title><p>x</p>'; document.body.appendChild(f);
     await new Promise((res) => (f.onload = res));
@@ -352,7 +359,7 @@ fs.copyFileSync(DEMO + '/' + LABELS[0], DIR + '/files/' + LABELS[0]);
   check(!real.length, 'no page errors' + (real.length ? ': ' + real.slice(0, 4).join(' | ') : ''));
   check(refused.every((u) => /arcgisonline|openstreetmap|tile/.test(u)), 'no request leaves the computer except background map tiles, which the test refuses (' + refused.length + ' refused)');
   const home = (process.env.USERPROFILE || '').replace(/\\/g, '/') + '/Downloads';
-  const stray = fs.existsSync(home) ? fs.readdirSync(home).filter((f) => { try { return Date.now() - fs.statSync(home + '/' + f).mtimeMs < 20 * 60000 && /worldcover_2021_v200_lesvos_demo_sampl|edges_changed/.test(f); } catch (e) { return false; } }) : [];
+  const stray = fs.existsSync(home) ? fs.readdirSync(home).filter((f) => { try { return Date.now() - fs.statSync(home + '/' + f).mtimeMs < 20 * 60000 && /worldcover_2021_v200_lesvos_demo_sampl|edges_c(hanged|losing)/.test(f); } catch (e) { return false; } }) : [];
   check(!stray.length, 'nothing was saved to the Downloads folder of the user' + (stray.length ? ': ' + stray.join(', ') : ''));
   await browser.close();
   console.log(fails ? fails + ' of ' + n + ' FAILED' : 'ALL PASSED (' + n + ' checks)');

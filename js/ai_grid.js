@@ -88,7 +88,8 @@
   }
   /* the index views of the project at the point, as a person reads them in the headings of the views ('' without one) */
   function indexText(views, roles, vals, isND, R) {
-    return (views || []).map(PV.views.byKey).filter((V) => V && V.fn).map((V) => V.name.replace(/ \(.*\)$/, '') + ' ' + PV.views.valueText(V, vals, roles, isND, R)).join(', ');
+    const t = (views || []).map(PV.views.byKey).filter((V) => V && V.fn).map((V) => V.name.replace(/ \(.*\)$/, '') + ' ' + PV.views.valueText(V, vals, roles, isND, R));
+    return t.join(t.some((x) => x.includes(',')) ? '; ' : ', ');      // "NDVI water, no value; NDWI 0.31"
   }
 
   async function sha256b64(b64) {
