@@ -48,9 +48,9 @@ function handle(req) {
   if (req.method() === 'OPTIONS') return req.respond({ status: 204, headers: CORS_H, body: '' });
   const json = (o) => req.respond({ status: 200, headers: Object.assign({}, CORS_H, { 'content-type': 'application/json', 'request-id': 'req_test_' + (++calls) }), body: JSON.stringify(o) });
   if (!(req.headers().authorization || req.headers()['x-api-key'] || '').includes(KEY)) return req.respond({ status: 401, headers: CORS_H, body: '{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}' });
-  if (/\/v1\/models/.test(u)) return json({ data: ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'].map((id) => ({ id, type: 'model' })), has_more: false });
+  if (/\/v1\/models/.test(u)) return json({ data: ['claude-sonnet-5-6', 'claude-opus-5-6', 'claude-haiku-5-5'].map((id) => ({ id, type: 'model' })), has_more: false });
   if (/count_tokens/.test(u)) return json({ input_tokens: 1904 });
-  return json({ id: 'msg_test', type: 'message', role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'text', text: JSON.stringify({ label: CLASS0, confidence: 'high', reason: 'Test answer from the mock.' }) }], stop_reason: 'end_turn', stop_details: null,
+  return json({ id: 'msg_test', type: 'message', role: 'assistant', model: 'claude-sonnet-5-6', content: [{ type: 'text', text: JSON.stringify({ label: CLASS0, confidence: 'high', reason: 'Test answer from the mock.' }) }], stop_reason: 'end_turn', stop_details: null,
     usage: { input_tokens: 2512, output_tokens: 70, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, output_tokens_details: { thinking_tokens: 0 } } });
 }
 

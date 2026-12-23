@@ -143,10 +143,10 @@
     };
     return body;
   }
-  /* the answer: the first text block, parsed; the label matched to the class list without regard to case */
+  /* the answer: the last text block (an earlier one can hold unfinished JSON), parsed; the label matched to the class list without regard to case */
   function readAnswer(json, names) {
-    const blk = ((json && json.content) || []).find((c) => c.type === 'text');
-    if (!blk) return null;
+    const blk = ((json && json.content) || []).filter((c) => c.type === 'text').pop();
+    if (!blk || json.stop_reason === 'schema_enforcement_failed') return null;      // the answer did not fit the schema: asked once more
     let o; try { o = JSON.parse(blk.text); } catch (e) { const m = /\{[\s\S]*\}/.exec(blk.text); try { o = m ? JSON.parse(m[0]) : null; } catch (e2) { o = null; } }
     if (!o || typeof o.label !== 'string') return null;
     const label = names.find((n) => n.toLowerCase() === o.label.trim().toLowerCase());
