@@ -228,12 +228,12 @@ const OLD = async (k) => {
     await step(p, 5); await W(p, 'PV.state.stretchState === "done" && !!PV.state.stretch'); await sleep(300);
     for (let k = 0; k < 3 && await E(p, 'PV.state.interp') !== id; k++) { await p.$eval('#iid', (e) => { e.value = ''; }); await p.type('#iid', id); await sleep(250); }
     await W(p, '!document.getElementById("startBtn").disabled', 60000).catch(async (e) => { console.log('         not ready: ' + JSON.stringify(await E(p, () => [...document.querySelectorAll('#checkList .ck.fail, #checkList .ck.pend')].map((c) => c.innerText.replace(/\s+/g, ' '))))); throw e; });
-    await p.click('#startBtn'); await W(p, 'document.querySelector("#s-label.on") && document.querySelectorAll("#rows canvas").length && !document.querySelector("#rows .ld")', 60000); await sleep(500);
+    await p.click('#startBtn'); await W(p, 'document.querySelector("#s-label.on") && document.querySelectorAll("#rows canvas").length && !document.querySelector("#rows .chip:not(.ref) .ld")', 60000); await sleep(500);
   }
   /* show one point of the labelling screen by its id */
   async function show(p, id) {
     await E(p, (i) => { const S = PV.state; S.I = S.order.indexOf(i); PV._test.showPoint(); }, id);
-    await W(p, 'document.querySelectorAll("#rows canvas").length && !document.querySelector("#rows .ld")', 60000); await sleep(350);
+    await W(p, 'document.querySelectorAll("#rows canvas").length && !document.querySelector("#rows .chip:not(.ref) .ld")', 60000); await sleep(350);
   }
   const heading = (p, k) => E(p, (k) => { const el = document.querySelector('[data-val="' + k + '"]'); return el ? { text: el.innerText.replace(/\s+/g, ' ').trim(), title: el.title || '', note: ((el.closest('.mlab').querySelector('.noval') || {}).innerText || '').trim() } : null; }, k);
   const atPoint = (p) => E(p, () => document.getElementById('vals').innerText.replace(/\s+/g, ' '));
@@ -564,7 +564,7 @@ const OLD = async (k) => {
           await usePoints(p, PTS); await step(p, 5); await sleep(300);
           for (let k = 0; k < 3 && await E(p, 'PV.state.interp') !== 'refl-01'; k++) { await p.$eval('#iid', (e) => { e.value = ''; }); await p.type('#iid', 'refl-01'); await sleep(250); }
           await W(p, '!document.getElementById("startBtn").disabled', 60000);
-          await p.click('#startBtn'); await W(p, 'document.querySelector("#s-label.on") && document.querySelectorAll("#rows canvas").length && !document.querySelector("#rows .ld")', 60000); await sleep(500);
+          await p.click('#startBtn'); await W(p, 'document.querySelector("#s-label.on") && document.querySelectorAll("#rows canvas").length && !document.querySelector("#rows .chip:not(.ref) .ld")', 60000); await sleep(500);
           await show(p, 'M_usgs');
           const h = await heading(p, 'ndvi'), nl = await E(p, 'Object.keys(PV.state.labels).length'), rec = JSON.parse(await E(p, 'PV._test.recordJson()'));
           check(h.text === '0.594' && nl === 3 && rec.project.index_values.earlier && rec.project.index_values.earlier.version === '0.4.8' && rec.project.index_values.earlier.labels_before === true && rec.project.stretch.index,

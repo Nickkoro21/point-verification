@@ -145,7 +145,7 @@ const WORK = () => { const o = {}; for (let i = 0; i < localStorage.length; i++)
   const shot = (p, n) => p.screenshot({ path: DIR + '/' + n + '.png' });
   const txt = (p, sel) => E(p, (s) => { const e = document.querySelector(s); return e ? e.innerText.replace(/\s+/g, ' ').trim() : ''; }, sel);
   const step = async (p, i) => { await p.click('[data-step="' + i + '"]'); await sleep(300); };
-  const LABELLING = 'document.querySelector("#s-label.on") && document.querySelectorAll("#rows canvas").length && !document.querySelector("#rows .ld")';
+  const LABELLING = 'document.querySelector("#s-label.on") && document.querySelectorAll("#rows canvas").length && !document.querySelector("#rows .chip:not(.ref) .ld")';
   const label = async (p, k) => { await p.keyboard.press(k); await sleep(100); await p.keyboard.press('h'); await sleep(100); await p.keyboard.press('Enter'); await sleep(200); await W(p, LABELLING); };
   const joined = (p) => W(p, 'document.querySelector("#s-join.on") && !!document.querySelector(".jok")');
   const toastOn = (p) => E(p, 'document.getElementById("toast").classList.contains("on")');
@@ -250,7 +250,9 @@ const WORK = () => { const o = {}; for (let i = 0; i < localStorage.length; i++)
     check(l.pos === 'Point 1 of 24' && l.int === 'interp-07', 'labelling opens by itself when the image is ready: ' + l.pos + ', ' + l.int);
     check(l.sha === c.sha && l.psha === sha(INT) && JSON.stringify(l.views) === JSON.stringify(c.views) && JSON.stringify(l.order) === JSON.stringify(c.order), 'the same pixels (SHA-256), the same points file, views and order as the coordinator');
     check(/Bare ground <5 % cover/.test(l.guide || ''), 'a class description with "<" is shown as text');
-    check(net.log.length > 0 && net.log.every((u) => u.split(' ')[1].startsWith(HOST)) && !net.log.some((u) => /share=/.test(u)), 'the only requests are the reads of the image bands (' + net.log.length + ')');
+    const urls = net.log.map((u) => u.split(' ')[1]), esri = urls.filter((u) => /^https:\/\/[a-z]+\.arcgisonline\.com\//.test(u)), bands = urls.filter((u) => u.startsWith(HOST));     // the column is on from the start for an image of the catalogue
+    check(bands.length > 0 && bands.length + esri.length === urls.length && !urls.some((u) => /share=/.test(u)), 'the only requests are the reads of the image bands (' + bands.length + ') and of Esri World Imagery (' + esri.length + ')');
+    check(await E(A, 'PV.state.esri') === true && /The column Esri World Imagery needs the internet and sends the place of each point to Esri\./.test(j0), 'and the first screen says, before the start, that the place of each point goes to Esri');
     await label(p, '1'); await label(p, '2'); await label(p, '3');
     const url = await E(p, 'location.hash');
     check(url === '#label', 'the address no longer holds the project (' + url + ')');

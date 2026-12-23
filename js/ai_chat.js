@@ -169,8 +169,8 @@
     busy = c; stopped = false; abort = new AbortController(); refresh();
     const mine = ++runs, over = () => mine !== runs;                             // the page was left (pagehide): this turn does and stores nothing more
     const takeBack = () => { if (!q) return; c.messages.length = q.start; c.lastState = q.state; if ($('acIn') && cur() === c && !$('acIn').value) $('acIn').value = q.text; };
-    const end = (t, first) => { queued = false; if (first) takeBack(); say(c, { k: 'err', t }); };
-    const left = (first) => { queued = false; if (first) takeBack(); say(c, { k: 'note', t: 'Stopped: you moved to another part of the app.' }); };
+    const end = (t, first) => { unqueue(); if (first) takeBack(); say(c, { k: 'err', t }); };
+    const left = (first) => { unqueue(); if (first) takeBack(); say(c, { k: 'note', t: 'Stopped: you moved to another part of the app.' }); };
     let again = false;
     try {
       for (let round = 0; round < MAX_ROUNDS; round++) {
@@ -242,7 +242,7 @@
         busy = null; abort = null;
         closeCards(c); save(c);
         paint(); refresh();
-        if (queued) { queued = false; hint(''); if (!stopped && cur() === c && $('acIn') && $('acIn').value.trim()) setTimeout(() => ask($('acIn').value), 0); }
+        if (queued) { unqueue(); if (!stopped && cur() === c && $('acIn') && $('acIn').value.trim()) setTimeout(() => ask($('acIn').value), 0); }
       }
     }
   }
@@ -384,7 +384,7 @@
       '<div class="acline muted"><span id="acCost"></span><button class="lnk" type="button" id="acChange" aria-expanded="false" aria-controls="aiMore">Change</button></div>';
     $('acSend').onclick = () => (busy ? stop() : ask($('acIn').value));
     $('acIn').onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (busy) later(); else ask($('acIn').value); } };
-    $('acIn').oninput = () => { if (queued) { queued = false; hint(''); } };                // still being written: Enter again
+    $('acIn').oninput = unqueue;                // still being written: Enter again
     $('acWhy').onclick = () => { redSeen = red().join('|'); ask('What blocks this step, and how do I fix it?'); };
     paint(); refresh();
   }
@@ -393,6 +393,7 @@
     if (!$('acIn').value.trim()) return;
     queued = true; hint(busy.log.some((e) => e.k === 'card' && e.state === 'open') ? 'Answer the card first. Your text is sent after that.' : 'Your text is sent when this answer is done.');
   }
+  function unqueue() { if (queued) { queued = false; hint(''); } }
   /* the red lines of the Checks column, as the page shows them */
   const red = () => Array.from(document.querySelectorAll('main .screen.on aside.checks .ck.fail .t > b')).map((b) => b.textContent);
   function refresh() {

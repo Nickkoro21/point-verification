@@ -93,6 +93,8 @@ const C = T.counter(), check = C.check;
     check((await asked()).slice(-1)[0] === 'Again.' && await box() === 'Do not send', 'after Stop it stays in the box');
     m.plan.length = 0; let free; m.plan.push({ blocks: [text('One.')], hold: new Promise((k) => { free = k; }) }); await T.ask(p, 'Slow one.', false); await type('Half a'); await p.type('#acIn', ' sentence'); free(); await sleep(600); await W(p, '!PV.aiChat.busy()');
     check((await asked()).slice(-1)[0] === 'Slow one.' && await box() === 'Half a sentence' && await hint() === '', 'text that is still being edited is not sent by itself');
+    m.plan.length = 0; m.plan.push({ status: 400, error: { type: 'error', error: { type: 'invalid_request_error', message: 'A made-up error' } }, hold: new Promise((k) => { free = k; }) }); const n0 = (await asked()).length; await T.ask(p, 'One that fails.', false); await type('Wait for it'); free(); await sleep(600); await W(p, '!PV.aiChat.busy()'); await sleep(300);
+    check((await asked()).length === n0 + 1 && await box() === 'Wait for it' && await hint() === '', 'after an error it stays in the box, and the line goes');
   });
 
   await part('7. folded steps and lists', async () => {

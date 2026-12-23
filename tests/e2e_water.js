@@ -139,7 +139,7 @@ const GRID = () => { const R = PV.state.R; return { origin: [R.origin[0], R.orig
   const stretchReady = (p) => W(p, 'PV.state.stretchState === "done" && !!PV.state.stretch', 60000);
   async function show(p, id) {
     await E(p, (i) => { const S = PV.state; S.I = S.order.indexOf(i); PV._test.showPoint(); }, id);
-    await W(p, 'document.querySelectorAll("#rows canvas").length && !document.querySelector("#rows .ld")', 60000); await sleep(350);
+    await W(p, 'document.querySelectorAll("#rows canvas").length && !document.querySelector("#rows .chip:not(.ref) .ld")', 60000); await sleep(350);
   }
   const heading = (p, k) => E(p, (k) => { const el = document.querySelector('[data-val="' + k + '"]'), nv = el && el.closest('.mlab').querySelector('.noval'); return el ? { text: el.innerText.replace(/\s+/g, ' ').trim(), title: el.title || '', note: ((nv || {}).innerText || '').trim(), ntitle: (nv || {}).title || '', help: (el.closest('.mlab').querySelector('[data-help]') || { dataset: {} }).dataset.helpMore || '' } : null; }, k);
   async function usePoints(p, file) { await step(p, 2); await (await p.$('#pfile')).uploadFile(file); await W(p, 'PV.state.built && PV.state.crsConfirmed'); await sleep(300); }
@@ -148,7 +148,7 @@ const GRID = () => { const R = PV.state.R; return { origin: [R.origin[0], R.orig
     await step(p, 5); await stretchReady(p); await sleep(200);
     for (let k = 0; k < 3 && await E(p, 'PV.state.interp') !== id; k++) { await p.$eval('#iid', (e) => { e.value = ''; }); await p.type('#iid', id); await sleep(250); }
     await W(p, '!document.getElementById("startBtn").disabled', 60000);
-    await p.click('#startBtn'); await W(p, 'document.querySelector("#s-label.on") && document.querySelectorAll("#rows canvas").length && !document.querySelector("#rows .ld")', 60000); await sleep(500);
+    await p.click('#startBtn'); await W(p, 'document.querySelector("#s-label.on") && document.querySelectorAll("#rows canvas").length && !document.querySelector("#rows .chip:not(.ref) .ld")', 60000); await sleep(500);
   }
   async function interpreter(file) { const p = await open('index.html'); await (await p.$('#projFile')).uploadFile(file); await W(p, 'document.getElementById("s-setup").classList.contains("on")'); await sleep(300); return p; }
   const sent = (pr) => Object.assign({}, pr, { made_by: Object.assign({}, pr.made_by, { browser: 'f0f0f0f0f0f0f0f0' }) });
@@ -222,7 +222,7 @@ const GRID = () => { const R = PV.state.R; return { origin: [R.origin[0], R.orig
       const v = PV._ai.view(), S = PV.state, T = PV.aiInterp._test, L = PV.aiGrid.layout(v.views.length, v.mags.length, 'standard'), out = { diff: 0, seen: 0, idx: {} };
       for (const id of ['P_sea', 'P_lake', 'P_below', 'P_land1']) {
         const q = S.byId.get(id); S.I = S.order.indexOf(id); PV._test.showPoint();
-        for (let t = 0; t < 100 && (document.querySelector('#rows .ld') || !document.querySelector('#rows canvas')); t++) await new Promise((r) => setTimeout(r, 50));
+        for (let t = 0; t < 100 && (document.querySelector('#rows .chip:not(.ref) .ld') || !document.querySelector('#rows canvas')); t++) await new Promise((r) => setTimeout(r, 50));
         await new Promise((r) => setTimeout(r, 200));
         const gr = await PV.aiGrid.build({ R: v.R, q, views: v.views, mags: v.mags, chipPx: v.chipPx, roles: v.roles, stretch: v.stretch, isND: v.isND, units: v.units, size: 'standard' });
         const im = new Image(); im.src = 'data:image/png;base64,' + gr.b64; await im.decode();

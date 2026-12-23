@@ -206,7 +206,7 @@ async function handle(req) {
     check(await E(p, () => /Here: DSM minus DTM of GEM-15/.test(document.getElementById('pvHelp').innerText)), 'and step 5 shows it'); await p.keyboard.press('Escape');
     await step(p, 3); await W(p, 'PV.state.check.state === "done"'); await step(p, 5); await W(p, 'PV.state.stretchState === "done"');
     await p.type('#iid', 'elev-01'); await W(p, '!document.getElementById("startBtn").disabled'); await p.click('#startBtn');
-    await W(p, 'document.querySelector("#s-label.on") && document.querySelectorAll("#rows canvas").length && !document.querySelector("#rows .ld")'); await sleep(300);
+    await W(p, 'document.querySelector("#s-label.on") && document.querySelectorAll("#rows canvas").length && !document.querySelector("#rows .chip:not(.ref) .ld")'); await sleep(300);
     const at = await E(p, () => { const S = PV.state, v = S.byId.get(S.order[S.I]).vals; return { line: document.getElementById('vals').innerText.replace(/\s+/g, ' '), ai: PV.aiGrid.valuesText(S.roles, v, (x) => PV.raster.isND(S.R, x), S.R) }; });
     check(/DSM \S+ ?DTM \S+ ?nDSM \S+/.test(at.line) && /, DSM \S+, DTM \S+, nDSM \S+$/.test(at.ai), 'at the point: "' + at.line.slice(-60) + '"; the AI interpreter reads "' + at.ai.slice(-50) + '"');
     await shot(p, '3_labelling');
