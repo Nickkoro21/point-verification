@@ -13,7 +13,7 @@
 
   /* ---------------- state ---------------- */
   const blank = () => ({ requests: 0, retries: 0, tokens: { input: 0, output: 0, thinking: 0, cache_read: 0, cache_write: 0 }, cost_usd: 0, served_models: [], started_utc: null, finished_utc: null, model: '', effort: '' });
-  const J = { open: false, key: '', adj: '', decisions: {}, second: {}, stats: blank(), project: null, projFrom: '', projName: '', R: null, fileErr: '', loading: false, imgs: {}, imgBusy: false, P: null, run: null };
+  const J = { open: false, key: '', adj: '', decisions: {}, second: {}, stats: blank(), project: null, projFrom: '', projName: '', R: null, fileErr: '', loading: false, imgs: {}, pics: {}, imgBusy: false, P: null, run: null };
   const listeners = [];
   const changed = () => listeners.forEach((fn) => { try { fn(); } catch (e) { console.error(e); } });
 
@@ -40,7 +40,7 @@
     checkLater();                                          // a raster opened before the project record of step 2: check it now
     const k = interpreters().length >= 2 ? 'pv1:adj:' + interpreters().map((L) => L.sha256.slice(0, 12)).sort().join('-') : '';
     if (k === J.key) return;
-    J.key = k; J.decisions = {}; J.second = {}; J.stats = blank(); J.imgs = {}; J.P = null; J.run = null;
+    J.key = k; J.decisions = {}; J.second = {}; J.stats = blank(); J.imgs = {}; J.pics = {}; J.P = null; J.run = null;
     if (!k) return;
     try {
       const o = JSON.parse(localStorage.getItem(k) || 'null');
@@ -80,10 +80,10 @@
           const o = JSON.parse(await f.text());
           const pr = o && o.kind === 'point-verification-project' ? o : o && o.kind === 'point-verification-record' && o.project ? o.project : null;
           if (!pr || !pr.raster || !pr.views || !pr.stretch) throw new Error('this is not a Point Verification project file');
-          J.project = pr; J.projFrom = f.name; J.imgs = {}; J.P = null;
+          J.project = pr; J.projFrom = f.name; J.imgs = {}; J.pics = {}; J.P = null;
         } else if (/\.tiff?$/i.test(f.name)) {
           J.loading = true; render();
-          J.R = await PV.raster.open(f); J.imgs = {}; J.P = null;
+          J.R = await PV.raster.open(f); J.imgs = {}; J.pics = {}; J.P = null;
         } else throw new Error('use the project file (.json) or the raster (.tif)');
       } catch (e) { J.fileErr = f.name + ': ' + ((e && e.message) || e).replace(/\.$/, '') + '.'; }
       J.loading = false;
@@ -97,7 +97,7 @@
     use: async (file, out, R0) => {
       const R = await PV.raster.open(file);
       if (J.R !== R0 || R.fingerprint !== R0.fingerprint) return false;
-      R.builtFrom = R0.name; R.builtSaved = out.saved || ''; J.R = R; J.imgs = {}; J.P = null; J.fileErr = '';
+      R.builtFrom = R0.name; R.builtSaved = out.saved || ''; J.R = R; J.imgs = {}; J.pics = {}; J.P = null; J.fileErr = '';
       await verify();
       render(); changed();
       if (ready()) buildImages();
@@ -121,7 +121,7 @@
       }
       if (J.fileErr && fromCatalogue() && J.R && !J.R.virtual && !(J.R.contentSha && J.R.contentSha === pr.raster.content_sha256)) J.R = null;   // keeps "Load the project image" in view
       if (!J.fileErr && J.R) await waterCheck(pr);
-      if (!J.fileErr && J.R) { await indexStretch(pr); J.okR = J.R; J.okPr = pr; J.imgs = {}; J.P = null; }
+      if (!J.fileErr && J.R) { await indexStretch(pr); J.okR = J.R; J.okPr = pr; J.imgs = {}; J.pics = {}; J.P = null; }
     } finally { J.verifying = false; J.loading = false; J.loadMsg = ''; }
   }
   /* the water masks of the record (js/water.js): the second look shows the same black pixels, or says why it cannot */
@@ -157,7 +157,7 @@
     const c = pr.raster.composite;
     if (!PV.composite.isBase(J.R, c)) { J.fileErr = 'This is not the raster of the project. Open ' + c.base.name + '.'; return; }
     J.loading = true; J.loadMsg = 'Adding the satellite bands of the project…'; render();
-    try { J.R = await PV.composite.rebuild(J.R, c, { again: 'open the raster again', onProgress: (m) => { J.loadMsg = m; const el = $('rsLoadMsg'); if (el) el.textContent = m; } }); J.imgs = {}; J.P = null; }
+    try { J.R = await PV.composite.rebuild(J.R, c, { again: 'open the raster again', onProgress: (m) => { J.loadMsg = m; const el = $('rsLoadMsg'); if (el) el.textContent = m; } }); J.imgs = {}; J.pics = {}; J.P = null; }
     catch (e) { J.fileErr = String((e && e.userMsg) || (e && e.message) || e); J.R = null; }
     J.loading = false; J.loadMsg = '';
   }
@@ -173,7 +173,7 @@
     try {
       const R = await PV.vraster.build(pr.raster.source, { onProgress: prog });
       if (pr.raster.content_sha256 && R.contentSha !== pr.raster.content_sha256) J.fileErr = 'The image read from the catalogue is not the project image (its pixels changed). Ask the coordinator for a GeoTIFF copy.';
-      else { J.R = R; J.imgs = {}; J.P = null; await waterCheck(pr); if (!J.fileErr) { await indexStretch(pr); J.okR = R; J.okPr = pr; } }
+      else { J.R = R; J.imgs = {}; J.pics = {}; J.P = null; await waterCheck(pr); if (!J.fileErr) { await indexStretch(pr); J.okR = R; J.okPr = pr; } }
     } catch (e) {
       J.fileErr = 'The project image could not be loaded: ' + String((e && e.userMsg) || (e && e.message) || e).replace(/\.$/, '') + '. Check your connection, or ask the coordinator for a GeoTIFF copy.';
       if (PV.vraster._opened) PV.vraster._opened.clear();
@@ -208,10 +208,30 @@
     const g = await PV.aiGrid.build({ R: v.R, q, views: v.views, mags: v.mags, chipPx: v.chipPx, roles: v.roles, stretch: v.stretch, isND: v.isND, units: v.units, size });
     return (J.imgs[p.id] = { size, b64: g.b64, w: g.w, h: g.h, vals: PV.aiGrid.valuesText(v.roles, q.vals, v.isND, v.R), idx: PV.aiGrid.indexText(v.views, v.roles, q.vals, v.isND, v.R), nodata: PV.raster.pixelIsNoData(J.R, q.vals) });
   }
+  /* the picture of a card: the same views and zoom levels as in image(), drawn for a person (js/ai_grid.js). esri: with the
+     row of Esri World Imagery, where the project shows it to its interpreters */
+  async function picture(p, esri) {
+    const have = J.pics[p.id]; if (have && (!esri || have.esri)) return have;
+    const v = view(), q = locate(p); if (!q) { J.imgs[p.id] = { size: AI().settings.image, out: true }; return (J.pics[p.id] = { out: true, esri: true }); }
+    const vals = await PV.raster.readPixel(J.R, q.col, q.row), pr = project();
+    const tr = esri ? PV.crs.transformer(pr.raster.crs || J.R.crs, PV.crs.fromEpsg(4326)) : null;
+    const g = await PV.aiGrid.build({ R: v.R, q, views: v.views, mags: v.mags, chipPx: v.chipPx, roles: v.roles, stretch: v.stretch, isND: v.isND, units: v.units, size: 'standard', person: { esri: tr } });
+    return (J.pics[p.id] = { b64: g.b64, esri: !!esri, nodata: PV.raster.pixelIsNoData(J.R, vals) });
+  }
+  const showsEsri = () => { const pr = project(); return !!(ready() && pr.esri_imagery && PV.refImagery && PV.refImagery.usable(J.R, pr.raster.crs || J.R.crs)); };
   async function buildImages() {
     if (J.imgBusy || !ready()) return;
     J.imgBusy = true;
-    try { for (const p of split().dis) { await image(p); if (J.open) paintCard(p.id); } }
+    try {
+      const pics = J.pics;
+      for (const p of split().dis) { await picture(p); if (J.open) paintCard(p.id); }
+      /* then the row of Esri, which can be slow or missing: only the picture changes, so a note being typed stays */
+      if (showsEsri()) for (const p of split().dis) {
+        if (!J.open || J.pics !== pics) break;
+        const g = await picture(p, true), im = $('rc-' + p.id) && $('rc-' + p.id).querySelector('.rsimg img');
+        if (im && g.b64) im.src = 'data:image/png;base64,' + g.b64;
+      }
+    }
     catch (e) { console.error(e); J.fileErr = 'Could not read the points from the raster: ' + ((e && e.message) || e); render(); }
     J.imgBusy = false;
   }
@@ -400,7 +420,7 @@
     const f = await files();
     await C().addLabelFiles([new File([f.labels], f.labelsName, { type: 'text/csv' })], { made: true });   // made here: the page keeps their text with the saved session
     close();
-    PV.toast('The decided labels are added as interpreter ' + adjId() + '.', 4000);
+    PV.toast('The decided labels are added as ' + adjId() + '.', 4000);
   }
   /* for the report: what was decided, by whom, and how often the decision matched the AI second look */
   function reportData() {
@@ -422,7 +442,9 @@
     const d = split().dis;
     if (!d.length) return '';
     const k = d.filter((p) => J.decisions[p.id]).length;
-    return '<div class="note adjline">Interpreters disagree on ' + plural(d.length, 'point') + '.' + (k ? ' ' + k + ' decided.' : '') + ' <button class="lnk" type="button" data-resolve>' + (k ? 'Continue resolving' : 'Resolve them') + '</button></div>';
+    /* counted as in the report: two different classes are a disagreement, a class against Unclear is a point without two class labels */
+    const n = d.filter((p) => Array.from(distinct(p)).filter((l) => l !== norm(UNCLEAR)).length > 1).length, un = d.length - n;
+    return '<div class="note adjline">Interpreters disagree on ' + plural(n, 'point') + (un ? '; ' + un + ' more ' + (un === 1 ? 'has' : 'have') + ' no two class labels' : '') + '.' + (k ? ' ' + k + ' decided.' : '') + ' <button class="lnk" type="button" data-resolve>' + (k ? 'Continue resolving' : 'Resolve them') + '</button></div>';
   }
   function ensureSection() {
     if ($('s-resolve')) return;
@@ -465,7 +487,7 @@
         : '<div class="drop" id="rsDrop"><label class="btn" for="rsFiles">' + (J.R ? 'Change the raster' : 'Open the raster') + '</label><input type="file" id="rsFiles" accept=".json,.tif,.tiff" multiple hidden>' +
           (J.R ? '<span class="fn">' + esc(J.R.name) + '</span>' : '<span class="muted">to see each point as the interpreters did (optional)</span>') + '</div>') +
       (J.R && !pr ? '<div class="note warn">Add a project record in step 2, or drop the project file here, to draw the points.</div>' : '') +
-      (pr && J.R && !J.fileErr ? '<div class="muted rsfrom">Views, zoom levels and stretch from ' + esc(J.projFrom) + '.' + esc(J.st && J.st.R === J.R && J.st.pr === pr ? J.st.note : '') + '</div>' : '') +
+      (pr && J.R && !J.fileErr ? '<div class="muted rsfrom">Views, zoom levels and stretch from ' + esc(J.projFrom) + '.' + esc(J.st && J.st.R === J.R && J.st.pr === pr ? J.st.note : '') + (showsEsri() ? ' Esri World Imagery, as in the project, sends the place of each point to Esri.' : '') + '</div>' : '') +
       (J.R && !J.loading && PV.overviews && PV.overviews.can(J.R) ? '<div class="muted" id="rsOvr">This raster has no overviews, so the wide views read more data. ' + PV.overviews.linkHtml('resolve', true) + '</div>' : '') +
       (J.loading ? '<div class="note" id="rsLoadMsg">' + esc(J.loadMsg || 'Reading the raster…') + '</div>' : '') + (J.fileErr ? '<div class="err" role="alert">' + esc(J.fileErr) + '</div>' : '') + '</div>';
     h += '<div id="rsProg"></div><div id="rsCards">' + d.map((p) => '<div class="rscard" id="rc-' + esc(p.id) + '"></div>').join('') + '</div>';
@@ -496,7 +518,7 @@
   function paintCard(id) {
     const el = $('rc-' + id); if (!el) return;
     const p = split().dis.find((x) => x.id === id); if (!p) return;
-    const img = J.imgs[id], sec = J.second[id], dec = J.decisions[id], cls = classList();
+    const img = J.pics[id], sec = J.second[id], dec = J.decisions[id], cls = classList();
     const running = !sec && J.run && J.run.inflight && J.run.inflight.has(id);
     let pic = '';
     if (ready()) pic = '<div class="rsimg">' + (img && img.b64 ? '<img alt="Views and zoom levels at point ' + esc(id) + '" src="data:image/png;base64,' + img.b64 + '">' + (img.nodata ? '<div class="note warn">NoData at this point.</div>' : '')

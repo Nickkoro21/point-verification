@@ -350,6 +350,9 @@
      (js/elevation.js) goes by its own name too, DSM or DTM, because the role DEM does not say which of the two it is */
   const bandLabel = (R, role, b) => (role === 'Other' || (role === 'DEM' && R && R.source && R.source.elevation) ? (R && R.names && String(R.names[b] || '').trim()) || 'Band ' + (b + 1) : role);
 
-  PV.views = { ROLES, VIEWS, MAX, DEFAULT_N, suggestRole, available, defaults, stretch, render, valueText, rangeText, bandOf, bandScales, shownValue, bandLabel, byKey: (k) => VIEWS.find((v) => v.k === k),
+  /* the name of a view on the page: the elevation view says what its band holds, DSM for the elevation added to a satellite image, as the values at the point do */
+  const viewName = (v, R, roles) => (v.k === 'dem' && bandOf(roles, 'DEM') >= 0 ? v.name.replace('DEM', bandLabel(R, 'DEM', bandOf(roles, 'DEM'))) : v.name);
+
+  PV.views = { viewName, ROLES, VIEWS, MAX, DEFAULT_N, suggestRole, available, defaults, stretch, render, valueText, rangeText, bandOf, bandScales, shownValue, bandLabel, byKey: (k) => VIEWS.find((v) => v.k === k),
     SRC, NO_VALUE, NEGATIVE_RULE, WATER_RULE, masksOf, waterLost, blackText, blackHelp, indexAt, indexHow, indexLines, howText, valuesKey, useTyped, typable, packed, record, stretchOut, stretchIn };
 })();

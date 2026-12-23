@@ -129,19 +129,58 @@
   }
 
   const readable = async (file) => { try { await file.slice(0, 8).arrayBuffer(); return true; } catch (e) { return false; } };
+
+  /* A file on a server, read by range requests: the client geotiff.js asks, and the first look at a file (probe). A web
+     filter on the user's computer can answer a range now and then with status 204 and no bytes, and the same request works
+     a little later. An answer without bytes, or one that is neither 200 nor 206 and no refusal (4xx), is asked for again
+     after a short pause, for at most 6 s; silent: the network still gave nothing. The requests that follow at once are then
+     not asked again, so that one band does not wait twice. */
+  const AGAIN_MS = [300, 700, 1500, 2500], AGAIN_MAX = 6000;
+  function remote(url) {
+    const pause = (ms, signal) => new Promise((ok, no) => {
+      const end = () => { clearTimeout(t); no(new DOMException('Stopped', 'AbortError')); }, t = setTimeout(() => { if (signal) signal.removeEventListener('abort', end); ok(); }, ms);
+      if (signal) { if (signal.aborted) end(); else signal.addEventListener('abort', end, { once: true }); }
+    });
+    const c = {
+      url, silent: false, tired: 0,
+      async request(o) {
+        const t0 = Date.now();
+        for (let k = 0; ; k++) {
+          const r = await fetch(c.url, { headers: o.headers, signal: o.signal });
+          /* 200 is the whole file: never read here, only its length is looked at */
+          const data = r.status === 206 ? await r.arrayBuffer() : null, empty = data ? !data.byteLength : r.status === 200 ? r.headers.get('content-length') === '0' : r.status < 400;
+          if (!empty && r.status < 500 && r.status !== 429) return { status: r.status, ok: r.ok, getHeader: (n) => r.headers.get(n), getData: async () => data || r.arrayBuffer() };
+          if (k >= AGAIN_MS.length || navigator.onLine === false || Date.now() < c.tired || Date.now() - t0 + AGAIN_MS[k] > AGAIN_MAX) {
+            c.silent = empty; c.tired = Date.now() + 1000;
+            return { status: empty ? 0 : r.status, ok: false, getHeader: () => null, getData: async () => new ArrayBuffer(0) };
+          }
+          await pause(AGAIN_MS[k], o.signal);
+        }
+      },
+      /* the status of a request for the first bytes; 0: no answer, or nothing in it (silent) */
+      async probe(signal) {
+        try { return (await c.request({ headers: { Range: 'bytes=0-1' }, signal })).status; }
+        catch (e) { if (e && e.name === 'AbortError') throw e; return 0; }
+      },
+      open: (signal) => GeoTIFF.fromCustomClient(c, { allowFullFile: false }, signal)
+    };
+    return c;
+  }
+  const NOTHING = 'The network of this computer returned nothing';
+
   async function open(source) {
     const isFile = typeof source !== 'string';
     if (isFile && !source.size) { const er = new Error(PV.EMPTY); er.notTiff = true; throw er; }   // see PV.emptyFile (js/util.js)
     /* a file that is not a TIFF fails here with a message of the library ("Invalid byte order value"); the pages say it plainly */
-    let tiff, img;
+    let tiff, img; const net = isFile ? null : remote(source);
     try {
-      tiff = isFile ? await GeoTIFF.fromBlob(source) : await GeoTIFF.fromUrl(source, { allowFullFile: false });
+      tiff = isFile ? await GeoTIFF.fromBlob(source) : await net.open();
       img = await tiff.getImage(0);
     } catch (e) {
       /* a file the browser can no longer read is not "not a GeoTIFF": a file that was just saved is often touched once
          more by other software, and the browser then refuses the copy it was handed. Choosing it again reads it. */
       if (isFile && !(await readable(source))) { const er = new Error(PV.UNREADABLE); er.unreadable = true; throw er; }
-      const err = new Error(isFile ? 'This is not a GeoTIFF. Use a .tif or .tiff file.' : 'This address does not give a GeoTIFF the page can read (' + ((e && e.message) || e) + '). It needs a .tif or .tiff file on a server that allows range requests and CORS.');
+      const err = new Error(isFile ? 'This is not a GeoTIFF. Use a .tif or .tiff file.' : net.silent ? NOTHING + ' for this address. Try again in a minute.' : 'This address does not give a GeoTIFF the page can read (' + ((e && e.message) || e) + '). It needs a .tif or .tiff file on a server that allows range requests and CORS.');
       err.notTiff = true; throw err;
     }
     const fd = img.fileDirectory;
@@ -294,5 +333,5 @@
   /* the same command for the file that is open, its name in quotes (a name with spaces works in every shell) */
   const ovrCmd = (kind, name) => (name ? OVR_CMD[kind].replace(/ \S+\.tif$/, ' "' + String(name).replace(/"/g, '') + '"') : OVR_CMD[kind]);
 
-  PV.raster = { open, toPixel, readPixel, pixelIsNoData, readChip, sampleImage, isND, nodataText, canCoarse, coarseLevel, originOf, isPoint, OVR_CMD, ovrCmd };
+  PV.raster = { open, remote, NOTHING, toPixel, readPixel, pixelIsNoData, readChip, sampleImage, isND, nodataText, canCoarse, coarseLevel, originOf, isPoint, OVR_CMD, ovrCmd };
 })();

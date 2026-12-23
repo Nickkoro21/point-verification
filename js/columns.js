@@ -23,11 +23,12 @@
   const read = (pr) => ({ viewsOpen: !!(pr && pr.view_choice === 'interpreter'), esri: !!(pr && pr.esri_imagery), esriTouched: !!pr });
   /* another image was opened: the column as it starts with it, where nobody has chosen yet and one of the places is free */
   function startRef(S) { if (!S.esriTouched) S.esri = !!(S.R && S.R.source) && S.views.length < PV.views.MAX && RI().usable(S.R, S.rasterCrs); }
+  const ESRI_NOTE = 'The column Esri World Imagery needs the internet and sends the place of each point to Esri.';      // before the start, for an interpreter
   /* step 5, under the list of the views */
   function setupHtml(S) {
     const hb = (id) => (PV.help ? PV.help.btn(id) : ''), can = RI() && RI().usable(S.R, S.rasterCrs);
     return '<div class="vmore"><label class="tog"><input type="checkbox" id="vopen"' + (S.viewsOpen ? ' checked' : '') + '> Interpreters may change the views' + hb('views.open') + '</label>' +
-      (can ? '<label class="tog"><input type="checkbox" id="vesri"' + (S.esri ? ' checked' : '') + '> Extra column: Esri World Imagery' + hb('views.esri') + '</label>' : '') + '</div>';
+      (can ? '<label class="tog"><input type="checkbox" id="vesri"' + (S.esri ? ' checked' : '') + '> Extra column: Esri World Imagery' + hb('views.esri') + ' <span class="muted">sends the places of the points to Esri</span></label>' : '') + '</div>';
   }
   function wireSetup(S, changed) {
     const a = document.getElementById('vopen'), b = document.getElementById('vesri');
@@ -112,11 +113,13 @@
     if (e === 'not shown') out.esri = { shown: false }; else if (e && !/^not given/.test(e)) out.esri = { shown: true, dates: e.split(/\s+/).filter((x) => /^\d{4}-\d{2}-\d{2}$/.test(x)), levels: {} };
     return out;
   }
+  /* the same views in another order are no change: a label lists them in the order of the app, a project in its own */
+  const sameViews = (a, b) => a.length === b.length && a.every((k) => b.includes(k));
   function record(S) {
     const out = {}, ids = Object.keys(S.labels || {}).sort(), later = '; the project no longer has this choice, it was on when these labels were made';
     if (hasViews(S)) {
       const per = {};
-      if (!isAI(S)) ids.forEach((id) => { const v = S.labels[id].views; if (v && v.join() !== S.views.join()) per[id] = v; });
+      if (!isAI(S)) ids.forEach((id) => { const v = S.labels[id].views; if (v && !sameViews(v, S.views)) per[id] = v; });
       out.views_seen = { project: S.views.slice(), note: isAI(S) ? 'the AI interpreter gets the views of the project' : 'every point opens with the views of the project; listed here are the points where the interpreter had other views on screen before the label was saved' + (S.viewsOpen ? '' : later), points_changed: Object.keys(per).length, per_point: per };
     }
     if (hasRef(S)) {
@@ -129,5 +132,5 @@
     return out;
   }
 
-  PV.columns = { refOn, startRef, maxViews, config, read, setupHtml, wireSetup, start, changed, canAdd, pick, plus, leaveList, choose, sawViews, sawRef, labelFields, csvHead, csvCells, fromCsv, record, isAI };
+  PV.columns = { ESRI_NOTE, refOn, startRef, maxViews, config, read, setupHtml, wireSetup, start, changed, canAdd, pick, plus, leaveList, choose, sawViews, sawRef, labelFields, csvHead, csvCells, fromCsv, record, sameViews, isAI };
 })();

@@ -228,6 +228,66 @@ fs.mkdirSync(DIR, { recursive: true });
   const left = await E(i, 'Object.keys(localStorage).filter(k=>k.startsWith("pv1:")).sort().join(",")');
   check(await E(i, 'document.getElementById("resume").innerHTML') === '' && left.split(',').every((k) => /^pv1:(guide:|basemap$|aiset$|aiOut$|adj:|aitrace:judge:)/.test(k)) && left.includes('pv1:guide:label:collapsed') && left.includes('pv1:adj:aaaa-bbbb') && left.includes('pv1:aiset') && !left.includes('pv1:ai:'), 'Delete all: no card, no list; only the page preferences, the AI settings and the decisions of compare.html stay (' + left + ')');
 
+  /* ---------- 9. the path of an interpreter with a project file: which file is needed, and nothing typed is lost ---------- */
+  const cq = await browser.createBrowserContext(); q = await openPage(cq); const txt = (s) => E(q, '(document.querySelector(' + JSON.stringify(s) + ')||{innerText:""}).innerText');
+  const cks = () => E(q, '[...document.querySelectorAll(".ck")].map((e) => e.innerText.replace(/\\n/g, " ")).join(" | ")');
+  await (await q.$('#projFile')).uploadFile(CLS); await sleep(200);
+  check(/ends in _project\.json/.test(await txt('#projErr')), 'another JSON as the project file: ' + await txt('#projErr'));
+  await (await q.$('#projFile')).uploadFile(DIR + '/resume_project.json'); await W(q, 'document.querySelector("#s-setup.on")');
+  check(/Open landsat9_c2l2_lesvos_demo\.tif, the image of this project/.test(await txt('#stepBody .sub')) && !/overviews|CORS/.test(await txt('#stepBody .gbox')), 'step 1 names the image to open, and its help is for an interpreter');
+  await (await q.$('#rfile')).uploadFile(DEMO + '/sentinel2_l2a_lesvos_demo.tif'); await W(q, 'PV.state.R'); await sleep(200);
+  check(/Not the project raster [^|]*This project needs landsat9_c2l2_lesvos_demo\.tif/.test(await cks()), 'the wrong raster: the check names the right one');
+  await step(q, 2);
+  check(/Open points_demo_latlon\.csv, the points file of this project/.test(await txt('#stepBody .sub')) && !/Shapefile/.test(await txt('#stepBody .gbox')), 'step 3 names the points file to open');
+  fs.writeFileSync(DIR + '/other_points.csv', 'name,lat,lon\r\nA,39.13,26.51\r\nB,39.12,26.53\r\nC,39.11,26.52\r\n');
+  await (await q.$('#pfile')).uploadFile(DIR + '/other_points.csv'); await W(q, 'PV.state.built'); await sleep(200);
+  const wp = await cks(), wb = await txt('#stepBody');
+  check(/Not the project points file This project needs points_demo_latlon\.csv\. Open it in step 3\./.test(wp) && !/not unique|another id field/.test(wp) && !/undefined/.test(wp + wb), 'the wrong points file: the check names the right one, and neither "undefined" nor another id field is spoken of');
+  await (await q.$('#pfile')).uploadFile(PTS); await W(q, 'PV.state.P.name === "points_demo_latlon.csv"');
+  await step(q, 0); await (await q.$('#rfile')).uploadFile(RAS); await W(q, 'PV.state.R.name === "landsat9_c2l2_lesvos_demo.tif"');
+  await step(q, 3); await W(q, 'PV.state.check.state==="done"');
+  await E(q, 'PV.state.esri = true'); await step(q, 5);
+  check(/sends the place of each point to Esri/.test(await txt('#esriNote')) && await E(q, 'document.getElementById("esriNote").nextElementSibling.classList.contains("foot")'), 'with the Esri column on, the sentence about Esri stands above Start');
+  await E(q, 'PV.state.esri = false'); await step(q, 4); await step(q, 5);
+  check(await E(q, '!document.getElementById("esriNote")'), 'and not without the column');
+  await q.type('#iid', 'interp-05'); await W(q, 'PV.state.stretchState==="done"'); await q.click('#startBtn'); await chipsReady(q);
+  const rail = () => E(q, '({pos:document.getElementById("lpos").textContent, note:document.getElementById("lnote").value, sel:[...document.querySelectorAll("#lcls .sel, #lconf .sel")].map((b)=>b.dataset.l||b.dataset.c).join(" "), ask:document.getElementById("lconfirm").classList.contains("on"), st:document.getElementById("lstatus").textContent, n:Object.keys(PV.state.labels).length, toast:document.getElementById("toast").textContent})');
+  const off = () => E(q, 'document.getElementById("toast").textContent = ""');
+  /* a note alone, with the mouse */
+  await q.type('#lnote', 'near a road'); await q.click('#lnext'); await chipsReady(q);
+  const d1 = await rail(); await q.click('#lprev'); await chipsReady(q); const d2 = await rail();
+  check(/Point 1 is not saved yet\./.test(d1.toast) && d1.note === '' && d1.n === 0 && d2.note === 'near a road' && /not saved yet/.test(d2.st), 'a note typed before a class is kept over Next and Previous: ' + JSON.stringify([d1.toast, d2.note, d2.st]));
+  /* a class and a confidence, not saved, with the keys and with the mouse */
+  await q.evaluate(() => document.activeElement.blur()); await q.keyboard.press('2'); await q.keyboard.press('h'); await off();
+  await q.keyboard.press('ArrowRight'); await chipsReady(q); const d3 = await rail(); await q.keyboard.press('ArrowLeft'); await chipsReady(q); const d4 = await rail();
+  check(d3.pos.startsWith('Point 2 ') && d3.sel === '' && !d3.ask && /Point 1 is not saved yet/.test(d3.toast) && d4.sel === 'Shrubland high' && d4.ask && d4.note === 'near a road', 'a class and confidence not saved are kept over the arrow keys, and Save is offered again: ' + JSON.stringify([d3.toast, d4.sel]));
+  await q.click('#lnext'); await chipsReady(q); await q.click('#lprev'); await chipsReady(q);
+  check((await rail()).sel === 'Shrubland high', 'and over the buttons');
+  await E(q, 'PV.go("done")'); await sleep(200);
+  const noLab = await E(q, '({csv:PV._test.labelsCsv(), rec:PV._test.recordJson(), ls:JSON.stringify(localStorage)})');
+  check(!/near a road|Shrubland,/.test(noLab.csv) && !/near a road/.test(noLab.rec + noLab.ls) && JSON.parse(noLab.rec).labels.done === 0, 'what is not saved is in no export, no count and not in the browser storage');
+  await q.click('#s-done [data-go="label"]'); await chipsReady(q);
+  check((await rail()).sel === 'Shrubland high', 'it is still there after the export screen');
+  /* a double click on Save: the second click may land on Previous */
+  await q.keyboard.press('Enter'); await sleep(150); await chipsReady(q);
+  const s1 = await rail(); check(s1.n === 1 && s1.pos.startsWith('Point 2 ') && s1.note === '' && s1.sel === '', 'Enter saves it, with the note, and goes on: ' + s1.pos);
+  await q.keyboard.press('3'); await q.keyboard.press('m'); await sleep(100);
+  const by = await (await q.$('#cfy')).boundingBox(); await q.mouse.click(by.x + by.width / 2, by.y + by.height / 2); 
+  await E(q, '(() => { const b = document.getElementById("lprev"); b.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 2 })); })()'); await sleep(150); await chipsReady(q);
+  const s2 = await rail(); check(s2.n === 2 && s2.pos.startsWith('Point 3 '), 'a click on Previous right after a click on Save does nothing: ' + s2.pos);
+  await sleep(500); await q.click('#lprev'); await chipsReady(q); check((await rail()).pos.startsWith('Point 2 '), 'a moment later Previous works');
+  /* another class for a saved point, left without saving: the saved label stays */
+  await q.keyboard.press('7'); await q.click('#lnext'); await chipsReady(q);
+  const kept = await E(q, 'PV.state.labels[PV.state.order[1]].label'); await q.click('#lprev'); await chipsReady(q); const s3 = await rail();
+  check(kept === 'Grassland' && s3.sel === 'Water' && /^Saved: Grassland, medium confidence\. Your change is not saved yet/.test(s3.st), 'a change of a saved label is kept the same way, and the saved label stays: ' + s3.st);
+  /* the two files for the coordinator */
+  await E(q, 'PV.go("done")'); await sleep(200); const send0 = await txt('#dsend');
+  await q.click('#dlall'); await sleep(600);
+  check(send0 === '' && /send the two files, labels and project record, to your coordinator/.test(await txt('#dsend')), 'after the export an interpreter reads: ' + await txt('#dsend'));
+  await q.screenshot({ path: OUT + '/resume_send.png' }); await q.click('#dfin'); await sleep(200);
+  check(/to your coordinator/.test(await txt('#toast')), 'Finish says it once more');
+  await cq.close();
+
   check(!errs.length, 'no page errors' + (errs.length ? ': ' + errs.join(' || ') : ''));
   console.log(failures ? failures + ' CHECKS FAILED' : 'ALL CHECKS PASSED');
   await browser.close();

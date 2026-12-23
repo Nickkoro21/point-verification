@@ -235,6 +235,12 @@ async function handle(req) {
       const again = await E(p, (id) => { const d = PV.state.labels[id]; return [d.label === PV.state.classes[2].name, (d.views || []).join(' '), !!(d.esri && d.esri.shown)]; }, f1);
       check(again.join() === 'true,rgb cir ndvi nbr,true', 'and a label changed afterwards keeps it too');
       await close(p);
+      /* a project that holds its views in another order than the app: the same views are no change */
+      p = await coordinator(); await views(p, ['rgb', 'cir', 'ndvi']); await p.click('#vopen'); await E(p, () => { PV.state.views = ['ndvi', 'rgb', 'cir']; }); await start(p, 'cols-04');
+      const o1 = await E(p, 'PV.state.order[PV.state.I]'); await label(p, '1'); await label(p, '2'); const o3 = await E(p, 'PV.state.order[PV.state.I]'); await pickIn(p, '[data-col="1"]', 'nbr'); await label(p, '1');
+      const so = (await record(p)).views_seen;
+      check(o1 !== o3 && so.project.join() === 'ndvi,rgb,cir' && so.points_changed === 1 && Object.keys(so.per_point).join() === o3, 'views of the project in another order: 3 labels, one point with another view, and the record says ' + so.points_changed + ' (' + Object.keys(so.per_point).join(' ') + ')');
+      await close(p);
     }
 
     if (part(3)) {
@@ -372,8 +378,12 @@ async function handle(req) {
       fs.writeFileSync(DIR + '/synthetic_labels_interp-A.csv', [src.head.slice(0, at).concat(['views_seen', 'esri_imagery_date'], src.head.slice(at))].concat(src.rows.map((r) => r.slice(0, at).concat(['rgb cir nbr', '2024-05-06'], r.slice(at)))).map((r) => r.map((c) => (/[",]/.test(c) ? '"' + c + '"' : c)).join(',')).join('\r\n') + '\r\n');
       Object.assign(rec, { views_seen: cr.views_seen, reference_imagery: Object.assign({}, er.reference_imagery, { points_shown: 58, dates: ['2023-08-01', '2024-05-06'] }) }); rec.project.views = ['rgb', 'cir', 'swir', 'ndvi'];
       fs.writeFileSync(DIR + '/synthetic_record_interp-A.json', JSON.stringify(rec));
+      /* interpreter B: a record written before the fix, which lists the same views in another order as a change */
+      const rb = JSON.parse(fs.readFileSync(DEMO + '/synthetic_record_interp-B.json', 'utf8')); rb.project.views = ['ndvi', 'rgb', 'cir'];
+      rb.views_seen = { project: ['ndvi', 'rgb', 'cir'], points_changed: 3, per_point: { D001: ['rgb', 'cir', 'ndvi'], D002: ['rgb', 'cir', 'ndvi'], D003: ['rgb', 'cir', 'ndvi', 'nbr'] } };
+      fs.writeFileSync(DIR + '/synthetic_record_interp-B.json', JSON.stringify(rb));
       await (await p.$('#mfile')).uploadFile(DEMO + '/worldcover_2021_v200_lesvos_demo.tif'); await W(p, 'PV._cmp.S.map'); await step(p, 1);
-      await (await p.$('#lfile')).uploadFile(DIR + '/synthetic_labels_interp-A.csv', DEMO + '/synthetic_labels_interp-B.csv', DIR + '/synthetic_record_interp-A.json', DEMO + '/synthetic_record_interp-B.json');
+      await (await p.$('#lfile')).uploadFile(DIR + '/synthetic_labels_interp-A.csv', DEMO + '/synthetic_labels_interp-B.csv', DIR + '/synthetic_record_interp-A.json', DIR + '/synthetic_record_interp-B.json');
       await W(p, 'PV._cmp.S.labels.length === 2 && PV._cmp.S.labels.every((L) => L.record)'); await sleep(400);
       const L = await E(p, () => PV._cmp.S.labels.map((x) => [x.interp, x.rows.size, x.bad.length]));
       check(L.map((x) => x.join(':')).join() === 'interp-A:60:0,interp-B:60:0' || (L[0][1] === 60 && !L[0][2]), 'a labels file with the new columns is read like any other: ' + L.map((x) => x.join(' ')).join('; '));
@@ -383,6 +393,7 @@ async function handle(req) {
       const html = ok ? await E(p, () => PV.cmpState.html || '') : '';
       const txt = html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
       check(/Views rgb, cir, swir, ndvi ?; other views on screen at 3 points/.test(txt) && /Reference imagery Esri World Imagery next to the image at 58 points ?, captured 2023-08-01 to 2024-05-06\. Powered by Esri/.test(txt), 'the report names both in the record of that interpreter' + (html ? ': "' + (/(Views rgb.{0,190})/.exec(txt) || ['', ''])[1] + '"' : ' (no report: ' + JSON.stringify(await E(p, () => PV._cmp.blocking())) + ')'));
+      check(/Views ndvi, rgb, cir ?; other views on screen at 1 point /.test(txt), 'a record that counted the same views in another order: the report counts again from its list, 1 point: "' + (/(Views ndvi.{0,60})/.exec(txt) || ['', ''])[1] + '"');
       check((txt.match(/Reference imagery/g) || []).length === 1, 'and says nothing about them for a record without them');
       await close(p);
     }

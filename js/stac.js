@@ -48,6 +48,13 @@
   /* the catalogue entry of a source block of a project file (by API and collection) */
   const sourceOf = (blk) => (blk ? SOURCES.find((s) => s.api === blk.api && s.collection === blk.collection) || null : null);
 
+  /* what to do when the network gives nothing of the files of a source (js/raster.js, remote): the same satellite from the
+     other provider, by its name in the list; '' when there is none */
+  function insteadOf(src, e) {
+    const o = e && e.code === 'empty' && SOURCES.find((s) => s !== src && s.short === src.short && s.api !== src.api);
+    return o ? ' Or go back and choose "' + o.label + '"' + (o.more ? ' under More sources' : '') + '.' : '';
+  }
+
   /* ---------------- errors with a short message for the page ---------------- */
   function fail(msg, code) { const e = new Error(msg); e.userMsg = msg; e.code = code || ''; return e; }
   const offline = () => navigator.onLine === false;
@@ -362,7 +369,7 @@
     return t ? t[1] : c.replace(/[^a-z0-9]/g, '').slice(0, 8);
   }
 
-  PV.stac = { SOURCES, source, sourceOf, search, more, dedupe, coverage, inGeom, sizeKm, sizeText, kmText, epsgOf, crsFor, nativePixel, bytesOf, rasterBand, sign, blobKey, sensorTag,
+  PV.stac = { SOURCES, source, sourceOf, insteadOf, search, more, dedupe, coverage, inGeom, sizeKm, sizeText, kmText, epsgOf, crsFor, nativePixel, bytesOf, rasterBand, sign, blobKey, sensorTag,
     bandValues, completeValues, limited, parseS2Product, s2Baseline,
     searchBody, fail, _tokens: tokens, ES, PC, PC_SAS };
 })();

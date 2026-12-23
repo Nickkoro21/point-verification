@@ -110,21 +110,18 @@
 
   /* ---------------- the files ---------------- */
   const opened = new Map();          // href -> GeoTIFF of the plan and read that is running
-  async function probe(url, signal) {
-    try { const r = await fetch(url, { headers: { Range: 'bytes=0-1' }, signal }); return r.status; }
-    catch (e) { if (e && e.name === 'AbortError') throw e; return 0; }
-  }
-  const unreadable = () => fail(navigator.onLine === false ? 'You are offline. Adding elevation needs the internet.' : 'The elevation could not be read. Try again in a minute.', 'band');
+  /* net: the file (js/raster.js, remote), which knows when the network gave no bytes */
+  const unreadable = (net) => fail(navigator.onLine === false ? 'You are offline. Adding elevation needs the internet.' : net && net.silent ? PV.raster.NOTHING + ' for the elevation. Try again in a minute.' : 'The elevation could not be read. Try again in a minute.', 'band');
   /* the level of the file to read: the image, or its overview nearest to (never coarser than) the pixel of the grid */
   async function openFile(href, signing, wantPx, signal) {
     const key = href + '|' + (wantPx ? wantPx.m : 0);
     if (opened.has(key)) return opened.get(key);
-    let url = signing ? await PV.stac.sign(href) : href, st = await probe(url, signal);
-    if ((st === 403 || st === 409) && signing) { url = await PV.stac.sign(href, url); st = await probe(url, signal); }
-    if (!st || st >= 400) throw unreadable();
+    let url = signing ? await PV.stac.sign(href) : href, net = PV.raster.remote(url), st = await net.probe(signal);
+    if ((st === 403 || st === 409) && signing) { url = await PV.stac.sign(href, url); net = PV.raster.remote(url); st = await net.probe(signal); }
+    if (!st || st >= 400) throw unreadable(net);
     let tiff, img;
-    try { tiff = await GeoTIFF.fromUrl(url, { allowFullFile: false }); img = await tiff.getImage(0); }
-    catch (e) { if (e && e.name === 'AbortError') throw e; throw unreadable(); }
+    try { tiff = await net.open(); img = await tiff.getImage(0); }
+    catch (e) { if (e && e.name === 'AbortError') throw e; throw unreadable(net); }
     stop(signal);
     if (img.fileDirectory.Compression === 50000) throw fail('This elevation uses a compression the page cannot read yet (ZSTD).', 'zstd');
     const full = { img, origin: PV.raster.originOf(img), res: img.getResolution(), w: img.getWidth(), h: img.getHeight(), nodata: img.getGDALNoData(), factor: 1 };
@@ -138,6 +135,7 @@
         }
       } catch (e) { if (e && e.name === 'AbortError') throw e; o = full; }   // the full size works as well
     }
+    o.net = net;
     opened.set(key, o);
     return o;
   }
@@ -203,7 +201,7 @@
       catch (e) {
         if ((e && e.name === 'AbortError') || (o.signal && o.signal.aborted)) throw new DOMException('Stopped', 'AbortError');
         if (e instanceof RangeError) throw fail('Not enough memory for the elevation. Load a smaller area.', 'memory');
-        throw unreadable();
+        throw unreadable(h.net);
       }
       done++; if (o.onProgress) o.onProgress('Reading the elevation', 0.25 + 0.55 * done / jobs.length);
       return { crs, l, data: d[0], w: win[2] - win[0], h: win[3] - win[1], c0: win[0], r0: win[1], ox: F.origin[0], oy: F.origin[1], rx: F.pixel[0], ry: F.pixel[1], nd: h.nodata };

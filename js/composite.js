@@ -108,24 +108,22 @@
 
   /* ---------------- opening the satellite files ---------------- */
   const opened = new Map();          // href -> header, for one add (plan, then read)
-  async function probe(url, signal) {
-    try { const r = await fetch(url, { headers: { Range: 'bytes=0-1' }, signal }); return r.status; }
-    catch (e) { if (e && e.name === 'AbortError') throw e; return 0; }
-  }
+  /* why a band could not be read; net: its file (js/raster.js, remote), which knows when the network gave no bytes */
+  const unread = (name, net) => (net && net.silent ? fail(PV.raster.NOTHING + ' for band ' + bandLabel(name) + '. Try again.', 'empty') : fail('Band ' + bandLabel(name) + ' could not be read. Try again.', 'band'));
   async function openFile(href, name, signing, signal) {
     if (opened.has(href)) return opened.get(href);
     let url = signing ? await PV.stac.sign(href) : href;
-    let st = await probe(url, signal);
-    if ((st === 403 || st === 409) && signing) { url = await PV.stac.sign(href, url); st = await probe(url, signal); }
+    let net = PV.raster.remote(url), st = await net.probe(signal);
+    if ((st === 403 || st === 409) && signing) { url = await PV.stac.sign(href, url); net = PV.raster.remote(url); st = await net.probe(signal); }
     if (st === 403 || st === 409 || st === 401) throw fail('This image cannot be read right now (access refused). Pick another image.', 'access');
     if (navigator.onLine === false) throw fail('You are offline. Finding imagery needs the internet.', 'offline');
-    if (!st || st >= 400) throw fail('Band ' + bandLabel(name) + ' could not be read. Try again.', 'band');
+    if (!st || st >= 400) throw unread(name, net);
     let img;
-    try { img = await (await GeoTIFF.fromUrl(url, { allowFullFile: false })).getImage(0); }
-    catch (e) { if (e && e.name === 'AbortError') throw e; throw fail('Band ' + bandLabel(name) + ' could not be read. Try again.', 'band'); }
+    try { img = await (await net.open()).getImage(0); }
+    catch (e) { if (e && e.name === 'AbortError') throw e; throw unread(name, net); }
     stop(signal);
     if (img.fileDirectory.Compression === 50000) throw fail('This image uses a compression the page cannot read yet (ZSTD). Pick another image.', 'zstd');
-    const o = { img, origin: PV.raster.originOf(img), res: img.getResolution(), w: img.getWidth(), h: img.getHeight(), nodata: img.getGDALNoData() };   // a PixelIsPoint file placed as GDAL places it
+    const o = { img, net, origin: PV.raster.originOf(img), res: img.getResolution(), w: img.getWidth(), h: img.getHeight(), nodata: img.getGDALNoData() };   // a PixelIsPoint file placed as GDAL places it
     opened.set(href, o);
     return o;
   }
@@ -232,7 +230,7 @@
       catch (e) {
         if ((e && e.name === 'AbortError') || (o.signal && o.signal.aborted)) throw new DOMException('Stopped', 'AbortError');
         if (e instanceof RangeError) throw fail('Not enough memory for this area. Choose fewer bands, or draw a smaller area over your image.', 'memory');
-        throw fail(navigator.onLine === false ? 'You are offline. Finding imagery needs the internet.' : 'Band ' + bandLabel(b.name) + ' could not be read. Try again.', 'band');
+        throw navigator.onLine === false ? fail('You are offline. Finding imagery needs the internet.', 'band') : unread(b.name, hd.net);
       }
       done++; if (o.onProgress) o.onProgress('Reading band ' + done + ' of ' + sat.bands.length, 0.3 + 0.6 * done / sat.bands.length);
       return { name: b.name, data: d[0], w: win[2] - win[0], h: win[3] - win[1], c0: win[0], r0: win[1], ox: hd.origin[0], oy: hd.origin[1], rx, ry, nd: b.nodata != null ? b.nodata : hd.nodata };
@@ -462,6 +460,7 @@
     const c = e && e.code, b = /^Band (.+) could not be read/.exec(String((e && e.userMsg) || ''));
     if (c === 'offline') return 'You are offline. Connect to the internet and ' + again + '.';
     if (c === 'band' && b) return 'Satellite band ' + b[1] + ' could not be read. ' + again[0].toUpperCase() + again.slice(1) + '.';
+    if (c === 'empty') return e.userMsg.replace(/Try again\.$/, again[0].toUpperCase() + again.slice(1) + '.');
     if (c === 'memory') return 'Not enough memory for the satellite bands. Close other tabs and ' + again + '.';
     if (c === 'access') return 'The satellite image cannot be read right now (access refused). Try again later, or ask the coordinator.';
     if (c === 'zstd' || c === 'crs') return 'This page cannot read the satellite image of this project. Ask the coordinator.';
@@ -560,7 +559,7 @@
       opened.clear();
       U.busy = false; U.abort = null;
       paint();
-      setMsg(U, e && e.name === 'AbortError' ? 'Stopped. Nothing was kept.' : (e && e.userMsg) || (e instanceof RangeError ? 'Not enough memory for this area. Choose fewer bands.' : 'The bands could not be added: ' + ((e && e.message) || e)));
+      setMsg(U, e && e.name === 'AbortError' ? 'Stopped. Nothing was kept.' : (e && e.userMsg && e.userMsg + PV.stac.insteadOf(s, e)) || (e instanceof RangeError ? 'Not enough memory for this area. Choose fewer bands.' : 'The bands could not be added: ' + ((e && e.message) || e)));
     }
   }
   /* open the composite in step 1, keeping the remembered file of the user's image and its band roles */

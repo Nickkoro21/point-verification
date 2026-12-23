@@ -459,4 +459,7 @@ pre.csv{background:var(--white);border:1px solid var(--mist);border-radius:var(-
 @media (max-width:760px){.stac-r{grid-template-columns:1fr;gap:2px}.stacload{flex-wrap:wrap}}
 
 @media (max-width:760px){.setup{grid-template-columns:1fr;background:none}.setup.pv-cols>*{grid-area:auto!important}.pv-gut,.pv-hide{display:none!important}.setup.pv-lh .steps,.setup.pv-rh .checks{display:block}.setup.pv-cols .checks{position:static;max-height:none;border-top:1px solid var(--mist)}.steps{border-right:0;position:static;max-height:none}.paths,.howto,.two,.mapwrap,.crspair,.row3,.aboutgrid{grid-template-columns:1fr}.gbox dl,.prep dl{grid-template-columns:1fr;gap:1px}.gbox dd,.prep dd{margin-bottom:6px}.lab{grid-template-columns:1fr}.rail{border-left:0}header.app .grp{display:none}}
+/* Resolve disagreements (js/ai_judge.js): the pictures take the width of the window; the labels and the decision stay in view beside a tall one */
+#s-resolve .content.resolve:has(.rscard:not(.noimg)){max-width:1500px}
+@media (min-width:901px){#s-resolve .rscard:not(.noimg){grid-template-columns:minmax(0,1.6fr) minmax(0,1fr)}#s-resolve .rsinfo{position:sticky;top:12px;align-self:start}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}

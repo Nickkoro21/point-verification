@@ -98,7 +98,7 @@ const python = (args) => execFileSync(PY, ['-I', '-W', 'ignore', ROOT + '/tests/
     const out = {
       index: secs.indexOf(sec), wide: sec.classList.contains('wide'), keys: panels.map((p) => p.dataset.panel),
       circles: panels.map((p) => p.querySelectorAll('svg circle').length),
-      fills: panels.map((p) => { const c = {}; p.querySelectorAll('svg circle').forEach((x) => { c[x.getAttribute('fill')] = (c[x.getAttribute('fill')] || 0) + 1; }); return c; }),
+      fills: panels.map((p) => { const c = {}; p.querySelectorAll('svg circle').forEach((x) => { const f = x.getAttribute('fill'), k = f === '#fff' ? 'ring ' + x.getAttribute('stroke') : f; c[k] = (c[k] || 0) + 1; }); return c; }),
       pictures: panels.map((p) => /^url\("data:image\/png;base64,/.test(bg(p.querySelector('.fp-img')))), faded: panels.map((p) => p.querySelector('.fp-m').classList.contains('faded')),
       legend: sec.querySelectorAll('.fclasses .fkey span i').length, scale: (sec.querySelector('.fscale .num') || {}).textContent || '', barWidth: sec.querySelector('.fscale .bar') ? sec.querySelector('.fscale .bar').getBoundingClientRect().width : 0,
       panelWidth: panels[0] ? panels[0].querySelector('.fp-m').getBoundingClientRect().width : 0, north: !!sec.querySelector('.fnorth svg'), text: sec.innerText, uriLength: uri.length, px: null, match: null
@@ -246,7 +246,7 @@ const python = (args) => execFileSync(PY, ['-I', '-W', 'ignore', ROOT + '/tests/
   check(fig.keys.join(',') === 'map,interp-0,interp-1' && fig.pictures.every(Boolean) && fig.faded.join(',') === 'false,true,true', 'one panel for the map and one per interpreter, each with the picture of the map (faded behind the agreement points)');
   check(fig.circles.join(',') === '60,60,60' && fig.fills[0]['#192a3d'] === 60, 'all 60 reference points are drawn in every panel');
   const agree = await page.evaluate(() => PV.cmpState.model.interpreters.map((I) => ({ agree: I.units.filter((u) => u.map === u.ref).length, differ: I.units.filter((u) => u.map !== u.ref).length, none: I.total - I.units.length })));
-  check(agree.every((a, i) => (fig.fills[i + 1]['#2872fa'] || 0) === a.agree && (fig.fills[i + 1]['#b45309'] || 0) === a.differ && (fig.fills[i + 1]['#8a98a8'] || 0) === a.none), 'points coloured blue, amber and grey as the confusion matrices count them: ' + JSON.stringify(agree));
+  check(agree.every((a, i) => (fig.fills[i + 1]['#2872fa'] || 0) === a.agree && (fig.fills[i + 1]['ring #b45309'] || 0) === a.differ && (fig.fills[i + 1]['#8a98a8'] || 0) === a.none), 'points drawn as blue dots, amber rings and grey dots as the confusion matrices count them: ' + JSON.stringify(agree));
   check(fig.px && Math.max(fig.px[0], fig.px[1]) <= 1200 && fig.px[0] === 1118 && fig.px[1] === 871, 'the picture is a PNG inside the report, ' + (fig.px || []).join(' × ') + ' px (' + Math.round(fig.uriLength / 1024) + ' kB as text)');
   check(fig.match && fig.match[1] === 60 && fig.match[0] === 60, 'the pixel of the picture under each point has the colour of the class the page read there: ' + (fig.match || []).join(' of '));
   check(fig.legend >= 5 && /^\d+(\.\d+)? (km|m)$/.test(fig.scale) && fig.barWidth > 10 && fig.barWidth <= 0.3 * fig.panelWidth + 1 && fig.north && /EPSG:4326/.test(fig.text) && /Figure 1\./.test(fig.text) && /colour table/.test(fig.text) && /no web map tiles/.test(fig.text), 'shared legend with ' + fig.legend + ' class colours, scale bar (' + fig.scale + '), north arrow, coordinate system and a caption that names the source');
@@ -776,6 +776,78 @@ const python = (args) => execFileSync(PY, ['-I', '-W', 'ignore', ROOT + '/tests/
         '19: a sampling record of another map file names no code by itself (' + b0.src + '); "Use the names of the sampling record" names all 7 and matches them, to be confirmed again');
       await pg.close();
     }
+  }
+
+  /* ---------- 6. labels decided from those of the interpreters are not one more interpreter; labels of another project with the same id ---------- */
+  {
+    const pg = await openPage(), DO = OUT + '/compare_decided'; fs.mkdirSync(DO, { recursive: true });
+    const ck = () => S(pg, 'PV._cmp.checks().filter((c) => c.g === "Labels").map((c) => c.st + " " + c.t + " | " + c.d).join("\\n")');
+    await (await pg.$('#mfile')).uploadFile(DEMO + '/worldcover_2021_v200_lesvos_demo.tif'); await W(pg, 'PV.cmpState.map');
+    await step(pg, 1); await (await pg.$('#lfile')).uploadFile(...LABELS);
+    await W(pg, 'PV.cmpState.labels.length===2 && PV.cmpState.records.length===2'); await sleep(200);
+    /* labels of another project (its points carry other ids) whose interpreter has the same id, opened after the right ones */
+    const own = fs.readFileSync(LABELS[0], 'utf8').split(/\r?\n/).filter(Boolean);
+    fs.writeFileSync(DO + '/other_labels_interp-A.csv', own.concat(own.slice(1, 11).map((l) => l.replace(/^D/, 'Y'))).map((l) => l.replace(/^D/, 'Z')).join('\r\n') + '\r\n');
+    const recsOf = () => S(pg, 'PV.cmpState.labels.map((L) => L.name + ">" + (L.record ? L.record.name : "-")).join(" ")');
+    await (await pg.$('#lfile')).uploadFile(DO + '/other_labels_interp-A.csv'); await W(pg, 'PV.cmpState.labels.length===3'); await sleep(200);
+    const r1 = await recsOf(), c1 = await ck();
+    check(r1.includes('synthetic_labels_interp-A.csv>synthetic_record_interp-A.json') && r1.includes('other_labels_interp-A.csv>-'), 'a record stays with the labels of its own project: ' + r1);
+    check(/fail Interpreter ids not distinct \| interp-A appears in two files\. Remove one of the two/.test(c1), 'the message says to remove one of the two files');
+    /* the other way round: the wrong file first in the list, the right one after it */
+    await S(pg, '(() => { const L = PV.cmpState.labels; L.unshift(L.pop()); })()');
+    await (await pg.$('#lfile')).uploadFile(LABELS[2]); await sleep(500);
+    const r2 = await recsOf();
+    check(r2.includes('synthetic_labels_interp-A.csv>synthetic_record_interp-A.json') && r2.includes('other_labels_interp-A.csv>-'), 'in any order of the files: ' + r2);
+    await step(pg, 0); await step(pg, 1);
+    const k = await S(pg, 'PV.cmpState.labels.findIndex((L) => L.name === "other_labels_interp-A.csv")');
+    await pg.click('[data-rm="' + k + '"]'); await W(pg, 'PV.cmpState.labels.length===2'); await sleep(200);
+    const r3 = await recsOf();
+    check(/interp-A\.csv>synthetic_record_interp-A\.json/.test(r3) && /interp-B\.csv>synthetic_record_interp-B\.json/.test(r3) && await S(pg, 'PV.cmpState.records.length===2'), 'removing the wrong file leaves the record of the right one: ' + r3);
+    /* Resolve disagreements, all but one point, and the decided labels used here */
+    const line = await S(pg, '(document.querySelector(".adjline")||{}).innerText||""');
+    await pg.click('[data-resolve]'); await sleep(300); await pg.type('#rsAdj', 'judge-1'); await sleep(150);
+    const nd = await S(pg, '(() => { const c = [...document.querySelectorAll(".rscard")]; c.slice(1).forEach((x) => x.querySelector("[data-dec]").click()); return c.length; })()'); await sleep(300);
+    /* the pictures: as wide as the window allows, a crosshair of a light and a dark line, and the row of Esri where the project has it (no network: its drawing is replaced here) */
+    await S(pg, '(() => { window.__esri = 0; PV.refImagery.draw = async (o) => { window.__esri++; o.canvas.width = o.canvas.height = o.side; const c = o.canvas.getContext("2d"); c.fillStyle = "#123456"; c.fillRect(0, 0, o.side, o.side); return { ok: true, z: 17, date: "2023-05-04" }; }; })()');
+    /* the project file of the image, as the labelling page saves it: the synthetic records hold no views and no stretch */
+    const ix = await browser.newPage(); await ix.goto('file:///' + ROOT + '/index.html'); await S(ix, 'window.__p = ""; PV.download = (n, t) => { window.__p = t; }');
+    await ix.click('#pathCoord'); await (await ix.$('#rfile')).uploadFile(DEMO + '/sentinel2_l2a_lesvos_demo.tif'); await W(ix, 'PV.state.R && !PV.state.reading');
+    await step(ix, 2); await (await ix.$('#pfile')).uploadFile(DEMO + '/points_demo_utm.csv'); await W(ix, 'PV.state.built'); await ix.click('#pconf'); await step(ix, 3); await W(ix, 'PV.state.check.state === "done"');
+    await step(ix, 4); await (await ix.$('#cfile')).uploadFile(DEMO + '/classes_demo.json'); await sleep(200); await step(ix, 5); await W(ix, 'PV.state.stretchState === "done"'); await ix.click('#psave'); await W(ix, 'window.__p');
+    fs.writeFileSync(DO + '/project.json', JSON.stringify(Object.assign(JSON.parse(await S(ix, 'window.__p')), { esri_imagery: true }))); await ix.close();
+    await (await pg.$('#rsFiles')).uploadFile(DO + '/project.json', DEMO + '/sentinel2_l2a_lesvos_demo.tif');
+    await W(pg, 'document.querySelectorAll(".rscard .rsimg img").length === ' + nd); await W(pg, 'Object.values(PV.aiJudge._test.J.pics).filter((x) => x.esri).length === ' + nd + ' && !PV.aiJudge._test.J.imgBusy'); await sleep(300);
+    const pic = await pg.evaluate(async () => {
+      const im = document.querySelector('.rsimg img'), J = PV.aiJudge._test.J, pr = J.project; await im.decode();
+      const c = document.createElement('canvas'); c.width = im.naturalWidth; c.height = im.naturalHeight; const x = c.getContext('2d'); x.drawImage(im, 0, 0);
+      const chip = (c.width - 170) / pr.mags.length - 4, d = x.getImageData(170 + 2, 40 + (chip + 4) * pr.views.length + 2, 1, 1).data;
+      const y0 = Math.round(40 + chip / 2), row = x.getImageData(170 + Math.round(chip * 0.36), y0 - 8, Math.round(chip * 0.05), 16).data; let w = 0, b = 0;
+      for (let i = 0; i < row.length; i += 4) { if (row[i] > 250 && row[i + 1] > 250 && row[i + 2] > 250) w++; if (row[i] < 5 && row[i + 1] < 5 && row[i + 2] < 5) b++; }
+      return { shown: Math.round(im.getBoundingClientRect().width), esri: Array.from(d).slice(0, 3).join(), calls: window.__esri, mags: pr.mags.length, w, b, note: document.querySelector('.rsfrom').innerText, asked: Object.keys(J.imgs).length };
+    });
+    check(pic.shown > 600 && pic.w > 0 && pic.b > 0, 'the picture of a point is ' + pic.shown + ' px wide in a window of 1500 px, with a white line in a black one as crosshair');
+    check(pic.esri === '18,52,86' && pic.calls === nd * pic.mags && /sends the place of each point to Esri/.test(pic.note) && pic.asked === 0, 'the project has the Esri column: its imagery is the last row, and the page says what goes to Esri; the picture for the AI is not touched');
+    for (const [w, h] of [[1366, 768], [1920, 1080]]) { await pg.setViewport({ width: w, height: h }); await S(pg, 'document.querySelector(".rscard").scrollIntoView()'); await sleep(200); await pg.screenshot({ path: OUT + '/compare_resolve_' + w + '.png' }); }
+    await pg.setViewport({ width: 1500, height: 1000 });
+    await pg.click('#rsUse'); await W(pg, 'PV.cmpState.labels.length === 3 && !document.querySelector("#s-resolve.on")'); await sleep(400);
+    const c2 = await ck();
+    check(/pass 2 interpreters: interp-A, interp-B \|[^\n]*decided-judge-1/.test(c2) && !/3 interpreters/.test(c2), 'the checks count 2 interpreters and name the decided set beside them: ' + (c2.match(/2 interpreters[^\n]*/) || [''])[0]);
+    check(/pass 2 of 2 project records/.test(c2) && /not needed/.test(await S(pg, 'document.querySelector("#stepBody").innerText')), 'no project record is asked for the decided labels, which never have one');
+    check(/warn decided-judge-1: 2 of 60 points not decided yet \|[^\n]*"Resolve disagreements"[^\n]*1 point has no label from any interpreter/.test(c2) || /warn decided-judge-1: 1 of 60 points not decided yet \|[^\n]*"Resolve disagreements"/.test(c2), 'its missing point says how to go on: ' + (c2.match(/decided-judge-1: [^\n]*/) || [''])[0]);
+    check(!/without a confidence/.test(c2) && !/decided-judge-1: labelling not finished/.test(c2), 'no confidence level and no more labelling is asked for the decided labels');
+    await pg.screenshot({ path: OUT + '/compare_decided_step2.png' });
+    await step(pg, 2); await W(pg, 'PV.cmpState.sample.state==="done"'); await step(pg, 3); await pg.click('#confirmMap'); await sleep(150); await step(pg, 4); await pg.click('#dstrat'); await W(pg, 'PV.cmpState.areasState==="done"'); await sleep(200);
+    await step(pg, 5); await W(pg, 'PV.cmpState.html'); await sleep(800);
+    const rp = await S(pg, '(() => { const d = document.getElementById("rframe").contentDocument, t = (q) => (d.querySelector(q) || { innerText: "" }).innerText.replace(/\\s+/g, " "); return { one: t("#sec-summary"), agr: [...d.querySelectorAll("#sec-agreement > :not(.runhead)")].map((e) => e.innerText).join(" ").replace(/\\s+/g, " "), prov: t("#sec-provenance"), met: t("#sec-methods"), n: PV.cmpState.model.agreement.length, ids: PV.cmpState.model.interpreters.map((x) => x.id + ":" + !!x.est).join(" "), dis: PV.cmpState.model.agreement[0].disagree.length, mis: PV.cmpState.model.agreement[0].missing.length }; })()');
+    check(rp.n === 1 && !/decided-judge-1/.test(rp.agr.replace(/decided by[^.]*\./, '')), 'the agreement section compares the two interpreters only: ' + rp.n + ' pair');
+    check(/2 interpreters ?interp-A, interp-B; decided: decided-judge-1/i.test(rp.one) && /decided-judge-1 was decided from the interpreters' labels, so it is not blind/.test(rp.one), 'page 1 counts 2 interpreters and says that the decided set is not blind');
+    check(/decided-judge-1:true/.test(rp.ids) && /Against decided-judge-1, the overall accuracy/.test(rp.one), 'the accuracy against the decided labels stays');
+    check(!/later blind adjudication/.test(rp.agr + rp.met) && /see "Adjudication"/.test(rp.agr), 'the list of disagreements no longer waits for a later adjudication');
+    check(!/Project record, decided-judge-1/.test(rp.prov) && !/not given, so the seed/.test(rp.prov), 'no missing record is reported for the decided set');
+    check(line.includes('Interpreters disagree on ' + rp.dis + ' point') && nd >= rp.dis && (nd === rp.dis || line.includes('; ' + (nd - rp.dis) + ' more ')), 'step 2 counts the disagreements as the report does (' + rp.dis + ' of ' + nd + '): ' + line);
+    await pg.screenshot({ path: OUT + '/compare_decided_report.png' });
+    fs.writeFileSync(DO + '/report.html', await S(pg, 'PV.cmpState.html'));
+    await pg.close();
   }
 
   /* a multiband image given as the classified map is refused */

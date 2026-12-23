@@ -152,6 +152,11 @@ async function handle(req) {
     if (mock.failBand && url.includes('/' + mock.failBand + '.')) return req.abort('failed');
     /* failData: the header of the file reads, its pixels do not (a connection lost during the read) */
     if (mock.failData && url.includes('/' + mock.failData + '.') && +((/bytes=(\d+)/.exec(req.headers().range || '') || [])[1] || 0) > 0) return req.abort('failed');
+    /* nothing: a web filter on the computer answers a range of this file with no bytes, so many times (Infinity: always).
+       at 'head': status 204 for any range; 'pixels': an empty 206 for the pixels only */
+    if (mock.nothing && mock.nothing.n > 0 && url.includes('/' + mock.nothing.band + '.') && (mock.nothing.at === 'head' || +((/bytes=(\d+)/.exec(req.headers().range || '') || [])[1] || 0) > 0)) {
+      mock.nothing.n--; return req.respond({ status: mock.nothing.at === 'head' ? 204 : 206, headers: CORS, body: '' });
+    }
     if (mock.delay) await sleep(mock.delay);
     const rg = /bytes=(\d+)-(\d*)/.exec(req.headers().range || '');
     if (!rg) return req.respond({ status: 200, headers: Object.assign({ 'Content-Type': 'image/tiff', 'Accept-Ranges': 'bytes' }, CORS), body: f });
@@ -460,6 +465,29 @@ async function handle(req) {
     check((await msg(p)) === 'This image cannot be read right now (access refused). Pick another image.' && mock.tokenCount === 2, 'access refused with a new token too: "' + (await msg(p)) + '" (' + mock.tokenCount + ' token requests)');
     mock.blob403 = false;
     await shot(p, 'mock_errors');
+    await p.close();
+
+    /* 9. the network of the computer answers a range with no bytes (a web filter, status 204): asked for again, then said plainly */
+    p = await coordinator(null, true, PTS_MOCK.file);
+    await openPanel(p); await p.click('input[name=stacArea][value=points]'); await sleep(150);
+    await find(p); await p.click('.scard'); await sleep(150);
+    for (const at of ['head', 'pixels']) {
+      mock.nothing = { band: 'red', n: Infinity, at }; const t9 = Date.now(); await useImage(p); const s9 = (Date.now() - t9) / 1000, m9 = await msg(p);
+      check(!(await E(p, '!!PV.state.R')) && m9 === 'The network of this computer returned nothing for band Red. Try again; the bands already read are kept. Or go back and choose "Sentinel-2, 10 m, from Planetary Computer" under More sources.', 'no bytes (' + at + '), always: "' + m9 + '"');
+      check(s9 >= 3 && s9 < 9, 'it gives up after ' + s9.toFixed(1) + ' s');
+    }
+    check(await E(p, 'PV.stac.SOURCES.some((s) => s.more && s.label === "Sentinel-2, 10 m, from Planetary Computer")'), 'the other source has this name in the list');
+    await shot(p, 'mock_nothing');
+    mock.nothing = { band: 'red', n: 2, at: 'pixels' }; await useImage(p);
+    check(mock.nothing.n === 0 && (await E(p, '!!PV.state.R')), 'no bytes twice, then the pixels: the image opens without a message');
+    await p.close();
+    p = await coordinator(null, true, PTS_MOCK.file);
+    await openPanel(p); await p.click('input[name=stacArea][value=points]'); await sleep(150);
+    await find(p); await p.click('.scard'); await sleep(150);
+    mock.nothing = { band: 'red', n: 2, at: 'head' }; await useImage(p);
+    const px9 = await E(p, '(async () => { const R = PV.state.R; if (!R) return null; const d = await R.img.readRasters({ window: [10, 10, 11, 11] }), g = R.names.map((n) => n); return { red: d[g.indexOf("Red")][0], blue: d[g.indexOf("Blue")][0] }; })()');
+    check(mock.nothing.n === 0 && !!px9 && px9.red - px9.blue === 200, 'status 204 twice at the first look at the file: the image opens with the right pixels (' + JSON.stringify(px9) + ')');
+    mock.nothing = null;
     await p.close();
   }
 

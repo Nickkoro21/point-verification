@@ -383,7 +383,7 @@ async function attachMock(page) {
   await step(c, 5); await W(c, 'PV.cmpState.html', 60000); await sleep(800);
   const rep7 = await E(c, 'document.getElementById("rframe").contentDocument.body.innerText');
   const looked = Object.keys(decided).filter((id) => id !== disIds[1]), agreed = looked.filter((id) => decided[id] === ansLab[id]).length;
-  check(/Adjudication/.test(rep7) && /decided by adj-01, a person/.test(rep7) && /not blind/.test(rep7) && rep7.includes('The decision matched it at ' + agreed + ' of ' + looked.length + ' points') && /as interpreter decided-adj-01/.test(rep7), 'the report has an Adjudication section: who decided, not blind, the blind second look, matched at ' + agreed + ' of ' + looked.length + ' points');
+  check(/Adjudication/.test(rep7) && /decided by adj-01, a person/.test(rep7) && /not blind/.test(rep7) && rep7.includes('The decision matched it at ' + agreed + ' of ' + looked.length + ' points') && /in this report as decided-adj-01/.test(rep7), 'the report has an Adjudication section: who decided, not blind, the blind second look, matched at ' + agreed + ' of ' + looked.length + ' points');
 
   /* ---------- 8. the assistant beside them ---------- */
   await E(c, 'PV.aiUi.open()'); await sleep(200);

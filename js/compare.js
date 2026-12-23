@@ -14,7 +14,7 @@
   const ID_LIST_MAX = 12;                          // point ids printed for a mismatch between sample and labels
   const FIG_PX = 1200;                             // longest side of the picture of the map in the report figure
   /* class colours when the file carries none: distinct hues that survive fading and printing */
-  const FALLBACK_COLOURS = ['#4477aa', '#ee6677', '#228833', '#ccbb44', '#66ccee', '#aa3377', '#bbbbbb', '#332288', '#44aa99', '#999933', '#882255', '#dd7733', '#117733', '#88ccee', '#cc6677', '#ddcc77'];
+  const FALLBACK_COLOURS = ['#4477aa', '#ee6677', '#228833', '#ccbb44', '#66ccee', '#aa3377', '#bbbbbb', '#332288', '#44aa99', '#999933', '#882255', '#dd7733', '#117733', '#8c564b', '#cc6677', '#ddcc77'];
 
   const S = {
     step: 0, visited: new Set([0]),
@@ -191,9 +191,9 @@
       else if (Math.abs(q.x - r.x) > 1e-6 * Math.max(1, Math.abs(q.x)) || Math.abs(q.y - r.y) > 1e-6 * Math.max(1, Math.abs(q.y))) I.coordClash.push(r.id);
     }
     S.pts = Array.from(P.values());
-    if (S.labels.length > 1) {
-      const a = S.labels[0], diff = [];
-      for (const L of S.labels.slice(1)) {
+    if (people().length > 1) {
+      const a = people()[0], diff = [];
+      for (const L of people().slice(1)) {
         /* spare points that replaced an unclear point differ from one interpreter to the next by design: they are not counted here */
         const own = (X) => Array.from(X.rows.values()).filter((r) => !r.replaces).map((r) => r.id), ka = own(a), kl = own(L), sa = new Set(ka), sl = new Set(kl);
         let only = 0; for (const id of kl) if (!sa.has(id)) only++; for (const id of ka) if (!sl.has(id)) only++;
@@ -313,9 +313,23 @@
     }
     S.runsNote = said.map((t) => t.charAt(0).toUpperCase() + t.slice(1)).join(' ');
   }
+  /* the interpreters: every labels file but a set decided from their labels (Resolve disagreements, js/ai_judge.js) */
+  const people = () => S.labels.filter((L) => !RP.isDecided(L.interp));
+  /* does a record belong to the project of a labels file? null: no, the labels are of other points (an id the project left
+     out, or another number of points in a file with all its rows) or share no class with it. Else 1 when its counts of
+     labels are those of the file (one export wrote both), 0 when not. Two projects can use the same interpreter id. */
+  function ofProject(obj, L) {
+    const p = obj.points || {}, n = obj.labels || {}, rows = Array.from(L.rows.values()), set = +p.labelled_set, main = rows.filter((r) => !r.replaces).length, off = new Set([].concat(p.outside_raster || [], p.on_nodata || []).map(String));
+    if (rows.some((r) => off.has(r.id))) return null;
+    const last = rows.reduce((m, r) => Math.max(m, +r.order || 0), 0), whole = last === rows.length || last === main;
+    if (p.labelled_set != null && (main > set || whole) && Math.abs(main - set) > (+p.spare_points || 0)) return null;   // a spare point in use is not one of the points of the project
+    const names = new Set(obj.project.classes.map((c) => c.name)), done = rows.filter((r) => r.label), cls = done.filter((r) => String(r.label).trim().toLowerCase() !== UNCLEAR.toLowerCase());
+    if (cls.length && !cls.some((r) => names.has(r.label))) return null;
+    return n.done === done.length && ['high', 'medium', 'low'].every((c) => n[c] == null || n[c] === done.filter((r) => r.confidence === c).length) ? 1 : 0;
+  }
   /* records go to labels files every time the labels change, so the order the files come in does not matter. A record goes
-     to a labels file of its interpreter id; of two runs with one id, to the run whose labels were made between the start
-     of the run and the export of the record. A record that fits no labels file is listed as having none. */
+     to a labels file of its interpreter id and its project; of two runs with one id, to the run whose labels were made
+     between the start of the run and the export of the record. A record that fits no labels file is listed as having none. */
   function assignRecords() {
     for (const L of S.labels) L.record = null;
     for (const r of S.records) r.id = null;
@@ -326,8 +340,8 @@
     const ids = Array.from(new Set(S.records.map((r) => r.obj.interpreter_id)));
     for (const id of ids) {
       const pairs = [];
-      S.records.forEach((r, i) => { if (r.obj.interpreter_id === id) for (const L of S.labels) if (L.fileInterp === id) pairs.push({ r, L, fit: inRun(r.obj, L), i }); });
-      pairs.sort((a, b) => b.fit - a.fit || b.i - a.i);          // the best fit first; of two that fit alike, the record opened last
+      S.records.forEach((r, i) => { if (r.obj.interpreter_id === id) for (const L of S.labels) { const own = L.fileInterp === id ? ofProject(r.obj, L) : null; if (own != null) pairs.push({ r, L, own, fit: inRun(r.obj, L), i }); } });
+      pairs.sort((a, b) => b.own - a.own || b.fit - a.fit || b.i - a.i);          // the best fit first; of two that fit alike, the record opened last
       for (const q of pairs) if (!q.L.record && q.r.id == null) { q.L.record = q.r; q.r.id = q.L.interp; }
     }
   }
@@ -368,9 +382,11 @@
           if (!Array.isArray(pj.classes) || !pj.classes.length || pj.classes.some((c) => !c || typeof c.name !== 'string' || !c.name.trim())) throw new Error('this record has no class list (project.classes), so it was not used. The labels are read without it');
           if (!pj.points || typeof pj.points !== 'object') throw new Error('this record does not describe the points file (project.points), so it was not used. The labels are read without it');
           if (typeof obj.interpreter_id !== 'string' || !obj.interpreter_id.trim()) throw new Error('this record has no interpreter id, so it cannot be matched to a labels file');
-          /* a record replaces the same file, or an earlier export of the same interpreter and run; records of other runs stay */
-          const run = (o) => (o.ai && o.ai.started_utc) || '';
-          S.records = S.records.filter((r) => r.sha256 !== sha && !(r.obj.interpreter_id === obj.interpreter_id && run(r.obj) === run(obj)));
+          /* a record replaces the same file, or an earlier export of the same interpreter, project and run (the same points
+             file, or labels here that it fits as well or better); records of other runs and projects stay */
+          const run = (o) => (o.ai && o.ai.started_utc) || '', fits = (o, L) => { const n = L.fileInterp === obj.interpreter_id ? ofProject(o, L) : null; return n == null ? -1 : n; };
+          const same = (o) => run(o) === run(obj) && (o.project.points.sha256 === obj.project.points.sha256 || S.labels.some((L) => fits(o, L) >= 0 && fits(obj, L) >= fits(o, L)));
+          S.records = S.records.filter((r) => r.sha256 !== sha && !(r.obj.interpreter_id === obj.interpreter_id && same(r.obj)));
           S.records.push({ name: file.name, size: file.size, sha256: sha, obj, id: null });
           keep(it, sha, text);
           continue;
@@ -479,7 +495,7 @@
     } else out.pointsFile = null;
     const known = Object.keys(RP.POINTS_FILES).map((field) => ({ field, sha: shaOf(o[field]) })).filter((k) => k.sha);
     out.pointsKnown = known.map((k) => k.field);
-    out.interpPoints = S.labels.map((L) => {
+    out.interpPoints = people().map((L) => {
       const pp = L.record && L.record.obj.project && L.record.obj.project.points, sha = shaOf(pp), hit = sha ? known.find((k) => k.sha === sha) : null;
       return { interp: L.interp, file: (pp && typeof pp.name === 'string' && pp.name) || '', sha256: sha, field: hit ? hit.field : '',
         match: !L.record ? 'norecord' : !sha ? 'nosha' : !known.length ? 'unknown' : hit ? 'same' : 'different' };
@@ -512,7 +528,7 @@
     const groups = new Map();
     for (const [id, q] of P.rows) if (q.backup) { const g = key(q); if (!groups.has(g)) groups.set(g, []); groups.get(g).push({ id, o: q.order }); }
     for (const list of groups.values()) list.sort((a, b) => ((Number.isFinite(a.o) ? a.o : Infinity) - (Number.isFinite(b.o) ? b.o : Infinity)) || (a.id < b.id ? -1 : 1));
-    for (const L of S.labels) {
+    for (const L of people()) {                              // a decided set repeats the spare points of its interpreters
       const pts = L.record && L.record.obj.points ? L.record.obj.points : {}, skip = new Set([].concat(pts.outside_raster || [], pts.on_nodata || []).map(String));
       let n = 0, bad = 0;
       for (const r of L.rows.values()) {
@@ -536,7 +552,7 @@
     return out;
   }
 
-  function removeLabels(i) { const L = S.labels[i]; selGone(); S.labels.splice(i, 1); if (L.record) S.records = S.records.filter((r) => r !== L.record); derive(); rerender(); }
+  function removeLabels(i) { const L = S.labels[i]; selGone(); S.labels.splice(i, 1); if (L.record && !S.labels.some((X) => X.fileInterp === L.fileInterp && ofProject(L.record.obj, X) != null)) S.records = S.records.filter((r) => r !== L.record); derive(); rerender(); }
 
   async function runSample() {
     if (!S.map || !S.mapCrs || S.mapCrs.missingDef || !S.pointsCrs || S.pointsCrs.missingDef || !S.pts.length) return;
@@ -607,32 +623,36 @@
       if (M.sha256 == null && !M.source) add('Map', 'warn', 'SHA-256 not computed', 'The file is larger than ' + Math.round(MC.HASH_MAX_BYTES / 1048576) + ' MB. The report says so.');
     }
 
-    const I = S.issues;
+    const I = S.issues, P1 = people(), set1 = S.labels.filter((L) => RP.isDecided(L.interp));
     if (!S.labels.length) add('Labels', S.labelsErr ? 'fail' : 'pend', S.labelsErr ? 'Labels not readable' : 'Open the labels of at least one interpreter', S.labelsErr);
     else {
       if (S.labelsErr) add('Labels', 'warn', 'A file was not used', S.labelsErr + ' The report is built from the files listed in step 2.');
       if (S.labelsNote) add('Labels', 'warn', 'A labels file replaced another', S.labelsNote);
       const sameName = S.labels.filter((L, i) => S.labels.findIndex((x) => x.name === L.name) !== i).map((L) => L.name);
       if (sameName.length) add('Labels', 'warn', 'Two labels files have the same file name', Array.from(new Set(sameName)).join(', ') + '. Both are kept because their interpreter ids differ. The SHA-256 in the report tells them apart.');
-      add('Labels', I.dupInterp.length ? 'fail' : 'pass', I.dupInterp.length ? 'Interpreter ids not distinct' : S.labels.length + ' interpreter' + (S.labels.length > 1 ? 's' : '') + ': ' + S.labels.map((L) => L.interp).join(', '), I.dupInterp.length ? I.dupInterp.join(', ') + ' appears in two files.' : 'Pseudonyms, as written in the files.' + (S.runsNote ? ' ' + S.runsNote : ''));
+      add('Labels', I.dupInterp.length ? 'fail' : 'pass', I.dupInterp.length ? 'Interpreter ids not distinct' : (P1.length ? P1.length + ' interpreter' + (P1.length > 1 ? 's' : '') + ': ' + P1.map((L) => L.interp).join(', ') : 'Decided labels only: ' + set1.map((L) => L.interp).join(', ')),
+        I.dupInterp.length ? I.dupInterp.map((id) => id + ' appears in two files').join('; ') + '. Remove one of the two in step 2.' : (P1.length ? 'Pseudonyms, as written in the files.' : '') + (S.runsNote ? ' ' + S.runsNote : '') + (P1.length && set1.length ? ' And ' + set1.map((L) => L.interp).join(', ') + ', decided from their labels.' : ''));
       const named = S.labels.filter((L) => /@|\s/.test(L.interp));
       if (named.length) add('Labels', 'warn', 'An interpreter id looks like a name', 'The report prints interpreter ids. Use pseudonyms.');
       for (const L of S.labels) {
-        const rows = Array.from(L.rows.values()), un = rows.filter((r) => !r.label).length, uc = rows.filter((r) => isUnclear(r.label)).length;
+        const rows = Array.from(L.rows.values()), un = rows.filter((r) => !r.label).length, uc = rows.filter((r) => isUnclear(r.label)).length, dec = RP.isDecided(L.interp);
+        /* a decided set: its missing points are decided on this page, except those that no interpreter labelled */
+        if (un && dec) { const none = rows.filter((r) => !r.label && !P1.some((X) => (X.rows.get(r.id) || {}).label)).length;
+          add('Labels', 'warn', L.interp + ': ' + un + ' of ' + rows.length + ' points not decided yet', 'The report is marked "Incomplete" until every point has a label. ' + (un > none ? 'Go on with "Resolve disagreements" from step 2, then use the decided labels again.' : '') + (none ? (un > none ? ' ' : '') + plural(none, 'point has', 'points have') + ' no label from any interpreter.' : '')); }
         /* points without a label: the labelling is not finished, and the report is marked Incomplete until it is */
-        if (un) add('Labels', 'warn', L.interp + ': labelling not finished, ' + un + ' of ' + rows.length + ' points without a label', 'The report is marked "Incomplete" until every point has a label. Label them, export the labels again and open the new file here.' + (uc ? ' ' + uc + ' marked ' + UNCLEAR + '.' : ''));
+        else if (un) add('Labels', 'warn', L.interp + ': labelling not finished, ' + un + ' of ' + rows.length + ' points without a label', 'The report is marked "Incomplete" until every point has a label. Label them, export the labels again and open the new file here.' + (uc ? ' ' + uc + ' marked ' + UNCLEAR + '.' : ''));
         else add('Labels', uc ? 'warn' : 'pass', L.interp + ': ' + (rows.length - uc) + ' of ' + rows.length + ' points with a class', uc ? uc + ' marked ' + UNCLEAR + '. They are counted and left out of the accuracy.' : '');
         const nr = rows.filter((r) => r.replaces).length, nu = L.notUsed ? L.notUsed.size : 0;
         if (nr || nu) add('Labels', 'pass', L.interp + ': ' + plural(nr, 'unclear point', 'unclear points') + ' replaced by spare points', 'Only points labelled ' + UNCLEAR + ' are replaced. The spare points count like the other points of their class.' + (nu ? ' ' + plural(nu, 'spare point was', 'spare points were') + ' given back when the point it replaced got a class; ' + (nu === 1 ? 'it does' : 'they do') + ' not count.' : ''));
         if (L.dup.length) add('Labels', 'fail', L.interp + ': point ids not unique', L.dup.slice(0, 6).join(', ') + '. Each point may appear once.', 'Each point may appear once. The column names them.');
         if (L.bad.length) add('Labels', 'warn', L.interp + ': ' + L.bad.length + ' rows without coordinates', L.bad.slice(0, 6).join(', '), 'The column names them.');
         const lowc = rows.filter((r) => r.label && !isUnclear(r.label) && !['low', 'medium', 'high'].includes(r.confidence)).length;   // Unclear asks no confidence (0.2.2)
-        if (lowc) add('Labels', 'warn', L.interp + ': ' + lowc + ' labels without a confidence level', 'They are left out of the table by confidence only.');
+        if (lowc && !dec) add('Labels', 'warn', L.interp + ': ' + lowc + ' labels without a confidence level', 'They are left out of the table by confidence only.');
       }
-      if (S.labels.length > 1) add('Labels', I.idSets ? 'warn' : 'pass', I.idSets ? 'Interpreters labelled different point sets' : 'Same point ids for every interpreter', I.idSets ? I.idSets + '. Each accuracy uses that interpreter\'s points; agreement uses the points they share.' : S.pts.length + ' points');
+      if (P1.length > 1) add('Labels', I.idSets ? 'warn' : 'pass', I.idSets ? 'Interpreters labelled different point sets' : 'Same point ids for every interpreter', I.idSets ? I.idSets + '. Each accuracy uses that interpreter\'s points; agreement uses the points they share.' : S.pts.length + ' points');
       if (I.coordClash.length) add('Labels', 'fail', 'A point id has different coordinates in two files', I.coordClash.slice(0, 6).join(', ') + '. These are not the same points.', 'These are not the same points. The column names them.');
-      const recs = S.labels.filter((L) => L.record).length;
-      add('Labels', recs === S.labels.length ? 'pass' : 'warn', recs + ' of ' + S.labels.length + ' project records', recs === S.labels.length ? 'Seed, classes and file hashes go into the report.' : 'Without the *_record.json the report cannot show the seed, the project settings or the points left out while labelling.');
+      const recs = P1.filter((L) => L.record).length;         // the app never writes a record for a decided set
+      if (P1.length) add('Labels', recs === P1.length ? 'pass' : 'warn', recs + ' of ' + P1.length + ' project records', recs === P1.length ? 'Seed, classes and file hashes go into the report.' : 'Without the *_record.json the report cannot show the seed, the project settings or the points left out while labelling.');
       const orphan = S.records.filter((r) => r.id == null);
       if (orphan.length) add('Labels', 'warn', 'A record has no labels file', orphan.map((r) => r.name).join(', '));
       if (recs > 1) {
@@ -821,8 +841,8 @@
       mapping: S.mapping, mapHow: S.mapHow, mappingConfirmed: S.mappingConfirmed, reviewed: S.reviewed,
       design: S.design, designFrom: S.designFrom, areaSource: S.areaSource, typed: S.typed, areasMeasured: !!S.areas, warnAck: S.warnAck
     };
-    const n = S.labels.length;
-    if (!SS.put(PAGE, { id: SES.id, updated: new Date().toISOString(), title: M ? M.name : files[0].name, step: S.step, sub: n ? plural(n, 'interpreter') : 'no labels yet', data })) return;
+    const n = people().length;
+    if (!SS.put(PAGE, { id: SES.id, updated: new Date().toISOString(), title: M ? M.name : files[0].name, step: S.step, sub: n ? plural(n, 'interpreter') : S.labels.length ? 'decided labels' : 'no labels yet', data })) return;
     SS.claim(PAGE, SES.id);                                   // one tab per session (js/session.js)
     /* the handles of the files kept now. While several files are read, one save can come before a file is in its place: the
        set of files says then that there is more to write */
@@ -843,10 +863,10 @@
   /* the files of step 6 saved: the final report (not a draft), every file of Download all, and nothing changed since. The
      tables CSV, without the moment it was made, names the report: a new drawing of the step with the same files keeps the mark */
   const DONE = { sig: '', keys: new Set() };
-  const reportSig = () => (S.model && S.html ? RP.tablesCsv(S.model).replace(/^meta,,report,generated_utc,.*$/m, '') + (S.labels.length > 1 ? RP.disagreementsCsv(S.model) : '') : '');
+  const reportSig = () => (S.model && S.html ? RP.tablesCsv(S.model).replace(/^meta,,report,generated_utc,.*$/m, '') + (people().length > 1 ? RP.disagreementsCsv(S.model) : '') : '');
   function reportSaved() {
     if (!S.model || !S.html || isDraft() || !DONE.sig || DONE.sig !== reportSig()) return false;
-    return ['html', 'csv'].concat(S.labels.length > 1 ? ['dis'] : []).every((k) => DONE.keys.has(k));
+    return ['html', 'csv'].concat(people().length > 1 ? ['dis'] : []).every((k) => DONE.keys.has(k));
   }
 
   /* "Continue": the session e comes back. The click is what lets the browser ask to read the remembered files. */
@@ -1128,7 +1148,7 @@
       const lShort = shortNames(S.labels.map((L) => L.name));
       const fnCell = (name, short) => '<td class="fn' + (short !== name && short.length <= 22 ? ' fn1' : '') + '"' + (short !== name ? ' title="' + esc(name) + '"' : '') + '>' + esc(short) + '</td>';   // a short part stays on one line
       /* the project record belongs to the labels file beside it: a tick is enough, with its name in the tooltip */
-      const recCell = (L) => (L.record ? '<td class="rec" title="' + esc(L.record.name) + '"><span class="tag pass" role="img" aria-label="Record ' + esc(L.record.name) + '">✓<span class="w"> added</span></span></td>' : '<td class="rec"><span class="muted">none</span></td>');
+      const recCell = (L) => (L.record ? '<td class="rec" title="' + esc(L.record.name) + '"><span class="tag pass" role="img" aria-label="Record ' + esc(L.record.name) + '">✓<span class="w"> added</span></span></td>' : '<td class="rec"><span class="muted">' + (RP.isDecided(L.interp) ? 'not needed' : 'none') + '</span></td>');
       h += '<table class="kv itab"><thead><tr><th>Interpreter</th><th>Labels file</th><th class="r">Points</th><th class="r">With a class</th><th class="r">' + UNCLEAR + '</th><th class="r">No label</th><th>Project record</th><th></th></tr></thead><tbody>' +
         S.labels.map((L, i) => {
           const rows = Array.from(L.rows.values()), un = rows.filter((r) => !r.label).length, uc = rows.filter((r) => isUnclear(r.label)).length;
@@ -1438,7 +1458,7 @@
     const F = S.fig && S.map && S.fig.key === figKey() ? S.fig : null;
     if (!F) return { png: null, why: 'the picture was not ready when the report was built.', bbox: (S.map.kind === 'raster' ? S.map.R.bbox : S.map.bbox).slice(), legend: [] };
     return { png: F.png, why: F.why || '', bbox: F.bbox, px: F.px || null, source: F.source || '', colours: F.colours ? F.colours.text : '',
-      legend: F.colours ? sortCodes(Object.keys(F.colours.byCode)).map((c) => ({ code: c, name: S.codeNames[c] || (S.presetOn && MC.WORLDCOVER[c] ? MC.WORLDCOVER[c][0] : ''), colour: F.colours.byCode[c] })) : [] };
+      legend: F.colours ? sortCodes(Object.keys(F.colours.byCode)).map((c) => ({ code: c, name: S.codeNames[c] || (S.presetOn && MC.WORLDCOVER[c] ? MC.WORLDCOVER[c][0] : S.refClasses.includes(S.mapping[c]) ? S.mapping[c] : ''), colour: F.colours.byCode[c] })) : [] };
   }
   /* the warnings of the ledger, and whether the user accepted exactly these */
   const warnList = () => checks().filter((c) => c.st === 'warn');
@@ -1454,15 +1474,15 @@
      in _DRAFT, so a draft is never taken for the final report. One primary button: Download all, once the report is
      final; none while it is a draft, so that the tick above is what the eye meets first. */
   function exportBar() {
-    const dr = isDraft(), n = S.labels.length > 1 ? 3 : 2, w = dr ? 'draft ' : '';
+    const dr = isDraft(), n = people().length > 1 ? 3 : 2, w = dr ? 'draft ' : '';
     const one = (id, what) => { const t = (dr ? 'Draft ' + what : what.charAt(0).toUpperCase() + what.slice(1)); return '<button class="btn sm" id="' + id + '" aria-label="Download the ' + w + what + '">' + t + '</button>'; };
     return '<div class="rbar"><button class="btn' + (dr ? '' : ' pri') + '" id="rall">Download all (' + n + ' ' + w + 'files)</button><button class="btn" id="rprint">' + (dr ? 'Print or save the draft as PDF' : 'Print or save as PDF') + '</button>' + (RP.marginBoxes() ? '' : '<span class="muted" id="rheads" style="align-self:center">To print, leave the browser\'s headers and footers on: they number the pages.</span>') + '</div>' +
-      '<div class="rbar one"><span class="muted">Single files:</span>' + one('rhtml', 'report (HTML)') + one('rcsv', 'tables (CSV)') + (S.labels.length > 1 ? one('rdis', 'disagreements (CSV)') : '') + '</div>';
+      '<div class="rbar one"><span class="muted">Single files:</span>' + one('rhtml', 'report (HTML)') + one('rcsv', 'tables (CSV)') + (people().length > 1 ? one('rdis', 'disagreements (CSV)') : '') + '</div>';
   }
   function reportFiles() {
     const st = S.model.meta.stem, d = S.model.meta.draft ? '_DRAFT' : '';
     const F = { html: { name: st + '_ACCURACY_REPORT' + d + '.html', text: S.html, mime: 'text/html;charset=utf-8' }, csv: { name: st + '_TABLES' + d + '.csv', text: RP.tablesCsv(S.model), mime: 'text/csv;charset=utf-8' } };
-    if (S.labels.length > 1) F.dis = { name: st + '_DISAGREEMENTS' + d + '.csv', text: RP.disagreementsCsv(S.model), mime: 'text/csv;charset=utf-8' };
+    if (people().length > 1) F.dis = { name: st + '_DISAGREEMENTS' + d + '.csv', text: RP.disagreementsCsv(S.model), mime: 'text/csv;charset=utf-8' };
     return F;
   }
   /* the title of the printed report, which the browser gives to the PDF: <map>_<date>_ACCURACY_REPORT */
@@ -1470,7 +1490,8 @@
   /* labelling not finished: what is missing and how to finish; the report is marked Incomplete whatever is accepted */
   function incompleteNote() {
     const inc = RP.unfinished(S.labels); if (!inc.length) return '';
-    return '<div class="note warn" id="incnote"><b>Labelling not finished.</b> ' + esc(inc.map((x) => x.id + ' labelled ' + x.labelled + ' of ' + x.total + ' points').join('; ')) + '. Every page is marked "Incomplete" until each point has a label. To finish, label the rest on the labelling page, export the labels and open the new labels file in step 2.</div>';
+    const dec = inc.filter((x) => RP.isDecided(x.id)).length, own = dec < inc.length;
+    return '<div class="note warn" id="incnote"><b>' + (own ? 'Labelling not finished.' : 'Not every point is decided.') + '</b> ' + esc(RP.leftText(inc)) + '. Every page is marked "Incomplete" until each point has a label.' + (own ? ' To finish, label the rest on the labelling page, export the labels and open the new labels file in step 2.' : '') + (dec ? ' To decide the rest, go on with "Resolve disagreements" from step 2.' : '') + '</div>';
   }
 
   function buildReport() {

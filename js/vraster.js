@@ -16,28 +16,26 @@
   /* ---------------- reading one band file ---------------- */
   const opened = new Map();          // unsigned href -> {img, url}; kept for the plan that is being built
   const kept = new Map();            // bands already read onto a grid, kept when another band fails, so a new try reads only the rest
-  async function probe(url, signal) {
-    try { const r = await fetch(url, { headers: { Range: 'bytes=0-1' }, signal }); return r.status; }
-    catch (e) { if (e && e.name === 'AbortError') throw e; return 0; }
-  }
+  /* why a band could not be read; net: its file (js/raster.js, remote), which knows when the network gave no bytes */
+  const unread = (name, net) => (net && net.silent ? fail(PV.raster.NOTHING + ' for band ' + name + '. Try again; the bands already read are kept.', 'empty') : fail('Band ' + name + ' could not be read. Try again; the bands already read are kept.', 'band'));
   /* open the file of a band: sign it when needed, ask once more with a new token when access is refused */
   async function openBand(href, name, signing, signal) {
     const key = href;
     if (opened.has(key)) return opened.get(key);
     let url = signing ? await PV.stac.sign(href) : href;
-    let st = await probe(url, signal);
-    if ((st === 403 || st === 409) && signing) { url = await PV.stac.sign(href, url); st = await probe(url, signal); }
+    let net = PV.raster.remote(url), st = await net.probe(signal);
+    if ((st === 403 || st === 409) && signing) { url = await PV.stac.sign(href, url); net = PV.raster.remote(url); st = await net.probe(signal); }
     if (st === 403 || st === 409 || st === 401) throw fail('This image cannot be read right now (access refused). Pick another image.', 'access');
     if (navigator.onLine === false) throw fail('You are offline. Finding imagery needs the internet.', 'offline');
-    if (!st || st >= 400) throw fail('Band ' + name + ' could not be read. Try again; the bands already read are kept.', 'band');
+    if (!st || st >= 400) throw unread(name, net);
     let img;
-    try { img = await (await GeoTIFF.fromUrl(url, { allowFullFile: false })).getImage(0); }
-    catch (e) { if (e && e.name === 'AbortError') throw e; throw fail('Band ' + name + ' could not be read. Try again; the bands already read are kept.', 'band'); }
+    try { img = await (await net.open()).getImage(0); }
+    catch (e) { if (e && e.name === 'AbortError') throw e; throw unread(name, net); }
     stop(signal);
     if (img.fileDirectory.Compression === 50000) throw fail('This image uses a compression the page cannot read yet (ZSTD). Pick another image.', 'zstd');
     /* origin: the corner as GDAL places it (a PixelIsPoint file, as Landsat C2 and the Copernicus DEM, half a pixel up
        and left of its tie point); tie: the tie point as stored, which projects made before 0.4.0 used */
-    const o = { img, origin: PV.raster.originOf(img), tie: img.getOrigin(), res: img.getResolution(), w: img.getWidth(), h: img.getHeight(), nodata: img.getGDALNoData() };
+    const o = { img, net, origin: PV.raster.originOf(img), tie: img.getOrigin(), res: img.getResolution(), w: img.getWidth(), h: img.getHeight(), nodata: img.getGDALNoData() };
     opened.set(key, o);
     return o;
   }
@@ -288,7 +286,7 @@
         catch (e) {
           if ((e && e.name === 'AbortError') || (o.signal && o.signal.aborted)) throw new DOMException('Stopped', 'AbortError');
           if (e instanceof RangeError) throw e;
-          throw fail(navigator.onLine === false ? 'You are offline. Finding imagery needs the internet.' : 'Band ' + b.name + ' could not be read. Try again; the bands already read are kept.', 'band');
+          throw navigator.onLine === false ? fail('You are offline. Finding imagery needs the internet.', 'band') : unread(b.name, h.net);
         }
         const a = d[0];
         stop(o.signal);

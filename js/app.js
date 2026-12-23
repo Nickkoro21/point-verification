@@ -57,6 +57,7 @@
   /* ---------------- screens ---------------- */
   function go(name) {
     if (name !== 'setup' && $('s-setup').classList.contains('on')) { clearTimeout(SETUP.t); saveSetup(); }   // the setup as it is, before its screen closes
+    if ($('s-label').classList.contains('on')) keepDraft();
     document.querySelectorAll('.screen').forEach((s) => s.classList.toggle('on', s.id === 's-' + name));
     if (name === 'setup' && PV.layout) PV.layout.apply();    // the three columns of a screen that was hidden, before its step is drawn
     if (name === 'setup') renderStep();
@@ -67,6 +68,11 @@
     window.scrollTo(0, 0);
   }
   PV.go = go;
+
+  /* the file the project of an interpreter needs: its own image where satellite bands are added to one (js/composite.js) */
+  const projFile = (k) => { const f = S.project[k]; return f.composite ? f.composite.base.name : f.name; };
+  /* the first line of steps 1 and 3 for an interpreter with a project file; an image of "Find imagery" has its own button */
+  const openLine = (k, what) => (S.role === 'interp' && S.project && projFile(k) && !(S.project[k].source && !S.project[k].composite) ? 'Open <b>' + esc(projFile(k)) + '</b>, the ' + what + ' of this project. ' : '');
 
   /* ---------------- checks ledger ---------------- */
   function checks() {
@@ -90,7 +96,7 @@
       const oh = !R.ovr.length && PV.overviews ? PV.overviews.checkHint(R) : null;
       add('Raster', R.ovr.length ? 'pass' : 'warn', R.ovr.length ? R.ovr.length + ' overview level' + (R.ovr.length > 1 ? 's' : '') : 'No overviews', R.ovr.length ? '' : 'The stretch comes from a fixed sample of tiles; the context view reads more data.',
         oh ? '<div class="d">' + esc(oh.text) + (oh.cmd ? (PV.help ? PV.help.cmd(oh.cmd) : '<div class="pvmap-cmd"><code>' + esc(oh.cmd) + '</code></div>') : '') + '</div>' : '');   // the command with the name of the file, Copy and where to run it (#14)
-      if (S.project && R.fingerprint !== S.project.raster.fingerprint && !(PV.composite && PV.composite.isBaseOf(R, S.project.raster))) add('Raster', 'fail', 'Not the project raster', 'Size, bands or position differ from the raster in the project file.');   // the user's image of a composite: js/composite.js says what to do
+      if (S.project && R.fingerprint !== S.project.raster.fingerprint && !(PV.composite && PV.composite.isBaseOf(R, S.project.raster))) add('Raster', 'fail', 'Not the project raster', 'Size, bands or position differ. This project needs ' + projFile('raster') + '.', '', 'Size, bands or position differ from the raster in the project file.');   // the user's image of a composite: js/composite.js says what to do
       if (PV.stacpanel) PV.stacpanel.checks(S).forEach((c) => add('Raster', c.st, c.t, c.d, c.a));   // an image found with "Find imagery" (js/stacpanel.js)
     }
     if (R) {
@@ -104,16 +110,18 @@
     else {
       const B = S.built;
       add('Points', B.pts.length ? 'pass' : 'fail', B.pts.length + ' points read', S.P.name + (S.P.skipped ? ', ' + S.P.skipped + ' non-point features ignored' : ''));
-      if (B.bad.length) add('Points', 'warn', B.bad.length + ' rows without coordinates', B.bad.slice(0, 8).join(', ') + (B.bad.length > 8 ? '…' : ''), '', 'The column names them.');
-      if (B.dupIds.length) add('Points', 'fail', 'Point ids not unique', B.dupIds.slice(0, 6).join(', ') + '. Choose another id field in step 3.', '', 'Choose another id field in step 3.');
-      if (B.dupXY.length) add('Points', 'warn', B.dupXY.length + ' points share coordinates', B.dupXY.slice(0, 6).join(', '), '', 'The column names them.');
-      if (S.project && S.P.sha256 !== S.project.points.sha256) add('Points', 'fail', 'Not the project points file', 'The file differs from the one in the project file.');
+      const other = !!S.project && S.P.sha256 !== S.project.points.sha256;     // another file: said once, below; what does not fit in it is no matter of settings
+      if (B.bad.length && !other) add('Points', 'warn', B.bad.length + ' rows without coordinates', B.bad.slice(0, 8).join(', ') + (B.bad.length > 8 ? '…' : ''), '', 'The column names them.');
+      const idHelp = S.role === 'interp' ? 'Ask the coordinator for a points file with unique ids.' : 'Choose another id field in step 3.';
+      if (B.dupIds.length && !other) add('Points', 'fail', 'Point ids not unique', B.dupIds.slice(0, 6).join(', ') + '. ' + idHelp, '', idHelp);
+      if (B.dupXY.length && !other) add('Points', 'warn', B.dupXY.length + ' points share coordinates', B.dupXY.slice(0, 6).join(', '), '', 'The column names them.');
+      if (other) add('Points', 'fail', 'Not the project points file', S.P.name === projFile('points') ? 'It has the name of the file of this project, but other content. Ask the coordinator for the right one.' : 'This project needs ' + projFile('points') + '. Open it in step 3.', '', 'The file differs from the one in the project file.');
       if (!S.pointsCrs && S.role !== 'coord') add('Points', 'fail', 'The project file does not say which coordinate system the points use', 'Ask the coordinator for a project file saved after the system was chosen in step 3.');
       else if (!S.pointsCrs) add('Points', 'fail', 'Choose the points coordinate system', crsWhy() + ' Choose it in step 3. Nothing is labelled until then.');
       else if (S.pointsCrs.missingDef) add('Points', 'fail', 'EPSG:' + S.pointsCrs.code + ' not built in', 'Paste its WKT or PROJ text in step 3.');
       else if (!S.crsConfirmed) add('Points', 'fail', 'Choose the points coordinate system', crsWhy() + ' In step 3, confirm the suggested system, take the system of an open raster, or type one. Nothing is labelled until then.');
       else if (S.rasterCrs && !PV.crs.same(S.pointsCrs, S.rasterCrs)) add('Points', 'pass', PV.crs.label(S.pointsCrs) + ' → ' + PV.crs.label(S.rasterCrs), 'Points will be reprojected to the raster system.');   // normal and correct: a tick, not a warning (#34)
-      else add('Points', 'pass', 'Same system as the raster', PV.crs.label(S.pointsCrs));
+      else if (S.rasterCrs) add('Points', 'pass', 'Same system as the raster', PV.crs.label(S.pointsCrs));
       const K = S.check;
       if (K.state === 'running') add('Points', 'pend', 'Checking points on the raster', K.msg || '');
       else if (K.state === 'done') {
@@ -303,7 +311,7 @@
     const ae = document.activeElement, keepFocus = ae && ae.id && $('stepBody').contains(ae) && /^(INPUT|TEXTAREA)$/.test(ae.tagName) ?
       { id: ae.id, s: ae.selectionStart, e: ae.selectionEnd } : null;
     const fin = S.step === 5 && S.role === 'coord' && PV.layout;   // Finish on the last step: a coordinator may only save the project file
-    $('stepBody').innerHTML = resumeBar() + BODY[S.step]() + '<div class="foot">' + (S.step > 0 ? '<button class="btn" id="bk">Back</button>' : '') +
+    $('stepBody').innerHTML = resumeBar() + BODY[S.step]() + (S.step === 5 && S.role === 'interp' && PV.columns.refOn(S) ? '<p class="muted" id="esriNote">' + PV.columns.ESRI_NOTE + '</p>' : '') + '<div class="foot">' + (S.step > 0 ? '<button class="btn" id="bk">Back</button>' : '') +
       (S.step < 5 ? '<button class="btn' + (S.step === 0 && (!S.R || (PV.stacpanel && (PV.stacpanel.top(S) || PV.stacpanel.isOpen()))) ? '' : ' pri') + '" id="fw">Continue</button>' : '<button class="btn pri" id="startBtn">Start labelling</button>') +   // without a raster, the step's own action is the only primary one
       (fin ? PV.layout.finish(projectSaved()) : '') + '</div>';
     if ($('bk')) $('bk').onclick = () => { S.step--; renderStep(); };
@@ -322,12 +330,13 @@
     if ($('sessOpen')) $('sessOpen').onclick = () => setupOpen();
     if ($('sessStop')) $('sessStop').onclick = setupStop;
     if ($('rsmInterp')) $('rsmInterp').onclick = () => openProjectFile(S.resume.project, false);
-    if ($('coordProj')) $('coordProj').onchange = async (e) => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { openProjectFile(JSON.parse(await f.text()), true); } catch (err) { PV.toast(/JSON/.test(err.message) ? 'This is not a Point Verification project file.' : err.message, 4000); } };
+    if ($('coordProj')) $('coordProj').onchange = async (e) => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { openProjectFile(JSON.parse(await f.text()), true); } catch (err) { PV.toast(/JSON/.test(err.message) ? NOTPROJ : err.message, 4000); } };
     if (locked(S.step)) $('stepBody').querySelectorAll('input:not(.free),select:not(.free),textarea,button.lockable').forEach((x) => (x.disabled = true));
     if (keepFocus) { const f = $(keepFocus.id); if (f && !f.disabled && $('stepBody').contains(f)) { f.focus(); try { f.setSelectionRange(keepFocus.s, keepFocus.e); } catch (err) { /* type without a caret */ } } }
     renderChecks();
   }
   const rerender = () => renderStep();
+  const NOTPROJ = 'This is not a Point Verification project file. Choose the file whose name ends in _project.json.';
 
   /* ---------------- step guidance (js/guide.js) ----------------
      Required: Start stays locked without it. Check: filled in by the app (or by the project file); review it.
@@ -338,20 +347,22 @@
     return [
       { status: 'required',
         purpose: interp ? 'The image you label on. It must be the same raster the project was set up with.' : 'The image the interpreters look at. Every view and zoom level is cut from it.',
-        accepts: ['GeoTIFF (.tif, .tiff) from your computer, any size', 'or the URL of a Cloud-Optimised GeoTIFF'].concat(interp ? [] : ['or a free satellite image found here (Sentinel-2, Landsat)']),
-        needs: ['georeferencing on a north-up grid (rotated or sheared grids are not supported)', 'a coordinate system; if the file has none you can set it here (EPSG code, WKT or PROJ text)', 'bands the app can show: red, green and blue, or one thermal, nDSM or DEM band'],
-        tryWith: [{ file: 'sentinel2_l2a_lesvos_demo.tif', note: '7 bands, 10 m' }, { file: 'landsat9_c2l2_lesvos_demo.tif', note: '7 bands, 30 m' }],
-        limits: ['Large files should be tiled inside (a Cloud-Optimised GeoTIFF is). Stripped files work but get slow above about 300 MB.', 'The preview on the map of step 4 needs overviews inside the file, unless the image is small (about 2 million pixels); a tiled, uncompressed file without them gets a coarse preview. For a file without them, "Build overviews" here saves a copy that has them; for a file too large for that, see "Prepare your files" on the start page.', 'A URL works only if the server allows range requests and CORS.', 'A satellite image found here is one scene, read once into the page: an area up to about 28 × 28 km with 10 Sentinel-2 bands, larger with fewer bands or Landsat.','Band names in the file let the app suggest the band roles in step 2.'] },
+        accepts: interp ? '' : ['GeoTIFF (.tif, .tiff) from your computer, any size', 'or the URL of a Cloud-Optimised GeoTIFF', 'or a free satellite image found here (Sentinel-2, Landsat)'],
+        todo: interp ? 'Open the image the coordinator sent with the project file.' : '',
+        needs: interp ? '' : ['georeferencing on a north-up grid (rotated or sheared grids are not supported)', 'a coordinate system; if the file has none you can set it here (EPSG code, WKT or PROJ text)', 'bands the app can show: red, green and blue, or one thermal, nDSM or DEM band'],
+        tryWith: interp ? '' : [{ file: 'sentinel2_l2a_lesvos_demo.tif', note: '7 bands, 10 m' }, { file: 'landsat9_c2l2_lesvos_demo.tif', note: '7 bands, 30 m' }],
+        limits: interp ? '' : ['Large files should be tiled inside (a Cloud-Optimised GeoTIFF is). Stripped files work but get slow above about 300 MB.', 'The preview on the map of step 4 needs overviews inside the file, unless the image is small (about 2 million pixels); a tiled, uncompressed file without them gets a coarse preview. For a file without them, "Build overviews" here saves a copy that has them; for a file too large for that, see "Prepare your files" on the start page.', 'A URL works only if the server allows range requests and CORS.', 'A satellite image found here is one scene, read once into the page: an area up to about 28 × 28 km with 10 Sentinel-2 bands, larger with fewer bands or Landsat.','Band names in the file let the app suggest the band roles in step 2.'] },
       { status: 'check',
         purpose: interp ? 'What each band is. This comes from the project file and is locked.' : 'What each band is, so the app can offer the right views.',
         todo: interp ? 'Nothing to change. Look at it if you want to know which band feeds which view.' : ['The roles are suggested from the band names in the file. Correct any that is wrong.', 'Each role can be used once. Give "Other" to bands you only want as values, "Ignore" to bands you do not want at all.'],
         limits: interp ? '' : 'A file without band names gets "Other" for every band: set the roles by hand, or no view is possible.' },
       { status: 'required',
         purpose: interp ? 'The sample points. It must be the same file the project was set up with.' : 'The sample points to label, one row or feature per point.',
-        accepts: ['CSV (.csv, .txt, .tsv)', 'GeoJSON (.geojson, .json)', 'Shapefile zipped into one file (.zip)', 'GeoPackage (.gpkg)'],
-        needs: ['CSV: a header row and two coordinate columns (x, y or lon, lat)', 'other formats: point features (lines and polygons are ignored)', 'a column with point ids is best; without one the rows are numbered P0001, P0002 and so on', 'unique point ids'],
-        tryWith: [{ file: 'points_demo_utm.csv', note: 'x, y in UTM' }, { file: 'points_demo_latlon.csv', note: 'lat, lon' }, 'points_demo_wgs84.geojson', 'points_demo_utm_shp.zip', 'points_demo_utm.gpkg'],
-        limits: ['CSV coordinate columns are found by name (x, y, easting, northing, lon, lat, longitude, latitude); choose them yourself if they are named differently.', 'A CSV with x and y uses the coordinate system written in its crs column (for example EPSG:32635) when it has one. Without that column, or when it says "custom" (a map without an EPSG code), the app asks which system the points use: confirm the system of the raster, take the system of an open raster, or type an EPSG code, WKT or PROJ text.', 'A zipped Shapefile should hold the .shp, .dbf and .prj. Without the .prj the file does not say its coordinate system: set it here.', 'GeoJSON counts as longitude and latitude (WGS 84) unless the file names another system.', 'The points files made by "Design a sample" open as they are: the CSV files state their coordinate system in the crs column, the GeoJSON is in longitude and latitude. Give interpreters the file *_sample_interpreters.csv, which does not name the map class of the points.', 'Spare points of a sample (field backup = 1) replace points that the interpreter labels Unclear, by default. You can also label them like the other points, or leave them out. Replacing needs the group column of the points files of "Design a sample".'] },
+        accepts: interp ? '' : ['CSV (.csv, .txt, .tsv)', 'GeoJSON (.geojson, .json)', 'Shapefile zipped into one file (.zip)', 'GeoPackage (.gpkg)'],
+        todo: interp ? 'Open the points file the coordinator sent with the project file.' : '',
+        needs: interp ? '' : ['CSV: a header row and two coordinate columns (x, y or lon, lat)', 'other formats: point features (lines and polygons are ignored)', 'a column with point ids is best; without one the rows are numbered P0001, P0002 and so on', 'unique point ids'],
+        tryWith: interp ? '' : [{ file: 'points_demo_utm.csv', note: 'x, y in UTM' }, { file: 'points_demo_latlon.csv', note: 'lat, lon' }, 'points_demo_wgs84.geojson', 'points_demo_utm_shp.zip', 'points_demo_utm.gpkg'],
+        limits: interp ? '' : ['CSV coordinate columns are found by name (x, y, easting, northing, lon, lat, longitude, latitude); choose them yourself if they are named differently.', 'A CSV with x and y uses the coordinate system written in its crs column (for example EPSG:32635) when it has one. Without that column, or when it says "custom" (a map without an EPSG code), the app asks which system the points use: confirm the system of the raster, take the system of an open raster, or type an EPSG code, WKT or PROJ text.', 'A zipped Shapefile should hold the .shp, .dbf and .prj. Without the .prj the file does not say its coordinate system: set it here.', 'GeoJSON counts as longitude and latitude (WGS 84) unless the file names another system.', 'The points files made by "Design a sample" open as they are: the CSV files state their coordinate system in the crs column, the GeoJSON is in longitude and latitude. Give interpreters the file *_sample_interpreters.csv, which does not name the map class of the points.', 'Spare points of a sample (field backup = 1) replace points that the interpreter labels Unclear, by default. You can also label them like the other points, or leave them out. Replacing needs the group column of the points files of "Design a sample".'] },
       { status: 'check',
         purpose: interp ? 'Where the points land on the raster. The systems come from the project file.' : 'Where the points land on the raster, so a wrong coordinate system shows before anyone labels.',
         todo: ['Open this step once: the app places every point on the raster and reads the pixel under it.', interp ? 'Check that the points land on the image.' : 'If points land outside, change the coordinate system of the points or swap the two coordinates.'],
@@ -366,7 +377,7 @@
       { status: 'required',
         purpose: interp ? 'Your interpreter id. Then you can start.' : 'Who is labelling, the random order of the points, and the project file for other interpreters.',
         todo: interp ? 'Type your interpreter id: a pseudonym such as interp-02, never a name.' : ['Type an interpreter id: a pseudonym such as interp-01, never a name.', 'If others will label the same points, press Share: it makes a link, a small file or a folder to send. Or save the project file and give it to them with the same raster and points files.'],
-        gives: interp ? 'After labelling: *_labels.csv and *_record.json.' : ['*_project.json, if you save it: bands, views, classes, stretch and seed for every interpreter', 'after labelling: *_labels.csv and *_record.json'],
+        gives: interp ? 'After labelling: *_labels.csv and *_record.json, to send to the coordinator.' : ['*_project.json, if you save it: bands, views, classes, stretch and seed for every interpreter', 'after labelling: *_labels.csv and *_record.json'],
         limits: ['Start stays locked while a check on the right is marked ✕ or ·.', 'Labels are kept in this browser until you export them. On a shared computer, each interpreter should use their own browser profile.','To go on from another computer, load here the *_labels.csv you exported (with its *_record.json, which checks the points file).'] }
     ];
   }
@@ -459,7 +470,7 @@
     /* 1 raster */
     () => {
       const R = S.R;
-      let h = '<h2>Raster</h2><p class="sub muted">A GeoTIFF on your computer, or a Cloud-Optimised GeoTIFF on the web. Only small windows around the points are read; nothing is uploaded.</p>';
+      let h = '<h2>Raster</h2><p class="sub muted">' + (openLine('raster', 'image') || 'A GeoTIFF on your computer, or a Cloud-Optimised GeoTIFF on the web. ') + 'Only small windows around the points are read; nothing is uploaded.</p>';
       h += PV.stacpanel ? PV.stacpanel.top(S) : '';                       // a project whose image came from "Find imagery": one Load button
       h += '<div class="drop" id="rdrop"><svg width="30" height="30" viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="#3A4F66" stroke-width="1.6" d="M4 5h16v14H4zM4 15l5-5 4 4 3-3 4 4"/></svg>' +
         '<div>' + (R ? '<div class="fn">' + esc(R.name) + '</div><div class="muted">' + (R.composite ? esc(R.where) : R.virtual ? 'from ' + esc(R.source.provider) + ', held in this tab; the project file loads it again' : R.builtFrom ? esc(PV.overviews.copyLine(R)) : R.isFile ? (R.size / 1e6).toFixed(1) + ' MB, read from disk, not uploaded' : 'read from the web with range requests') + '</div>' : '<div class="fn">Drop a GeoTIFF here</div><div class="muted">.tif or .tiff, any size</div>') + '</div>' +
@@ -488,7 +499,7 @@
     /* 3 points */
     () => {
       const P = S.P;
-      let h = '<h2>Points</h2><p class="sub muted">CSV, GeoJSON, a zipped Shapefile or a GeoPackage. The format is found from the file name.</p>' +
+      let h = '<h2>Points</h2><p class="sub muted">' + (openLine('points', 'points file') || 'CSV, GeoJSON, a zipped Shapefile or a GeoPackage. The format is found from the file name.') + '</p>' +
         '<div class="drop" id="pdrop"><svg width="30" height="30" viewBox="0 0 24 24" aria-hidden="true"><circle cx="7" cy="8" r="2" fill="#3A4F66"/><circle cx="16" cy="6" r="2" fill="#3A4F66"/><circle cx="12" cy="15" r="2" fill="#3A4F66"/><circle cx="18" cy="17" r="2" fill="#3A4F66"/></svg>' +
         '<div>' + (P ? '<div class="fn">' + esc(P.name) + '</div><div class="muted">' + P.format + ', ' + P.rows.length + ' rows</div>' : '<div class="fn">Drop a points file here</div><div class="muted">.csv, .geojson, .zip (Shapefile), .gpkg</div>') + '</div>' +
         '<label class="btn" style="margin-left:auto">Choose file<input type="file" id="pfile" accept=".csv,.txt,.tsv,.geojson,.json,.zip,.gpkg" hidden></label></div>' +
@@ -559,7 +570,7 @@
         h += '<h3 style="margin-bottom:8px">Views <span class="muted" style="font-weight:400">(up to ' + PV.views.MAX + ')</span></h3>' + PV.views.VIEWS.map((V) => {
           const ok = av.includes(V.k), on = S.views.includes(V.k);
           const sw = V.ramp ? PV.rampCss(V.ramp) : V.k === 'rgb' ? 'linear-gradient(90deg,#6b8f4e,#b8a98a,#8a8f95)' : V.k === 'cir' ? 'linear-gradient(90deg,#c8323c,#e7a0a0,#6f7f9a)' : 'linear-gradient(90deg,#3f7f3f,#c8b46e,#7d6bb0)';
-          return '<label class="vw' + (ok ? '' : ' off') + '"><input type="checkbox" data-v="' + V.k + '" aria-label="' + esc(V.name) + '"' + (on ? ' checked' : '') + (ok ? '' : ' disabled') + '><span class="sw" style="background:' + sw + '"></span>' + V.name + viewHelp(V) +
+          return '<label class="vw' + (ok ? '' : ' off') + '"><input type="checkbox" data-v="' + V.k + '" aria-label="' + esc(PV.views.viewName(V, S.R, S.roles)) + '"' + (on ? ' checked' : '') + (ok ? '' : ' disabled') + '><span class="sw" style="background:' + sw + '"></span>' + esc(PV.views.viewName(V, S.R, S.roles)) + viewHelp(V) +
             '<span class="req">' + (ok ? V.req.join(', ') : 'needs ' + V.req.filter((r) => !S.roles.includes(r)).join(', ')) + '</span></label>';
         }).join('') + PV.columns.setupHtml(S);
         const units = S.rasterCrs ? S.rasterCrs.units : 'm';
@@ -820,8 +831,10 @@
       const rp = !(S.role === 'interp' && S.project) && S.resume && P.sha256 === S.resume.project.points.sha256 ? S.resume.project.points : null;
       if ((S.role === 'interp' && S.project) || rp) {
         const pp = rp || S.project.points;
-        if (pp.idField != null) P.idField = pp.idField;
-        if (pp.csv && P.csv) P.csv = Object.assign({}, pp.csv);
+        /* only columns the file has: another file opened by mistake keeps its own, and the checks say which file is needed */
+        const has = (f) => !f || P.fields.includes(f);
+        if (pp.idField != null && has(pp.idField)) P.idField = pp.idField;
+        if (pp.csv && P.csv && has(pp.csv.xField) && has(pp.csv.yField)) P.csv = Object.assign({}, pp.csv);
         if (pp.layer && P.layer !== pp.layer && P.layerNames && P.layerNames.includes(pp.layer)) return openPoints(file, { layer: pp.layer });
         S.pointsCrs = pp.crs; S.crsConfirmed = !!pp.crs; S.swap = !!pp.swap;
         if (RS && S.role === 'coord') S.crsConfirmed = !!pp.crs && !!RS.data.crsConfirmed;   // a system only suggested stays to be confirmed
@@ -1030,7 +1043,7 @@
      setup of an interpreter */
   function openProjectFile(pr, asCoord) {
     if (PV.share && pr && pr.kind === PV.share.KIND) { PV.share.open(pr); return; }   // a shared project in one file (js/share.js)
-    if (!pr || pr.kind !== 'point-verification-project') throw new Error('This is not a Point Verification project file.');
+    if (!pr || pr.kind !== 'point-verification-project') throw new Error(NOTPROJ);
     if (asCoord) { resumeProject({ key: 'pv1:file', file: true, own: true, role: 'coord', interp: '', points: pr.points.name, raster: pr.raster.name, n: 0, total: 0, project: pr }); return; }
     applyProject(pr); S.resume = null; S.step = 0; S.visited = new Set([0]); newSetup(); go('setup');
   }
@@ -1055,7 +1068,7 @@
   const projectSig = () => (S.R && S.P && S.built ? JSON.stringify(projectObject(), (k, v) => (k === 'created' ? undefined : v)) : '');
   const projectSaved = () => !!SAVED.project && SAVED.project === projectSig();
   function applyProject(pr) {
-    if (!pr || pr.kind !== 'point-verification-project') throw new Error('This is not a Point Verification project file.');
+    if (!pr || pr.kind !== 'point-verification-project') throw new Error(NOTPROJ);
     S.project = pr; S.role = 'interp'; S.share = null;      // share: what a shared project came as (js/share.js), kept with its labels
     S.roles = pr.roles.slice(); S.views = pr.views.slice(); S.mags = pr.mags.slice(); S.chipPx = pr.chipPx || 160;
     S.lo = pr.lo; S.hi = pr.hi; S.stretch = PV.views.stretchIn(pr.stretch); S.stretchKey = stretchKeyFor(pr); S.stretchState = 'done';
@@ -1088,6 +1101,8 @@
     S.zooms = readJson(S.storeKey + ':zoom', {}) || {};
     const imp = mergeImport();
     S.zoomPid = null; S.colsPid = null; S.saw = new Map();
+    if (S.draftKey !== S.storeKey) { S.drafts = new Map(); S.draftKey = S.storeKey; }     // another project or interpreter
+    S.shownId = null;
     reconcile();
     rebuildOrder();
     const first = S.order.findIndex((id) => !S.labels[id]);
@@ -1366,8 +1381,20 @@
       cvs.forEach((cv) => { const l = cv.parentElement.querySelector('.ld'); if (l) l.textContent = 'Read error'; });
     }
   }
+  /* a class, confidence or note that was chosen but not saved stays with its point in memory and is shown again when the
+     user comes back. It is not a label: it is in no count, in no export and not in the browser storage. */
+  function keepDraft() {
+    const id = S.shownId; if (!id) return;
+    const d = S.labels[id], p = S.pend, text = (t) => String(t || '').replace(/\r\n?/g, '\n').slice(0, 500), note = text($('lnote').value);
+    const open = !!(p && (!d || p.l !== d.label || (p.c || '') !== (d.confidence || ''))) || note !== text(d && d.note);
+    if (!open) { S.drafts.delete(id); return; }
+    S.drafts.set(id, { pend: p ? { l: p.l, c: p.c } : null, note });
+    const n = S.order.indexOf(id) + 1;
+    if (n && (id !== S.order[S.I] || !$('s-label').classList.contains('on'))) PV.toast('Point ' + n + ' is not saved yet.');
+  }
   async function showPoint() {
     const tok = ++showToken, i = S.I, id = S.order[i], q = S.byId.get(id);
+    keepDraft(); S.shownId = id;
     if (S.zoomPid !== id) { S.zoom = S.mags.slice(); S.zoomPid = id; }      // a new point opens at the project's zoom levels
     if (S.colsPid !== id) PV.columns.start(S, id);                          // and with its views (js/columns.js)
     PV.columns.sawViews(S, id);
@@ -1376,16 +1403,18 @@
     $('ldone').textContent = n + ' labelled';
     $('lprog').style.width = (100 * n / S.order.length) + '%';
     drawExport();
-    const d = S.labels[id];
-    S.pend = d ? { l: d.label, c: d.confidence || '' } : null;
+    const d = S.labels[id], dr = S.drafts.get(id);
+    S.pend = dr && dr.pend ? { l: dr.pend.l, c: dr.pend.c } : d ? { l: d.label, c: d.confidence || '' } : null;
     markSel(); closeConfirm();
-    $('lnote').value = d ? d.note || '' : '';
+    $('lnote').value = dr ? dr.note : d ? d.note || '' : '';
     $('lstatus').className = 'status ' + (d ? 'done' : 'pend');
     $('lstatus').textContent = d ? 'Saved: ' + d.label + (d.confidence ? ', ' + d.confidence + ' confidence' : '') : 'Label pending';
+    if (dr) $('lstatus').textContent += d ? '. Your change is not saved yet' : ', not saved yet';
+    if (dr && dr.pend && (dr.pend.c || isUnclearLabel(dr.pend.l))) openConfirm();
     const V = S.cols.map(PV.views.byKey), ref = PV.columns.refOn(S), plus = PV.columns.plus(S), nv = V.length + (ref ? 1 : 0);
     const L = matrixLayout(nv, !!plus);
-    const viewLab = (v, k) => '<div class="mlab' + (v.k !== S.views[k] ? ' chg' : '') + '"><b>' + esc(v.name) + PV.columns.pick(S, k) + viewHelp(v) + '</b><span class="num" data-val="' + v.k + '"></span>' + (v.ramp ? '<div class="ramp" style="background:' + PV.rampCss(v.ramp) + '"></div><span class="muted num">' + esc(PV.views.rangeText(v, S.roles, S.stretch, S.R)) + '</span>' : '') + '</div>';
-    const chipEl = (v, j) => '<div class="chip"><canvas data-v="' + v.k + '" data-j="' + j + '" aria-label="' + esc(v.name) + ', ' + PV.magLabel(S.zoom[j]) + '"></canvas><div class="ld">Loading…</div></div>';
+    const viewLab = (v, k) => '<div class="mlab' + (v.k !== S.views[k] ? ' chg' : '') + '"><b>' + esc(PV.views.viewName(v, S.R, S.roles)) + PV.columns.pick(S, k) + viewHelp(v) + '</b><span class="num" data-val="' + v.k + '"></span>' + (v.ramp ? '<div class="ramp" style="background:' + PV.rampCss(v.ramp) + '"></div><span class="muted num">' + esc(PV.views.rangeText(v, S.roles, S.stretch, S.R)) + '</span>' : '') + '</div>';
+    const chipEl = (v, j) => '<div class="chip"><canvas data-v="' + v.k + '" data-j="' + j + '" aria-label="' + esc(PV.views.viewName(v, S.R, S.roles)) + ', ' + PV.magLabel(S.zoom[j]) + '"></canvas><div class="ld">Loading…</div></div>';
     const refEl = (j) => (ref ? '<div class="chip ref"><canvas data-ref="' + j + '" data-j="' + j + '" aria-label="' + PV.refImagery.NAME + ', ' + PV.magLabel(S.zoom[j]) + '"></canvas><div class="ld">Loading…</div></div>' : '');
     let g = '';
     if (L.byView) {
@@ -1495,7 +1524,7 @@
   }
   function saveLabel() {
     if (!S.pend || (!S.pend.c && !isUnclearLabel(S.pend.l))) return;
-    const id = S.order[S.I];
+    const id = S.order[S.I]; S.drafts.delete(id); S.shownId = null;
     S.labels[id] = { label: S.pend.l, confidence: isUnclearLabel(S.pend.l) ? '' : S.pend.c, note: S.note ? $('lnote').value.slice(0, 500) : '', ts: new Date().toISOString(), order: S.I + 1, ...PV.columns.labelFields(S, id, S.labels[id]) };   // the views on screen, only in a project that lets them change (js/columns.js)
     if (persist()) { $('lsaved').textContent = 'Saved in this browser'; setTimeout(() => ($('lsaved').textContent = ''), 1500); }
     const ev = reconcile();
@@ -1525,10 +1554,14 @@
   }
   function wireLabelling() {
     document.querySelectorAll('#lconf .cb').forEach((b) => (b.onclick = () => pickConf(b.dataset.c)));
-    $('cfy').onclick = saveLabel;
+    /* the buttons move up when the question closes, so the second click of a double click on Save would land on Previous:
+       a click there (not a key) does nothing for a moment after a click on Save */
+    let savedAt = -1e9;
+    const early = (e) => e.detail > 0 && performance.now() - savedAt < 500;
+    $('cfy').onclick = (e) => { saveLabel(); if (e.detail > 0) savedAt = performance.now(); };
     $('cfn').onclick = () => { closeConfirm(); S.pend = null; markSel(); };
-    $('lprev').onclick = () => { if (S.I > 0) { S.I--; showPoint(); } };
-    $('lnext').onclick = () => { if (S.I < S.order.length - 1) { S.I++; showPoint(); } };
+    $('lprev').onclick = (e) => { if (S.I > 0 && !early(e)) { S.I--; showPoint(); } };
+    $('lnext').onclick = (e) => { if (S.I < S.order.length - 1 && !early(e)) { S.I++; showPoint(); } };
     $('lnote').addEventListener('change', () => {
       const id = S.order[S.I]; if (S.labels[id]) { S.labels[id].note = $('lnote').value.slice(0, 500); persist(); }
     });
@@ -1567,6 +1600,7 @@
         else if (e.key === 'Escape') { $('cfn').click(); }
         else if (k === 'l' || k === 'm' || k === 'h') pickConf({ l: 'low', m: 'medium', h: 'high' }[k]);
         else if (c) { e.preventDefault(); pickClass(c.name); }      // another class key changes the choice, as a click on its button does
+        else if (e.key === 'ArrowRight') $('lnext').click(); else if (e.key === 'ArrowLeft') $('lprev').click();      // the choice stays with the point, as after a click on the buttons
         return;
       }
       if (c) { e.preventDefault(); pickClass(c.name); }
@@ -1623,8 +1657,9 @@
     Object.keys(S.zooms || {}).filter((id) => S.zooms[id] > 0).sort().forEach((id) => (per[id] = S.zooms[id]));
     return { default_levels: S.mags.slice(), steps: ZSTEPS.slice(), changes: Object.values(per).reduce((a, b) => a + b, 0), points_zoomed: Object.keys(per).length, per_point: per };
   }
+  const SEND = 'Now send the two files, labels and project record, to your coordinator.';     // an interpreter only, once both are saved
   const exportSaved = () => !!(S.order.length && S.P && SAVED.exp && SAVED.exp === labelsCsv() && SAVED.expKeys.has('csv') && SAVED.expKeys.has('json'));
-  function markDone() { const b = $('dfin'); if (!b) return; const ok = exportSaved(); b.classList.toggle('ok', ok); b.setAttribute('aria-label', ok ? 'Finish: the labels and the record are saved. Go to the start page.' : 'Finish: go to the start page.'); }
+  function markDone() { const b = $('dfin'); if (!b) return; const ok = exportSaved(); $('dsend').textContent = ok && S.role === 'interp' ? SEND : ''; b.classList.toggle('ok', ok); b.setAttribute('aria-label', ok ? 'Finish: the labels and the record are saved. Go to the start page.' : 'Finish: go to the start page.'); }
   const leaveWhy = () => ($('s-label').classList.contains('on') ? 'label' : $('s-setup').classList.contains('on') && (S.R || S.P || (S.resume && S.resume.setup)) ? 'setup' : '');
   function renderDone() {
     markDone();
@@ -2104,7 +2139,7 @@
     $('projFile').onchange = async (e) => {
       const f = e.target.files[0]; if (!f) return;
       try { const pr = JSON.parse(await f.text()); openProjectFile(pr, !!(pr && pr.kind === 'point-verification-project' && ownProject(pr))); $('projErr').textContent = ''; }
-      catch (err) { $('projErr').textContent = /JSON/.test(err.message) ? 'This is not a Point Verification project file.' : err.message; }
+      catch (err) { $('projErr').textContent = /JSON/.test(err.message) ? NOTPROJ : err.message; }
       e.target.value = '';
     };
     /* the export screen: Download all saves the labels and the record; the record holds the moment of the export, so the same labels are the same record */
@@ -2118,7 +2153,7 @@
     document.querySelectorAll('#s-label [data-go="setup"]').forEach((b) => b.addEventListener('click', remind, true));
     $('brand').addEventListener('click', remind, true);
     $('dljson').onclick = (e) => { const F = exportFiles(); PV.save(e.currentTarget, [F.json]); exported(['json'], F.csv.text); };
-    $('dfin').onclick = () => go('start');
+    $('dfin').onclick = () => { const t = $('dsend').textContent; go('start'); if (t) PV.toast(t, 6000); };
     wireLabelling();
     /* leaving the page asks first while labelling, and in the setup from the moment a raster or points are open (the setup
        is kept in this browser, but a reload closes the files) */

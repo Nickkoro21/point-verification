@@ -157,13 +157,13 @@
     const s = a >= 1000 ? v.toFixed(0) : a >= 100 ? v.toFixed(1) : a >= 1 ? v.toFixed(2) : v.toFixed(3);
     return unit ? s + ' ' + unit : s;
   };
-  /* an area in square metres as hectares with dec decimals (default 2), never a false zero: a very small area keeps
+  /* an area in square metres as hectares with dec decimals (default 2) and a comma between thousands, never a false zero: a very small area keeps
      its first two digits (0.003 ha stays 0.003, not 0.00) */
   PV.haText = function (m2, dec) {
     const d = dec == null ? 2 : dec, v = +m2 / 1e4;
     if (!Number.isFinite(v)) return 'n/a';
     const s = v.toFixed(d);
-    if (!(v > 0) || +s > 0) return s;
+    if (!(v > 0) || +s > 0) return s.replace(/^-?\d+/, (n) => n.replace(/\B(?=(\d{3})+$)/g, ','));
     const t = v.toFixed(Math.min(12, Math.ceil(-Math.log10(v)) + 1)).replace(/0+$/, '').replace(/\.$/, '');
     return +t > 0 ? t : v.toPrecision(2);
   };

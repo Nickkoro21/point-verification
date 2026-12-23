@@ -368,7 +368,7 @@
       const stopped = e && e.name === 'AbortError';
       if (stopped) PV.vraster._opened.clear();
       paint();
-      setMsg(stopped ? 'Stopped. Nothing was kept.' : (e && e.userMsg) || (e instanceof RangeError ? 'Not enough memory for this area. Draw a smaller area or choose fewer bands.' : 'The image could not be read: ' + ((e && e.message) || e)));
+      setMsg(stopped ? 'Stopped. Nothing was kept.' : (e && e.userMsg && e.userMsg + PV.stac.insteadOf(s, e)) || (e instanceof RangeError ? 'Not enough memory for this area. Draw a smaller area or choose fewer bands.' : 'The image could not be read: ' + ((e && e.message) || e)));
     }
   }
   /* an interpreter (or a continued project): build the image of the project file again */
