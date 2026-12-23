@@ -72,7 +72,7 @@
       const [p, q] = PV.percentiles(v, [lo, hi]);
       return [p, q === p ? p + 1e-6 : q];
     });
-    const view = {};
+    const view = {}, none = [];
     for (const V of VIEWS) {
       if (!V.fn || !V.req.every((r) => bandOf(roles, r) >= 0)) continue;
       const inp = inputs(V, roles, R), vals = [], o = {};
@@ -84,16 +84,34 @@
         const r = V.fn(o);
         if (r >= -1 && r <= 1) vals.push(r);   // a pixel without an index value (NaN) stays out
       }
-      if (!vals.length) { view[V.k] = [-1, 1]; continue; }   // no pixel with a value: the whole range
+      if (!vals.length) {                                   // the whole range; no pixel with a value at all: the checks say so
+        view[V.k] = [-1, 1];
+        let seen = false, value = false;
+        for (let i = 0; i < n && !value; i++) {
+          if (inp.some((t) => isND(samples[t.b][i]))) continue;
+          for (const t of inp) { const x = samples[t.b][i]; o[t.r] = t.on ? x * t.s + t.o : x; }
+          seen = true; value = Number.isFinite(V.fn(o));
+        }
+        if (seen && !value) none.push(V.k);
+        continue;
+      }
       let [p, q] = PV.percentiles(vals, [lo, hi]);
       p = Math.max(-1, p); q = Math.min(1, q);
       view[V.k] = [p, q === p ? p + 1e-6 : q];
     }
-    return { band, view, lo, hi };
+    return Object.assign({ band, view, lo, hi }, none.length ? { no_index_value: none } : {});
+  }
+  /* A pixel without an index value whose bands of reflected light are all exactly 0 as stored: the empty border of an image
+     that declares no NoData, not dark water. It stays the grey checker it always was. Gives a test for (band) => stored
+     value; for an image with satellite bands added only the bands of the same source count */
+  function emptyOf(V, roles, R) {
+    const c = R && R.composite, side = (b) => (c ? b < c.base.bands : true), of = new Set(V.req.map((r) => side(bandOf(roles, r))));
+    const l = roles.map((r, b) => b).filter((b) => REFLECTED.has(roles[b]) && of.has(side(b)));
+    return (at) => l.every((b) => at(b) === 0);
   }
 
   /* draw one chip; ctx canvas is n x n; NoData pixels are drawn as a grey checker, pixels of an index view without a
-     value (both bands 0 or less as reflectance) in black. R: the raster, for the scale and offset of the bands of an index.
+     value (both bands 0 or less as reflectance) in black, but an empty border of zeros as the checker (emptyOf). R: the raster, for the scale and offset of the bands of an index.
      Returns how many pixels had no index value, so the screen can say what the black means only where there is some. */
   function render(canvas, chip, V, roles, S, isND, R) {
     const n = chip.n, d = chip.data;
@@ -104,7 +122,7 @@
     const bIdx = V.band ? bandOf(roles, V.band) : -1;
     const req = V.fn ? inputs(V, roles, R) : null;
     const vs = V.fn ? S.view[V.k] : bIdx >= 0 ? S.band[bIdx] : null;
-    const o = {};
+    const o = {}, empty = V.fn ? emptyOf(V, roles, R) : null;
     let noValue = 0;
     for (let i = 0, N = n * n; i < N; i++) {
       let r = 0, gg = 0, b = 0, bad = false, none = false;
@@ -115,7 +133,7 @@
         let val;
         if (req) {
           for (let j = 0; j < req.length; j++) { const t = req[j], x = d[t.b][i]; if (isND(x)) { bad = true; break; } o[t.r] = t.on ? x * t.s + t.o : x; }
-          if (!bad) { val = V.fn(o); if (!Number.isFinite(val)) none = true; }
+          if (!bad) { val = V.fn(o); if (!Number.isFinite(val)) { if (empty((k) => d[k][i])) bad = true; else none = true; } }
         } else { val = d[bIdx][i]; if (isND(val) || !Number.isFinite(val)) bad = true; }
         if (none) { r = NO_VALUE[0]; gg = NO_VALUE[1]; b = NO_VALUE[2]; noValue++; }
         else if (!bad) { const c = PV.rampAt(V.ramp, (val - vs[0]) / (vs[1] - vs[0])); r = c[0]; gg = c[1]; b = c[2]; }
@@ -127,11 +145,12 @@
     return { noValue };
   }
 
-  /* the index of a view at the point, as it is drawn: NaN where it has no value, null on NoData */
+  /* the index of a view at the point, as it is drawn: NaN where it has no value, null on NoData (and on an empty border) */
   function indexAt(V, vals, roles, isND, R) {
     const o = {};
     for (const t of inputs(V, roles, R)) { const x = vals[t.b]; if (isND(x)) return null; o[t.r] = t.on ? x * t.s + t.o : x; }
-    return V.fn(o);
+    const r = V.fn(o);
+    return r !== r && emptyOf(V, roles, R)((b) => vals[b]) ? null : r;
   }
   /* value of a view at the point, for the label next to each row. R: a single band is read with its scale and offset, as in
      the line "At the point"; an index is the number its image is drawn from (indexAt) */

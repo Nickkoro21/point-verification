@@ -35,7 +35,7 @@
     { id: 's2pc', more: true, label: 'Sentinel-2, 10 m, from Planetary Computer', short: 'Sentinel-2', api: PC, provider: PC_NAME, collection: 'sentinel-2-l2a', title: 'Sentinel-2 L2A',
       clouds: true, dates: true, signing: 'planetary-computer', tile: 512, px: 10, bytes: 2, bands: S2_PC, values: 's2-product', licence: COPERNICUS, credit: (y) => 'Contains modified Copernicus Sentinel data ' + y },
     { id: 'naip', more: true, label: 'Aerial photos, USA only (NAIP)', short: 'NAIP', api: PC, provider: PC_NAME, collection: 'naip', title: 'NAIP aerial imagery',
-      clouds: false, dates: false, signing: 'planetary-computer', tile: 512, px: 0.6, bytes: 1,
+      clouds: false, dates: false, signing: 'planetary-computer', tile: 512, px: 0.6, bytes: 1, values: 'brightness',   // no reflectance: nothing to look for (js/app.js, indexChecks)
       bands: [{ name: 'Red', asset: 'image', index: 0, rec: true, tc: true }, { name: 'Green', asset: 'image', index: 1, rec: true, tc: true },
         { name: 'Blue', asset: 'image', index: 2, rec: true, tc: true }, { name: 'NIR', asset: 'image', index: 3, rec: true }],
       licence: 'NAIP imagery, public domain (USDA)', credit: () => 'NAIP imagery courtesy of the USDA Farm Production and Conservation Business Center' },

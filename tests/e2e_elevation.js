@@ -249,6 +249,17 @@ async function handle(req) {
     const kept = await E(p, () => { const l = PV.session.list('setup')[0]; return !!(l && l.data.pr.raster.source.elevation); });
     check(m5 === '' && kept, 'an unfinished setup keeps it too');
     await close(p);
+    /* the coordinator opens his own project file to change it: the elevation can be taken away, or changed, once the files are back */
+    const q3 = await open(true);
+    await E(q3, (t) => { const pr = JSON.parse(t); PV._test.resumeProject({ key: 'pv1:file', file: true, own: true, role: 'coord', interp: '', points: pr.points.name, raster: pr.raster.name, n: 0, total: 0, project: pr }); }, pr2); await sleep(200);
+    await q3.click('#stacLoadGo'); await W(q3, '!!PV.state.R', 300000); await sleep(300);
+    const early = !!(await q3.$('#elvOpen'));
+    await step(q3, 2); await (await q3.$('#pfile')).uploadFile(PTS); await W(q3, '!!PV.state.built && !!PV.state.resume && PV.state.resume.ready'); await step(q3, 0);
+    const late = await E(q3, () => (document.querySelector('#elvPanel, #elvOpen') || { parentElement: { innerText: '' } }).parentElement.innerText.replace(/\s+/g, ' '));
+    await q3.click('#elvOpen'); await sleep(100); await q3.click('#elvOff'); await W(q3, '!PV.elevation._U.busy'); await sleep(300);
+    const Q = await state(q3), qs = await E(q3, () => ({ card: !!document.getElementById('stacLoad'), pri: [...document.querySelectorAll('#s-setup .btn.pri')].map((b) => b.textContent.trim()), cls: PV.state.classes.length, role: PV.state.role, warn: [...document.querySelectorAll('#checkList .ck')].some((c) => /saved project/i.test(c.innerText)) }));
+    check(!early && /elevation: GEM-15 ?change/.test(late) && Q.sha === A.sha && !Q.el && Q.roles.join() === A.roles.join() && qs.cls === 2 && qs.role === 'coord' && !qs.card && !qs.warn && qs.pri.length === 1, 'his own project file, opened to be changed: once its files are back "' + late + '", Remove elevation gives the image of before, and the classes stay (' + JSON.stringify(qs) + ')');
+    await close(q3);
 
     console.log('5. a 30 m image');
     p = await scene(true, PTS, 'landsat', D26);

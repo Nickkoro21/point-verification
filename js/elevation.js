@@ -240,8 +240,9 @@
   const U = { open: false, src: 'cop30', busy: false, prog: null, abort: null, msg: '', forR: null };
   let CTX = null;
   const ofImage = (R) => (R && R.source && R.source.elevation) || null;
-  /* a satellite image of Find imagery held in this tab, open for its coordinator (elevation alone needs none) */
-  const canAdd = (S) => !!(S && S.role === 'coord' && S.R && S.R.virtual && !S.R.composite && S.R.source && S.R.source.kind === 'stac' && !/dem/.test(String(S.R.source.collection)) && S.R.crs && !S.resume);
+  /* a satellite image of Find imagery held in this tab, open for its coordinator (elevation alone needs none); a saved
+     project opened again is offered it once its files are back */
+  const canAdd = (S) => !!(S && S.role === 'coord' && S.R && S.R.virtual && !S.R.composite && S.R.source && S.R.source.kind === 'stac' && !/dem/.test(String(S.R.source.collection)) && S.R.crs && !(S.resume && !S.resume.ready));
   /* what is about to be downloaded, from the tiles the window touches on average */
   function estimate(R, id) {
     const s = source(id), g = gridOf(R), px = Math.max(s.px, metres(g) / s.px >= 2 - 1e-6 ? s.px * Math.pow(2, Math.floor(Math.log2(metres(g) / s.px + 0.01))) : s.px);
@@ -286,6 +287,7 @@
      where there is room */
   async function openKeep(ctx, R, R0) {
     const S = ctx.S, n = R.source.bands.length, roles = S.roles.slice(0, n), views = S.views.slice(), hadEl = !!ofImage(R0);
+    if (S.resume && S.resume.ready && S.resume.own) S.resume = null;   // his own project file, opened to be changed: from here on a setup like any other
     await ctx.open(R);
     if (S.R !== R) return;
     const used = new Set(roles.filter((r) => r !== 'Other' && r !== 'Ignore')), el = ofImage(R);
