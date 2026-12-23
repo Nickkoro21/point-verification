@@ -11,12 +11,14 @@
   const PV = (window.PV = window.PV || {});
   const $ = (id) => document.getElementById(id), esc = (s) => PV.esc(s);
   const AI = () => PV.ai, A = PV.assist;
-  const MAX_TOKENS = 4000, MAX_ROUNDS = 12, EFFORT = 'low', V = 2, CARD_MS = 600;
+  const MAX_TOKENS = 4000, MAX_ROUNDS = 12, EFFORT = 'low', V = 3, CARD_MS = 600;
   const SLOT = { project: 'pv1:chat:project', blind: 'pv1:chat:blind' };
   const PICTURE = 1600;                                      // tokens of one picture of at most 1000 x 1000 px, rounded up
   const CHARS = 2;                                           // characters per token, for text not counted yet: low on purpose, Greek needs about this many
   let foldAt = 60000;                                        // tokens: a longer conversation goes on without its older messages
   const LAST = 6, LAST_CHARS = 1500;                         // the exchanges that a shortened conversation keeps, as plain text
+  const OLD_CHARS = 400, OLD_ALL = 8000;                     // of the older ones only what the user wrote: of each message, and of all together
+  const OLD_NOTE = 'This conversation was shortened. The answers before the last ' + LAST + ' exchanges were cut; of what came before only the messages of the user are here. When the user asks about something that is not here, say so: do not say that it was never said.';
   const SEPARATE = 'This is a separate conversation. While points are labelled, the assistant does not know the map or the sampling plan.';
   const MOVED = 'The user moved to a place with a conversation of its own. Nothing about that place is known here.';
   const RELOADED = 'The page changed before this ran.';
@@ -25,12 +27,12 @@
   const chats = { project: fresh('project'), blind: fresh('blind') };
   const cur = () => chats[A.kind()];
   const files = { project: {}, blind: {} };                  // the names find_files gave, by control; only for as long as the page is open
-  let busy = null, abort = null, stopped = false, runs = 0, seq = 0, noStore = false, root = null, form = null, redSeen = '';
+  let busy = null, abort = null, stopped = false, queued = false, runs = 0, seq = 0, noStore = false, root = null, form = null, redSeen = '';
 
   /* ---------------- the slots of the tab ---------------- */
   function save(c) {
     try {
-      const log = c.log.filter((e) => (e.k !== 'card' || e.state !== 'open') && !e.wait).map((e) => ({ k: e.k, t: e.t, lines: e.k === 'tool' ? e.lines : undefined, title: e.title, state: e.state, done: e.done, no: e.no }));
+      const log = c.log.filter((e) => (e.k !== 'card' || e.state !== 'open') && !e.wait).map((e) => ({ k: e.k, t: e.t, set: e.set, lines: e.lines, title: e.title, state: e.state, done: e.done, no: e.no }));
       sessionStorage.setItem(SLOT[c.kind], JSON.stringify({ v: V, system: c.system, tools: c.tools, model: c.model, messages: c.messages, log, spent: c.spent, keep: c.keep, ctx: c.ctx, seen: c.seen, lastState: c.lastState, earlier: c.earlier, pending: c.pending, goOn: c.goOn }));
     } catch (e) {
       try { sessionStorage.removeItem(SLOT[c.kind]); } catch (x) { /* blocked */ }      // an older state would come back with less spent
@@ -68,21 +70,24 @@
   }
   const nap = (ms) => new Promise((r) => setTimeout(r, ms));
   function pageText(c) { const s = A.state(c.kind); return s ? JSON.stringify(s) : null; }
-  /* the actions (js/assist_act.js): this conversation's side of them */
+  /* this conversation's side of an action (js/assist_act.js). A quiet line tells the user when the page needs a while */
+  async function side(c, fn) {
+    let w = null;
+    const io = { keep: c.keep, files: files[c.kind], stopped: () => stopped, ask: (o) => card(c, o), wait: () => { if (!w) w = say(c, { k: 'tool', t: 'Waiting for the page…', wait: true }); } };
+    try { return await fn(io); } finally { if (w) unsay(c, w); }
+  }
   function acting(name) {
-    return async (c, i) => {
-      let w = null;
-      const io = { keep: c.keep, files: files[c.kind], stopped: () => stopped, ask: (o) => card(c, o), wait: () => { if (!w) w = say(c, { k: 'tool', t: 'Waiting for the page…', wait: true }); } };
-      try {
-        const r = await PV.assistAct[name](c.kind, i, io);
-        try { const p = r.text && JSON.parse(r.text); if (p && p.page) c.lastState = JSON.stringify(p.page); } catch (e) { /* a plain text */ }
-        return r;
-      } finally { if (w) unsay(c, w); }
-    };
+    return (c, i) => side(c, async (io) => {
+      const r = await PV.assistAct[name](c.kind, i, io);
+      try { const p = r.text && JSON.parse(r.text); if (p && p.page) c.lastState = JSON.stringify(p.page); } catch (e) { /* a plain text */ }
+      return r;
+    });
   }
   const RUN = {
     set_fields: acting('setFields'), press: acting('press'), find_files: acting('findFiles'), open_file: acting('openFile'), set_class_list: acting('setClassList'), read_image: acting('readImage'),
-    read_page: (c, i) => {
+    /* a page that is at work is read when it is done: a half-made page would be read again and again */
+    read_page: async (c, i) => {
+      if (PV.assistAct.busy()) await side(c, (io) => PV.assistAct.settle(io));
       if (i.part === 'checks') { const s = A.checks(c.kind); return s ? { text: JSON.stringify(s), did: 'Read the checks' } : { moved: true }; }
       const t = pageText(c); if (t == null) return { moved: true };
       c.lastState = t; return { text: t, did: 'Looked at the page' };
@@ -93,9 +98,9 @@
       if (r.error) return r;
       if (r.leave) return (await card(c, { title: r.title, text: r.text, ok: 'Open', done: 'Opened.', no: 'Not opened.' })) ? { leave: r.leave, place: i.place } : { text: 'The user chose to stay on this page.' };
       if (r.ask && !(await card(c, { title: r.ask, text: r.text, ok: 'Start', done: 'Started.', no: 'Not started.', onOk: r.go }))) return { text: 'The user chose not to.' };
-      await nap(80);                                         // the page draws its step
-      const t = pageText(c); if (t == null) return { moved: true, did };
-      c.lastState = t; return { text: r.text ? JSON.stringify({ note: r.text, page: JSON.parse(t) }) : t, did };
+      const late = await side(c, (io) => PV.assistAct.settle(io)), t = pageText(c); if (t == null) return { moved: true, did };      // the page draws its step, and may read or compute something for it
+      const note = [r.text, late ? PV.assistAct.LATER : ''].filter(Boolean).join(' ');
+      c.lastState = t; return { text: note ? JSON.stringify({ note, page: JSON.parse(t) }) : t, did };
     }
   };
   async function runTool(c, u, bad) {
@@ -120,18 +125,22 @@
     const add = JSON.stringify(c.messages.slice(c.ctx ? c.seen : 0), (k, v) => (v && v.type === 'base64' ? (pics++, 0) : v)).length + (c.ctx ? 0 : c.system.length + JSON.stringify(c.tools).length);
     return c.ctx + Math.ceil(add / CHARS) + pics * PICTURE + (c.ctx ? 0 : 400);
   }
-  /* a long conversation starts again in its slot: the fixed texts, and its last exchanges as plain text in the first result */
+  /* a long conversation starts again in its slot: the fixed texts, and in the first result as plain text its last exchanges and
+     what the user wrote before them. What the user said is what was agreed; the page itself is read anew */
   function fold(c) {
     const ex = [];
     for (const e of c.log) {
       if (e.k === 'user') ex.push({ user: e.t.slice(0, LAST_CHARS), assistant: '' });
       else if (e.k === 'bot' && ex.length) { const x = ex[ex.length - 1]; x.assistant = (x.assistant + '\n' + e.t).trim().slice(0, LAST_CHARS); }
     }
-    Object.assign(c, { system: null, tools: null, messages: [], ctx: 0, seen: 0, lastState: '', earlier: ex.slice(-LAST) });
-    say(c, { k: 'note', t: 'Older messages are no longer sent to the assistant.' });
+    let old = ex.slice(0, -LAST).map((x) => (x.user.length > OLD_CHARS ? x.user.slice(0, OLD_CHARS) + '…' : x.user));
+    const most = old.length ? Math.floor(OLD_ALL / old.length) : 0;      // too many: all of them shorter, and the short ones whole, before any is left out
+    if (old.join('').length > OLD_ALL) old = old.map((t) => (t.length > most ? t.slice(0, Math.max(20, most - 1)) + '…' : t)).slice(-Math.floor(OLD_ALL / 21));
+    Object.assign(c, { system: null, tools: null, messages: [], ctx: 0, seen: 0, lastState: '', earlier: { note: OLD_NOTE, older_messages_of_the_user: old, last_exchanges: ex.slice(-LAST) } });
+    say(c, { k: 'note', t: 'This conversation is long: older answers are no longer sent to the assistant, your own messages are.' });
   }
   async function ask(text) {
-    text = String(text || '').trim();
+    text = String(text || '').trim(); queued = false;
     if (busy) return;
     if (!text) { hint('Type a question first.'); return; }
     if (!AI().connected()) { hint('Connect your Anthropic API key first.'); return; }
@@ -160,8 +169,8 @@
     busy = c; stopped = false; abort = new AbortController(); refresh();
     const mine = ++runs, over = () => mine !== runs;                             // the page was left (pagehide): this turn does and stores nothing more
     const takeBack = () => { if (!q) return; c.messages.length = q.start; c.lastState = q.state; if ($('acIn') && cur() === c && !$('acIn').value) $('acIn').value = q.text; };
-    const end = (t, first) => { if (first) takeBack(); say(c, { k: 'err', t }); };
-    const left = (first) => { if (first) takeBack(); say(c, { k: 'note', t: 'Stopped: you moved to another part of the app.' }); };
+    const end = (t, first) => { queued = false; if (first) takeBack(); say(c, { k: 'err', t }); };
+    const left = (first) => { queued = false; if (first) takeBack(); say(c, { k: 'note', t: 'Stopped: you moved to another part of the app.' }); };
     let again = false;
     try {
       for (let round = 0; round < MAX_ROUNDS; round++) {
@@ -220,7 +229,7 @@
           }
           if (out.moved || A.kind() !== c.kind) moved = true;
           calls.push({ name: u.name, ok: !out.error });
-          if (out.did) say(c, typeof out.did === 'string' ? { k: 'tool', t: out.did, undo: out.undo } : { k: 'tool', t: out.did.title, lines: out.did.lines, undo: out.undo });
+          if (out.did) say(c, Object.assign({ k: 'tool', undo: out.undo, set: !!out.undo }, typeof out.did === 'string' ? { t: out.did } : { t: out.did.title, lines: out.did.lines }));
           results.push(moved ? result(u.id, MOVED) : result(u.id, out.error || out.content || out.text, !!out.error));
         }
         trace(); keep(results);
@@ -233,6 +242,7 @@
         busy = null; abort = null;
         closeCards(c); save(c);
         paint(); refresh();
+        if (queued) { queued = false; hint(''); if (!stopped && cur() === c && $('acIn') && $('acIn').value.trim()) setTimeout(() => ask($('acIn').value), 0); }
       }
     }
   }
@@ -269,7 +279,7 @@
      meanwhile: the turn of the page ends when it is left, and a page that comes back takes what the tab has now */
   function hidden() {
     if (!busy) return;
-    const c = busy, a = abort; runs++; busy = null; abort = null;
+    const c = busy, a = abort; runs++; busy = null; abort = null; queued = false;
     if (a) a.abort(); closeCards(c);
   }
   function back(e) {
@@ -292,30 +302,35 @@
   function closeCards(c) { c.log.filter((e) => e.k === 'card' && e.state === 'open').forEach((e) => { e.state = 'no'; paintEntry(c, e); e.resolve(false); }); }
 
   /* ---------------- drawing ---------------- */
-  /* simple text: paragraphs, lists, bold and code. No links and no images, so an answer cannot open or load an address */
+  /* simple text: paragraphs, lists (a numbered one keeps its numbers), bold and code. No links and no images, so an answer cannot open or load an address */
   function md(t) {
     const inline = (s) => esc(s).replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/`([^`]+)`/g, '<code>$1</code>');
-    const out = []; let list = null;
+    const out = []; let list = null, tag = '';
+    const shut = () => { if (list) out.push('<' + tag + '>' + list.join('') + '</' + tag + '>'); list = null; };
     for (const line of String(t).split('\n')) {
-      const m = /^\s*(?:[-*•]|\d+[.)])\s+(.*)$/.exec(line);
-      if (m) { if (!list) { list = []; } list.push('<li>' + inline(m[1]) + '</li>'); continue; }
-      if (list) { out.push('<ul>' + list.join('') + '</ul>'); list = null; }
+      const m = /^\s*(?:[-*•]|(\d{1,4})[.)])\s+(.*)$/.exec(line);
+      if (m) { const g = m[1] ? 'ol' : 'ul'; if (g !== tag) shut(); if (!list) list = []; tag = g; list.push('<li' + (m[1] ? ' value="' + (+m[1]) + '"' : '') + '>' + inline(m[2]) + '</li>'); continue; }
+      shut();
       if (line.trim()) out.push('<p>' + inline(line) + '</p>');
     }
-    if (list) out.push('<ul>' + list.join('') + '</ul>');
+    shut();
     return out.join('');
   }
+  const more = (head, lines) => '<details class="act muted"><summary>' + head + '</summary><ul>' + lines.map((t) => '<li>' + esc(t) + '</li>').join('') + '</ul></details>';
   function entryHtml(e) {
     if (e.k === 'user') return '<div class="acq">' + esc(e.t) + '</div>';
     if (e.k === 'bot') return '<div class="aca">' + (e.t ? md(e.t) : '<p class="muted">' + esc(e.wait || 'Thinking…') + '</p>') + (e.t && e.wait ? '<p class="muted">' + esc(e.wait) + '</p>' : '') + '</div>';
     if (e.k === 'tool') {
       const undo = e.undo ? ' <button class="lnk" type="button" data-acundo>Undo</button>' : '';
-      return e.lines ? '<details class="act muted"><summary>' + esc(e.t) + undo + '</summary><ul>' + e.lines.map((t) => '<li>' + esc(t) + '</li>').join('') + '</ul></details>' : '<div class="act muted">' + esc(e.t) + undo + '</div>';
+      return e.lines ? more(esc(e.t) + undo, e.lines) : '<div class="act muted">' + esc(e.t) + undo + '</div>';
     }
     if (e.k === 'note') return '<div class="acn muted">' + esc(e.t) + '</div>';
     if (e.k === 'err') return '<div class="note warn" role="alert">' + esc(e.t) + '</div>';
-    if (e.k === 'card') return e.state !== 'open' ? '<div class="act muted">' + esc(/[.?]$/.test(e.title) ? e.title : e.title + '.') + ' ' + esc(e.state === 'ok' ? e.done : e.no) + '</div>'      // answered: one quiet line
-      : '<div class="aicard acc"><b>' + esc(e.title) + '</b>' + (e.text ? '<p class="muted">' + esc(e.text) + '</p>' : '') + (e.lines ? '<ul class="aclist">' + e.lines.map((t) => '<li>' + esc(t) + '</li>').join('') + '</ul>' : '') +
+    if (e.k === 'card' && e.state !== 'open') {                   // answered: one quiet line, with what was approved behind it
+      const t = esc(/[.?]$/.test(e.title) ? e.title : e.title + '.') + ' ' + esc(e.state === 'ok' ? e.done : e.no);
+      return e.lines && e.state === 'ok' ? more(t, e.lines) : '<div class="act muted">' + t + '</div>';
+    }
+    if (e.k === 'card') return '<div class="aicard acc"><b>' + esc(e.title) + '</b>' + (e.text ? '<p class="muted">' + esc(e.text) + '</p>' : '') + (e.lines ? '<ul class="aclist">' + e.lines.map((t) => '<li>' + esc(t) + '</li>').join('') + '</ul>' : '') +
         '<div class="airow"><button class="btn" type="button" data-acok>' + esc(e.ok) + '</button><button class="btn" type="button" data-acno>Cancel</button></div></div>';
     return '';
   }
@@ -338,16 +353,16 @@
     };
     el.querySelector('[data-acno]').onclick = () => { e.state = 'no'; paintEntry(c, e); e.resolve(false); };
   }
-  const FOLD_LINES = 3;                                      // more lines of the same kind in a row fold into one
+  const FOLD_LINES = 3;                                      // more lines of what was done in a row fold into one; what was set stays in sight under it, with its Undo
   function paint() {
     const log = $('acLog'); if (!log) return;
     const c = cur(); log.innerHTML = c.kind === 'blind' ? '<div class="acn muted">' + esc(SEPARATE) + '</div>' : '';
     log.dataset.kind = c.kind;
     for (let i = 0; i < c.log.length; i++) {
       let n = 0; while (c.log[i + n] && c.log[i + n].k === 'tool') n++;
-      let box = log;
-      if (n > FOLD_LINES) { box = document.createElement('details'); box.className = 'act muted'; box.innerHTML = '<summary>' + n + ' steps</summary>'; log.appendChild(box); }
-      for (let j = i; j < i + Math.max(1, n); j++) { const e = c.log[j], d = document.createElement('div'); if (!e.id) e.id = 'ace' + (++seq); d.id = e.id; d.innerHTML = entryHtml(e); box.appendChild(d); wireEntry(c, e, d); }
+      let run = c.log.slice(i, i + Math.max(1, n)), box = null; const quiet = run.filter((e) => !e.set);
+      if (n > FOLD_LINES && quiet.length > 1) { box = document.createElement('details'); box.className = 'act muted'; box.innerHTML = '<summary>' + quiet.length + ' steps</summary>'; log.appendChild(box); run = quiet.concat(run.filter((e) => e.set)); }
+      for (const e of run) { const d = document.createElement('div'); if (!e.id) e.id = 'ace' + (++seq); d.id = e.id; d.innerHTML = entryHtml(e); (box && !e.set ? box : log).appendChild(d); wireEntry(c, e, d); }
       i += Math.max(1, n) - 1;
     }
     scroll();
@@ -368,9 +383,15 @@
       '<div class="acform"><textarea class="inp" id="acIn" rows="2" maxlength="2000" placeholder="Your question" aria-label="Your question to the assistant"></textarea><button class="btn" type="button" id="acSend">Send</button></div>' +
       '<div class="acline muted"><span id="acCost"></span><button class="lnk" type="button" id="acChange" aria-expanded="false" aria-controls="aiMore">Change</button></div>';
     $('acSend').onclick = () => (busy ? stop() : ask($('acIn').value));
-    $('acIn').onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!busy) ask($('acIn').value); } };
+    $('acIn').onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (busy) later(); else ask($('acIn').value); } };
+    $('acIn').oninput = () => { if (queued) { queued = false; hint(''); } };                // still being written: Enter again
     $('acWhy').onclick = () => { redSeen = red().join('|'); ask('What blocks this step, and how do I fix it?'); };
     paint(); refresh();
+  }
+  /* Enter while the assistant is busy: the text stays in the box and goes when the answer is there. Stop, an error or a change of the text keeps it here */
+  function later() {
+    if (!$('acIn').value.trim()) return;
+    queued = true; hint(busy.log.some((e) => e.k === 'card' && e.state === 'open') ? 'Answer the card first. Your text is sent after that.' : 'Your text is sent when this answer is done.');
   }
   /* the red lines of the Checks column, as the page shows them */
   const red = () => Array.from(document.querySelectorAll('main .screen.on aside.checks .ck.fail .t > b')).map((b) => b.textContent);

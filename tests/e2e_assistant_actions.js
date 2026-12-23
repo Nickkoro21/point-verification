@@ -71,7 +71,7 @@ const C = T.counter(), check = C.check, DIR = T.dir('assistant_actions');
   check(r.cards.length === 1 && r.cards[0].title === 'Change 2 fields?' && r.cards[0].text === 'The sample that is drawn is cleared.' && r.cards[0].lines.length === 2 && await E(p, 'PV.smpState.draw.state') === 'done', 'one card for both: ' + JSON.stringify(r.cards[0]));
   await shot(p, '3_after');
   r = await turn(p, m, [set({ 'limit.edge': '20', 'limit.spare.percent': '15' })], [true]);
-  check(await E(p, 'PV.smpState.draw.state') !== 'done' && r.res[0].j.results.every((x) => x.result === 'set') && !(await lastUndo(p)), 'after the click both are set and the sample is cleared; no Undo is offered for that');
+  check(await E(p, 'PV.smpState.draw.state') !== 'done' && r.res[0].j.results.every((x) => x.result === 'set, the user approved it') && !(await lastUndo(p)), 'after the click both are set and the sample is cleared; no Undo is offered for that');
 
   /* ---------- 4. the class list ---------- */
   console.log('4. the class list');
@@ -127,7 +127,7 @@ const C = T.counter(), check = C.check, DIR = T.dir('assistant_actions');
   check(await E(p, 'PV.cmpState.mappingConfirmed') && !(await p.$('.acring')), 'the user presses it, and the ring is gone');
   r = await turn(p, m, [use('go_to', { place: 'compare/5' }), set({ 'design.kind': await E(p, 'document.querySelector("#dsrs") ? document.querySelector("#dsrs").value : "srs"') }), use('go_to', { place: 'compare/6' }), use('press', { id: 'report.html' })], [false]);
   check(r.res[2].j && r.res[2].j.place === 'compare/6', 'design set and the report step opened: ' + JSON.stringify(r.res[1].j ? r.res[1].j.results : r.res[1].text).slice(0, 160)); await W(p, 'PV.cmpState.html', 30000);
-  r = await turn(p, m, [use('press', { id: 'report.html' })], [false]); check(r.cards.length === 1 && r.cards[0].title === 'Save: Report (HTML)?' && /chose not/.test(r.res[0].text), 'a report is saved only after a card: "' + (r.cards[0] || {}).title + '"');
+  r = await turn(p, m, [use('press', { id: 'report.html' })], [false]); check(r.cards.length === 1 && /^Save: (Draft r|R)eport \(HTML\)\?$/.test(r.cards[0].title) && /chose not/.test(r.res[0].text), 'a report is saved only after a card: "' + (r.cards[0] || {}).title + '"');
   r = await turn(p, m, [use('go_to', { place: 'compare/2' }), use('press', { id: 'labels.remove.1' }), use('press', { id: 'disagreements.open' })], [false]);
   check(r.cards.length === 1 && /^Remove the labels of interp-B\?$/.test(r.cards[0].title) && await E(p, 'PV.cmpState.labels.length') === 2 && await E(p, 'PV.assist.place()') === 'compare/disagreements', 'the card names whose labels would go: "' + (r.cards[0] || {}).title + '"; Resolve disagreements is reached by its button');
 

@@ -360,7 +360,7 @@
         purpose: interp ? 'The classes and views of the project. They are locked, so every interpreter starts from the same.' : 'The classes interpreters choose from, and the views, zoom levels and stretch they look at.',
         accepts: interp ? '' : ['Class list, if you do not want to type it: JSON (.json) or CSV (.csv, .txt)'],
         needs: interp ? '' : ['JSON: {"classes": [{"name": "Tree", "key": "1"}]} or a plain list of names', 'CSV: one class per line, the key in a second column if you want', 'at least two classes'],
-        todo: interp ? 'Nothing to change.' : ['Type at least two classes or load a list. Each class gets a one-character key.', 'The views, zoom levels and stretch are filled in from the band roles and the pixel size. Change them if you need to.'],
+        todo: interp ? 'Nothing to change.' : ['Type at least two classes or load a list: every class that can occur in the area, also one that was left out of the sample. Each class gets a one-character key.', 'The views, zoom levels and stretch are filled in from the band roles and the pixel size. Change them if you need to.'],
         tryWith: interp ? '' : ['classes_demo.json'],
         limits: interp ? '' : ['Keys L, M, H and Z are taken; 9 (or 0) is taken by "Unclear" while it is offered.', 'At most six views at once.'] },
       { status: 'required',
@@ -645,7 +645,11 @@
       $('cnote').onchange = (e) => { S.note = e.target.checked; };
       $('cfile').onchange = async (e) => {
         const f = e.target.files[0]; if (!f) return;
-        try { S.classes = parseClasses(await f.text(), f.name); sortClasses(); rerender(); const n = S.classes.filter((c) => c.guide).length; if (n) PV.toast(n + (n === 1 ? ' class description' : ' class descriptions') + ' read too. Interpreters see them under Class guide.', 5000); } catch (err) { $('cerr').textContent = err.message; }
+        try {
+          const text = await f.text(); S.classes = parseClasses(text, f.name); sortClasses(); rerender(); const n = S.classes.filter((c) => c.guide).length, out = leftOut(text, f.name);
+          const say = [n ? n + (n === 1 ? ' class description' : ' class descriptions') + ' read too. Interpreters see them under Class guide.' : '', out.length ? 'Not in this list, because the sample leaves ' + (out.length === 1 ? 'it' : 'them') + ' out: ' + out.slice(0, 5).join(', ') + (out.length > 5 ? ' and ' + (out.length - 5) + ' more' : '') + '. Add what can occur in the area.' : ''].filter(Boolean).join(' ');
+          if (say) PV.toast(say, out.length ? 9000 : 5000);
+        } catch (err) { $('cerr').textContent = err.message; }
       };
       document.querySelectorAll('[data-v]').forEach((c) => (c.onchange = () => {
         S.viewsTouched = true;
@@ -698,6 +702,11 @@
     if (head.length > 2 && head.some((h) => /^(x|y|lon|lat|lng|long|longitude|latitude|easting|northing|crs|fid|id|.*_id)$/.test(h))) return null;
     if (c.name < 0 && c.code >= 0 && head.length > 1) throw new Error('This CSV has no name column. Use the columns code,name.');
     return c.name >= 0 && (c.name === 0 || c.code >= 0 || c.key >= 0) && (head.length < 3 || c.code >= 0 || c.key >= 0 || c.guide >= 0) ? c : null;
+  }
+  /* the classes that a sampling record names as left out of the sample: they can still be the class of a point */
+  function leftOut(text, name) {
+    if (!/\.json$/i.test(name)) return [];
+    const j = JSON.parse(text); return j && j.kind === 'point-verification-sampling' ? (j.excluded || []).map((c) => String(c.name || c.code)).filter((x) => !S.classes.some((c) => c.name === x)) : [];
   }
   function parseClasses(text, name) {
     let list = [];

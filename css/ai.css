@@ -68,7 +68,8 @@
 .acq{margin-left:36px;padding:7px 10px;background:var(--haze);border-radius:var(--r);color:var(--ink);white-space:pre-wrap;overflow-wrap:anywhere}
 .aca{color:var(--ink);overflow-wrap:anywhere}
 .aca p{margin:0 0 6px}
-.aca ul{margin:0 0 6px;padding-left:18px}
+.aca ul,.aca ol{margin:0 0 6px;padding-left:18px}
+.aca ol{padding-left:22px}
 .aca code{background:var(--haze);padding:0 3px;border-radius:2px;font-size:12.5px}
 .act{font-size:12.5px;padding-left:10px;border-left:2px solid var(--mist)}
 details.act>summary{cursor:pointer}

@@ -210,7 +210,7 @@ const CLASSES = ['Alpha', 'Beta', 'Gamma'], SEED = 7304177, NOTE = 'ZZNOTE_other
   if (await p.$eval('#aiDrawer', (d) => d.hidden)) await p.click('#aiBtn'); await W(p, 'PV.ai.connected()', 15000);
   n = m.bodies.length; await everything(p, OWN); clean(n, 'labelling again after the comparison was read');
 
-  const wrongCard = [...new Set(cards)].filter((c) => !/^(Raster: choose|Points: choose|Labels exported earlier: choose|Start labelling|Download all\?|Save: (Labels|Project record))/.test(c));
+  const wrongCard = [...new Set(cards)].filter((c) => !/^(Raster: choose|Points: choose|Labels exported earlier: choose|Start labelling|Download all \(\d files\)\?|Save: (Labels|Project record))/.test(c));
   check(walks >= 9 && HIDDEN.size > 100 && !hidden.length, 'the actions: in ' + walks + ' walks none of the ' + HIDDEN.size + ' controls of the project exists for fields, buttons or files' + (hidden.length ? '. NOT SO: ' + hidden.slice(0, 5).join(' | ') : ''));
   check(cards.length > 0 && !wrongCard.length, cards.length + ' cards opened, only for controls of the labelling: ' + [...new Set(cards)].join(' | '));
 

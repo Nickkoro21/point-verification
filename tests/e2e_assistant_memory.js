@@ -73,9 +73,9 @@ const C = T.counter(), check = C.check, SLOT = 'pv1:chat:project';
   for (let i = 1; i <= 8; i++) { m.plan.push({ blocks: [text('Answer number ' + i + '.')], in: 100 + 100 * i }); await T.ask(p, 'Question number ' + i); }
   const spent4 = await E(p, 'PV.aiChat._test.chats.project.spent'); await E(p, 'PV.aiChat._test.setFold(800)');
   m.plan.push({ blocks: [text('Shorter now.')], in: 300 }); await T.ask(p, 'Question number 9');
-  const f = JSON.parse(last().messages[2].content[0].content);
-  check(last().messages.length === 3 && last().messages[0].content[0].text === 'Question number 9' && f.earlier_messages.length === 6 && f.earlier_messages[0].user === 'Question number 3' && f.earlier_messages[5].assistant === 'Answer number 8.' && f.page.place, 'over the limit the conversation starts again: the last six exchanges as plain text in the first result, with the state of the page');
-  check(/Older messages are no longer sent to the assistant\./.test(await T.log(p)) && /Question number 1/.test(await T.log(p)) && await E(p, 'PV.aiChat._test.chats.project.spent') > spent4, 'the screen says so and keeps every line; the cost goes on counting');
+  const f = JSON.parse(last().messages[2].content[0].content), M = f.earlier_messages;
+  check(last().messages.length === 3 && last().messages[0].content[0].text === 'Question number 9' && M.last_exchanges.length === 6 && M.last_exchanges[0].user === 'Question number 3' && M.last_exchanges[5].assistant === 'Answer number 8.' && M.older_messages_of_the_user.slice(-2).join() === 'Question number 1,Question number 2' && /were cut/.test(M.note) && f.page.place, 'over the limit the conversation starts again: the last six exchanges as plain text in the first result, with what the user wrote before them and the state of the page');
+  check(/older answers are no longer sent to the assistant, your own messages are/.test(await T.log(p)) && /Question number 1/.test(await T.log(p)) && await E(p, 'PV.aiChat._test.chats.project.spent') > spent4, 'the screen says so and keeps every line; the cost goes on counting');
   m.plan.push({ blocks: [text('Ten.')], in: 300 }); const n4 = m.bodies.length; await T.ask(p, 'Question number 10'); check(T.extendsBody(m.bodies[n4 - 1], m.bodies[n4]), 'the shortened conversation is only added to again');
 
   /* ---------- 5. the key: kept for the tab, not kept, forgotten ---------- */

@@ -2,7 +2,8 @@
 // Usage: node tests/e2e_assistant_registry.js      (needs puppeteer-core and Edge or Chrome)
 // The three pages are walked step by step, empty and with the demo data, with their panels open. A control that is neither in a
 // table of js/assist_pages.js nor in its list NOT_FOR fails the test, so that a new button is not forgotten. An entry of a
-// table that is never on screen must say when it is ("when"). No request leaves the page.
+// table that is never on screen must say when it is ("when"). The label of an entry holds the words that the page shows on
+// that control, so that the assistant names what the user can find. No request leaves the page.
 const T = require('./assistant_mock.js');
 const { E, W, sleep } = T, DEMO = T.DEMO;
 const C = T.counter(), check = C.check;
@@ -12,7 +13,7 @@ const C = T.counter(), check = C.check;
   const open = async (f) => { const p = await m.attach(await browser.newPage()); await p.evaluateOnNewDocument(() => { try { localStorage.setItem('pv1:basemap', 'none'); } catch (e) { /* none */ } }); await p.goto(T.url(f)); await sleep(150); return p; };
   const step = async (p, i) => { await p.click('#stepList [data-step="' + i + '"]'); await sleep(250); };
   const file = async (p, sel, ...f) => (await p.$(sel)).uploadFile(...f.map((x) => DEMO + '/' + x));
-  const seen = {}, unknown = {}, off = [];
+  const seen = {}, unknown = {}, off = [], names = {};
   /* what is on screen now: the entries found, and the controls nobody knows */
   async function look(p, what) {
     const r = await E(p, () => {
@@ -22,9 +23,13 @@ const C = T.counter(), check = C.check;
       const bad = ctl.filter((e) => !known.has(e) && !known.has(e.control) && !e.closest(not)).map((e) => e.tagName.toLowerCase() + (e.id ? '#' + e.id : '') + [...e.attributes].filter((a) => /^(data-|name|class|type)/.test(a.name)).map((a) => '[' + a.name + '=' + a.value.slice(0, 30) + ']').join('') + ' "' + (e.textContent || '').trim().slice(0, 30) + '"');
       const both = found.filter((f) => f.id !== 'project.file' && f.els.some((e) => e.closest(not)))      /* that one stands inside a card of the start page */
        .map((f) => f.id);
-      return { pl, ids: [...new Set(found.map((f) => f.entry.id))], bad, both, n: ctl.length, st: !!(PV.assist.state('project') || PV.assist.state('blind')) };
+      /* the words on a control: of its button, its label (without the list in it) or its aria-label. Radio buttons have one label each and the group none */
+      const flat = (s) => (s || '').toLowerCase().replace(/\([^)]*\)/g, ' ').replace(/[^\p{L}\p{N}%]+/gu, ' ').trim().split(' ').filter((w) => w && !/^\d+$/.test(w)), sub = (a, b) => a.length > 0 && a.every((w) => b.includes(w));
+      const textOf = (e) => { const c = e.cloneNode(true); c.querySelectorAll('select, .ibtn, .muted').forEach((x) => x.remove()); return c.textContent; };
+      const odd = found.filter((f) => PV.assist.shown(f) && f.els[0].type !== 'radio').map((f) => { const e = f.els[0], l = e.closest('label') || (e.id && document.querySelector('label[for="' + e.id + '"]')), says = (f.entry.kind === 'press' ? [textOf(e), e.getAttribute('aria-label')] : [l && textOf(l), l && l.textContent, e.getAttribute('aria-label')]).map(flat).filter((w) => w.length), L = flat((f.key !== '' && e.getAttribute('aria-label')) || f.entry.label); return { id: f.entry.id, ok: !says.length || says.some((s) => sub(s, L) || sub(L, s)), t: f.entry.step + ' ' + f.entry.id + ' "' + f.entry.label + '" / "' + says.map((s) => s.join(' ').slice(0, 60)).join('" / "') + '"' }; });
+      return { odd, pl, ids: [...new Set(found.map((f) => f.entry.id))], bad, both, n: ctl.length, st: !!(PV.assist.state('project') || PV.assist.state('blind')) };
     });
-    r.ids.forEach((i) => { seen[i] = 1; }); r.bad.forEach((b) => { (unknown[b] = unknown[b] || []).push(what); }); if (r.both.length) off.push(what + ': ' + r.both.join(', '));
+    r.ids.forEach((i) => { seen[i] = 1; }); r.odd.forEach((o) => { if (o.ok) names[o.id] = ''; else if (names[o.id] !== '') names[o.id] = o.t; });      // a button may say something else later (Draw again) r.bad.forEach((b) => { (unknown[b] = unknown[b] || []).push(what); }); if (r.both.length) off.push(what + ': ' + r.both.join(', '));
     if (!r.st) off.push(what + ': no state');
     console.log('   --   ' + what + ' (' + r.pl + '): ' + r.n + ' controls, ' + r.ids.length + ' entries' + (r.bad.length ? ', NOT KNOWN: ' + r.bad.join(' | ') : ''));
   }
@@ -70,6 +75,7 @@ const C = T.counter(), check = C.check;
   const bad = Object.entries(unknown).map(([k, v]) => k + ' (' + v[0] + ')');
   check(!bad.length, 'every control on ' + 'the three pages is in a table or on the list of those not for the assistant' + (bad.length ? ': ' + bad.length + ' are not. ' + bad.slice(0, 40).join(' | ') : ''));
   check(!off.length, 'no control is in both, and every place has a state' + (off.length ? ': ' + off.join(' | ') : ''));
+  const later = { 'design.measure': 'it says Measure again here, because the areas are measured by then' }, named = Object.keys(names).filter((id) => names[id] && !later[id]).map((id) => names[id]); check(!named.length, 'the label of every entry on screen holds the words that the page shows there' + (named.length ? ': ' + named.length + ' do not. ' + named.join(' | ') : ''));
   const never = t.all.filter((e) => !seen[e.id]), noWhen = never.filter((e) => !e.when);
   check(!noWhen.length, (t.all.length - never.length) + ' of ' + t.all.length + ' entries were on screen; the others say when they are' + (noWhen.length ? '. WITHOUT: ' + noWhen.map((e) => e.id).join(', ') : ''));
   console.log('   --   never on screen here: ' + never.map((e) => e.id + ' (' + e.when + ')').join(', '));
