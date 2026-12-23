@@ -425,6 +425,9 @@ const OLD = async (k) => {
       check(li === 'warn: Indices: from the values in the file | The image states no scale and offset. If they are reflectance packed as whole numbers (a satellite product), type its scale and offset in step 2.', 'the checks, in yellow: "' + li + '"');
       const stRaw = await E(p, 'PV.state.stretch.view.ndvi'), raw = L9.stretch_of_stored_integers.ndvi;
       check(Math.abs(stRaw[0] - raw[0]) < 1e-9 && Math.abs(stRaw[1] - raw[1]) < 1e-9, 'the NDVI stretch is that of the stored integers: ' + stRaw.map((x) => x.toFixed(4)).join(' to '));
+      /* aerial photos of Find imagery (8 bit, no reflectance to be had): nothing is missing, so a tick */
+      const photo = await E(p, () => { const R = PV.state.R, was = R.source, src = PV.stac.source('naip'); R.source = { kind: 'stac', api: src.api, collection: src.collection, bands: R.names.map(() => ({ scale: null })) }; document.querySelector('[data-step="5"]').click(); const l = [...document.querySelectorAll('#checkList .ck')].map((c) => c.className.replace('ck ', '') + ': ' + c.innerText.replace(/\s+/g, ' ')).filter((x) => /Indices/.test(x)); if (was === undefined) delete R.source; else R.source = was; document.querySelector('[data-step="5"]').click(); return l; });
+      check(photo.length === 1 && /^pass: .*Indices: from the values in the file Aerial photos hold brightness, not reflectance\.$/.test(photo[0]), 'aerial photos: a tick, because no scale is missing: "' + photo.join(' ; ') + '"');
       await start(p, 'refl-02');
       await show(p, 'M_usgs');
       let h = await heading(p, 'ndvi');
@@ -465,6 +468,12 @@ const OLD = async (k) => {
       const PF = pf ? JSON.parse(fs.readFileSync(DL + '/' + pf, 'utf8')) : null;
       check(!!PF && PF.index_values.typed && PF.index_values.typed.scale === 2.75e-5 && PF.index_values.typed.offset === -0.2 && PF.index_values.summary === 'from reflectance (scale 0.0000275, offset -0.2, typed by the coordinator)' && PF.index_values.bands.find((b) => b.role === 'Thermal').source === 'none: the value in the file',
         'the project file keeps the typed numbers: "' + (PF && PF.index_values.summary) + '"');
+      /* the offset typed as the metadata of a product writes it, as a stored number: no pixel has an index value, and the checks say why */
+      const typeOffset = async (v) => { await step(p, 1); await sleep(200); await p.$eval('#idxOffset', (e) => { e.value = ''; }); await p.type('#idxOffset', v); await p.keyboard.press('Tab'); await step(p, 5); await W(p, 'PV.state.stretchState === "done" && PV.state.stretch && PV.state.stretchKey.endsWith(",' + v + '")', 60000); await sleep(300); };
+      await typeOffset('-1000'); ck = await ledger(p); const wrongLi = ck.filter((x) => /Indices|Indi[a-z]+:|no pixel/.test(x)); await shot(p, '3_offset_1000_1366');
+      check(wrongLi.length === 1 && wrongLi[0] === 'warn: Indices: no pixel has a value | With this scale and offset both bands are 0 or less everywhere. The offset is in reflectance, for example -0.1, not -1000. Change it in step 2.', 'an offset of -1000: one yellow line instead of the tick: "' + wrongLi.join(' ; ') + '"');
+      await typeOffset('-0.2'); li = line(await ledger(p), /Indices/);
+      check(/^pass: Indices: from reflectance/.test(li) && !(await E(p, 'PV.state.stretch.no_index_value')) && Math.abs((await E(p, 'PV.state.stretch.view.ndvi'))[0] - L9.stretch.ndvi[0]) < 1e-9, 'with -0.2 again the tick and the stretch are back');
       /* a reload in the middle of the setup: the typed numbers come back with it */
       await step(p, 1); await sleep(700);
       await p.reload({ timeout: 120000 }); await W(p, '!!document.querySelector("#setupCard [data-setup-go]")', 30000);
@@ -512,6 +521,17 @@ const OLD = async (k) => {
       await E(p, 'PV._test.computeStretch()'); await W(p, 'PV.state.stretchState === "done" && !!PV.state.stretch'); await sleep(200);
       const ck = await ledger(p), li = line(ck, /Indices/);
       check(li === 'pass: Indices: from the values in the file | ', 'the checks, as a tick: "' + li.replace(/ \| $/, '') + '"');
+      /* the empty border of an image that declares no NoData: zeros in every band stay the grey checker and read NoData, as in
+         0.4.8; a pixel with 0 in the two bands of the index alone has no value (black) */
+      const eb = await E(p, () => {
+        const S = PV.state, V = PV.views.byKey('ndvi'), nb = S.roles.length, at = (r) => S.roles.indexOf(r), no = () => false, R0 = { nb, isFloat: true };
+        const px = [Array(nb).fill(0), Array(nb).fill(0.2), Array(nb).fill(0.2), Array(nb).fill(0.2)]; for (const r of ['Red', 'NIR']) px[1][at(r)] = 0;
+        const draw = (R, roles, v) => { const n = roles.length, chip = { n: 2, data: Array.from({ length: n }, (_, b) => Float32Array.from(v, (x) => x[b])) }, cv = document.createElement('canvas'), d = PV.views.render(cv, chip, V, roles, S.stretch, no, R), q = cv.getContext('2d').getImageData(0, 0, 2, 2).data; return { none: d.noValue, c: [q[0], q[4]], t: [0, 1].map((i) => PV.views.valueText(V, v[i], roles, no, R)) }; };
+        /* the same image with satellite bands added: only the bands of the image itself tell whether it is empty there */
+        const c = { nb: nb + 1, isFloat: true, composite: { base: { bands: nb }, satellite: { bands: [{ scale: null }] } }, base: R0 };
+        return [draw(R0, S.roles, px), draw(c, S.roles.concat('SWIR1'), px.map((x) => x.concat(0.3)))];
+      });
+      check(eb.every((x) => x.none === 1 && x.c.join() === '120,0' && x.t.join() === 'NoData,no value'), 'zeros in every band (an empty border without declared NoData) stay the grey checker and read NoData as in 0.4.8; 0 in Red and NIR alone is black, "no value"; the same with satellite bands added: ' + JSON.stringify(eb));
       for (const k of ks) {
         const o = await E(p, OLD, k);
         check(o.stretchSame && o.diff === 0, k.toUpperCase() + ': the stretch (' + o.stretch.map((x) => x.toFixed(4)).join(' to ') + ') and all ' + o.bytes + ' bytes of the image of ' + o.pixels + ' pixels are those of version 0.4.8 (' + o.negative + ' pixels with a negative band, ' + o.noValue + ' without a value, ' + o.checker + ' NoData)');

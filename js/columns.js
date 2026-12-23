@@ -7,7 +7,8 @@
    project.
    The second thing kept here is the reference column (js/refimagery.js): esri_imagery in the project file, and per label
    whether it was on screen, with the capture dates.
-   A project without these two keys (every project of before 0.4.9) behaves, and is written, exactly as before. */
+   A project without these two keys (every project of before 0.4.9) behaves, and is written, exactly as before. When a choice
+   is turned off after labels were made, the labels file and the record still say what those labels were made with. */
 (function () {
   'use strict';
   const PV = (window.PV = window.PV || {});
@@ -50,6 +51,17 @@
       l.map((v) => opt(v.k, v.name + (v.k === own ? ' (project)' : ''))).join('') + (own ? '' : opt('-', 'Remove this view')) + '</select></span>';
   }
   const plus = (S) => (canAdd(S) ? '<span class="vsel add"><select data-col="+" aria-label="Add a view"><option value="" selected>Add a view</option>' + free(S).map((v) => opt(v.k, v.name)).join('') + '</select></span>' : '');
+  /* A list that was closed without a choice keeps the focus, out of sight, and a letter typed then would change the view. So
+     only the keys of a list stay with it (Space, Enter, Tab, up and down): Esc leaves it, and a letter, a digit, left or right goes on
+     as on the rest of the screen (true). An open list keeps all its keys. */
+  const isOpen = (s) => { try { return s.matches(':open'); } catch (e) { return false; } };   // a browser that does not know :open
+  function leaveList(e) {
+    const s = e.target;
+    if (!s.dataset.col || isOpen(s) || e.ctrlKey || e.metaKey || e.altKey) return false;
+    if (e.key === 'Escape') { s.blur(); return false; }
+    if (e.key === ' ' || !(e.key.length === 1 || e.key === 'ArrowLeft' || e.key === 'ArrowRight')) return false;
+    e.preventDefault(); s.blur(); return true;
+  }
   /* a choice in one of the lists; true when the columns changed */
   function choose(S, at, k) {
     if (!S.viewsOpen || !k) return false;
@@ -72,8 +84,8 @@
   /* the fields a label gets when it is saved: every view on screen at this point so far, also before an earlier save */
   function labelFields(S, id, before) {
     const o = seenOf(S, id), out = {};
-    if (S.viewsOpen) out.views = order(new Set(Array.from(o.views).concat((before && before.views) || [])));
-    if (refOn(S)) {
+    if (S.viewsOpen || (before && before.views)) out.views = order(new Set(Array.from(o.views).concat(S.viewsOpen ? [] : S.cols, (before && before.views) || [])));
+    if (!refOn(S)) { if (before && before.esri) out.esri = before.esri; } else {
       const e = o.esri, b = before && before.esri && before.esri.shown ? before.esri : null;
       out.esri = e || b ? { shown: true, dates: Array.from(new Set(((e && e.dates) || []).concat((b && b.dates) || []))).sort(), levels: Object.assign({}, (b && b.levels) || {}, (e && e.levels) || {}) } : { shown: false };
     }
@@ -82,9 +94,14 @@
 
   /* ---------------- the labels file and the record ---------------- */
   const isAI = (S) => /^pv1:ai:/.test(S.storeKey || '');
-  const csvHead = (S) => (S.viewsOpen ? ['views_seen'] : []).concat(refOn(S) ? ['esri_imagery_date'] : []);
-  const esriText = (e) => (!e ? '' : !e.shown ? 'not shown' : e.dates.length ? e.dates.join(' ') : 'shown, date not known');
-  const csvCells = (S, d) => (S.viewsOpen ? [d.label ? (d.views || S.views).join(' ') : ''] : []).concat(refOn(S) ? [d.label ? (isAI(S) ? 'not given to the AI' : esriText(d.esri)) : ''] : []);
+  /* a choice the coordinator turned off after labels were made with it still belongs to them */
+  const some = (S, f) => Object.values(S.labels || {}).some((d) => d && f(d));
+  const hasViews = (S) => !!S.viewsOpen || some(S, (d) => d.views);
+  const hasRef = (S) => refOn(S) || some(S, (d) => d.esri && d.esri.shown);
+  const csvHead = (S) => (hasViews(S) ? ['views_seen'] : []).concat(hasRef(S) ? ['esri_imagery_date'] : []);
+  const esriText = (e) => (!e || !e.shown ? 'not shown' : e.dates.length ? e.dates.join(' ') : 'shown, date not known');
+  /* head: what csvHead gave, asked once per file */
+  const csvCells = (S, d, head) => (head.includes('views_seen') ? [d.label ? (d.views || S.views).join(' ') : ''] : []).concat(head.includes('esri_imagery_date') ? [d.label ? (isAI(S) ? 'not given to the AI' : esriText(d.esri)) : ''] : []);
   /* back from a labels file written on another computer */
   function fromCsv(r) {
     const out = {}, v = String(r.views_seen || '').split(/\s+/).filter((k) => k && PV.views.byKey(k)), e = String(r.esri_imagery_date || '').trim();
@@ -93,21 +110,21 @@
     return out;
   }
   function record(S) {
-    const out = {}, ids = Object.keys(S.labels || {}).sort();
-    if (S.viewsOpen) {
+    const out = {}, ids = Object.keys(S.labels || {}).sort(), later = '; the project no longer has this choice, it was on when these labels were made';
+    if (hasViews(S)) {
       const per = {};
       if (!isAI(S)) ids.forEach((id) => { const v = S.labels[id].views; if (v && v.join() !== S.views.join()) per[id] = v; });
-      out.views_seen = { project: S.views.slice(), note: isAI(S) ? 'the AI interpreter gets the views of the project' : 'every point opens with the views of the project; listed here are the points where the interpreter had other views on screen before the label was saved', points_changed: Object.keys(per).length, per_point: per };
+      out.views_seen = { project: S.views.slice(), note: isAI(S) ? 'the AI interpreter gets the views of the project' : 'every point opens with the views of the project; listed here are the points where the interpreter had other views on screen before the label was saved' + (S.viewsOpen ? '' : later), points_changed: Object.keys(per).length, per_point: per };
     }
-    if (refOn(S)) {
+    if (hasRef(S)) {
       const per = {}, off = [], dates = new Set();
       if (!isAI(S)) ids.forEach((id) => { const e = S.labels[id].esri; if (e && e.shown) { per[id] = { dates: e.dates, levels: e.levels }; e.dates.forEach((x) => dates.add(x)); } else off.push(id); });
       out.reference_imagery = { service: RI().NAME, url: RI().SVC, credit: RI().POWERED, image_date: RI().imageDate(S.R) || null,
-        note: isAI(S) ? 'shown to people only: the AI interpreter does not get it' : 'shown next to the project image, over the same ground; capture dates as Esri states them for the place of the point',
+        note: isAI(S) ? 'shown to people only: the AI interpreter does not get it' : 'shown next to the project image, over the same ground; capture dates as Esri states them for the place of the point' + (refOn(S) ? '' : later),
         points_shown: Object.keys(per).length, points_not_shown: off, dates: Array.from(dates).sort(), per_point: per };
     }
     return out;
   }
 
-  PV.columns = { refOn, maxViews, config, read, setupHtml, wireSetup, start, changed, canAdd, pick, plus, choose, sawViews, sawRef, labelFields, csvHead, csvCells, fromCsv, record, isAI };
+  PV.columns = { refOn, maxViews, config, read, setupHtml, wireSetup, start, changed, canAdd, pick, plus, leaveList, choose, sawViews, sawRef, labelFields, csvHead, csvCells, fromCsv, record, isAI };
 })();

@@ -186,7 +186,13 @@
     const out = [], R = S.R; if (!R) return out;
     syncTyped();
     const note = R.source && R.source.values && R.source.values.note, canType = S.role === 'coord' && PV.views.typable(R, S.roles);
-    PV.views.indexLines(R, S.roles, S.views).forEach((l) => out.push({ st: l.fallback || l.packed ? 'warn' : 'pass', t: l.t,
+    /* no pixel of the sample has an index value: the offset was typed as the stored number (-1000), not as reflectance */
+    const idx = S.views.map(PV.views.byKey).filter((V) => V && V.fn), none = (S.stretch && S.stretchKey === stretchKey() && S.stretch.no_index_value) || [], dead = idx.filter((V) => none.includes(V.k));
+    if (dead.length) out.push({ st: 'warn', t: (dead.length === idx.length ? 'Indices' : dead.map((V) => V.name.replace(/ \(.*\)$/, '')).join(', ')) + ': no pixel has a value',
+      d: 'With this scale and offset both bands are 0 or less everywhere. The offset is in reflectance, for example -0.1, not -1000.' + (S.typed && canType ? ' Change it in step 2.' : '') });
+    /* aerial photos: the provider has no reflectance to give, and nothing is missing */
+    const sb = R.source || (R.composite && !PV.views.packed(R, 0) ? R.composite.satellite : null), photo = !!sb && !!PV.stac && (PV.stac.sourceOf(sb) || {}).values === 'brightness';
+    if (idx.length !== dead.length || !dead.length) PV.views.indexLines(R, S.roles, S.views).forEach((l) => out.push(photo && l.how === 'file' ? { st: 'pass', t: l.t, d: 'Aerial photos hold brightness, not reflectance.' } : { st: l.fallback || l.packed ? 'warn' : 'pass', t: l.t,
       d: l.d + (l.how === 'file' && l.packed && canType ? ' If they are reflectance packed as whole numbers (a satellite product), type its scale and offset in step 2.' : '') + (l.how === 'file' && note ? ' ' + note.charAt(0).toUpperCase() + note.slice(1) + '.' : '') }));
     const u = idxShown();
     if (u && u.kind === 'earlier') out.push({ st: u.labels ? 'warn' : 'pass', t: 'Index views now come from reflectance', d: 'Saved by version ' + u.from + ', which made them from the stored values. Their stretch was computed again.' + (u.labels ? ' Labels made before saw the earlier colours.' : '') });
@@ -1502,7 +1508,7 @@
     }, { passive: false });
     document.addEventListener('keydown', (e) => {
       if (!$('s-label').classList.contains('on')) return;
-      if (e.target.tagName === 'SELECT') return;            // the list of views has its own keys
+      if (e.target.tagName === 'SELECT' && !PV.columns.leaveList(e)) return;   // an open list of views has its own keys (js/columns.js)
       if (e.target.tagName === 'TEXTAREA' || e.target.tagName === 'INPUT') { if (e.key === 'Escape') e.target.blur(); return; }
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const k = e.key.toLowerCase();
@@ -1527,11 +1533,12 @@
      preview: without the attr_ columns, for the screen (they can hold the group of a point) */
   function labelsCsv(preview) {
     const attrs = preview ? [] : S.P.fields.filter((f) => f !== S.P.idField);
-    const head = ['point_id', 'label', 'confidence', 'timestamp_utc', 'interpreter_id', 'order', 'note', 'x', 'y', 'crs', 'replaces', 'used'].concat(PV.columns.csvHead(S), attrs.map((a) => 'attr_' + a));
+    const seen = PV.columns.csvHead(S);
+    const head = ['point_id', 'label', 'confidence', 'timestamp_utc', 'interpreter_id', 'order', 'note', 'x', 'y', 'crs', 'replaces', 'used'].concat(seen, attrs.map((a) => 'attr_' + a));
     const by = new Map(Array.from(activeRepl()).map(([p, sp]) => [sp, p]));
     const row = (id, ord, used) => {
       const d = S.labels[id] || {}, q = S.byId.get(id);
-      return [id, d.label || '', d.confidence || '', d.ts || '', S.interp.trim(), ord, d.note || '', q.p.x, q.p.y, PV.crs.label(S.pointsCrs), used ? by.get(id) || '' : '', used ? 1 : 0].concat(PV.columns.csvCells(S, d), attrs.map((a) => q.p.attrs[a]));
+      return [id, d.label || '', d.confidence || '', d.ts || '', S.interp.trim(), ord, d.note || '', q.p.x, q.p.y, PV.crs.label(S.pointsCrs), used ? by.get(id) || '' : '', used ? 1 : 0].concat(PV.columns.csvCells(S, d, seen), attrs.map((a) => q.p.attrs[a]));
     };
     const rows = S.order.map((id, i) => row(id, i + 1, true)), inList = new Set(S.order), gone = [];
     /* a withdrawn spare point that was never labelled is left out, as in labels.not_used of the record */
@@ -2043,7 +2050,7 @@
     if ($('aboutSrc')) { $('aboutSrc').href = PV.REPO; $('aboutBug').href = $('issue').href; $('aboutIdea').href = PV.REPO + '/issues/new?template=feature_request.yml'; }
     $('brand').onclick = () => go('start');
     document.querySelectorAll('[data-go]').forEach((b) => (b.onclick = () => go(b.dataset.go)));
-    $('pathCoord').onclick = () => { if (S.role === 'interp' || S.resume) newSetup(); S.role = 'coord'; S.project = null; S.spares = null; S.resume = null; S.step = 0; go('setup'); };
+    $('pathCoord').onclick = () => { if (S.role === 'interp' || S.resume) newSetup(); if (S.role === 'interp') Object.assign(S, PV.columns.read(null)); S.role = 'coord'; S.project = null; S.spares = null; S.resume = null; S.step = 0; go('setup'); };   // the two choices of step 5 are those of the project that was open, never of the next one
     $('projFile').onchange = async (e) => {
       const f = e.target.files[0]; if (!f) return;
       try { const pr = JSON.parse(await f.text()); openProjectFile(pr, !!(pr && pr.kind === 'point-verification-project' && ownProject(pr))); $('projErr').textContent = ''; }

@@ -3,7 +3,8 @@
 // Usage: node tests/e2e_views.js [mock|live|all]      (default mock; needs puppeteer-core, Edge or Chrome, and a Python with GDAL)
 //   mock  no network: the tiles and the dates of Esri are answered by the test
 //         1. a project with nothing turned on: the labelling screen, the labels file and the record as before
-//         2. views at a point: another view in a column, "+", up to six, Remove, Reset, what is kept, both layouts
+//         2. views at a point: another view in a column, "+", up to six, Remove, Reset, what is kept, both layouts, the keys after
+//            a list was closed, what the files say when the choices are turned off after labels were made
 //         3. the project file (an interpreter, a file of before), the setup kept in the browser, a labels file read again
 //         4. the reference column: the right ground at the right scale, the dates, the zoom, no connection, the record
 //         5. the AI interpreter gets the views of the project and no reference column
@@ -158,16 +159,25 @@ async function handle(req) {
       const pid = await E(p, 'PV.state.order[PV.state.I]');
       const o = await E(p, () => ({ n: document.querySelectorAll('#rows select[data-col]').length, opts: [...document.querySelector('[data-col="3"]').options].map((x) => x.value), lab: document.querySelector('[data-col="3"]').getAttribute('aria-label') }));
       check(o.n === 5 && o.opts.join() === ',ndre,gndvi,ndwi,nbr' && o.lab === 'Show another view instead of NDVI', 'an arrow beside each of the four names and one "+"; the list has the views the image allows that are not on screen: ' + o.opts.join(' '));
-      /* a class chosen and a note typed stay while a view changes; a digit typed in the list is not a class */
+      /* a class chosen and a note typed stay while a view changes */
+      /* a list opened and closed without a choice keeps the focus: its letters are no longer its own, the keys of the screen work */
+      const at = () => E(p, () => ({ cols: PV.state.cols.join(), pend: PV.state.pend && PV.state.pend.l + ' ' + (PV.state.pend.c || ''), focus: document.activeElement.tagName, I: PV.state.I })), cl = await E(p, () => PV.state.classes.map((c) => c.name));
+      const openClose = async () => { await p.click('[data-col="0"]'); await sleep(250); const o = await E(p, 'document.querySelector("[data-col=\\"0\\"]").matches(":open")'); await p.keyboard.press('Escape'); await sleep(200); return o; };
+      const k1 = await openClose(), k2 = await at(); await p.keyboard.press('3'); await sleep(120); const k3 = await at();
+      check(k1 && k2.focus === 'SELECT' && k3.pend === cl[2] + ' ' && k3.focus !== 'SELECT' && k3.cols === 'rgb,cir,swir,ndvi', 'a list opened and closed with Esc: the next class key chooses the class (' + k3.pend.trim() + ') and leaves the list');
+      await openClose(); await p.keyboard.press('n'); await sleep(200); const k4 = await at(); await openClose(); await p.keyboard.press('Escape'); await sleep(80); const k5 = await at();
+      check(k4.cols === 'rgb,cir,swir,ndvi' && k5.focus !== 'SELECT' && k5.cols === k4.cols, 'a letter typed then never changes the view, and a second Esc leaves the list');
+      await openClose(); await p.keyboard.press('ArrowRight'); await sleep(200); await drawn(p); const k6 = await at(); await p.keyboard.press('ArrowLeft'); await sleep(200); await drawn(p);
+      check(k6.I === k5.I + 1 && k6.cols === 'rgb,cir,swir,ndvi' && (await at()).I === k5.I, 'left and right go to the other points, as on the rest of the screen');
+      await p.focus('[data-col="3"]'); await p.keyboard.press('Space'); await sleep(250); const k7 = await E(p, 'document.querySelector("[data-col=\\"3\\"]").matches(":open")'); await p.keyboard.press('Escape'); await sleep(150); await E(p, () => document.activeElement.blur());
+      check(k7, 'the keyboard still opens a list (Tab to it, then Space)');
       await p.keyboard.press('2'); await p.type('#lnote', 'by the road'); await E(p, () => document.getElementById('lnote').blur());
-      await p.focus('[data-col="3"]'); await p.keyboard.press('5'); await sleep(80);
-      const kept0 = await E(p, 'PV.state.pend && PV.state.pend.l');
       await pickIn(p, '[data-col="3"]', 'ndwi');
       const b = await E(p, () => {
         const S = PV.state, V = PV.views.byKey('ndwi'), cv = document.querySelector('#rows canvas[data-v="ndwi"][data-j="0"]'), lab = document.querySelector('#rows [data-val="ndwi"]').closest('.mlab');
         return { cols: S.cols.join(), views: S.views.join(), pend: S.pend && S.pend.l, note: document.getElementById('lnote').value, val: document.querySelector('[data-val="ndwi"]').textContent, want: PV.views.valueText(V, S.byId.get(S.order[S.I]).vals, S.roles, (x) => PV.raster.isND(S.R, x), S.R), range: lab.innerText.replace(/\s+/g, ' '), rw: PV.views.rangeText(V, S.roles, S.stretch, S.R), chg: lab.classList.contains('chg'), corner: document.getElementById('zcorner').innerText, focus: document.activeElement.tagName, w: cv.width };
       });
-      check(kept0 !== undefined && b.cols === 'rgb,cir,swir,ndwi' && b.views === 'rgb,cir,swir,ndvi' && b.val === b.want && b.range.includes(b.rw) && b.chg, 'NDVI to NDWI: heading, value (' + b.val + ') and range are those of the new view; the views of the project stay as they are');
+      check(b.cols === 'rgb,cir,swir,ndwi' && b.views === 'rgb,cir,swir,ndvi' && b.val === b.want && b.range.includes(b.rw) && b.chg, 'NDVI to NDWI: heading, value (' + b.val + ') and range are those of the new view; the views of the project stay as they are');
       check(b.pend && b.note === 'by the road' && b.focus !== 'SELECT', 'the class chosen (' + b.pend + ') and the note stay, and the keys are free again');
       const im = await E(p, async () => {
         const S = PV.state, q = S.byId.get(S.order[S.I]), chip = await PV.raster.readChip(S.R, q.col, q.row, S.zoom[0], S.chipPx), t = document.createElement('canvas');
@@ -211,6 +221,20 @@ async function handle(req) {
       check(lay.rows && lay.plus === 1 && (await E(p, () => PV.state.cols.join() + ' ' + document.querySelectorAll('#rows canvas[data-v="cir"]').length)) === 'rgb,ndvi,cir 3', 'two views stand in rows: "+" under them adds a third row of three images');
       await shot(p, '2_rows_1366');
       await close(p);
+      /* both choices on for the first labels, then turned off by the coordinator: what those labels were made with stays in the files */
+      p = await coordinator(); await views(p, ['rgb', 'cir', 'ndvi']); await p.click('#vopen'); await p.click('#vesri'); await start(p, 'cols-03'); await refDone(p); await sleep(150);
+      const f1 = await E(p, 'PV.state.order[PV.state.I]'); await pickIn(p, '[data-col="2"]', 'nbr'); await refDone(p); await sleep(150); await label(p, '1');
+      const f2 = await E(p, 'PV.state.order[PV.state.I]');
+      await E(p, () => PV.go('setup')); await sleep(200); await step(p, 4); await p.click('#vopen'); await p.click('#vesri'); await sleep(150); await start(p, 'cols-03');
+      const lock = await E(p, () => ({ sel: document.querySelectorAll('#rows select, #rows .ref').length, id: PV.state.order[PV.state.I], pr: Object.keys(PV._test.projectObject()) }));
+      await label(p, '2');
+      const oc = await csvOf(p), or = await record(p), ro = (id) => { const r = oc.data.find((x) => x.point_id === id); return r.views_seen + ' / ' + r.esri_imagery_date; };
+      check(lock.sel === 0 && lock.id === f2 && !lock.pr.includes('view_choice') && !lock.pr.includes('esri_imagery') && ro(f1) === 'rgb cir ndvi nbr / 2024-05-06' && ro(f2) === 'rgb cir ndvi / not shown', 'both choices turned off after a label: the screen is locked again, and the labels file still says what was on screen: ' + ro(f1) + ' | ' + ro(f2));
+      check(or.views_seen.points_changed === 1 && or.views_seen.per_point[f1].join() === 'rgb,cir,ndvi,nbr' && /no longer has this choice, it was on when these labels were made/.test(or.views_seen.note) && or.reference_imagery.points_shown === 1 && or.reference_imagery.points_not_shown.join() === f2 && /no longer has this choice/.test(or.reference_imagery.note), 'so does the record, with a note that the project no longer has the choice');
+      await E(p, (id) => { PV.state.I = PV.state.order.indexOf(id); return PV._test.showPoint(); }, f1); await drawn(p); await label(p, '3');
+      const again = await E(p, (id) => { const d = PV.state.labels[id]; return [d.label === PV.state.classes[2].name, (d.views || []).join(' '), !!(d.esri && d.esri.shown)]; }, f1);
+      check(again.join() === 'true,rgb cir ndvi nbr,true', 'and a label changed afterwards keeps it too');
+      await close(p);
     }
 
     if (part(3)) {
@@ -236,6 +260,12 @@ async function handle(req) {
       ({ q, lock } = await asInterp(JSON.stringify(old)));
       await q.type('#iid', 'old-01'); await W(q, '!document.getElementById("startBtn").disabled'); await q.click('#startBtn'); await drawn(q);
       check(!lock.on && (await E(q, () => document.querySelectorAll('#rows select').length === 0 && !PV._test.projectObject().view_choice)), 'a project file without the key (0.4.8 and before) is locked, as before');
+      await close(q);
+      /* somebody else's project with both choices on, then a project of one's own in the same tab */
+      ({ q } = await asInterp(JSON.stringify(Object.assign(JSON.parse(pr), { esri_imagery: true }))));
+      const own0 = await E(q, () => [PV.state.role, PV.state.viewsOpen, PV.state.esri].join());
+      await E(q, () => PV.go('start')); await sleep(150); await q.click('#pathCoord'); await sleep(150); await step(q, 4);
+      check(own0 === 'interp,true,true' && (await E(q, () => [PV.state.role, document.getElementById('vopen').checked, document.getElementById('vesri').checked].join())) === 'coord,false,false', 'a project of one\'s own after that starts with both choices off');
       await close(q);
       p = await coordinator(); await p.click('#vopen'); await p.click('#vesri').catch(() => {}); await sleep(600);
       await E(p, () => PV._test.saveSetup());
@@ -349,7 +379,7 @@ async function handle(req) {
       check(L.map((x) => x.join(':')).join() === 'interp-A:60:0,interp-B:60:0' || (L[0][1] === 60 && !L[0][2]), 'a labels file with the new columns is read like any other: ' + L.map((x) => x.join(' ')).join('; '));
       await step(p, 2); await W(p, 'PV.cmpState.sample.state === "done"'); await step(p, 3); if (await p.$('#confirmMap')) await p.click('#confirmMap'); await sleep(200);
       await step(p, 4); await p.click('#dstrat'); await W(p, 'PV._cmp.S.areasState !== "running"'); await step(p, 5);
-      const ok = await W(p, 'PV.cmpState.html || document.getElementById("wack")', 60000).then(() => true, () => false);
+      const ok = await W(p, 'PV.cmpState.html', 60000).then(() => true, () => false);
       const html = ok ? await E(p, () => PV.cmpState.html || '') : '';
       const txt = html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
       check(/Views rgb, cir, swir, ndvi ?; other views on screen at 3 points/.test(txt) && /Reference imagery Esri World Imagery next to the image at 58 points ?, captured 2023-08-01 to 2024-05-06\. Powered by Esri/.test(txt), 'the report names both in the record of that interpreter' + (html ? ': "' + (/(Views rgb.{0,190})/.exec(txt) || ['', ''])[1] + '"' : ' (no report: ' + JSON.stringify(await E(p, () => PV._cmp.blocking())) + ')'));
@@ -361,7 +391,9 @@ async function handle(req) {
   if (MODE === 'live' || MODE === 'all') {
     console.log('LIVE');
     const p = await coordinator(true);
-    await views(p, ['rgb', 'cir', 'ndvi']); await p.click('#vesri'); await start(p, 'live-01'); await refDone(p); await sleep(500);
+    await views(p, ['rgb', 'cir', 'ndvi']); await p.click('#vesri'); await start(p, 'live-01');
+    /* a point on land: the open sea has no texture to tell an image from an empty tile */
+    await E(p, () => { PV.state.I = PV.state.order.indexOf('D003'); return PV._test.showPoint(); }); await drawn(p); await refDone(p); await sleep(500);
     const r = await E(p, () => ({ d: document.getElementById('refDate').textContent, e: PV.state.saw.get(PV.state.order[PV.state.I]).esri, off: document.querySelectorAll('.chip.ref.off').length, var: (() => { const c = document.querySelector('canvas[data-ref="0"]'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let s = 0, q = 0; for (let i = 0; i < d.length; i += 4) { s += d[i]; q += d[i] * d[i]; } const n = d.length / 4; return Math.sqrt(q / n - (s / n) ** 2); })() }));
     check(r.off === 0 && /^\d{1,2} \w{3} \d{4}$/.test(r.d) && r.var > 5, 'the real imagery and its capture date from a page on file://: ' + r.d + ', levels ' + Object.entries(r.e.levels).map(([k, v]) => k + ' zoom ' + v.zoom + ' ' + v.date + ' ' + v.resolution_m + ' m').join('; '));
     await shot(p, 'live_1366');

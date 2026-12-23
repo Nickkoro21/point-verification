@@ -79,7 +79,7 @@
     const size = PV.stac.sizeText(blk.area_lonlat);
     return '<div class="stacload" id="stacLoad"><div class="stacload-t"><b>This project uses a satellite image</b><span class="muted">' +
       esc([blk.platform, d, blk.bands.length + (blk.bands.length === 1 ? ' band' : ' bands'), blk.elevation && PV.elevation ? 'elevation (' + PV.elevation.short(blk.elevation) + ')' : '', size].filter(Boolean).join(', ') + ', from ' + blk.provider + '.') + '</span></div>' +
-      (L.busy ? '' : '<button class="btn pri" id="stacLoadGo">Load it</button>') + '</div>' +
+      (L.busy ? '' : '<button class="btn' + (S.R && S.role === 'coord' ? '' : ' pri') + '" id="stacLoadGo">Load it</button>') + '</div>' +
       (L.busy ? progHtml('stacL', L.prog) : '') + (L.msg ? '<div class="note fail" id="stacLoadMsg">' + esc(L.msg) + '</div>' : '') +
       (L.busy ? '' : '<p class="muted stacload-or">Or open a GeoTIFF copy of it below, if the coordinator gave you one.</p>');
   }
