@@ -31,7 +31,7 @@
     if (right) { head.insertBefore(b, right); right.style.marginLeft = '4px'; } else head.appendChild(b);
     const d = document.createElement('aside');
     d.className = 'aidrawer'; d.id = 'aiDrawer'; d.hidden = true; d.setAttribute('aria-label', 'AI');
-    d.innerHTML = '<div class="aid-h"><b id="aiTitle"></b><span id="aiInfo" hidden>' + (PV.help ? PV.help.btn('assistant') : '') + '</span><span class="muted" id="aiSub">with your own Anthropic API key</span><button class="lnk" type="button" id="acNew" hidden>New conversation</button><button class="aid-x" id="aiClose" aria-label="Close">✕</button></div>' +
+    d.innerHTML = '<div class="aid-h"><b id="aiTitle"></b><span id="aiInfo"></span><span class="muted" id="aiSub">with your own Anthropic API key</span><button class="lnk" type="button" id="acNew" hidden>New conversation</button><button class="aid-x" id="aiClose" aria-label="Close">✕</button></div>' +
       '<div class="aid-b" id="aiBody"><div id="aiMore"><div id="aiSet"></div><div id="aiMain"></div><div id="aiPriv"></div></div><div id="aiChat" hidden></div></div><div class="aid-c" id="aiAsk" hidden></div><div class="aid-f" id="aiFoot"></div>';
     document.body.appendChild(d);
     b.onclick = () => toggle();
@@ -100,7 +100,7 @@
     if (!on) h = ui.checking ? '<div class="aicard"><p class="muted">Checking your key…</p></div>' : keyCard();
     else if (hasLab) h = '<details class="aimore ailab" id="aiLab"' + (ui.lab ? ' open' : '') + '><summary>' + (H() ? 'Label with AI' : 'AI second look') + runLine() + '</summary>' + (ui.lab ? settingsLine() + pageCard() : '') + '</details>';
     const more = !on || ui.more;
-    $('aiTitle').textContent = on ? 'Assistant' : 'AI'; $('aiSub').hidden = on; $('aiInfo').hidden = !on;
+    $('aiTitle').textContent = on ? 'Assistant' : 'AI'; $('aiSub').hidden = on; if (!!$('aiInfo').firstChild !== !!on) $('aiInfo').innerHTML = on && PV.help ? PV.help.btn('assistant') : '';
     $('aiMore').hidden = !more;
     if ($('acChange')) { $('acChange').textContent = ui.more ? 'Close' : 'Change'; $('acChange').setAttribute('aria-expanded', String(ui.more)); }
     const set = on ? assistSettings() : '', priv = on ? privacy() : '';
