@@ -78,7 +78,7 @@ const C = T.counter(), check = C.check, DIR = T.dir('assistant_actions');
   const LIST = [{ code: '10', name: 'Trees', description: 'Tree cover above 10 percent.' }, { code: '20', name: 'Shrubs', description: '' }, { code: '777', name: 'Nowhere', description: '' }];
   r = await turn(p, m, [use('set_class_list', { classes: LIST }), use('go_to', { place: 'sample/3' }), use('set_class_list', { classes: LIST }), use('set_class_list', { classes: [LIST[2]] })], [true]);
   const names = await E(p, 'PV.smpState.classes.map((c) => c.name + (c.guide ? ": " + c.guide : ""))');
-  check(r.res[0].err && r.cards.length === 1 && r.cards[0].lines.join('|') === '10 Trees: Tree cover above 10 percent.|20 Shrubs' && r.res[2].j.accepted === 2 && r.res[2].j.codes_not_on_the_map.join() === '777' && r.res[3].err, 'only on its step; the card shows the list; a code that is not on the map is named');
+  check(r.res[0].err && r.cards.length === 1 && r.cards[0].lines.join('|') === '10 Trees (now Tree cover): Tree cover above 10 percent.|20 Shrubs (now Shrubland)' && r.res[2].j.accepted === 2 && r.res[2].j.codes_not_on_the_map.join() === '777' && r.res[3].err, 'only on its step; the card shows the list; a code that is not on the map is named');
   check(names.join('|').startsWith('Trees: Tree cover above 10 percent.|Shrubs|Grassland'), 'the names are on the page, the classes that were not in the list keep theirs: ' + names.join(', '));
   r = await turn(p, m, [use('go_to', { place: 'sample/6' }), use('press', { id: 'draw.run' })], [true]); await W(p, 'PV._smp.exportReady()');
   await E(p, () => { window.__dl = {}; PV.download = (n, t) => { window.__dl[n] = t; }; });

@@ -148,8 +148,12 @@
   /* 2. the assistant: its model and the limit of one conversation. Both count from the next question on */
   function assistSettings() {
     const av = AI.assistAvailable(), now = AI.assistModel();
-    return '<div class="aiaset"><label class="airow"><span class="muted aiw">Model</span><select class="inp" id="asModel">' + AI.ASSIST.map((m) => { const off = av && !av.includes(m.id); return '<option value="' + m.id + '"' + (m.id === now ? ' selected' : '') + (off ? ' disabled' : '') + '>' + esc(m.name + ' (' + (off ? 'not available for this key' : m.note) + ')') + '</option>'; }).join('') + '</select></label>' +
-      '<label class="airow"><span class="muted aiw">Limit</span>$ <input class="inp num aicap" type="number" id="asCap" min="0.05" max="100" step="0.5" value="' + AI.assist.cap + '"> <span class="muted">for each conversation</span></label></div>';
+    /* what a note says about the limit stands under it, for the chosen model: the list has no room for it. A full session with
+       the dearer model costs near a dollar, so it is said while the limit of the user is not higher than that */
+    const noteOf = (m) => m.note.replace(/, [^,]*\{limit\}/, ''), far = (/, ([^,]*\{limit\})/.exec((AI.ASSIST.find((m) => m.id === now) || {}).note || '') || [])[1];
+    const long = far && AI.assist.cap <= 1 ? '<p class="muted" id="asLong">' + esc(cap1(far.replace('{limit}', AI.money(AI.assist.cap)))) + '.</p>' : '';
+    return '<div class="aiaset"><label class="airow"><span class="muted aiw">Model</span><select class="inp" id="asModel">' + AI.ASSIST.map((m) => { const off = av && !av.includes(m.id); return '<option value="' + m.id + '"' + (m.id === now ? ' selected' : '') + (off ? ' disabled' : '') + '>' + esc(m.name + ' (' + (off ? 'not available for this key' : noteOf(m)) + ')') + '</option>'; }).join('') + '</select></label>' +
+      '<label class="airow"><span class="muted aiw">Limit</span>$ <input class="inp num aicap" type="number" id="asCap" min="0.05" max="100" step="0.5" value="' + AI.assist.cap + '"> <span class="muted">for each conversation</span></label>' + long + '</div>';
   }
   /* progress of a run while its part is closed */
   function runLine() {

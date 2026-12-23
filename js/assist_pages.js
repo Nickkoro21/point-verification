@@ -6,7 +6,7 @@
        step    the place where the control is on screen, for example sample/4
        kind    field, press or file
        el      a selector inside <main>, or (key) => selector for a control in a row; keys() then gives the keys on screen
-       label   the words on the page. A file button: what (what the file is) and fits (which file is the right one) for its card
+       label   the words on the page. A file button: what (what the file is) and fits (which file is the right one, a text or a function) for its card
        cls     who acts: now (at once), ask (after a card), person (the user alone), or a function that returns one of them
        see     which conversation may see it: project, blind or both
        info    the id of its help text in js/help.js, if it has one
@@ -17,6 +17,7 @@
        point   of a control for the user alone: shows it in another way than a ring around it
        link    () => the address the card must show in full
        reads   (file) => what a file is, and takes  (kind) => what it would replace: for a button whose files are of several kinds
+       kept    of a class list that is only changed in part: what is cleared all the same
      The way a class was found may say why it asks (cls.why): what is cleared or replaced.
    A control that is not in a table does not exist for the assistant. NOT_FOR lists the others, with the reason.
 
@@ -35,8 +36,9 @@
   const by = (a) => (k) => '[' + a + '="' + CSS.escape(k) + '"]';
   const nameOf = (get) => () => { const x = get(); return x ? x.name : ''; };
   /* a change that clears something the user already made asks first */
-  /* the words on the button itself: it says how many files, and whether they are drafts */
-  const saves = (id, t) => () => { const b = document.getElementById(id), s = (b && b.textContent.trim()) || t; return [/^(Download|Print|Save)/.test(s) ? s : 'Save: ' + s]; };
+  /* the words on the button itself: it says how many files, and whether they are drafts. files: the names of several, as far as the page has them */
+  const saves = (id, t, files) => () => { const b = document.getElementById(id), s = (b && b.textContent.trim()) || t; let f = ''; try { f = files ? files() : ''; } catch (e) { /* not made yet */ } return [/^(Download|Print|Save)/.test(s) ? s : 'Save: ' + s, f]; };
+  const namesIn = (F) => Object.values(F).map((f) => f.name).join(', ');
   const why = (fn, text) => Object.assign(fn, { why: text }), told = (l) => l.map((f) => f()).filter(Boolean).join(' ');
   const loses = (...l) => why(() => (told(l) ? 'ask' : 'now'), () => told(l));       // each gives a sentence, or '' when nothing is lost
   const always = (...l) => why(() => 'ask', () => told(l));
@@ -87,7 +89,7 @@
     field('class.name', 'sample/3', by('data-name'), 'Class name', { keys: attrs('data-name'), cls: drawn, when: 'the class areas are measured', says: set('the class name') }),
     field('class.colour', 'sample/3', by('data-col'), 'Class colour', { keys: attrs('data-col'), when: 'the class areas are measured', says: set('the colour') }),
     press('class.preset', 'sample/3', '#preset', 'Use the ESA WorldCover names', { cls: loses(isDrawn, madeNames), when: 'the class areas are measured', says: () => 'Use the class names of ESA WorldCover' }),
-    file('class.file', 'sample/3', '#clfile', 'Load names from a class list', { what: 'Class list', cls: loses(isDrawn, madeNames), when: 'the class areas are measured', value: () => (smp().classList ? smp().classList.file : ''), says: (v) => 'Take the class names from ' + v }),
+    file('class.file', 'sample/3', '#clfile', 'Load names from a class list', { what: 'Class list', kept: isDrawn, cls: loses(isDrawn, madeNames), when: 'the class areas are measured', value: () => (smp().classList ? smp().classList.file : ''), says: (v) => 'Take the class names from ' + v }),
     field('design.type', 'sample/4', 'input[name="dtype"]', 'Design', { cls: drawn, when: 'the class areas are measured', says: set('the design') }),
     field('design.alloc', 'sample/4', '#alloc', 'Allocation', { cls: drawn, info: 'design.alloc', when: 'the design is stratified', says: set('the allocation') }),
     field('design.minper', 'sample/4', '#mper', 'At least this many points per class', { cls: drawn, auto: 'design.minper.auto', info: 'design.minper', when: 'the allocation is Compromise', says: set('the smallest number of points per class') }),
@@ -114,7 +116,7 @@
     press('draw.fix.closer', 'sample/6', '#sdist', 'Lower the distance and draw again', { cls: 'ask', when: 'some points did not fit', says: words('sdist') }),
     press('draw.fix.scale', 'sample/6', '#sscale', 'Scale all classes down and draw again', { cls: 'ask', when: 'some points did not fit', says: words('sscale') }),
     ...[['all', 'dall', 'Download all'], ['points', 'dint', 'Points for interpreters'], ['full', 'dcsv', 'Full points (CSV)'], ['geo', 'dgj', 'Full points (GeoJSON)'], ['record', 'djson', 'Sampling record'], ['print', 'dprint', 'Print the sampling plan']]
-      .map(([k, id, t]) => press('export.' + k, 'sample/6', '#' + id, t, { cls: 'ask', when: 'the points are drawn', says: saves(id, t) }))
+      .map(([k, id, t]) => press('export.' + k, 'sample/6', '#' + id, t, { cls: 'ask', when: 'the points are drawn', says: saves(id, t, k === 'all' && (() => namesIn(PV._smp.outFiles(smp().out)))) }))
   ];
 
   /* ---------------- Label points ---------------- */
@@ -162,7 +164,7 @@
     field('class.key', 'label/5', classes.el('data-ck'), 'Key of a class', { keys: classes.keys('data-ck'), cls: labelled, says: set('the key'), when: 'a class is in the list' }),
     press('class.remove', 'label/5', classes.el('data-cx'), 'Remove a class', { keys: classes.keys('data-cx'), cls: always(isLabelled), says: (k) => { const n = PV.assist.clean((classes.get(k) || {}).name || '', 40); return [n ? 'Remove the class "' + n + '"' : 'Remove the class without a name']; }, when: 'a class is in the list' }),
     press('class.add', 'label/5', '#cadd', 'Add class', { cls: labelled }),
-    file('class.file', 'label/5', '#cfile', 'Load file', { what: 'Class list', cls: loses(isLabelled, () => (lab().classes.some((c) => c.name) ? 'It takes the place of the list that is there.' : '')), value: () => '', says: (v) => 'Take the classes from ' + v }),
+    file('class.file', 'label/5', '#cfile', 'Load file', { what: 'Class list', kept: isLabelled, cls: loses(isLabelled, () => (lab().classes.some((c) => c.name) ? 'It takes the place of the list that is there.' : '')), value: () => '', says: (v) => 'Take the classes from ' + v }),
     field('class.unclear', 'label/5', '#cunc', 'Offer "Unclear"', { cls: labelled, says: tick('Offer “Unclear”') }),
     field('class.note', 'label/5', '#cnote', 'Optional note per point', { says: tick('Optional note per point') }),
     field('view', 'label/5', (k) => 'input[data-v="' + CSS.escape(k) + '"]', 'View', { keys: () => Array.from(document.querySelectorAll('main input[data-v]')).map((e) => e.dataset.v), infoKey: (k) => 'view.' + k, says: (v) => (v === 'on' ? 'Show the view' : 'Hide the view'), when: 'a raster is open' }),
@@ -180,7 +182,7 @@
     press('ai.label', 'label/6', '[data-ai-open]', 'Let an AI model label these points', { see: 'both', cls: 'person', point: () => { PV.aiUi.openLab(); return 'The part "Label with AI" is open in this panel. It shows what a run costs and has its own Start button, which the user presses.'; } }),
     press('session.start', 'label/6', '#startBtn', 'Start labelling', { see: 'both', cls: 'ask', says: () => 'Start labelling' }),
     ...[['all', 'dlall', 'Download all'], ['csv', 'dlcsv', 'Labels (CSV)'], ['json', 'dljson', 'Project record (JSON)']]
-      .map(([k, id, t]) => press('done.' + k, 'label/export', '#' + id, t, { see: 'blind', cls: 'ask', says: saves(id, t) }))
+      .map(([k, id, t]) => press('done.' + k, 'label/export', '#' + id, t, { see: 'blind', cls: 'ask', says: saves(id, t, k === 'all' && (() => 'The labels (*_labels.csv) and the project record (*_record.json)')) }))
   ];
 
   /* ---------------- Compare and report ---------------- */
@@ -191,13 +193,20 @@
     if (!/\.(geo)?json$/i.test(file.name)) return pts(t.slice(0, 4000).split(/\r?\n/)[0].split(/[,;\t]/).map((x) => x.replace(/"/g, '').trim()));
     try { const o = JSON.parse(t), f = o && o.type === 'FeatureCollection' && (o.features || [])[0]; return o && o.kind === 'point-verification-sampling' ? 'record' : f && f.properties ? pts(Object.keys(f.properties)) : ''; } catch (e) { return ''; }
   }
+  /* the files of step 2: whose labels are open, and what is not there yet */
+  function labelsMissing() {
+    const S = cmp(), L = S.labels, who = (l) => l.slice(0, 4).map((x) => PV.assist.clean(x.interp, 40)).join(', ') + (l.length > 4 ? ' and others' : ''), bare = L.filter((x) => !x.record);
+    const no = [!L.length ? 'the labels of each interpreter (*_labels.csv)' : L.length === 1 ? 'labels of a second interpreter, if any' : '',
+      bare.length ? 'the project record of ' + who(bare) + ' (*_record.json)' : !L.length && !S.records.length ? 'their project records (*_record.json)' : '', S.sampling ? '' : 'the sampling record (*_sampling.json), if any'].filter(Boolean);
+    return (L.length ? 'Open: labels of ' + who(L) + '. ' : '') + (no.length ? 'Missing: ' + no.join('; ') + '. Choose several at once if you like.' : 'All files are here already.');
+  }
   const COMPARE = [
     file('map.file', 'compare/1', '#mfile', 'Choose the map', { what: 'Classified map', cls: filled(() => cmp().map), value: nameOf(() => cmp().map), says: (v) => 'Open the map ' + v }),
     field('map.layer', 'compare/1', '#mlayer', 'Layer', { cls: always(matched), when: 'the file has several layers', says: set('the layer') }),
     field('map.field', 'compare/1', '#mfield', 'Class field', { cls: always(matched), when: 'the map is made of polygons', says: set('the class field') }),
     ...crs('map.crs', 'compare/1', 'm1', 'Coordinate system of the map'),
     press('map.ready.load', 'compare/1', '#lcLoadGo', 'Load the map of the sampling record', { cls: 'ask', when: 'the sampling record used a ready map', says: () => 'Download the map of the sampling record' }),
-    file('labels.add', 'compare/2', '#lfile', 'Choose labels and records', { what: 'Labels and records', value: () => cmp().labels.map((L) => L.name).join(', '), says: (v) => 'Open ' + v, reads: samplingFile, takes: (kind) => (kind === 'record' ? told([takes(() => cmp().sampling), () => (cmp().design ? 'The design of step 5 is set from it.' : '')]) : kind === 'points' ? takes(() => cmp().samplingPts)() : '') }),
+    file('labels.add', 'compare/2', '#lfile', 'Choose labels and records', { what: 'Labels and records', fits: labelsMissing, value: () => cmp().labels.map((L) => L.name).join(', '), says: (v) => 'Open ' + v, reads: samplingFile, takes: (kind) => (kind === 'record' ? told([takes(() => cmp().sampling), () => (cmp().design ? 'The design of step 5 is set from it.' : '')]) : kind === 'points' ? takes(() => cmp().samplingPts)() : '') }),
     press('labels.remove', 'compare/2', people.el('data-rm'), 'Remove an interpreter', { keys: people.keys('data-rm'), cls: 'ask', when: 'labels are open', says: (k) => ['Remove the labels of ' + PV.assist.clean((people.get(k) || {}).interp || 'this interpreter', 40)] }),
     press('sampling.remove', 'compare/2', by('data-rmsamp'), 'Remove the sampling record or its points', { keys: attrs('data-rmsamp'), cls: 'ask', when: 'a sampling record is open', says: () => 'Remove the sampling file' }),
     field('labels.swap', 'compare/2', '#pswap', 'x and y are swapped in the file', { cls: 'ask', when: 'labels are open', says: tick('x and y are swapped in the file') }),
@@ -214,7 +223,7 @@
     field('design.area', 'compare/5', by('data-area'), 'Area of a map class', { keys: attrs('data-area'), when: 'the areas are typed', says: set('the area') }),
     field('report.accept', 'compare/6', '#wack', 'I have read the warnings in the checks and accept them for this report', { cls: 'person', when: 'the report has warnings' }),
     ...[['all', 'rall', 'Download all'], ['print', 'rprint', 'Print or save as PDF'], ['html', 'rhtml', 'Report (HTML)'], ['tables', 'rcsv', 'Tables (CSV)'], ['disagreements', 'rdis', 'Disagreements (CSV)']]
-      .map(([k, id, t]) => press('report.' + k, 'compare/6', '#' + id, t, { cls: 'ask', when: 'the report is built', says: saves(id, t) }))
+      .map(([k, id, t]) => press('report.' + k, 'compare/6', '#' + id, t, { cls: 'ask', when: 'the report is built', says: saves(id, t, k === 'all' && (() => namesIn(PV._cmp.reportFiles()))) }))
   ];
 
   /* Controls inside <main> that the assistant does not get, and why. A new control belongs either here or in a table. */
@@ -299,7 +308,7 @@
 
   /* ---------------- the data of the labelling conversation ---------------- */
   function blindData(place) {
-    if (place === 'compare/disagreements') { const j = PV.aiJudge.summary(); return { points_left_to_decide: Math.max(0, j.disagreements - j.decided) }; }
+    if (place === 'compare/disagreements') { const j = PV.aiJudge.summary(); return { points_left_to_decide: Math.max(0, j.disagreements - j.decided), raster_open: !!j.raster_open, images_shown: !!document.querySelector('#s-resolve .rscard:not(.noimg)') }; }
     const S = lab(), o = {};
     if (place === 'label/join') return o;
     o.classes = S.classes.map((c) => ({ name: c.name, description: c.guide || '' }));
@@ -320,7 +329,7 @@
   const BLIND = {
     page: 'text', place: 'text', step: 'text', role: 'text', steps: ['text'], note: 'long',
     lines: [{ state: 'text', title: 'text', detail: 'long' }], lines_not_shown: 'number',
-    data: { classes: [{ name: 'text', description: 'long' }], unclear_offered: 'flag', views: [{ name: 'text', info: 'text' }], zoom_levels: 'number', points: 'number', labelled: 'number', left: 'number', unclear: 'number', raster_open: 'flag', points_open: 'flag', extra_columns: 'number', points_left_to_decide: 'number' },
+    data: { classes: [{ name: 'text', description: 'long' }], unclear_offered: 'flag', views: [{ name: 'text', info: 'text' }], zoom_levels: 'number', points: 'number', labelled: 'number', left: 'number', unclear: 'number', raster_open: 'flag', points_open: 'flag', extra_columns: 'number', points_left_to_decide: 'number', images_shown: 'flag' },
     controls: [{ id: 'text', label: 'text', type: 'text', filled: 'flag', for_the_user: 'flag' }],
     results: [{ id: 'text', result: 'text' }], checks_changed: [{ state: 'text', title: 'text' }], files: [{ name: 'text', size: 'text', date: 'text', opens_with: 'text' }]
   };
@@ -360,7 +369,7 @@
     'label/points': { title: 'Labelling', text: 'All views of a point are on screen at once: each view at each zoom level. − and + beside a zoom level zoom out and in, for all views of that level; Ctrl and the mouse wheel over an image do the same, and "Reset zoom" goes back. Choose the class with its button or key, then how sure you are (L, M, H), and save with Enter. Esc changes the choice before it is saved. The arrow keys go to the previous and the next point; a saved label can be changed later. Unclear, when it is offered, is only for a point that cannot be judged from the images; a spare point may then take its place. The point is the place at the centre of the image, not the whole image. Labels are kept in this browser; "Finish and export" saves them as files.' },
     'label/export': { title: 'Export', text: 'Download all saves two files: the labels (*_labels.csv) and the project record (*_record.json). Give both to the coordinator. Export at the end of each sitting. To go on from another computer, open the same project there and load the labels file in the Session step.' },
     'label/join': { title: 'Join a shared project', text: 'The page lists what the shared project needs. Open the raster and the points it asks for, type an interpreter id (a pseudonym, never a name) and start.' },
-    'compare/disagreements': { title: 'Resolve disagreements', text: 'One card for each point where the interpreters gave different labels. An adjudicator looks at the images and presses the class that is right, or leaves the point undecided. Type an adjudicator id first. The decided labels can be used as one more interpreter in the comparison. An AI second look can label the same points again without seeing any label; the person still decides.' }
+    'compare/disagreements': { title: 'Resolve disagreements', text: 'One card for each point where the interpreters gave different labels. The adjudicator types an id first, a pseudonym. The cards show images after two things: "Open the raster", or "Load the project image" when the image came from "Find imagery"; and the settings of the project, from a project record (*_record.json) added in step 2 or from the project file, which "Open the raster" takes too. Then press the class that is right, or leave the point undecided. The labels of the interpreters stand on each card, so this decision is not blind; only the map class is not shown. At the end "Use the decided labels in this comparison" adds them as one more interpreter. An AI second look can label the same points again without seeing any label; the person still decides.' }
   };
 
   const TABLE = { sample: SAMPLE, label: LABEL, compare: COMPARE };
