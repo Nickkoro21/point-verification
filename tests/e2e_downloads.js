@@ -76,6 +76,7 @@ const CLOCK = () => {
     p.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource|net::ERR/.test(m.text())) errs.push(file + ' console: ' + m.text()); });
     p.on('dialog', (d) => d.accept().catch(() => {}));       // "Leave site?" when a page with open files is closed or reloaded
     await p.evaluateOnNewDocument(CLOCK);
+    await p.evaluateOnNewDocument(() => { try { sessionStorage.setItem('pv1:aipanel', 'lab'); } catch (e) { /* none */ } });   // the part of the panel with the AI interpreter is open
     await p.setRequestInterception(true);
     p.on('request', (r) => { try { handle(r); } catch (e) { console.log('mock error', e.message); } });
     await p.goto('file:///' + ROOT + '/' + file, { timeout: 120000 });

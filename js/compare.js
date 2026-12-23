@@ -580,7 +580,7 @@
 
   /* ---------------------------------------------- checks ---------------------------------------------- */
   function checks() {
-    const C = [], add = (g, st, t, d) => C.push({ g, st, t, d: d || '' });
+    const C = [], add = (g, st, t, d, s) => C.push({ g, st, t, d: d || '', s });   // s: what the assistant gets in place of a detail that names points (js/assist.js)
     const M = S.map;
     if (!M) add('Map', S.mapErr ? 'fail' : 'pend', S.mapErr ? 'Map not readable' : 'Open a classified map', S.mapErr);
     else if (M.kind === 'raster') {
@@ -623,13 +623,13 @@
         else add('Labels', uc ? 'warn' : 'pass', L.interp + ': ' + (rows.length - uc) + ' of ' + rows.length + ' points with a class', uc ? uc + ' marked ' + UNCLEAR + '. They are counted and left out of the accuracy.' : '');
         const nr = rows.filter((r) => r.replaces).length, nu = L.notUsed ? L.notUsed.size : 0;
         if (nr || nu) add('Labels', 'pass', L.interp + ': ' + plural(nr, 'unclear point', 'unclear points') + ' replaced by spare points', 'Only points labelled ' + UNCLEAR + ' are replaced. The spare points count like the other points of their class.' + (nu ? ' ' + plural(nu, 'spare point was', 'spare points were') + ' given back when the point it replaced got a class; ' + (nu === 1 ? 'it does' : 'they do') + ' not count.' : ''));
-        if (L.dup.length) add('Labels', 'fail', L.interp + ': point ids not unique', L.dup.slice(0, 6).join(', ') + '. Each point may appear once.');
-        if (L.bad.length) add('Labels', 'warn', L.interp + ': ' + L.bad.length + ' rows without coordinates', L.bad.slice(0, 6).join(', '));
+        if (L.dup.length) add('Labels', 'fail', L.interp + ': point ids not unique', L.dup.slice(0, 6).join(', ') + '. Each point may appear once.', 'Each point may appear once. The column names them.');
+        if (L.bad.length) add('Labels', 'warn', L.interp + ': ' + L.bad.length + ' rows without coordinates', L.bad.slice(0, 6).join(', '), 'The column names them.');
         const lowc = rows.filter((r) => r.label && !isUnclear(r.label) && !['low', 'medium', 'high'].includes(r.confidence)).length;   // Unclear asks no confidence (0.2.2)
         if (lowc) add('Labels', 'warn', L.interp + ': ' + lowc + ' labels without a confidence level', 'They are left out of the table by confidence only.');
       }
       if (S.labels.length > 1) add('Labels', I.idSets ? 'warn' : 'pass', I.idSets ? 'Interpreters labelled different point sets' : 'Same point ids for every interpreter', I.idSets ? I.idSets + '. Each accuracy uses that interpreter\'s points; agreement uses the points they share.' : S.pts.length + ' points');
-      if (I.coordClash.length) add('Labels', 'fail', 'A point id has different coordinates in two files', I.coordClash.slice(0, 6).join(', ') + '. These are not the same points.');
+      if (I.coordClash.length) add('Labels', 'fail', 'A point id has different coordinates in two files', I.coordClash.slice(0, 6).join(', ') + '. These are not the same points.', 'These are not the same points. The column names them.');
       const recs = S.labels.filter((L) => L.record).length;
       add('Labels', recs === S.labels.length ? 'pass' : 'warn', recs + ' of ' + S.labels.length + ' project records', recs === S.labels.length ? 'Seed, classes and file hashes go into the report.' : 'Without the *_record.json the report cannot show the seed, the project settings or the points left out while labelling.');
       const orphan = S.records.filter((r) => r.id == null);
@@ -694,14 +694,16 @@
           add(G, bad ? 'warn' : 'pass', bad ? 'Sample and labels do not hold the same points' : 'Every point of the sample is labelled',
             'Point ids in both: ' + i.matching + (i.missing ? '; sample points without a label: ' + i.missing + ' (' + i.missingIds.join(', ') + (i.missing > i.missingIds.length ? '…' : '') + ')' : '') +
             (i.extra ? '; labelled points that are not in the sample: ' + i.extra + ' (' + i.extraIds.join(', ') + (i.extra > i.extraIds.length ? '…' : '') + ')' : '') +
-            '; spare points not labelled, which is expected: ' + i.backupUnlabelled + (i.backupLabelled ? '; spare points labelled: ' + i.backupLabelled : '') + (i.backupReplacing ? '; spare points used to replace unclear points: ' + i.backupReplacing : '') + '.');
+            '; spare points not labelled, which is expected: ' + i.backupUnlabelled + (i.backupLabelled ? '; spare points labelled: ' + i.backupLabelled : '') + (i.backupReplacing ? '; spare points used to replace unclear points: ' + i.backupReplacing : '') + '.',
+            'Point ids in both: ' + i.matching + '; sample points without a label: ' + i.missing + '; labelled points that are not in the sample: ' + i.extra + '.');
         }
         const rc = fit.repl;
         if (rc && rc.n) {
           const prob = [].concat(rc.wrongStratum.map((t) => 'another stratum: ' + t), rc.outOfOrder.map((t) => 'not in the order drawn: ' + t), rc.notSpare.map((t) => 'not a spare point: ' + t), rc.unknown.map((t) => 'not in the points file: ' + t));
           const nr = rc.noRecord.length ? ' The order drawn was not checked for ' + rc.noRecord.join(', ') + ': without the project record the page cannot tell which spare points lay outside the raster or on NoData, which the labelling page skips.' : '';
           add(G, prob.length ? 'warn' : 'pass', prob.length ? 'A replacement does not follow the rule' : plural(rc.n, 'spare point', 'spare points') + ' replaced unclear points, each from ' + (d.type === 'stratified-random' ? 'the same stratum' : 'the spare points of the sample') + (rc.noRecord.length ? '' : ', in the order drawn'),
-            (prob.length ? prob.slice(0, 6).join('; ') + (prob.length > 6 ? '; and ' + (prob.length - 6) + ' more' : '') + '. A spare point should replace a point of its own stratum, the first unused one in the order drawn; check the labels file.' : Object.keys(rc.byInterp).filter((k) => rc.byInterp[k]).map((k) => k + ' ' + rc.byInterp[k]).join(', ') + '.') + nr);
+            (prob.length ? prob.slice(0, 6).join('; ') + (prob.length > 6 ? '; and ' + (prob.length - 6) + ' more' : '') + '. A spare point should replace a point of its own stratum, the first unused one in the order drawn; check the labels file.' : Object.keys(rc.byInterp).filter((k) => rc.byInterp[k]).map((k) => k + ' ' + rc.byInterp[k]).join(', ') + '.') + nr,
+            !prob.length ? undefined : 'Replacements: ' + [[rc.wrongStratum, 'from another stratum'], [rc.outOfOrder, 'out of the order drawn'], [rc.notSpare, 'not a spare point'], [rc.unknown, 'not in the points file']].filter((x) => x[0].length).map((x) => x[0].length + ' ' + x[1]).join('; ') + '. A spare point should replace a point of its own stratum, the first unused one in the order drawn; check the labels file.' + nr);   // counts only: the full line names points with their strata
         }
         if (fit.strataMismatch) add(G, 'warn', plural(fit.strataMismatch, 'point lies', 'points lie') + ' on another map class than their stratum', 'The points file gives each point the map class it was drawn from. A difference means the map was changed after the sample was made, or it is another map.');
       } else if (S.labels.length && pf.rows != null) {
@@ -1539,6 +1541,6 @@
     PV.guide.history();                                   // Back and Forward of the browser move between the steps
   }
   PV._cmp = { S, SES, saveSession, resumeStart, reportFiles, reportSaved, leaveWhy, reportTitle, openMap, addLabelFiles, runSample, computeAreas, checks, blocking, buildReport, ensureFigure, samplingFit, recordAreas, isDraft, refreshMapping, usable, recordNames, unfinished: () => RP.unfinished(S.labels), goStep: (i) => { S.step = i; renderStep(); },
-    steps: STEPS, specs: () => guideSpecs() };                     // for the assistant (js/ai_chat.js)
+    steps: STEPS, specs: () => guideSpecs() };                     // for the assistant (js/assist.js)
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
 })();

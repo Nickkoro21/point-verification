@@ -12,9 +12,11 @@
                         fits (the side columns give way first, down to their smallest width)
      760 to 1099 px     two columns: the steps on the left, the checks under the step (as before)
      under 760 px       one column (css/app.css)
+   With the AI panel open beside the page, 700 px and more, the checks fold to their rail on the right instead of going
+   under the step, where they would be out of sight; "Show the checks" on the rail puts them under the step.
 
    PV.layout.mount(page)          once per page, after the page drew its setup (index.html: 'label')
-   PV.layout.state()              { l, r, lh, rh, narrow }: the widths the user set, and what is hidden or narrow now (for tests)
+   PV.layout.state()              { l, r, lh, rh, narrow, fold }: the widths the user set, and what is hidden, narrow or folded now (for tests)
    PV.layout.tables(box)          puts the wide tables of a step in a frame of their own, which scrolls sideways when the
                                   centre is narrower than the table; the page calls it after it drew the step
    PV.layout.finish(done)         the "Finish" button of the last step: plain, with a check mark once the files of the
@@ -28,11 +30,12 @@
   const FLOOR = { l: 170, r: 220 };                         // px: a narrow screen keeps the names of the steps and the checks readable
   const SIDES = 60;                                         // the two side columns together, at most: the centre keeps the rest
   const CENTRE = 640;                                       // px: the centre never gets less while there are three columns
-  const NARROW = 1100, RAIL = 30, GUT = 9;
+  const NARROW = 1100, FOLD = 700, RAIL = 30, GUT = 9;
   const KEY = (page) => 'pv1:layout:' + page;
   const NAME = { l: 'steps', r: 'checks' };
 
   let page = '', setup = null, st = { l: DEF.l, r: DEF.r, lh: false, rh: false }, narrow = false;
+  let fold = false, peek = false;                           // fold: the checks are on their rail beside the AI panel; peek: the user asked to see them
 
   function read(p) {
     const s = { l: DEF.l, r: DEF.r, lh: false, rh: false };
@@ -76,9 +79,13 @@
     const was = narrow;
     const tiny = window.matchMedia && window.matchMedia('(max-width:760px)').matches;
     narrow = !tiny && width() < NARROW;
-    setup.classList.toggle('pv-narrow', narrow);
+    const side = narrow && document.body.classList.contains('aiopen') && window.innerWidth >= NARROW && width() >= FOLD;
+    if (!side) peek = false;
+    fold = side && !peek;
+    setup.classList.toggle('pv-narrow', narrow && !fold);
+    setup.classList.toggle('pv-fold', fold);
     setup.classList.toggle('pv-lh', st.lh);
-    setup.classList.toggle('pv-rh', st.rh);
+    setup.classList.toggle('pv-rh', st.rh || fold);
     const now = shown(), L = now.l, R = now.r;
     /* the side columns stay in view while the page scrolls; at the end of the page the footer takes the foot of the window,
        so they are never taller than the window less the footer (else their top would slide out of view) */
@@ -86,7 +93,7 @@
     document.documentElement.style.setProperty('--pv-foot', (foot ? Math.ceil(foot.getBoundingClientRect().height) : 0) + 'px');
     if (tiny) { setup.style.gridTemplateColumns = ''; setup.style.backgroundImage = ''; }
     else if (narrow) {
-      setup.style.gridTemplateColumns = (st.lh ? '0px ' + RAIL + 'px' : '190px 0px') + ' minmax(0,1fr)';
+      setup.style.gridTemplateColumns = (st.lh ? '0px ' + RAIL + 'px' : '190px 0px') + ' minmax(0,1fr)' + (fold ? ' ' + RAIL + 'px 0px' : '');
       setup.style.backgroundImage = st.lh ? 'none' : 'linear-gradient(90deg,var(--white) 0 189px,var(--mist) 189px 190px,transparent 190px)';
     } else {
       setup.style.gridTemplateColumns = (st.lh ? '0px ' + RAIL + 'px' : L + '% ' + GUT + 'px') + ' minmax(0,1fr) ' + (st.rh ? RAIL + 'px 0px' : GUT + 'px ' + R + '%');
@@ -122,7 +129,10 @@
     return b;
   }
   function hide(side, on, focus) {
-    st[side + 'h'] = on; save(); apply();
+    if (side === 'r' && (fold || peek)) {                   // beside the AI panel: for now only, the user's own choice stays
+      peek = !on; if (!on && st.rh) { st.rh = false; save(); }
+      apply();
+    } else { st[side + 'h'] = on; save(); apply(); }
     if (focus) { const t = setup.querySelector(on ? '.pv-show[data-side="' + side + '"]' : '.pv-hide[data-side="' + side + '"]'); if (t) t.focus(); }
     window.dispatchEvent(new Event('resize'));            // maps in the centre fit their new width
   }
@@ -208,5 +218,5 @@
     if (last) last.classList.toggle('fin', !!done);
   }
 
-  PV.layout = { mount, tables, finish, markFinish, apply, DEF, LIM, CENTRE, NARROW, state: () => Object.assign({ narrow }, st), _key: KEY };
+  PV.layout = { mount, tables, finish, markFinish, apply, DEF, LIM, CENTRE, NARROW, state: () => Object.assign({ narrow, fold }, st), _key: KEY };
 })();

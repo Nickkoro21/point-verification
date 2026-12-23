@@ -556,7 +556,7 @@
     active: () => true, line, open, close, card, wire, sig, effort, reportData, files, onChange: (fn) => listeners.push(fn),
     state: () => ({ phase: J.run ? J.run.phase : 'idle', done: split().dis.filter((p) => J.second[p.id]).length, total: split().dis.length, cost: J.stats.cost_usd }),
     traceName: () => stem() + '_ai-second-look_trace.jsonl',
-    /* for the assistant (js/ai_chat.js): no labels, no coordinates */
+    /* for the assistant (js/assist.js): no labels, no coordinates */
     summary: () => { sync(); const d = split().dis; return { interpreters: interpreters().length, disagreements: d.length, decided: d.filter((p) => J.decisions[p.id]).length, second_looks: Object.keys(J.second).length, raster_open: !!J.R, screen_open: J.open }; },
     _test: { J, split, decidedCsv, decisionsJson, sameModel, params }
   };

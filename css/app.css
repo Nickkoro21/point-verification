@@ -215,7 +215,7 @@ body.pv-dragging{cursor:col-resize;user-select:none}
 .setup.pv-rh .pv-gut.r{border-left:1px solid var(--mist)}
 .setup.pv-lh .pv-gut.l .pv-show,.setup.pv-rh .pv-gut.r .pv-show{display:flex}
 /* a narrow setup area: the steps on the left, the checks under the step */
-.setup.pv-narrow .pv-sep{display:none}
+.setup.pv-narrow .pv-sep,.setup.pv-fold .pv-sep{display:none}   /* pv-fold: the AI panel is open beside the page, and the checks are on their rail */
 .setup.pv-narrow>.checks{grid-area:2/1/3/-1;position:relative;max-height:none;border-top:1px solid var(--mist)}
 .setup.pv-narrow>.pv-gut.r{display:none}
 .setup.pv-narrow.pv-rh>.pv-gut.r{display:block;grid-area:3/1/4/-1;border-left:0;border-top:1px solid var(--mist)}

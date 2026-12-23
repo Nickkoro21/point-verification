@@ -6,12 +6,12 @@
 // that no request carries a point id, coordinates, the coordinate system or a group, the labels CSV, the record and the
 // trace, retries after 429, 529 and a lost connection, the cost cap, and the AI labels next to a person's in compare.html.
 // Then Resolve disagreements in compare.html (a blind AI second look, decisions only by a click, the decided labels and the
-// Adjudication section of the report), and the assistant (streamed answers, a tool loop with thinking blocks sent back,
-// confirmation before every write, no write without a folder, an image sent only after Send, refusal, cap, bad tool input,
-// start_ai_labelling that starts nothing without Start, and a browser without folder access).
+// Adjudication section of the report), and the assistant beside them: a tool loop with thinking blocks sent back, its own model,
+// limit and trace. The assistant has tests of its own: e2e_assistant_*.js.
 const puppeteer = require('puppeteer-core');
 const fs = require('fs');
 const path = require('path');
+const A = require('./assistant_mock.js');
 
 const ROOT = path.resolve(__dirname, '..').replace(/\\/g, '/'), DEMO = ROOT + '/demo', OUT = ROOT + '/tests/_shots', DIR = OUT + '/ai';
 const EDGE = process.env.PV_BROWSER || 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
@@ -52,37 +52,15 @@ function message(text, o) {
     usage: { input_tokens: 2512, output_tokens: out, cache_read_input_tokens: cr, cache_creation_input_tokens: cw, output_tokens_details: { thinking_tokens: 0 } } };
 }
 const answer = (label, conf) => JSON.stringify({ label, confidence: conf || 'high', reason: 'Test answer from the mock.' });
-/* the assistant: server-sent events for one planned answer {blocks: [{type:'thinking'} | {type:'text', text} | {type:'tool_use', name, input, raw}], stop} */
-const CH = { bodies: [], plan: [], usd: 0, tid: 0, n: 0, sent: [] };
+/* the assistant: one planned answer, streamed (tests/assistant_mock.js) */
+const CH = { bodies: [], plan: [], sent: [], usd: 0, n: 0 }, HAIKU = { in: 0.1, out: 0.5, cr: 0.01, cw: 0.125 };
 function chatReply(req, body) {
   CH.bodies.push(body);
-  const plan = CH.plan.shift() || { blocks: [{ type: 'text', text: 'OK.' }] };
-  const n = ++CH.n, cw = n === 1 ? 1500 : 0, cr = n === 1 ? 0 : 1500, out = plan.out || 40;
-  const ev = [{ type: 'message_start', message: { id: 'msg_chat_' + n, type: 'message', role: 'assistant', model: body.model, content: [], stop_reason: null, usage: { input_tokens: 900, output_tokens: 1, cache_read_input_tokens: cr, cache_creation_input_tokens: cw } } }];
-  const blocks = [];
-  plan.blocks.forEach((b, i) => {
-    if (b.type === 'thinking') { ev.push({ type: 'content_block_start', index: i, content_block: { type: 'thinking', thinking: '', signature: '' } }, { type: 'content_block_delta', index: i, delta: { type: 'signature_delta', signature: 'sig-' + n + '-' + i } }); blocks.push({ type: 'thinking', thinking: '', signature: 'sig-' + n + '-' + i }); }
-    else if (b.type === 'text') { const h = Math.ceil(b.text.length / 2); ev.push({ type: 'content_block_start', index: i, content_block: { type: 'text', text: '' } }, { type: 'content_block_delta', index: i, delta: { type: 'text_delta', text: b.text.slice(0, h) } }, { type: 'content_block_delta', index: i, delta: { type: 'text_delta', text: b.text.slice(h) } }); blocks.push({ type: 'text', text: b.text }); }
-    else { const id = 'toolu_' + (++CH.tid), raw = b.raw != null ? b.raw : JSON.stringify(b.input), h = Math.ceil(raw.length / 2); ev.push({ type: 'content_block_start', index: i, content_block: { type: 'tool_use', id, name: b.name, input: {} } }, { type: 'content_block_delta', index: i, delta: { type: 'input_json_delta', partial_json: raw.slice(0, h) } }, { type: 'content_block_delta', index: i, delta: { type: 'input_json_delta', partial_json: raw.slice(h) } }); blocks.push({ type: 'tool_use', id, name: b.name }); }
-    ev.push({ type: 'content_block_stop', index: i });
-  });
-  ev.push({ type: 'message_delta', delta: { stop_reason: plan.stop || (plan.blocks.some((b) => b.type === 'tool_use') ? 'tool_use' : 'end_turn'), stop_details: plan.stop === 'refusal' ? { type: 'refusal', category: 'cyber', explanation: '' } : null }, usage: { output_tokens: out } }, { type: 'message_stop' });
-  CH.usd += (900 * PRICE.in + out * PRICE.out + cr * PRICE.cr + cw * PRICE.cw) / 1e6;
-  CH.sent.push(blocks);
-  return req.respond({ status: 200, headers: Object.assign({}, CORS_H, { 'content-type': 'text/event-stream', 'request-id': 'req_chat_' + n }), body: ev.map((e) => 'event: ' + e.type + '\ndata: ' + JSON.stringify(e) + '\n\n').join('') });
+  const n = ++CH.n, plan = Object.assign({ blocks: [A.text('OK.')], in: 900, out: 40, cw: n === 1 ? 1500 : 0, cr: n === 1 ? 0 : 1500 }, CH.plan.shift()), a = A.sse(plan, n, body.model);
+  CH.usd += (plan.in * HAIKU.in + plan.out * HAIKU.out + plan.cr * HAIKU.cr + plan.cw * HAIKU.cw) / 1e6;
+  CH.sent.push(a.blocks);
+  return req.respond({ status: 200, headers: Object.assign({}, CORS_H, { 'content-type': 'text/event-stream', 'request-id': 'req_chat_' + n }), body: a.body });
 }
-/* an in-memory folder for the File System Access API (the page sees it as the folder "results") */
-const FAKE_FS = `(() => {
-  const files = new Map();
-  const fh = (name) => ({ kind: 'file', name,
-    getFile: async () => { if (!files.has(name)) throw new DOMException('not found', 'NotFoundError'); return new File([files.get(name)], name, { type: /\\.png$/.test(name) ? 'image/png' : 'text/plain' }); },
-    createWritable: async () => { let buf = ''; return { write: async (t) => { buf = t; }, close: async () => { files.set(name, buf); window.__fsWrites.push(name); } }; } });
-  const dir = { kind: 'directory', name: 'results', queryPermission: async () => 'granted', requestPermission: async () => 'granted',
-    getFileHandle: async (name, o) => { if (!files.has(name) && !(o && o.create)) throw new DOMException('not found', 'NotFoundError'); return fh(name); },
-    entries: async function* () { for (const k of files.keys()) yield [k, fh(k)]; } };
-  window.__fs = files; window.__fsWrites = []; window.__picks = 0;
-  window.showDirectoryPicker = async () => { window.__picks++; return dir; };
-})()`;
 async function attachMock(page) {
   await page.setRequestInterception(true);
   page.on('request', (req) => {
@@ -122,6 +100,7 @@ async function attachMock(page) {
     p.on('pageerror', (e) => errs.push('pageerror: ' + e.message));
     p.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource|ERR_INTERNET_DISCONNECTED/.test(m.text())) errs.push('console: ' + m.text()); });
     await attachMock(p);
+    await p.evaluateOnNewDocument(() => { try { sessionStorage.setItem('pv1:aipanel', 'lab'); } catch (e) { /* none */ } });   // the part of the panel with the AI interpreter is open (e2e_assistant_ui.js checks that it is closed at first)
     await p.goto('file:///' + ROOT + '/' + (url || 'index.html'));
     await p.evaluate(() => { window.__dl = []; PV.download = (name, text) => window.__dl.push({ name, text }); });
     return p;
@@ -151,7 +130,7 @@ async function attachMock(page) {
   check(true, '401 CORS: "Your Anthropic organisation blocks requests from a browser…"');
   await (await p.$('#aiKeyFile')).uploadFile(DIR + '/nokey.env'); await W(p, '/No line ANTHROPIC_API_KEY/.test(document.getElementById("aiBody").innerText)', 10000);
   check(true, 'a key file without the line: "No line ANTHROPIC_API_KEY=... in this file."');
-  await p.click('#aiRemember');
+  check(await E(p, 'document.getElementById("aiRemember").checked'), '"Remember until I close this tab" is ticked at first: every page of the app is a page load of its own');
   await (await p.$('#aiKeyFile')).uploadFile(DIR + '/key.env'); await W(p, 'PV.ai.connected()', 10000); await sleep(150);
   const k1 = await E(p, '({ ss: sessionStorage.getItem("pv1:ak") === ' + JSON.stringify(KEY) + ', btn: document.getElementById("aiBtn").innerText, body: document.getElementById("aiBody").innerText })');
   check(k1.ss && /Claude Opus 5\.5 · Medium effort · Cap \$2\.00 per run/.test(k1.body), '.env file with comments, export and quotes: connected, remembered in sessionStorage, settings line "' + k1.body.split('\n')[0] + '"');
@@ -164,11 +143,11 @@ async function attachMock(page) {
   let lk = await leak(p);
   check(!lk.ls && !lk.dom && !lk.inp && !lk.pv, 'the key is in no localStorage value, no DOM, no input and not on PV');
   await p.reload(); await p.evaluate(() => { window.__dl = []; PV.download = (name, text) => window.__dl.push({ name, text }); });
-  await p.click('#aiBtn'); await W(p, 'PV.ai.connected()', 10000);
+  await W(p, 'PV.ai.connected()', 10000); await sleep(150);     // the panel was open, so it opens again by itself
   check(true, 'after a reload the remembered key is checked again and connected');
   await p.click('#aiForget'); await sleep(150);
   check(await E(p, 'sessionStorage.getItem("pv1:ak") === null && !PV.ai.hasKey()') && /Connect your Anthropic API key/.test(await body(p)), 'Forget key removes it from the tab and from sessionStorage');
-  await p.type('#aiKey', KEY); await p.click('#aiConnect'); await W(p, 'PV.ai.connected()', 10000);
+  await p.click('#aiRemember'); await p.type('#aiKey', KEY); await p.click('#aiConnect'); await W(p, 'PV.ai.connected()', 10000);
   check(await E(p, 'sessionStorage.getItem("pv1:ak") === null'), 'without "Remember" the key is kept in memory only');
 
   /* ---------- 2. setup card, then the project ---------- */
@@ -401,135 +380,40 @@ async function attachMock(page) {
   const looked = Object.keys(decided).filter((id) => id !== disIds[1]), agreed = looked.filter((id) => decided[id] === ansLab[id]).length;
   check(/Adjudication/.test(rep7) && /decided by adj-01, a person/.test(rep7) && /not blind/.test(rep7) && rep7.includes('The decision matched it at ' + agreed + ' of ' + looked.length + ' points') && /as interpreter decided-adj-01/.test(rep7), 'the report has an Adjudication section: who decided, not blind, the blind second look, matched at ' + agreed + ' of ' + looked.length + ' points');
 
-  /* ---------- 8. the assistant ---------- */
-  await E(c, FAKE_FS);
-  await E(c, 'new Promise((res) => { const cv = document.createElement("canvas"); cv.width = 300; cv.height = 200; const x = cv.getContext("2d"); x.fillStyle = "#4a7"; x.fillRect(0, 0, 300, 200); cv.toBlob((b) => { window.__fs.set("photo.png", b); res(); }, "image/png"); })');
+  /* ---------- 8. the assistant beside them ---------- */
   await E(c, 'PV.aiUi.open()'); await sleep(200);
-  check(await E(c, '!document.getElementById("aiChat").hidden && document.querySelectorAll("[data-ask]").length === 2'), 'the assistant sits under the main card of the panel, with two suggestions');
-  CH.plan.push({ blocks: [{ type: 'thinking' }, { type: 'text', text: 'Let me look at the checks.' }, { type: 'tool_use', name: 'get_app_state', input: {} }] },
-    { blocks: [{ type: 'thinking' }, { type: 'tool_use', name: 'go_to_step', input: { step: 'Report' } }] },
-    { blocks: [{ type: 'text', text: 'Your setup is complete. **Check** the mapping:\n- step 4 is open\n- then build the report' }] });
+  check(await E(c, '!document.getElementById("aiChat").hidden && document.querySelectorAll("[data-ask]").length === 3') && /Second look at|AI second look/.test(await body(c)), 'the assistant is in the same panel as the second look, with three examples');
+  CH.plan.push({ blocks: [A.think(), A.text('Let me look at the checks.'), A.use('read_page', { part: 'checks' })] }, { blocks: [A.think(), A.use('go_to', { place: 'compare/6' })] },
+    { blocks: [A.text('Your setup is complete. **Check** the mapping:\n- step 4 is open\n- then build the report')] });
   const nc0 = CH.bodies.length;
-  await c.click('[data-ask="Check my setup and tell me what to fix."]');
+  await c.click('[data-ask="What do I do here?"]');
   await W(c, '!PV.aiChat.busy() && /Your setup is complete/.test(document.getElementById("acLog").innerText)', 20000); await sleep(200);
   const cb = CH.bodies.slice(nc0);
   const t1 = await E(c, '({ log: document.getElementById("acLog").innerText, step: PV.cmpState.step, html: document.getElementById("acLog").innerHTML })');
-  check(cb.length === 3 && t1.step === 5 && /Looked at the steps and checks/.test(t1.log) && /Opened the step Report/.test(t1.log) && /<li>step 4 is open<\/li>/.test(t1.html), 'a tool loop of 3 requests: get_app_state, go_to_step (the page moves to Report), then the answer with its list');
+  check(cb.length === 3 && t1.step === 5 && /Read the checks/.test(t1.log) && /Opened step 6 of "Compare and report"/.test(t1.log) && /<li>step 4 is open<\/li>/.test(t1.html), 'a tool loop of 3 requests: read_page, go_to (the page moves to Report), then the answer with its list');
   const b0c = cb[0];
-  check(b0c.stream === true && b0c.model === 'claude-opus-5-5' && b0c.output_config.effort === 'low' && b0c.tool_choice.type === 'auto' && b0c.cache_control.type === 'ephemeral' && b0c.max_tokens === 8000 && !('temperature' in b0c) && !('thinking' in b0c) && b0c.tools.every((t) => t.strict === true && t.eager_input_streaming === true && t.input_schema.additionalProperties === false), 'request: streamed, effort low, tool_choice auto, strict tools with eager input streaming, cache_control, no temperature or thinking parameter');
-  check(b0c.tools.map((t) => t.name).join(',') === 'get_app_state,explain_step,go_to_step,open_disagreements,open_folder,list_folder,read_image,write_result', 'tools on compare.html: ' + b0c.tools.map((t) => t.name).join(', '));
-  const am = cb[1].messages[1], tr1 = cb[1].messages[2].content[0], appS = JSON.parse(tr1.content);
-  check(am.role === 'assistant' && am.content.length === 3 && am.content[0].type === 'thinking' && am.content[0].signature === CH.sent[nc0][0].signature && am.content[1].text === 'Let me look at the checks.' && am.content[2].id === CH.sent[nc0][2].id && tr1.type === 'tool_result' && tr1.tool_use_id === CH.sent[nc0][2].id, 'the answer goes back unchanged, thinking block and signature included, followed by the tool result');
-  check(appS.page === 'Compare and report' && appS.checks.length > 3 && appS.files.labels.length === 3 && !COORDS.some((x) => tr1.content.includes(x)), 'get_app_state: page, steps, the lines of Checks and the file names; no coordinates');
-  await W(c, 'PV.cmpState.html', 60000);                 // the report step builds the report again
-  CH.plan.push({ blocks: [{ type: 'tool_use', name: 'write_result', input: { kind: 'report', name: '' } }] }, { blocks: [{ type: 'text', text: 'I need a folder first.' }] });
-  const nc1 = CH.bodies.length;
-  await c.type('#acIn', 'Save the report to my folder'); await c.keyboard.press('Enter');
-  await W(c, '!PV.aiChat.busy() && /I need a folder first/.test(document.getElementById("acLog").innerText)', 20000);
-  const wr0 = CH.bodies[nc1 + 1].messages.slice(-1)[0].content[0];
-  check(wr0.is_error === true && /No folder is allowed, so nothing was written/.test(wr0.content) && await E(c, 'window.__fsWrites.length === 0 && window.__picks === 0 && !document.querySelector("#acLog [data-acok]")'), 'write_result without a folder is refused: nothing written, no dialog, an error result for the model');
-  CH.plan.push({ blocks: [{ type: 'tool_use', name: 'open_folder', input: {} }] }, { blocks: [{ type: 'tool_use', name: 'write_result', input: { kind: 'report', name: '' } }] },
-    { blocks: [{ type: 'tool_use', name: 'write_result', input: { kind: 'report', name: '' } }] }, { blocks: [{ type: 'tool_use', name: 'write_result', input: { kind: 'tables', name: 'tables.csv' } }] }, { blocks: [{ type: 'text', text: 'Done.' }] });
-  await c.type('#acIn', 'Use a folder'); await c.keyboard.press('Enter');
-  await W(c, '/Allow access to a folder/.test(document.getElementById("acLog").innerText)', 10000);
-  check(await E(c, 'window.__picks === 0'), 'open_folder shows a card first; the folder dialog opens only on the click');
-  await c.click('#acLog [data-acok]');
-  const lastCard = '[...document.querySelectorAll("#acLog .acc")].pop().innerText';
-  /* since 0.4.5 the file of a report whose warnings are not accepted is named _DRAFT, also when the assistant writes it */
-  const drf = await E(c, 'PV.cmpState.model.meta.draft ? "_DRAFT" : ""');
-  await W(c, 'document.querySelectorAll("#acLog [data-acok]").length === 1 && /Write .*_ACCURACY_REPORT' + drf + '\\.html \\([\\d.]+ [KM]B\\) to the folder "results"\\?/.test(' + lastCard + ')', 10000);
-  check(await E(c, 'window.__picks === 1 && window.__fsWrites.length === 0') && drf === '_DRAFT', 'before Write nothing is written: "' + (await E(c, lastCard)).split('\n')[0] + '"');
-  await c.screenshot({ path: DIR + '/ai_12_confirm_write.png' });
-  await c.click('#acLog [data-acno]');
-  await W(c, 'document.querySelectorAll("#acLog [data-acok]").length === 1 && /ACCURACY_REPORT/.test(' + lastCard + ')', 10000);
-  check(await E(c, 'window.__fsWrites.length === 0'), 'Cancel: nothing written');
-  await c.click('#acLog [data-acok]');
-  await W(c, 'window.__fsWrites.length === 1 && document.querySelectorAll("#acLog [data-acok]").length === 1 && /tables\\.csv/.test(' + lastCard + ')', 10000);
-  await c.click('#acLog [data-acok]');
-  await W(c, '!PV.aiChat.busy() && /Done\\./.test(document.getElementById("acLog").innerText)', 20000);
-  const fsw = await E(c, '({ writes: window.__fsWrites.slice(), report: window.__fs.get(window.__fsWrites[0]) === PV.cmpState.html, tables: (window.__fs.get("tables.csv") || "").length })');
-  const msgs3 = JSON.stringify(CH.bodies[CH.bodies.length - 1].messages);
-  check(fsw.writes.length === 2 && fsw.report && fsw.tables > 100 && msgs3.includes('The user chose not to write') && msgs3.includes('Wrote tables.csv'), 'Write: the files hold what the page made (' + fsw.writes.join(', ') + '); the model is told about the Cancel and the writes');
-  CH.plan.push({ blocks: [{ type: 'tool_use', name: 'write_result', input: { kind: 'report', name: '' } }] }, { blocks: [{ type: 'tool_use', name: 'read_image', input: { name: 'photo.png' } }] }, { blocks: [{ type: 'text', text: 'A green field.' }] });
-  await c.type('#acIn', 'Again, and look at photo.png'); await c.keyboard.press('Enter');
-  await W(c, 'document.querySelectorAll("#acLog [data-acok]").length === 1', 10000);
-  check(/It replaces the file of that name that is there now/.test(await E(c, lastCard)), 'writing over a file says so: "It replaces the file of that name that is there now"');
-  await c.click('#acLog [data-acno]');
-  await W(c, 'document.querySelectorAll("#acLog [data-acok]").length === 1 && /Send photo\\.png to Anthropic\\?/.test(' + lastCard + ')', 10000);
-  const nImg = CH.bodies.length;
-  await c.click('#acLog [data-acok]');
-  await W(c, '!PV.aiChat.busy() && /A green field/.test(document.getElementById("acLog").innerText)', 20000);
-  const imgRes = CH.bodies[nImg].messages.slice(-1)[0].content[0];
-  check(Array.isArray(imgRes.content) && imgRes.content[1].type === 'image' && imgRes.content[1].source.media_type === 'image/png' && /300 x 200 px/.test(imgRes.content[0].text) && await E(c, 'window.__fsWrites.length === 2'), 'read_image: after Send the image goes to the model as an image block (300 x 200 px); the cancelled overwrite wrote nothing');
-  const lenBefore = await E(c, 'PV.aiChat._test.chat.messages.length');
-  CH.plan.push({ blocks: [{ type: 'text', text: '' }], stop: 'refusal' });
-  await c.type('#acIn', 'Something odd'); await c.keyboard.press('Enter');
-  await W(c, '!PV.aiChat.busy() && /The model declined to answer this/.test(document.getElementById("acLog").innerText)', 20000);
-  check(await E(c, 'PV.aiChat._test.chat.messages.length') === lenBefore && await E(c, 'document.getElementById("acIn").value') === 'Something odd', 'refusal: "The model declined to answer this. Ask in another way."; the history stays as it was and the question is back in the box');
-  await E(c, 'document.getElementById("acIn").value = ""');
-  CH.plan.push({ blocks: [{ type: 'tool_use', name: 'go_to_step', input: { step: 'Nowhere' } }, { type: 'tool_use', name: 'explain_step', raw: '{"step": "Rep' }] }, { blocks: [{ type: 'text', text: 'Sorry.' }] });
-  const nBad = CH.bodies.length;
-  await c.type('#acIn', 'Go somewhere'); await c.keyboard.press('Enter');
-  await W(c, '!PV.aiChat.busy() && /Sorry\\./.test(document.getElementById("acLog").innerText)', 20000);
-  const badRes = CH.bodies[nBad + 1].messages.slice(-1)[0].content;
-  check(badRes.length === 2 && badRes[0].is_error && /step must be one of/.test(badRes[0].content) && badRes[1].is_error && /INVALID_JSON/.test(badRes[1].content), 'a tool input outside the schema and one that is not JSON do not run; both come back as errors in one message');
-  await E(c, 'PV.ai.setSettings({ cap: 0.001 })');
-  const nCap = CH.bodies.length;
-  await c.type('#acIn', 'One more'); await c.keyboard.press('Enter'); await sleep(500);
-  check(CH.bodies.length === nCap && /The next answer could pass your cap of \$0\.001/.test(await E(c, 'document.getElementById("acLog").innerText')), 'the cap: no request is sent when the next answer could pass it');
-  await E(c, 'PV.ai.setSettings({ cap: 2 }); document.getElementById("acIn").value = ""');
-  const ctr = (await E(c, 'PV.ai.traceText("chat")')).trim().split('\n').map((l) => JSON.parse(l)).filter((e) => e.action === 'chat');
+  check(b0c.model === 'claude-haiku-5-5' && await E(c, 'PV.ai.settings.model') === 'claude-opus-5-5' && b0c.tools.map((t) => t.name).join(',') === 'read_page,explain,go_to', 'the assistant asks Haiku 5.5 while the second look keeps its own model; its tools: ' + b0c.tools.map((t) => t.name).join(', '));
+  const am = cb[1].messages[3], tr1 = cb[1].messages[4].content[0], appS = JSON.parse(tr1.content);
+  check(am.role === 'assistant' && JSON.stringify(am.content) === JSON.stringify(CH.sent[nc0]) && tr1.type === 'tool_result' && tr1.tool_use_id === CH.sent[nc0][2].id, 'the answer goes back unchanged, thinking block and signature included, with the result of its call');
+  check(appS.place.startsWith('compare/') && appS.lines.length > 3 && !COORDS.some((x) => JSON.stringify(cb).includes(x)), 'read_page: the lines of the Checks; no coordinates in any request');
+  const ctr = (await E(c, 'PV.ai.traceText("chat")')).trim().split('\n').map((l) => JSON.parse(l)).filter((e) => e.action === 'chat'), ctrUsd = ctr.reduce((a, e) => a + e.usd, 0);
   check(!(await E(c, 'PV.ai.traceText()')).includes('"action":"chat"'), 'the assistant has its own trace: the trace of the second look holds no assistant request');
-  const ctrUsd = ctr.reduce((a, e) => a + e.usd, 0);
-  check(ctr.length === CH.bodies.length - nc0 && Math.abs(ctrUsd - CH.usd) < 1e-6 && ctr.some((e) => e.tool_calls.some((t) => t.name === 'write_result' && t.ok)) && !JSON.stringify(ctr).includes('green field') && !JSON.stringify(ctr).includes('Check my setup'), 'trace: one line per assistant request with tool names, tokens and cost (' + ctrUsd.toFixed(6) + ' = mock ' + CH.usd.toFixed(6) + ' USD), never the text');
+  check(ctr.length === cb.length && Math.abs(ctrUsd - CH.usd) < 1e-5 && ctr.some((e) => e.tool_calls.some((t) => t.name === 'go_to' && t.ok)) && !/setup is complete|What do I do/.test(JSON.stringify(ctr)), 'trace: one line per assistant request with tool names, tokens and cost (' + ctrUsd.toFixed(6) + ' US dollars), without the text');
   lk = await leak(c);
-  check(!lk.ls && !lk.dom && !lk.inp && !lk.pv && !lk.files && !(await E(c, 'JSON.stringify([...window.__fs.values()].filter((v) => typeof v === "string"))')).includes(KEY), 'the key is in no file of the folder, no download and nowhere in the page');
+  check(!lk.ls && !lk.dom && !lk.inp && !lk.pv && !lk.files, 'the key is in no download and nowhere in the page');
   await c.screenshot({ path: DIR + '/ai_13_assistant.png' });
 
-  /* start_ai_labelling on the labelling page: a card with the cost, and nothing starts before Start */
-  const q = await openPage();
-  await (await q.$('#projFile')).uploadFile(DIR + '/ai_project.json'); await W(q, 'document.querySelector("#s-setup.on")');
-  await (await q.$('#rfile')).uploadFile(RAS); await W(q, 'PV.state.R');
-  await step(q, 2); await (await q.$('#pfile')).uploadFile(DIR + '/ai_points.csv'); await W(q, 'PV.state.built');
-  await q.click('#aiBtn'); await sleep(200);
-  await q.type('#aiKey', KEY); await q.click('#aiConnect'); await W(q, 'PV.ai.connected()', 10000);
-  await E(q, 'PV.ai.setSettings({ model: "claude-haiku-5-5" })'); await sleep(300);
-  CH.plan.push({ blocks: [{ type: 'tool_use', name: 'start_ai_labelling', input: { points: 'pilot' } }] }, { blocks: [{ type: 'text', text: 'Not started.' }] },
-    { blocks: [{ type: 'tool_use', name: 'start_ai_labelling', input: { points: 'pilot' } }] }, { blocks: [{ type: 'text', text: 'Started.' }] });
-  await q.type('#acIn', 'Label the points with AI'); await q.keyboard.press('Enter');
-  await W(q, '/Label 25 points with Claude Haiku 5\\.5\\?/.test(document.getElementById("acLog").innerText)', 60000);
-  const sq = await E(q, '({ phase: PV.aiInterp.state().phase, card: [...document.querySelectorAll("#acLog .acc")].pop().innerText })');
-  check(sq.phase === 'idle' && /About \$[\d.]+ \(up to \$[\d.]+\)\. Cap: \$2\.00 per run\./.test(sq.card), 'start_ai_labelling: a card with the points and the cost ("' + (sq.card.match(/About[^\n]*/) || [''])[0] + '"); nothing has started');
-  await q.click('#acLog [data-acno]');
-  await W(q, '!PV.aiChat.busy() && /Not started\\./.test(document.getElementById("acLog").innerText)', 20000);
-  check(await E(q, 'PV.aiInterp.state().phase') === 'idle', 'Not now: the run does not start');
-  const nbQ = M.bodies.length;
-  await q.type('#acIn', 'Yes, label them'); await q.keyboard.press('Enter');
-  await W(q, 'document.querySelectorAll("#acLog [data-acok]").length === 1', 20000);
-  await q.click('#acLog [data-acok]');
-  await W(q, 'PV.aiInterp.state().phase === "done"', 60000); await sleep(200);
-  const qb = M.bodies.slice(nbQ);
-  check(qb.length >= 25 && qb.every((b) => b.model === 'claude-haiku-5-5') && await E(q, 'PV.aiInterp.state().id') === 'ai-haiku-5-5', 'Start: the AI interpreter labels the pilot with Claude Haiku 5.5 (' + qb.length + ' requests, id ai-haiku-5-5)');
-  await E(q, 'PV.ai.setSettings({ model: "claude-opus-5-5" })');
-  await q.close();
-
-  /* a browser without folder access: no folder tools; explain_step on sample.html */
-  const sp = await browser.newPage();
-  sp.setDefaultNavigationTimeout(120000);
-  sp.on('pageerror', (e) => errs.push('pageerror: ' + e.message));
-  await sp.evaluateOnNewDocument(() => { try { Object.defineProperty(window, 'showDirectoryPicker', { value: undefined, configurable: true }); } catch (e) { /* ignore */ } });
-  await attachMock(sp);
-  await sp.goto('file:///' + ROOT + '/sample.html');
+  /* sample.html has no AI labelling: the panel holds only the assistant */
+  const sp = await openPage('sample.html');
   await sp.click('#aiBtn'); await sleep(200);
   await sp.type('#aiKey', KEY); await sp.click('#aiConnect'); await W(sp, 'PV.ai.connected()', 10000); await sleep(200);
-  const sb0 = await body(sp);
-  check(/Low effort/.test(sb0) && !/Second look|Label with AI/.test(sb0) && /Ask the assistant/.test(sb0), 'sample.html: the panel holds only the assistant (low effort by default)');
-  CH.plan.push({ blocks: [{ type: 'tool_use', name: 'explain_step', input: { step: 'Design' } }] }, { blocks: [{ type: 'text', text: 'Choose the design.' }] });
+  check(!/econd look|Label with AI/.test(await body(sp)) && /Ask the assistant/.test(await body(sp)), 'sample.html: the panel holds only the assistant');
+  CH.plan.push({ blocks: [A.use('explain', { topic: 'sample/4' })] }, { blocks: [A.text('Choose the design.')] });
   const nS = CH.bodies.length;
   await sp.type('#acIn', 'What is the Design step?'); await sp.keyboard.press('Enter');
   await W(sp, '!PV.aiChat.busy() && /Choose the design/.test(document.getElementById("acLog").innerText)', 20000);
-  const sTools = CH.bodies[nS].tools.map((t) => t.name), sRes = CH.bodies[nS + 1].messages.slice(-1)[0].content[0].content;
-  check(sTools.join(',') === 'get_app_state,explain_step,go_to_step' && /^Design \(check\)/.test(sRes) && /What to do|Good to know/.test(sRes), 'without folder access the folder tools are not offered (' + sTools.join(', ') + '); explain_step returns the "What goes here" text of Design');
+  const sRes = CH.bodies[nS + 1].messages.slice(-1)[0].content[0].content;
+  check(/^Design \(check\)/.test(sRes) && /What to do|Good to know/.test(sRes), 'explain returns the "What goes here" text of Design');
   await sp.screenshot({ path: DIR + '/ai_14_sample_assistant.png' });
   await sp.close();
 

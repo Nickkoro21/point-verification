@@ -1,4 +1,5 @@
-/* Point Verification: the AI button and drawer: key, settings, cost estimate, the AI interpreter run and its files. AGPL-3.0-or-later */
+/* Point Verification: the AI button and drawer: the key, the assistant, and under "Change" the rest: the assistant's settings,
+   the AI interpreter run with its settings, cost estimate and files, privacy and the traces. AGPL-3.0-or-later */
 (function () {
   'use strict';
   const PV = (window.PV = window.PV || {});
@@ -9,8 +10,15 @@
   /* the effort a request of this page uses: the second look of compare.html thinks harder by default */
   const pageEffort = () => (JG() ? JG().effort() : AI.effortOf());
   const STEP_NAMES = ['Raster', 'Bands', 'Points', 'Coordinate systems', 'Classes and views', 'Session'];
-  const ui = { open: false, edit: false, keyMsg: '', checking: false, busy: '', pilot: null, guideSkip: false, guideOpen: false, sig: '', prepSig: '', prepErr: '' };
-  try { ui.guideSkip = sessionStorage.getItem('pv1:aiguideSkip') === '1'; } catch (e) { /* blocked */ }
+  const ui = { open: false, more: false, lab: false, edit: false, keyMsg: '', checking: false, busy: '', pilot: null, guideSkip: false, guideOpen: false, sig: '', prepSig: '', prepErr: '' };
+  /* what is open, for this tab: the drawer (on the labelling screen by itself: there it is closed until the user opens it),
+     and in it "Change" and the part with the AI interpreter or the second look */
+  const KEYS = { open: 'pv1:aiopen', label: 'pv1:aiopen:label', panel: 'pv1:aipanel' };
+  const tab = (k, v) => { try { if (v === undefined) return sessionStorage.getItem(k) || ''; if (v) sessionStorage.setItem(k, v); else sessionStorage.removeItem(k); } catch (e) { /* blocked */ } return ''; };
+  ui.guideSkip = tab('pv1:aiguideSkip') === '1';
+  ui.lab = tab(KEYS.panel) === 'lab'; ui.more = ui.lab || tab(KEYS.panel) === 'more';
+  const keepPanel = () => tab(KEYS.panel, ui.lab ? 'lab' : ui.more ? 'more' : '');
+  const onLabel = () => !!document.querySelector('#s-label.on');
 
   /* ---------------- button and drawer ---------------- */
   function mount() {
@@ -23,31 +31,46 @@
     if (right) { head.insertBefore(b, right); right.style.marginLeft = '4px'; } else head.appendChild(b);
     const d = document.createElement('aside');
     d.className = 'aidrawer'; d.id = 'aiDrawer'; d.hidden = true; d.setAttribute('aria-label', 'AI');
-    d.innerHTML = '<div class="aid-h"><b>AI</b><span class="muted">with your own Anthropic API key</span><button class="aid-x" id="aiClose" aria-label="Close">✕</button></div><div class="aid-b" id="aiBody"><div id="aiMain"></div><div id="aiChat" hidden></div></div><div class="aid-f" id="aiFoot"></div>';
+    d.innerHTML = '<div class="aid-h"><b id="aiTitle"></b><span class="muted" id="aiSub">with your own Anthropic API key</span><button class="lnk" type="button" id="acNew" hidden>New conversation</button><button class="aid-x" id="aiClose" aria-label="Close">✕</button></div>' +
+      '<div class="aid-b" id="aiBody"><div id="aiMore"><div id="aiSet"></div><div id="aiMain"></div><div id="aiPriv"></div></div><div id="aiChat" hidden></div></div><div class="aid-c" id="aiAsk" hidden></div><div class="aid-f" id="aiFoot"></div>';
     document.body.appendChild(d);
     b.onclick = () => toggle();
     $('aiClose').onclick = () => toggle(false);
-    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && ui.open && d.contains(document.activeElement)) toggle(false); });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && ui.open && (d.contains(e.target) || d.contains(document.activeElement))) toggle(false); });
     /* links into the drawer from the page (Session step) */
-    document.addEventListener('click', (e) => { const t = e.target.closest && e.target.closest('[data-ai-open]'); if (t) { e.preventDefault(); toggle(true); } });
+    document.addEventListener('click', (e) => { const t = e.target.closest && e.target.closest('[data-ai-open]'); if (t) { e.preventDefault(); openLab(); } });
     AI.on(render); RUN().onChange(render); if (JG()) JG().onChange(render);
-    if (CH()) CH().mount($('aiChat'));
-    setInterval(() => { if (ui.open && sigNow() !== ui.sig && !typing()) render(); }, 1200);
+    if (CH()) {
+      CH().mount($('aiChat'), $('aiAsk'));
+      $('acNew').onclick = () => { CH().reset(); $('acIn').focus(); };
+      $('acChange').onclick = () => { ui.more = !ui.more; if (!ui.more) { ui.lab = false; ui.edit = false; } keepPanel(); render(); if (ui.more) $('aiBody').scrollTop = 0; };
+    }
+    setInterval(() => { if (CH()) CH().refresh(); if (ui.open && sigNow() !== ui.sig && !typing()) render(); }, 1200);
+    /* another screen: the labelling screen has its own open or closed */
+    if (PV.assist) { let was = onLabel(); PV.assist.onPlace(() => { const now = onLabel(); if (now !== was) { was = now; toggle(tab(now ? KEYS.label : KEYS.open) === '1', true); } }); }
+    window.addEventListener('pv:assist-leave', () => tab(KEYS.open, '1'));
+    if (tab(onLabel() ? KEYS.label : KEYS.open) === '1' || (CH() && CH().pending())) setTimeout(() => toggle(true, true), 0);
     head.classList.add('hasai');
     renderButton();
   }
-  function toggle(v) {
+  /* quiet: the page opens or closes it by itself, so the focus stays where it is and nothing is remembered */
+  function toggle(v, quiet) {
     const was = ui.open;
     ui.open = v == null ? !ui.open : v;
+    if (!quiet) tab(onLabel() ? KEYS.label : KEYS.open, ui.open ? '1' : '');
     $('aiDrawer').hidden = !ui.open; document.body.classList.toggle('aiopen', ui.open);
+    if (PV.layout) PV.layout.apply();                                    // the Checks column may fold to make room
     if (was !== ui.open) window.dispatchEvent(new Event('resize'));     // on a wide screen the page makes room for the panel: the labelling chips fit again
     $('aiBtn').setAttribute('aria-expanded', String(ui.open));
     if (ui.open) {
       if (AI.hasKey() && !AI.connected() && !ui.checking) { ui.checking = true; AI.recheck().then((r) => { ui.checking = false; if (!r.ok) ui.keyMsg = r.msg || ''; render(); }); }
       render();
-      const f = $('aiDrawer').querySelector('input,button.pri,button'); if (f) f.focus();
+      if (quiet) return;
+      const f = AI.connected() && !ui.lab && $('acIn') ? $('acIn') : $('aiMain').querySelector('input,button.pri,button') || $('aiClose'); if (f) f.focus();
     }
   }
+  /* the part with the AI interpreter or the second look, opened from the page */
+  function openLab() { ui.more = true; ui.lab = true; keepPanel(); toggle(true); $('aiBody').scrollTop = 0; }
   const typing = () => { const a = document.activeElement; return !!(a && $('aiDrawer').contains(a) && (a.tagName === 'TEXTAREA' || (a.tagName === 'INPUT' && a.type !== 'radio' && a.type !== 'checkbox'))); };
   function renderButton() {
     const b = $('aiBtn'); if (!b) return;
@@ -73,13 +96,22 @@
     ui.sig = sigNow();
     const body = $('aiBody');
     let h = '';
-    if (!AI.connected()) h = ui.checking ? '<div class="aicard"><p class="muted">Checking your key…</p></div>' : keyCard();
-    else h = settingsLine() + pageCard();
+    const on = AI.connected(), hasLab = !!(H() || JG());
+    if (!on) h = ui.checking ? '<div class="aicard"><p class="muted">Checking your key…</p></div>' : keyCard();
+    else if (hasLab) h = '<details class="aimore ailab" id="aiLab"' + (ui.lab ? ' open' : '') + '><summary>' + (H() ? 'Label with AI' : 'AI second look') + runLine() + '</summary>' + (ui.lab ? settingsLine() + pageCard() : '') + '</details>';
+    const more = !on || ui.more;
+    $('aiTitle').textContent = on ? 'Assistant' : 'AI'; $('aiSub').hidden = on;
+    $('aiMore').hidden = !more;
+    if ($('acChange')) { $('acChange').textContent = ui.more ? 'Close' : 'Change'; $('acChange').setAttribute('aria-expanded', String(ui.more)); }
+    const set = on ? assistSettings() : '', priv = on ? privacy() : '';
+    if (ui.lastSet !== set) { ui.lastSet = set; $('aiSet').innerHTML = set; }
+    if (ui.lastPriv !== priv) { ui.lastPriv = priv; $('aiPriv').innerHTML = priv; }
     if (ui.lastMain !== h) { ui.lastMain = h; $('aiMain').innerHTML = h; }    // drawn again only when it changes, so a click never lands on a node being replaced
     /* the assistant has its own part of the drawer, never drawn again here, so a question being typed is not lost */
-    $('aiChat').hidden = !AI.connected() || ui.edit;
-    if (CH() && !$('aiChat').hidden) CH().refresh();
+    $('aiChat').hidden = $('aiAsk').hidden = !on || ui.edit;
+    if (!on) $('acNew').hidden = true; else if (CH()) CH().refresh();
     if (JG()) JG().wire();
+    $('aiFoot').hidden = !more;
     $('aiFoot').innerHTML = '<span class="muted">Spent in this tab: <b>' + AI.money(AI.spent()) + '</b></span>' +
       (AI.traceCount() ? '<button class="lnk" id="aiTrace">Download trace</button>' : '') +
       (AI.traceCount('chat') ? '<button class="lnk" id="aiChatTrace" title="The assistant\'s requests: tokens and cost, never the text">Assistant trace</button>' : '') +
@@ -92,35 +124,50 @@
     return '<div class="aicard"><h3>Connect your Anthropic API key</h3>' +
       '<div class="airow"><input class="inp" type="password" id="aiKey" autocomplete="off" spellcheck="false" placeholder="sk-ant-…" aria-label="Anthropic API key"><button class="btn pri" id="aiConnect">Connect</button></div>' +
       '<div class="airow muted">or <label class="btn sm">Open a key file<input type="file" id="aiKeyFile" accept=".env,.txt,text/plain" hidden></label> <span>a .env or .txt file with ANTHROPIC_API_KEY=…</span></div>' +
-      '<label class="tog"><input type="checkbox" id="aiRemember"' + (AI.remembered() ? ' checked' : '') + '> Remember until I close this tab</label>' +
+      '<label class="tog"><input type="checkbox" id="aiRemember"' + (AI.assist.keep ? ' checked' : '') + '> Remember until I close this tab</label>' +
       (ui.keyMsg ? '<div class="note fail" role="alert">' + esc(ui.keyMsg) + '</div>' : '') +
-      '<p class="muted">Your key stays in this tab and is sent only to Anthropic. ' + (H() || JG() ? 'Images of the points go to Anthropic too.' : 'Your questions go to Anthropic too.') + '</p>' +
+      '<p class="muted">Your key stays in this tab and is sent only to Anthropic. Your questions go to Anthropic too' + (H() || JG() ? ', and images of the points if you let an AI model label them' : '') + '.</p>' +
       privacy() +
       '<p class="muted">No key yet? Get one in the <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener">Claude Console</a> (API keys). Use it with a spend limit.</p></div>';
   }
   function privacy() {
     return '<details class="aimore"><summary>More about privacy</summary><ul>' +
-      '<li>Your key is kept in this tab\'s memory. This page never writes it to a file, a project, a record or the trace. "Remember until I close this tab" keeps it in this tab\'s session storage; closing the tab removes it.</li>' +
+      '<li>Your key stays in this tab, so the pages of the app can use it one after the other; closing the tab or "Forget key" removes it. Untick "Remember until I close this tab" and it is gone when you leave the page. It is never written to a file, a project, a record or the trace.</li>' +
       '<li>A web page cannot read your computer\'s environment variables. To avoid pasting, open a .env or .txt file with a line ANTHROPIC_API_KEY=…; only that value is kept.</li>' +
       '<li>Requests go from your browser straight to Anthropic (api.anthropic.com). There is no server of ours in between.</li>' +
-      '<li>What is sent: the image chips of each point, the band values at the point, the class descriptions and the settings. Not sent: coordinates, point ids, the map class, other interpreters\' labels.</li>' +
+      '<li>What the assistant sends: your questions, the steps and lines of the Checks column, and what the page holds: names of files and classes, the design, counts and, in Compare, the results. Never the map class, the label or the place of a single point.</li>' +
+      '<li>While points are labelled or disagreements are resolved, the assistant uses a separate conversation. It gets only the names and descriptions of the classes, the names of the views, your progress and a few lines of the checks. What you type yourself is sent as you wrote it, so do not tell it what the map says.</li>' +
+      '<li>What an AI labelling run sends: the image chips of each point, the band values at the point, the class descriptions and the settings. Not sent: coordinates, point ids, the map class, other interpreters\' labels.</li>' +
       '<li>Anthropic handles the data under its commercial terms and your organisation\'s data retention settings. Organisations with zero data retention may block requests from a browser.</li>' +
       '<li>API use is billed per token to your Anthropic account, separately from any Claude subscription. Use a key with a spend limit.</li>' +
       '<li>If the model declines a point, it is left for a person, unless you choose under More settings to let Anthropic retry on another model.</li>' +
-      '<li>The assistant gets your question with the costs and progress of this panel, the steps and checks of the page and what its tools return. It reads an image or writes a file only after you confirm, and only in a folder you allow.</li></ul></details>';
+      '<li>The conversations are kept in this tab until you close it or press "New conversation".</li></ul></details>';
   }
 
-  /* 2. model, effort and cap: one line, or the editor */
+  /* 2. the assistant: its model and the limit of one conversation. Both count from the next question on */
+  function assistSettings() {
+    const av = AI.assistAvailable(), now = AI.assistModel();
+    return '<div class="aiaset"><label class="airow"><span class="muted aiw">Model</span><select class="inp" id="asModel">' + AI.ASSIST.map((m) => { const off = av && !av.includes(m.id); return '<option value="' + m.id + '"' + (m.id === now ? ' selected' : '') + (off ? ' disabled' : '') + '>' + esc(m.name + ' (' + (off ? 'not available for this key' : m.note) + ')') + '</option>'; }).join('') + '</select></label>' +
+      '<label class="airow"><span class="muted aiw">Limit</span>$ <input class="inp num aicap" type="number" id="asCap" min="0.05" max="100" step="0.5" value="' + AI.assist.cap + '"> <span class="muted">for each conversation</span></label></div>';
+  }
+  /* progress of a run while its part is closed */
+  function runLine() {
+    const st = JG() ? JG().state() : RUN().state(), c = JG() ? { done: st.done, total: st.total } : RUN().counts();
+    if (ui.lab || !/^(running|paused|capped)$/.test(st.phase)) return '';
+    return ' <span class="muted">' + (st.phase === 'running' ? 'running' : 'paused') + ', ' + c.done + ' of ' + c.total + '</span>';
+  }
+
+  /* 3. the AI interpreter and the second look: model, effort and cap in one line, or the editor */
   function settingsLine() {
     const s = AI.settings, m = AI.model(s.model), running = RUN().state().phase === 'running' || (JG() && JG().state().phase === 'running');
-    if (!ui.edit) return '<div class="aiset"><span>' + esc(m.name) + ' · ' + cap1(H() || JG() ? pageEffort() : CH() ? CH().effort() : AI.effortOf()) + ' effort · Cap ' + AI.money(s.cap) + ' per run</span>' +
+    if (!ui.edit) return '<div class="aiset"><span>' + esc(m.name) + ' · ' + cap1(pageEffort()) + ' effort · Cap ' + AI.money(s.cap) + ' per run</span>' +
       '<button class="btn sm" id="aiChange"' + (running ? ' disabled title="Pause the run to change the settings"' : '') + '>Change</button></div>';
     const av = AI.available();
     return '<div class="aicard aiedit"><h3>Settings</h3><fieldset><legend class="muted">Model</legend>' + AI.MODELS.map((x) => {
       const off = av && !av.includes(x.id);
       return '<label class="aiopt' + (off ? ' off' : '') + '"><input type="radio" name="aiModel" value="' + x.id + '"' + (x.id === s.model ? ' checked' : '') + (off ? ' disabled' : '') + '><span><b>' + esc(x.name) + '</b> <span class="muted">' + (off ? 'not available for this key' : esc(x.note)) + '</span></span></label>';
     }).join('') + '</fieldset>' +
-      '<div class="airow"><label for="aiEffort" class="muted aiw">Effort</label><select class="inp" id="aiEffort">' + AI.EFFORTS.map((e) => '<option value="' + e + '"' + (e === (H() || JG() ? pageEffort() : CH() ? CH().effort() : AI.effortOf()) ? ' selected' : '') + '>' + cap1(e) + (e === pageDefault(m.id) ? ' (default)' : '') + '</option>').join('') + '</select></div>' +
+      '<div class="airow"><label for="aiEffort" class="muted aiw">Effort</label><select class="inp" id="aiEffort">' + AI.EFFORTS.map((e) => '<option value="' + e + '"' + (e === pageEffort() ? ' selected' : '') + '>' + cap1(e) + (e === pageDefault(m.id) ? ' (default)' : '') + '</option>').join('') + '</select></div>' +
       '<p class="muted">Higher effort thinks longer and costs more.</p>' +
       '<div class="airow"><label for="aiCap" class="muted aiw">Cap per run</label>$ <input class="inp num aicap" type="number" id="aiCap" min="0.05" max="500" step="0.5" value="' + s.cap + '"></div>' +
       '<details class="aimore"' + (s.needWorkspace ? ' open' : '') + '><summary>More settings</summary>' +
@@ -134,12 +181,11 @@
   const cap1 = (s) => s.charAt(0).toUpperCase() + s.slice(1);
   /* the editor opens: an effort saved earlier counts as chosen, so a change of model keeps it */
   function startEdit() { ui.edit = true; ui.effortSet = AI.EFFORTS.includes(AI.settings.effort); }
-  const pageDefault = (id) => (H() ? AI.model(id).effort : JG() ? 'high' : 'low');
+  const pageDefault = (id) => (H() ? AI.model(id).effort : 'high');
 
-  /* 3. the main action of the page */
+  /* 4. the main action of that part */
   function pageCard() {
     if (JG()) return ui.edit ? '' : JG().card();
-    if (!H()) return '';                                        // sample.html: only the assistant
     if (ui.edit) return '';
     const st = RUN().state();
     if (st.phase === 'running' || st.phase === 'paused' || st.phase === 'capped') return runCard(st);
@@ -198,7 +244,7 @@
         '<p class="muted">' + esc(AI.model(AI.settings.model).name) + ', ' + AI.effortOf() + ' effort · interpreter id <b class="nowrap">' + esc(S.id) + '</b> · ' + AI.money(S.cost) + ' spent</p>' +
         '<div class="airow"><button class="btn pri" id="aiDlAll">Download all (3 files)</button></div>' +   // labels, record and trace: the trace belongs to the run
         '<div class="airow aione"><span class="muted">Single files:</span><button class="btn sm" id="aiDlLabels" aria-label="Download labels">Labels</button><button class="btn sm" id="aiDlRecord" aria-label="Download record">Record</button><button class="btn sm" id="aiDlTrace" aria-label="Download trace">Trace</button></div>' +
-        '<p class="muted">Next: open these labels and a person\'s labels in <a href="compare.html" target="_blank" rel="noopener">Compare</a> to see how often they agree.</p>';
+        '<p class="muted">Next: open these labels and a person\'s labels in <a href="compare.html">Compare</a> to see how often they agree.</p>';
       if (!doneAll) h += '<div class="aisep"></div><p><b>Continue with the remaining ' + c.allLeft + (c.allLeft === 1 ? ' point' : ' points') + '</b></p>' + estimateLine(c.allLeft) + '<button class="btn" id="aiContinue">Continue</button>';
     }
     if (notes.length) h += notes.map((t) => '<div class="note">' + esc(t) + '</div>').join('');
@@ -220,6 +266,10 @@
   /* ---------------- wiring ---------------- */
   function wire() {
     const on = (id, ev, fn) => { const el = $(id); if (el) el[ev] = fn; };
+    if ($('aiLab')) $('aiLab').firstElementChild.onclick = (e) => { e.preventDefault(); ui.lab = !ui.lab; if (!ui.lab) ui.edit = false; keepPanel(); render(); };
+    on('asModel', 'onchange', (e) => AI.setAssist({ model: e.target.value }));
+    on('asCap', 'onchange', (e) => { const v = parseFloat(e.target.value); if (v > 0) AI.setAssist({ cap: Math.round(v * 100) / 100 }); else { ui.lastSet = ''; render(); } });
+    on('aiRemember', 'onchange', (e) => AI.setAssist({ keep: e.target.checked }));
     on('aiConnect', 'onclick', () => connect($('aiKey').value));
     on('aiKey', 'onkeydown', (e) => { if (e.key === 'Enter') connect($('aiKey').value); });
     on('aiKeyFile', 'onchange', async (e) => {
@@ -279,20 +329,18 @@
   }
   async function connect(k) {
     const btn = $('aiConnect'); if (btn) { btn.disabled = true; btn.textContent = 'Checking…'; }
-    const rem = $('aiRemember') && $('aiRemember').checked;
+    const rem = $('aiRemember') ? $('aiRemember').checked : undefined;
     if ($('aiKey')) $('aiKey').value = '';                       // the field never keeps the key
     const r = await AI.connect(k, rem);
     ui.keyMsg = r.ok ? '' : r.msg;
     render();
-    if (r.ok) PV.toast('Connected.');
+    if (r.ok) { PV.toast('Connected.'); if ($('acIn') && !ui.lab && ui.open) $('acIn').focus(); }
   }
 
   /* the line in the Session step of the labelling page */
   const sessionLink = () => '<p class="ailink"><button class="lnk" type="button" data-ai-open>Or let an AI model label these points</button> <span class="muted">with your own Anthropic API key</span></p>';
 
   PV.aiUi = { sessionLink, open: () => toggle(true), close: () => toggle(false), render, isOpen: () => ui.open,
-    editSettings: () => { startEdit(); toggle(true); const c = $('aiCap'); if (c) c.focus(); },
-    /* the assistant asks for the Label with AI card with a pilot or every point */
-    showLabelCard: (pilot) => { ui.guideOpen = false; ui.guideSkip = true; ui.pilotOn = !!pilot; ui.edit = false; toggle(true); } };
+    editSettings: () => { startEdit(); openLab(); const c = $('aiCap'); if (c) c.focus(); }, openLab };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mount); else mount();
 })();

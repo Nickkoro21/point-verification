@@ -121,6 +121,7 @@ async function attachMock(page) {
     p.on('pageerror', (e) => errs.push((url || 'index.html') + ' pageerror: ' + e.message));
     p.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) errs.push((url || 'index.html') + ' console: ' + m.text()); });
     await attachMock(p);
+    await p.evaluateOnNewDocument(() => { try { sessionStorage.setItem('pv1:aipanel', 'lab'); } catch (e) { /* none */ } });   // the part of the panel with the AI interpreter is open
     await p.goto('file:///' + ROOT + '/' + (url || 'index.html'));
     await p.evaluate(() => { window.__dl = []; PV.download = (name, text) => window.__dl.push({ name, text }); });
     return p;
@@ -178,31 +179,21 @@ async function attachMock(page) {
   await p.click('#aiChange'); await sleep(150); await pickModel('claude-opus-5-5'); await pickEffort('medium'); await p.click('#aiDone'); await sleep(300);
   check(await E(p, 'PV.ai.settings.model === "claude-opus-5-5" && PV.ai.settings.effort === ""'), 'back to Opus at its default effort for the next checks');
 
-  /* ---------- 7. the assistant: the money of the panel afresh with every question ---------- */
+  /* ---------- 7. the assistant: its own limit, and the state of that moment with a question ---------- */
   console.log('--- 7. the assistant and the cap ---');
   await E(p, 'PV.ai.setSettings({ cap: 0.5 })'); await sleep(200);
-  CH.plan.push({ blocks: [{ type: 'tool_use', name: 'get_app_state', input: {} }] }, { blocks: [{ type: 'text', text: 'The cap is $0.50 per run.' }] }, { blocks: [{ type: 'text', text: 'Still $0.50 per run.' }] });
+  CH.plan.push({ blocks: [{ type: 'text', text: 'The limit is under the question box.' }] }, { blocks: [{ type: 'text', text: 'Still there.' }] });
   const n0 = CH.bodies.length;
   await p.type('#acIn', 'How much can I spend?'); await p.keyboard.press('Enter');
-  await W(p, '!PV.aiChat.busy() && /The cap is/.test(document.getElementById("acLog").innerText)', 20000);
-  const spent1 = await E(p, 'PV.ai.spent()');
-  await p.type('#acIn', 'And now?'); await p.keyboard.press('Enter');
+  await W(p, '!PV.aiChat.busy() && /The limit is/.test(document.getElementById("acLog").innerText)', 20000);
+  await step(p, 4); await p.type('#acIn', 'And now?'); await p.keyboard.press('Enter');
   await W(p, '!PV.aiChat.busy() && /Still/.test(document.getElementById("acLog").innerText)', 20000);
-  const b1 = CH.bodies[n0], b2 = CH.bodies[n0 + 1], b3 = CH.bodies[n0 + 2];
-  const st0 = JSON.parse(b1.messages[0].content[1].text), q2 = b3.messages[b3.messages.length - 1].content, st2 = JSON.parse(q2[1].text);
-  const app = JSON.parse(b2.messages[2].content[0].content);
-  check(b1.messages[0].content[0].text === 'How much can I spend?' && st0.page_state_now && st0.cost_cap_per_run_usd === 0.5 && /each AI labelling run, each second look and each chat with the assistant on its own; not the tab/.test(st0.cost_cap_applies_to) && 'spent_in_this_tab_usd' in st0,
-    'every question carries the page state of that moment: the cost cap per run ($0.50, "' + st0.cost_cap_applies_to + '") and the money spent');
-  check(q2[0].text === 'And now?' && Math.abs(st2.spent_in_this_tab_usd - Math.round(spent1 * 1e4) / 1e4) < 1e-9 && st2.spent_in_this_tab_usd > st0.spent_in_this_tab_usd && st2.spent_in_this_chat_usd > 0,
-    'the next question carries the new spend ($' + st2.spent_in_this_tab_usd + ' in the tab, $' + st2.spent_in_this_chat_usd + ' in this chat; it was $' + st0.spent_in_this_tab_usd + '), not the old one');
-  check(app.ai && app.ai.cost_cap_per_run_usd === 0.5 && 'spent_in_this_tab_usd' in app.ai && !('cap_usd' in app.ai) && !('spent_in_tab_usd' in app.ai) && app.ai_interpreter && 'spent_in_this_run_usd' in app.ai_interpreter,
-    'get_app_state names the cap cost_cap_per_run_usd (no cap_usd), and gives the spend of the tab, the chat and the AI run: ' + JSON.stringify(app.ai).slice(0, 160));
-  const ar = app.ai_interpreter || {};
-  check(['this_run', 'points_in_this_run', 'labelled_in_this_run', 'left_in_project'].every((k) => k in ar) && ar.points_in_this_run <= ar.points,
-    'the AI run says what it was asked to label, so a finished pilot is not taken for a run that stopped early: ' + JSON.stringify(ar));
-  check(/The cost cap is per run: each AI labelling run, each second look and each chat with you has its own cap/.test(b1.system[0].text) && /It is not a limit of the tab or of the account/.test(b1.system[0].text) && /never repeat a number from an earlier answer/.test(b1.system[0].text),
-    'the instructions of the assistant name the cap per run and say never to repeat a number from an earlier answer');
-  check(JSON.stringify(b1.system) === JSON.stringify(b3.system), 'the instructions stay the same between questions (the prompt cache holds)');
+  const b1 = CH.bodies[n0], b2 = CH.bodies[n0 + 1], lineOf = await E(p, '({ a: document.getElementById("acCost").innerText, r: document.querySelector(".aiset span").innerText })');
+  check(/^\$0\.\d+ of \$1\.00/.test(lineOf.a) && /Cap \$0\.50 per run/.test(lineOf.r), 'the conversation has a limit of its own ("' + lineOf.a + '"), beside the cap of an AI run ("' + lineOf.r + '")');
+  const st0 = JSON.parse(b1.messages[2].content[0].content), st2 = JSON.parse(b2.messages[b2.messages.length - 1].content[0].content);
+  check(st0.place === 'label/6' && st2.place === 'label/5' && st2.data.classes.length > 1, 'a question carries the state of the page of that moment (' + st0.place + ', then ' + st2.place + ')');
+  check(/The cost of this conversation and its limit stand under the question box\. You do not know them\./.test(b1.system[0].text) && !/spent|cap_/.test(JSON.stringify(st0)), 'the assistant does not get the money, and its instructions say where it stands');
+  check(JSON.stringify(b1.system) === JSON.stringify(b2.system), 'the instructions stay the same between questions (the prompt cache holds)');
   await p.screenshot({ path: DIR + '/7_assistant.png' });
   await p.click('#aiClose'); await sleep(100);
 

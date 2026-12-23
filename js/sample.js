@@ -1899,5 +1899,5 @@
   PV.guide.history();                                     // Back and Forward of the browser move between the steps
 
   PV._smp = { S, SES, saveSession, resumeStart, leaveWhy, filesSaved, outFiles, planTitle, sparePlan, openMap, useReadyMap, openAoi, removeAoi, drawTool: () => DT, applyDrawn, saveDrawn, measure, runDraw, resolveShort, plan, feasibility, checks, blocking, exportReady, mapStatus, goStep: (i) => { S.step = i; renderStep(); },
-    steps: STEPS, specs: () => GUIDE.map((g, i) => Object.assign({ status: STATUS[i] }, g)) };     // for the assistant (js/ai_chat.js)
+    steps: STEPS, specs: () => GUIDE.map((g, i) => Object.assign({ status: STATUS[i] }, g)) };     // for the assistant (js/assist.js)
 })();

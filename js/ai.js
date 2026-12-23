@@ -4,9 +4,10 @@
   const PV = (window.PV = window.PV || {});
 
   /* The key lives only in this closure (never on PV, so it cannot end up in JSON.stringify(PV...), a test hook, a file
-     or the trace). "Remember until I close this tab" keeps it in sessionStorage; localStorage is never used for it. */
+     or the trace). It is kept in the sessionStorage of the tab, because every page of the app is a page load of its own;
+     "Remember until I close this tab" switches that off. localStorage is never used for it. */
   let key = '', keyOk = false, available = null;
-  const SS_KEY = 'pv1:ak', SS_SPENT = 'pv1:aispent', LS_SET = 'pv1:aiset', LS_OUT = 'pv1:aiOut';
+  const SS_KEY = 'pv1:ak', SS_SPENT = 'pv1:aispent', LS_SET = 'pv1:aiset', LS_OUT = 'pv1:aiOut', LS_ASSIST = 'pv1:asset';
   const API = 'https://api.anthropic.com';
   const VERSION = '2026-10-21';
 
@@ -19,17 +20,26 @@
   const MODELS = [
     { id: 'claude-opus-5-5', name: 'Claude Opus 5.5', note: 'best results', in: 4, out: 20, cr: 0.2, cw: 5, effort: 'medium', fallbacks: true, outPer: { low: 80, medium: 135, high: 260 } },
     { id: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5', note: 'good, about half the price', in: 2, out: 10, cr: 0.1, cw: 2.5, effort: 'high', fallbacks: true, outPer: { low: 85, medium: 85, high: 90 } },
-    { id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5', note: 'cheapest, for a quick try', in: 0.1, out: 0.5, cr: 0.01, cw: 0.125, effort: 'medium', fallbacks: false, outPer: { low: 120, medium: 320, high: 450 } },
+    { id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5', note: 'cheapest, for a quick try', in: 0.1, out: 0.5, cr: 0.01, cw: 0.125, effort: 'medium', fallbacks: false, outPer: { low: 120, medium: 320, high: 450 }, over: { at: 100000, in: 0.5, out: 2.5, cr: 0.05, cw: 0.625 } },
     { id: 'claude-fable-5-2', name: 'Claude Fable 5.2', note: 'most capable, about three times the cost of Opus', in: 8, out: 40, cr: 0.2, cw: 10, effort: 'high', fallbacks: true, outPer: { low: 210, medium: 300, high: 600 } }
   ];
   const DEFAULT_MODEL = MODELS[0].id;
-  const model = (id) => MODELS.find((m) => m.id === id) || MODELS[0];
+  /* the models of the assistant (js/ai_chat.js), a list of its own: a run of the AI interpreter can be repeated with the
+     model it was made with, whatever the assistant uses. Low effort: short answers with small tools */
+  const ASSIST = [
+    { id: 'claude-haiku-5-5', name: 'Haiku 5.5', note: 'cheapest' },
+    { id: 'claude-sonnet-5-6', name: 'Sonnet 5.6', note: 'up to 20 times the price', in: 2, out: 10, cr: 0.1, cw: 2.5 },
+    { id: 'claude-opus-5-6', name: 'Opus 5.6', note: 'up to 40 times the price', in: 4, out: 20, cr: 0.2, cw: 5 }
+  ];
+  const model = (id) => MODELS.find((m) => m.id === id) || ASSIST.find((m) => m.id === id) || MODELS[0];
+  /* the prices of a request: some models cost more when the whole prompt is longer than a limit (over.at tokens) */
+  const rates = (m, prompt) => (m.over && prompt > m.over.at ? m.over : m);
   const EFFORTS = ['low', 'medium', 'high'];
 
   /* ---------------- settings (no secret in them) ---------------- */
   const readLS = (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } };
   const writeLS = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* storage full or blocked */ } };
-  /* the cap is per run (one labelling run, one second look, one chat with the assistant); it is stored as cap_per_run_usd,
+  /* the cap is per run (one labelling run, one second look; the assistant has a limit of its own, see assist); it is stored as cap_per_run_usd,
      and the field cap of 0.4.1 and earlier is still read */
   const stored = readLS(LS_SET, {}) || {};
   const settings = Object.assign({ model: DEFAULT_MODEL, effort: '', cap: 2, image: 'standard', fallbacks: false, workspace: '' }, stored);
@@ -43,6 +53,15 @@
     writeLS(LS_SET, { model: settings.model, effort: settings.effort, cap_per_run_usd: settings.cap, image: settings.image, fallbacks: settings.fallbacks, workspace: settings.workspace });
     emit();
   }
+
+  /* the assistant's own settings: model, limit of one conversation in USD, and whether the key stays for the tab */
+  const assist = Object.assign({ model: ASSIST[0].id, cap: 1, keep: true }, readLS(LS_ASSIST, {}) || {});
+  if (!ASSIST.some((m) => m.id === assist.model)) assist.model = ASSIST[0].id;
+  if (!(Number.isFinite(assist.cap) && assist.cap > 0)) assist.cap = 1;
+  assist.keep = assist.keep !== false;
+  function setAssist(o) { Object.assign(assist, o); writeLS(LS_ASSIST, { model: assist.model, cap: assist.cap, keep: assist.keep }); emit(); }
+  let assistIds = null;                                      // the assistant's models this key may use; null: not known
+  const assistModel = () => (assistIds && !assistIds.includes(assist.model) ? assistIds[0] : assist.model);
 
   /* ---------------- listeners ---------------- */
   const subs = [];
@@ -61,8 +80,9 @@
     if (settings.workspace) h['anthropic-workspace-id'] = settings.workspace;
     return Object.assign(h, extra || {});
   }
-  /* check a key with GET /v1/models (free): {ok, msg, available} */
+  /* check a key with GET /v1/models (free): {ok, msg, available}. remember: keep it until the tab is closed (the default) */
   async function connect(k, remember) {
+    if (remember == null) remember = assist.keep;
     k = String(k || '').trim();
     if (!k) return { ok: false, msg: 'Paste your key, or open a key file.' };
     if (!looksLikeKey(k)) return { ok: false, msg: 'This does not look like an Anthropic API key. It starts with sk-ant-.' };
@@ -73,6 +93,7 @@
     const ids = new Set(((r.json && r.json.data) || []).map((m) => m.id));
     available = MODELS.filter((m) => ids.has(m.id)).map((m) => m.id);
     if (!available.length) available = null;                   // an unexpected list: do not hide anything
+    assistIds = ASSIST.filter((m) => ids.has(m.id)).map((m) => m.id); if (!assistIds.length) assistIds = null;
     if (available && !available.includes(settings.model)) setSettings({ model: available[0] });
     try { if (remember) sessionStorage.setItem(SS_KEY, k); else sessionStorage.removeItem(SS_KEY); } catch (e) { /* blocked */ }
     emit();
@@ -81,7 +102,7 @@
   /* a key kept from before a reload of this tab: check it again */
   const recheck = () => (key ? connect(key, remembered()) : Promise.resolve({ ok: false, msg: '' }));
   function forget() {
-    key = ''; keyOk = false; available = null;
+    key = ''; keyOk = false; available = null; assistIds = null;
     try { sessionStorage.removeItem(SS_KEY); } catch (e) { /* blocked */ }
     emit();
   }
@@ -98,8 +119,9 @@
     for (const it of its) {
       const m = model(it.model || requested);
       const i = it.input_tokens || 0, o = it.output_tokens || 0, cr = it.cache_read_input_tokens || 0, cw = it.cache_creation_input_tokens || 0;
+      const p = rates(m, i + cr + cw);
       t.input += i; t.output += o; t.cache_read += cr; t.cache_write += cw;
-      usd += (i * m.in + o * m.out + cr * m.cr + cw * m.cw) / 1e6;
+      usd += (i * p.in + o * p.out + cr * p.cr + cw * p.cw) / 1e6;
     }
     t.thinking = (u.output_tokens_details && u.output_tokens_details.thinking_tokens) || 0;
     return { tokens: t, usd: Math.round(usd * 1e6) / 1e6 };
@@ -127,7 +149,7 @@
     return { usd: (base + (n * o.out * m.out) / 1e6) * spare, upTo: (base + (n * Math.max(o.out * 3, o.model === 'claude-fable-5-2' ? 800 : 600) * m.out) / 1e6) * spare };
   }
   /* the most a request can cost: every input token written to the cache, and max_tokens of output */
-  const worstCost = (id, inputTokens, maxTokens) => { const m = model(id); return (inputTokens * Math.max(m.in, m.cw) + maxTokens * m.out) / 1e6; };
+  const worstCost = (id, inputTokens, maxTokens) => { const m = rates(model(id), inputTokens); return (inputTokens * Math.max(m.in, m.cw) + maxTokens * m.out) / 1e6; };
   const money = (usd) => '$' + (usd >= 100 ? usd.toFixed(0) : usd >= 0.995 || usd === 0 ? usd.toFixed(2) : usd >= 0.01 ? usd.toFixed(2) : usd.toFixed(3));
 
   /* spent in this tab, over every request */
@@ -157,7 +179,7 @@
   const traceText = (which) => { const t = which === 'chat' ? chatTrace : trace; return t.map((e) => JSON.stringify(e)).join('\n') + (t.length ? '\n' : ''); };
 
   /* ---------------- requests ---------------- */
-  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const sleep = (ms, signal) => new Promise((r) => { const t = setTimeout(r, ms); if (signal) signal.addEventListener('abort', () => { clearTimeout(t); r(); }, { once: true }); });   // Stop ends the wait too
   const backoffMs = (k) => Math.min(8000, 500 * Math.pow(2, k)) * (0.75 + Math.random() * 0.5);
   /* what an error means for the user, and whether to try again */
   function classify(status, json, hdr) {
@@ -242,8 +264,8 @@
       if (!res.ok) {
         let json = null; try { json = await res.json(); } catch (e) { json = null; }
         const c = classify(res.status, json, res.headers);
-        if (c.retry === 'wait' && waits < 5) { waits++; retries++; if (meta.onWait) meta.onWait(Math.round(c.waitMs / 1000), c.msg); await sleep(c.waitMs); continue; }
-        if (c.retry === 'backoff' && backs < 3) { const w = backoffMs(backs); backs++; retries++; if (meta.onWait) meta.onWait(Math.max(1, Math.round(w / 1000)), 'Anthropic is busy.'); await sleep(w); continue; }
+        if (c.retry === 'wait' && waits < 5) { waits++; retries++; if (meta.onWait) meta.onWait(Math.round(c.waitMs / 1000), c.msg); await sleep(c.waitMs, meta.signal); continue; }
+        if (c.retry === 'backoff' && backs < 3) { const w = backoffMs(backs); backs++; retries++; if (meta.onWait) meta.onWait(Math.max(1, Math.round(w / 1000)), 'Anthropic is busy.'); await sleep(w, meta.signal); continue; }
         if (c.kind === 'auth' || c.kind === 'cors') { keyOk = false; emit(); }
         return fail(Object.assign({ status: res.status, requestId: res.headers.get('request-id') || '' }, c));
       }
@@ -306,6 +328,7 @@
 
   PV.ai = {
     MODELS, EFFORTS, model, settings, effortOf, setSettings, on, emit,
+    ASSIST, assist, setAssist, assistModel, assistAvailable: () => assistIds,
     connect, recheck, forget, keyFromFile, looksLikeKey,
     connected: () => !!key && keyOk, hasKey: () => !!key, remembered, available: () => available,
     messages, stream, countTokens, usageOf, imageTokens, estimate, worstCost, outEstimate, learnOut, money,

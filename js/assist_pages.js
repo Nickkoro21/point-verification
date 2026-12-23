@@ -1,0 +1,322 @@
+/* Point Verification: the controls and the data of each page that the assistant may know about. AGPL-3.0-or-later
+
+   One table per page. An entry is one control:
+     { id, step, kind, el, label, cls, see, ... }
+       id      the name the assistant uses, for example design.se. A control in a row has a key at the end: class.name.3
+       step    the place where the control is on screen, for example sample/4
+       kind    field, press or file
+       el      a selector inside <main>, or (key) => selector for a control in a row; keys() then gives the keys on screen
+       label   what the page calls it
+       cls     who acts: now (at once), ask (after a card), person (the user alone), or a function that returns one of them
+       see     which conversation may see it: project, blind or both
+       info    the id of its help text in js/help.js, if it has one
+       when    a control that is on screen only sometimes: when
+       says    (value) => what a card or a line of the conversation says
+       value   (element) => its value, where the element itself does not say it (a file field)
+   A control that is not in a table does not exist for the assistant. NOT_FOR lists the others, with the reason.
+
+   Blindness. While points are labelled or disagreements are resolved the assistant must not know the map class of a point,
+   its stratum, its coordinates, any label, the class totals, the sampling plan or the accuracy. For those places this file
+   holds lists of what may be told (BLIND, BLIND_LINES); everything else is left out (js/assist.js). */
+(function () {
+  'use strict';
+  const PV = (window.PV = window.PV || {});
+  const smp = () => PV._smp.S, lab = () => PV.state, cmp = () => PV.cmpState;
+
+  /* ---------------- small helpers for the tables ---------------- */
+  const row = (kind) => (id, step, el, label, o) => Object.assign({ id, step, kind, el, label, cls: 'now', see: 'project' }, o);
+  const field = row('field'), press = row('press'), file = row('file');
+  const attrs = (a) => () => Array.from(document.querySelectorAll('main .screen.on [' + a + ']')).map((e) => e.getAttribute(a));
+  const by = (a) => (k) => '[' + a + '="' + CSS.escape(k) + '"]';
+  const nameOf = (get) => () => { const x = get(); return x ? x.name : ''; };
+  /* a change that clears something the user already made asks first */
+  const drawn = () => (smp().draw.state === 'done' ? 'ask' : 'now');
+  const labelled = () => (Object.keys(lab().labels || {}).length ? 'ask' : 'now');
+  const filled = (get) => () => (get() ? 'ask' : 'now');
+  const set = (what) => (v) => 'Set ' + what + ' to ' + v;
+  const tick = (what) => (v) => (v === 'on' ? 'Tick ' : 'Untick ') + '"' + what + '"';
+
+  /* ---------------- Design a sample ---------------- */
+  const crs = (id, step, k, label, o) => [
+    press(id + '.change', step, '[data-chg="' + k + '"]', label + ': change', Object.assign({ when: 'the file is open' }, o)),
+    field(id, step, '#in-' + k, label, Object.assign({ when: 'Change was pressed', says: set('the coordinate system') }, o)),
+    press(id + '.apply', step, '#ap-' + k, label + ': apply', Object.assign({ when: 'Change was pressed', cls: 'ask', says: () => 'Use this coordinate system' }, o))];
+  const SAMPLE = [
+    file('map.file', 'sample/1', '#mfile', 'Classified map', { cls: filled(() => smp().map), value: nameOf(() => smp().map), says: (v) => 'Open the map ' + v }),
+    field('map.layer', 'sample/1', '#mlayer', 'Layer', { cls: drawn, when: 'the file has several layers', says: set('the layer') }),
+    field('map.field', 'sample/1', '#mfield', 'Class field', { cls: drawn, when: 'the map is made of polygons', says: set('the class field') }),
+    ...crs('map.crs', 'sample/1', 'm1', 'Coordinate system of the map'),
+    press('map.ready', 'sample/1', '#lcOpen', 'Use a ready land cover map', { when: 'no ready map is loading' }),
+    field('map.ready.source', 'sample/1', '#lcSrc', 'Ready map', { when: 'the ready maps are open', says: set('the ready map') }),
+    field('map.ready.area', 'sample/1', 'input[name="lcArea"]', 'Area of the ready map', { when: 'the ready maps are open' }),
+    file('map.ready.areafile', 'sample/1', '#lcFile', 'Area from a file', { when: 'the ready maps are open and the area is a file', value: () => '' }),
+    press('map.ready.draw', 'sample/1', '#lcDraw', 'Draw the area', { cls: 'person', when: 'the ready maps are open and the area is drawn' }),
+    press('map.ready.get', 'sample/1', '#lcGet', 'Get the map', { cls: 'ask', when: 'the ready maps are open', says: () => 'Download this map for your area' }),
+    press('map.ready.close', 'sample/1', '#lcClose', 'Close the ready maps', { when: 'the ready maps are open' }),
+    file('area.file', 'sample/2', '#afile', 'Area of interest', { cls: filled(() => smp().aoi), value: nameOf(() => smp().aoi), when: 'no polygons are being drawn', says: (v) => 'Use the area of interest ' + v }),
+    press('area.remove', 'sample/2', '#arem', 'Remove the area of interest', { cls: 'ask', when: 'an area of interest is open', says: () => 'Remove the area of interest' }),
+    ...crs('area.crs', 'sample/2', 'a1', 'Coordinate system of the area'),
+    press('area.draw', 'sample/2', '#adOpen', 'Draw polygons on the map', { when: 'the map is open' }),
+    field('area.name', 'sample/2', by('data-adname'), 'Name of a polygon', { keys: attrs('data-adname'), when: 'a polygon is drawn', says: set('the name of the polygon') }),
+    field('area.note', 'sample/2', by('data-adnote'), 'Note of a polygon', { keys: attrs('data-adnote'), when: 'a polygon is drawn', says: set('the note of the polygon') }),
+    press('area.save', 'sample/2', '#adSave', 'Save the polygons', { cls: 'ask', when: 'a polygon is drawn', says: () => 'Save the polygons as a file' }),
+    field('class.include', 'sample/3', by('data-inc'), 'Class in the sample', { keys: attrs('data-inc'), cls: drawn, when: 'the class areas are measured', says: (v) => (v === 'on' ? 'Take the class into the sample' : 'Leave the class out of the sample') }),
+    field('class.name', 'sample/3', by('data-name'), 'Class name', { keys: attrs('data-name'), cls: drawn, when: 'the class areas are measured', says: set('the class name') }),
+    field('class.colour', 'sample/3', by('data-col'), 'Class colour', { keys: attrs('data-col'), when: 'the class areas are measured', says: set('the colour') }),
+    press('class.preset', 'sample/3', '#preset', 'Names of ESA WorldCover', { cls: drawn, when: 'the class areas are measured', says: () => 'Use the class names of ESA WorldCover' }),
+    file('class.file', 'sample/3', '#clfile', 'Names from a class list', { cls: drawn, when: 'the class areas are measured', value: () => (smp().classList ? smp().classList.file : ''), says: (v) => 'Take the class names from ' + v }),
+    field('design.type', 'sample/4', 'input[name="dtype"]', 'Design', { cls: drawn, when: 'the class areas are measured', says: set('the design') }),
+    field('design.alloc', 'sample/4', '#alloc', 'Allocation', { cls: drawn, info: 'design.alloc', when: 'the design is stratified', says: set('the allocation') }),
+    field('design.minper', 'sample/4', '#mper', 'At least this many points per class', { cls: drawn, info: 'design.minper', when: 'the allocation is Compromise', says: set('the smallest number of points per class') }),
+    press('design.minper.auto', 'sample/4', '#mauto', 'At least: use the default', { cls: drawn, when: 'the number was typed' }),
+    field('design.se.choice', 'sample/4', '#tseSel', 'Target standard error (list)', { cls: drawn, info: 'design.se', when: 'the class areas are measured', says: set('the target standard error') }),
+    field('design.se', 'sample/4', '#tse', 'Target standard error (own value)', { cls: drawn, info: 'design.se', when: 'the class areas are measured', says: set('the target standard error') }),
+    field('design.n', 'sample/4', '#ntot', 'Number of points n', { cls: drawn, info: 'design.n', when: 'the class areas are measured', says: set('the number of points') }),
+    press('design.n.auto', 'sample/4', '#nauto', 'Number of points: use the formula', { cls: drawn, when: 'the number was typed' }),
+    field('design.expected', 'sample/4', by('data-u'), 'Expected accuracy of a class', { keys: attrs('data-u'), cls: drawn, info: 'design.u', when: 'the class areas are measured', says: set('the expected accuracy') }),
+    field('design.custom', 'sample/4', by('data-cn'), 'Points in a class', { keys: attrs('data-cn'), cls: drawn, when: 'the allocation is Custom', says: set('the points of the class') }),
+    field('limit.distance', 'sample/5', '#cmin', 'Minimum distance between points, in metres', { cls: drawn, when: 'the class areas are measured', says: set('the minimum distance') }),
+    press('limit.distance.pixels', 'sample/5', '#cpx', 'Minimum distance from the pixel size', { cls: drawn, when: 'the map is a raster' }),
+    field('limit.edge', 'sample/5', '#cedge', 'Edge buffer, in metres', { cls: drawn, when: 'the class areas are measured', says: set('the edge buffer') }),
+    field('limit.spare.mode', 'sample/5', 'input[name="cspm"]', 'Spare points: percent or number', { cls: drawn, when: 'the design is not systematic', says: set('how spare points are counted') }),
+    field('limit.spare.percent', 'sample/5', '#cpct', 'Spare points, percent', { cls: drawn, when: 'the class areas are measured', says: set('the percent of spare points') }),
+    field('limit.spare.number', 'sample/5', '#cbak', 'Spare points, number', { cls: drawn, when: 'the design is not systematic', says: set('the number of spare points') }),
+    press('limit.fix.fewer', 'sample/5', '#ffew', 'Take fewer points', { cls: drawn, when: 'some points may not fit' }),
+    press('limit.fix.closer', 'sample/5', '#fdist', 'Use a smaller distance', { cls: drawn, when: 'some points may not fit' }),
+    press('limit.fix.scale', 'sample/5', '#fscale', 'Take a smaller sample', { cls: drawn, when: 'some points may not fit' }),
+    field('draw.seed', 'sample/6', '#seed', 'Seed', { cls: drawn, when: 'the design is ready', says: set('the seed') }),
+    press('draw.newseed', 'sample/6', '#newseed', 'New seed', { cls: drawn, when: 'the design is ready' }),
+    press('draw.run', 'sample/6', '#draw', 'Draw the points', { cls: 'ask', when: 'the design is ready', says: () => 'Draw the points' + (smp().draw.state === 'done' ? '. This replaces the sample drawn earlier' : '') }),
+    press('draw.fix.fewer', 'sample/6', '#sfew', 'Take fewer points there', { cls: 'ask', when: 'some points did not fit', says: () => 'Take fewer points where they did not fit' }),
+    press('draw.fix.closer', 'sample/6', '#sdist', 'Use a smaller distance', { cls: 'ask', when: 'some points did not fit', says: () => 'Draw again with a smaller distance' }),
+    press('draw.fix.scale', 'sample/6', '#sscale', 'Draw a smaller sample', { cls: 'ask', when: 'some points did not fit', says: () => 'Draw a smaller sample' }),
+    ...[['all', 'dall', 'Download all'], ['points', 'dint', 'Points for interpreters'], ['full', 'dcsv', 'Full points (CSV)'], ['geo', 'dgj', 'Full points (GeoJSON)'], ['record', 'djson', 'Sampling record'], ['print', 'dprint', 'Print the sampling plan']]
+      .map(([k, id, t]) => press('export.' + k, 'sample/6', '#' + id, t, { cls: 'ask', when: 'the points are drawn', says: () => t }))
+  ];
+
+  /* ---------------- Label points ---------------- */
+  const LABEL = [
+    file('raster.file', 'label/1', '#rfile', 'Raster', { see: 'both', cls: filled(() => lab().R), value: nameOf(() => lab().R), says: (v) => 'Open the raster ' + v }),
+    field('raster.url', 'label/1', '#rurl', 'Address of a Cloud-Optimised GeoTIFF', { cls: 'ask', says: (v) => 'Open the address ' + v }),
+    press('raster.url.open', 'label/1', '#rurlgo', 'Open the address', { cls: 'ask', says: () => 'Open the address in the field' }),
+    ...crs('raster.crs', 'label/1', 'r', 'Coordinate system of the raster'),
+    press('image.search', 'label/1', '#stacOpen', 'Find free satellite imagery', { when: 'the setup is made by the coordinator' }),
+    ...[['area', 'input[name="stacArea"]', 'Area of the search'], ['source', '#stacSrc', 'Image source'], ['from', '#stacFrom', 'From date'], ['to', '#stacTo', 'To date'], ['cloud', '#stacCloud', 'Clouds at most'], ['sort', '#stacSort', 'Sort the images']]
+      .map(([k, el, t]) => field('image.' + k, 'label/1', el, t, { when: 'the image search is open', says: set(t.toLowerCase()) })),
+    press('image.find', 'label/1', '#stacFind', 'Find images', { when: 'the image search is open' }),
+    press('image.pick', 'label/1', by('data-k'), 'Image', { keys: () => Array.from(document.querySelectorAll('main .scard[data-k]')).map((e) => e.dataset.k), when: 'images were found' }),
+    field('image.band', 'label/1', by('data-b'), 'Band of the image', { keys: attrs('data-b'), when: 'an image is chosen' }),
+    field('image.pixel', 'label/1', '#stacPx', 'Pixel size', { when: 'an image is chosen', says: set('the pixel size') }),
+    press('image.use', 'label/1', '#stacUse', 'Use this image', { cls: 'ask', when: 'an image is chosen', says: () => 'Download this image for your area and use it' }),
+    press('image.add', 'label/1', '#stacAdd', 'Add these bands to my image', { cls: 'ask', when: 'an image is chosen and a raster of yours is open', says: () => 'Download these bands and add them to your image' }),
+    press('image.close', 'label/1', '#stacClose', 'Close the image search', { when: 'the image search is open' }),
+    press('elevation.open', 'label/1', '#elvOpen', 'Add elevation', { when: 'an image of Find imagery is open' }),
+    field('elevation.source', 'label/1', 'input[name="elvSrc"]', 'Elevation data', { when: 'Add elevation is open', says: set('the elevation data') }),
+    press('elevation.add', 'label/1', '#elvGo', 'Add elevation to the image', { cls: 'ask', when: 'Add elevation is open', says: () => 'Download the elevation of the area and add it as new bands' }),
+    press('elevation.remove', 'label/1', '#elvOff', 'Remove the elevation', { cls: 'ask', when: 'elevation was added', says: () => 'Remove the elevation bands' }),
+    press('elevation.close', 'label/1', '#elvClose', 'Close Add elevation', { when: 'Add elevation is open' }),
+    field('band.role', 'label/2', (k) => 'select.role[data-i="' + CSS.escape(k) + '"]', 'Role of a band', { keys: () => Array.from(document.querySelectorAll('main select.role')).map((e) => e.dataset.i), cls: labelled, when: 'a raster is open', says: set('the role of the band') }),
+    press('band.scale', 'label/2', '#idxSet', 'Set the scale and offset of the bands', { info: 'bands.values', when: 'the file does not say them' }),
+    field('band.scale.factor', 'label/2', '#idxScale', 'Scale', { info: 'bands.values', when: 'the scale is being set', says: set('the scale') }),
+    field('band.scale.offset', 'label/2', '#idxOffset', 'Offset', { info: 'bands.values', when: 'the scale is being set', says: set('the offset') }),
+    press('band.scale.clear', 'label/2', '#idxClear', 'Clear the scale and offset', { when: 'the scale was typed' }),
+    file('points.file', 'label/3', '#pfile', 'Points', { see: 'both', cls: filled(() => lab().P), value: nameOf(() => lab().P), says: (v) => 'Open the points ' + v }),
+    field('points.layer', 'label/3', '#player', 'Layer', { cls: labelled, when: 'the file has several layers', says: set('the layer') }),
+    field('points.x', 'label/3', '#pxf', 'x or longitude column', { cls: labelled, when: 'the points are a table', says: set('the x column') }),
+    field('points.y', 'label/3', '#pyf', 'y or latitude column', { cls: labelled, when: 'the points are a table', says: set('the y column') }),
+    field('points.id', 'label/3', '#pid', 'Point id column', { cls: labelled, when: 'points are open', says: set('the id column') }),
+    field('points.spares', 'label/3', '#pspare', 'Use of the spare points', { cls: labelled, when: 'the file has spare points', says: set('the use of the spare points') }),
+    field('points.crs.kind', 'label/3', '#pmode', 'Kind of coordinates', { see: 'both', cls: 'person', when: 'the system must be chosen' }),
+    press('points.crs.confirm', 'label/3', '#pconf', 'Confirm the coordinate system of the points', { see: 'both', cls: 'person', when: 'the system must be confirmed' }),
+    field('points.crs.choice', 'label/3', '#pcand', 'Coordinate system of the points', { see: 'both', cls: 'person', when: 'the system must be chosen' }),
+    field('points.crs.text', 'label/3', '#ptype', 'Coordinate system, typed', { see: 'both', cls: 'person', when: 'the system must be chosen' }),
+    press('points.crs.apply', 'label/3', '#ptypego', 'Use the typed system', { see: 'both', cls: 'person', when: 'the system must be chosen' }),
+    press('points.crs.change', 'label/3', '[data-chg="p"]', 'Change the coordinate system of the points', { see: 'both', cls: 'person', when: 'the system is set' }),
+    press('points.crs.change4', 'label/4', '[data-chg="p4"]', 'Change the coordinate system of the points', { cls: 'person', when: 'the points are placed' }),
+    field('points.swap', 'label/4', '#swap', 'Swap x and y', { cls: labelled, when: 'the points are placed', says: tick('Swap x and y') }),
+    field('class.name', 'label/5', by('data-cn'), 'Class name', { keys: attrs('data-cn'), cls: labelled, says: set('the class name'), when: 'a class is in the list' }),
+    field('class.key', 'label/5', by('data-ck'), 'Key of a class', { keys: attrs('data-ck'), cls: labelled, says: set('the key'), when: 'a class is in the list' }),
+    press('class.remove', 'label/5', by('data-cx'), 'Remove a class', { keys: attrs('data-cx'), cls: labelled, says: () => 'Remove the class', when: 'a class is in the list' }),
+    press('class.add', 'label/5', '#cadd', 'Add a class', { cls: labelled }),
+    file('class.file', 'label/5', '#cfile', 'Class list', { cls: () => (lab().classes.length ? 'ask' : 'now'), value: () => '', says: (v) => 'Take the classes from ' + v }),
+    field('class.unclear', 'label/5', '#cunc', 'Offer "Unclear"', { cls: labelled, says: tick('Unclear') }),
+    field('class.note', 'label/5', '#cnote', 'Let interpreters write a note', { says: tick('Note') }),
+    field('view', 'label/5', (k) => 'input[data-v="' + CSS.escape(k) + '"]', 'View', { keys: () => Array.from(document.querySelectorAll('main input[data-v]')).map((e) => e.dataset.v), infoKey: (k) => 'view.' + k, says: (v) => (v === 'on' ? 'Show the view' : 'Hide the view'), when: 'a raster is open' }),
+    field('zoom', 'label/5', by('data-m'), 'Zoom level', { keys: attrs('data-m'), says: set('the zoom level'), when: 'a raster is open' }),
+    field('stretch.low', 'label/5', '#slo', 'Stretch from, percent', { says: set('the low end of the stretch'), when: 'a raster is open' }),
+    field('stretch.high', 'label/5', '#shi', 'Stretch to, percent', { says: set('the high end of the stretch'), when: 'a raster is open' }),
+    field('views.change', 'label/5', '#vopen', 'Interpreters may change the views', { info: 'views.open', says: tick('Interpreters may change the views'), when: 'a raster is open' }),
+    field('views.esri', 'label/5', '#vesri', 'Extra column: Esri World Imagery', { info: 'views.esri', cls: 'ask', when: 'a raster is open', says: (v) => (v === 'on' ? 'Show Esri World Imagery next to your image. The place of each point is then sent to Esri' : 'Leave out Esri World Imagery') }),
+    field('session.interp', 'label/6', '#iid', 'Interpreter id', { see: 'both', says: set('the interpreter id') }),
+    press('session.reseed', 'label/6', '#reseed', 'New seed', { cls: labelled, when: 'the setup is made by the coordinator' }),
+    press('stretch.run', 'label/6', '#sgo', 'Compute the stretch', { when: 'the stretch is not computed yet' }),
+    file('session.labels', 'label/6', '#limp', 'Labels exported earlier', { see: 'both', cls: 'ask', value: () => (lab().importLab ? lab().importLab.name : ''), says: (v) => 'Add the labels of ' + v }),
+    press('session.project', 'label/6', '#psave', 'Save the project file', { cls: 'ask', when: 'the setup is made by the coordinator', says: () => 'Save the project file' }),
+    press('session.share', 'label/6', '#pshare', 'Share', { when: 'the setup is made by the coordinator' }),
+    press('session.share.link', 'label/6', '#shLink', 'Make the link', { cls: 'ask', when: 'Share is open', says: () => 'Make a link that holds the project' }),
+    press('session.start', 'label/6', '#startBtn', 'Start labelling', { see: 'both', cls: 'ask', says: () => 'Start labelling' }),
+    ...[['all', 'dlall', 'Download all'], ['csv', 'dlcsv', 'Labels (CSV)'], ['json', 'dljson', 'Project record (JSON)']]
+      .map(([k, id, t]) => press('done.' + k, 'label/export', '#' + id, t, { see: 'blind', cls: 'ask', says: () => t }))
+  ];
+
+  /* ---------------- Compare and report ---------------- */
+  const COMPARE = [
+    file('map.file', 'compare/1', '#mfile', 'Classified map', { cls: filled(() => cmp().map), value: nameOf(() => cmp().map), says: (v) => 'Open the map ' + v }),
+    field('map.layer', 'compare/1', '#mlayer', 'Layer', { cls: 'ask', when: 'the file has several layers', says: set('the layer') }),
+    field('map.field', 'compare/1', '#mfield', 'Class field', { cls: 'ask', when: 'the map is made of polygons', says: set('the class field') }),
+    ...crs('map.crs', 'compare/1', 'm1', 'Coordinate system of the map'),
+    press('map.ready.load', 'compare/1', '#lcLoadGo', 'Load the map of the sampling record', { cls: 'ask', when: 'the sampling record used a ready map', says: () => 'Download the map of the sampling record' }),
+    file('labels.add', 'compare/2', '#lfile', 'Labels and records', { value: () => cmp().labels.map((L) => L.name).join(', '), says: (v) => 'Open ' + v }),
+    press('labels.remove', 'compare/2', by('data-rm'), 'Remove an interpreter', { keys: attrs('data-rm'), cls: 'ask', when: 'labels are open', says: () => 'Remove the labels of this interpreter' }),
+    press('sampling.remove', 'compare/2', by('data-rmsamp'), 'Remove the sampling record or its points', { keys: attrs('data-rmsamp'), cls: 'ask', when: 'a sampling record is open', says: () => 'Remove the sampling file' }),
+    field('labels.swap', 'compare/2', '#pswap', 'Swap x and y', { cls: 'ask', when: 'labels are open', says: tick('Swap x and y') }),
+    ...crs('labels.crs', 'compare/2', 'p2', 'Coordinate system of the points'),
+    press('disagreements.open', 'compare/2', '[data-resolve]', 'Resolve disagreements', { when: 'interpreters disagree' }),
+    press('mapping.recorded', 'compare/4', '#recnames', 'Names of the sampling record', { when: 'the sampling record names the classes' }),
+    press('mapping.preset', 'compare/4', '#wcpreset', 'Names of ESA WorldCover', { when: 'the map class is read at the points' }),
+    field('mapping.name', 'compare/4', by('data-nm'), 'Name of a map class', { keys: attrs('data-nm'), when: 'the map class is read at the points', says: set('the name of the map class') }),
+    field('mapping.to', 'compare/4', by('data-map'), 'Reference class for a map class', { keys: attrs('data-map'), when: 'the map class is read at the points', says: set('the reference class') }),
+    press('mapping.confirm', 'compare/4', '#confirmMap', 'Confirm the mapping', { cls: 'person', when: 'the map class is read at the points' }),
+    field('design.kind', 'compare/5', 'input[name="design"]', 'Sampling design', { says: set('the sampling design') }),
+    field('design.areas', 'compare/5', 'input[name="asrc"]', 'Source of the class areas', { when: 'the design is stratified', says: set('the source of the class areas') }),
+    press('design.measure', 'compare/5', '#areasBtn', 'Measure the class areas', { when: 'the areas come from the map' }),
+    field('design.area', 'compare/5', by('data-area'), 'Area of a map class', { keys: attrs('data-area'), when: 'the areas are typed', says: set('the area') }),
+    field('report.accept', 'compare/6', '#wack', 'Accept the warnings', { cls: 'person', when: 'the report has warnings' }),
+    ...[['all', 'rall', 'Download all'], ['print', 'rprint', 'Print or save as PDF'], ['html', 'rhtml', 'Report (HTML)'], ['tables', 'rcsv', 'Tables (CSV)'], ['disagreements', 'rdis', 'Disagreements (CSV)']]
+      .map(([k, id, t]) => press('report.' + k, 'compare/6', '#' + id, t, { cls: 'ask', when: 'the report is built', says: () => t }))
+  ];
+
+  /* Controls inside <main> that the assistant does not get, and why. A new control belongs either here or in a table. */
+  const NOT_FOR = [
+    ['[data-step], #bk, #fw, #fin, #dfin, [data-go], .path, #pathSample, #pathCoord, #pathCompare', 'moving about: go_to does it'],
+    ['[data-help], [data-copy], .ibtn, summary, a[href]', 'reading: explain gives the same text'],
+    ['.pv-hide, .pv-show, .pv-sep, [data-guide-toggle], [data-guide-skip]', 'how the page looks; skipping a step is the choice of the user'],
+    ['[id^="pk-"]', 'the list of common coordinate systems: the field beside it takes the same code'],
+    ['[data-mv], .leaflet-container, .mapbar, #maphost, .maptools', 'the map view'],
+    ['#lcls, #lconf, #lnote, #lprev, #lnext, #cfy, #cfn, .zb, #zreset, [data-col].vsel, [data-l], [data-c], #s-label select', 'labelling a point: the person alone'],
+    ['#s-resolve', 'deciding a disagreement: the person alone'],
+    ['#s-join', 'joining a shared project: the person follows the page'],
+    ['[data-ai-open], #jKey', 'the AI panel and the key'],
+    ['#wfStart, .wfoffer, [data-wf-open], [data-wf-all], [data-wf-older], [data-wf-setup], [data-wf-pick], [data-wf-back], [data-wf-yes], [data-wf-tree], [data-wf-change], [data-wf-stop], [data-wf-connect], [name="wfRole"]', 'the work folder: choosing it needs the window of the browser'],
+    ['#projFile, #coordProj, #shareFolder, #shareDirIn, .sharecard, #shAgain', 'opening a project changes the role: the person alone'],
+    ['#resume, [data-resume], [data-del], [data-sess-go], [data-sess-del], #sessDelAll, #sessOpen, #sessRetry, #sessStop, #sessGo, #delAll, #rsmOpen, #rsmInterp, [data-yes], [data-no]', 'saved work of this browser: continuing or deleting it is for the person'],
+    ['#sharePanel', 'the parts of a shared project: the person chooses what to send'],
+    ['[data-pv-ovr], [data-pv-ovrstop], [data-pv-save], [id^="tw"], .tiffsave', 'writing a copy of a large file: it needs the window of the browser'],
+    ['#adDraw, #adClose, [data-adsel], [data-addel], #adDelYes, #adKeep, #adRepl, #adKeepD', 'drawing on the map'],
+    ['#cmpLoadGo, #cmpLCancel, [name="cmpRs"], #stacLoadGo, #stacLCancel, #stacUCancel, #stacDraw, #stacBack1, #stacBack2, #stacPart, #stacMore, #stacRec, #stacTc, #stacOpts, [name="stacRs"], #lcUCancel, #lcCCancel, #lcRecFile, #elvCancel', 'parts of the image and map panels that the table covers with its main controls'],
+    ['#limpx, #autoNote, #splanFrame, iframe', 'small parts of a result on the page']
+  ];
+
+  /* ---------------- the data of the project conversation: totals only, never a point ---------------- */
+  const r = (x, d) => (Number.isFinite(x) ? +x.toFixed(d == null ? 4 : d) : null);
+  const pc = (x) => r(100 * x, 1);
+  const sys = (c) => (c ? (c.code ? PV.crs.label(c) + ' ' + (c.name || '') : c.name || '') : 'not set');
+  const sizeOf = (R) => R.W + ' x ' + R.H + ' px';
+  const mapInfo = (M, c) => (M ? { name: M.name, kind: M.kind === 'raster' ? 'raster, ' + sizeOf(M.R) : 'polygons', ready_map: M.source ? M.source.title : undefined, coordinate_system: sys(c) } : null);
+  const MAX_ROWS = 40;                                      // classes in one answer; a map with more is cut, and says so
+  function sampleData() {
+    const S = smp(), P = S.areaState === 'done' && S.classes.length ? PV._smp.plan() : null, o = { map: mapInfo(S.map, S.mapCrs) };
+    o.area_of_interest = S.aoi ? { name: S.aoi.drawn ? 'drawn on the map' : S.aoi.name, polygons: S.aoi.nPolys } : 'none';
+    if (S.classes.length) o.classes = S.classes.slice(0, MAX_ROWS).map((c) => {
+      const i = P ? P.C.indexOf(c) : -1;
+      return { code: c.code, name: c.name, in_sample: c.include, share_percent: i >= 0 ? pc(P.W[i]) : undefined, expected_accuracy: i >= 0 ? c.U : undefined, planned_points: i >= 0 && P.nh ? P.nh[i] : undefined };
+    });
+    if (S.classes.length > MAX_ROWS) o.classes_not_listed = S.classes.length - MAX_ROWS;
+    if (P) {
+      const D = S.design, c = S.cons;
+      o.design = { type: P.type, allocation: P.alloc || undefined, points: P.n, points_from: D.nUser != null || P.alloc === 'custom' ? 'typed' : 'the formula', points_by_the_formula: P.size.n, target_standard_error: D.targetSe, expected_standard_error: r(P.seExp), at_least_per_class: P.m || undefined, grid_spacing_m: P.spacing ? r(P.spacing, 1) : undefined };
+      o.constraints = { minimum_distance_m: c.minDist, edge_buffer_m: c.edge, spare_points: PV._smp.sparePlan(P).total };
+    }
+    o.draw = { state: { idle: 'not drawn yet', running: 'drawing', error: 'failed', done: 'drawn' }[S.draw.state] || S.draw.state, seed: S.seed, points: S.draw.state === 'done' ? S.draw.nMain : undefined, spare_points: S.draw.state === 'done' ? S.draw.nSpare : undefined };
+    return o;
+  }
+  function labelData() {
+    const S = lab(), o = { role: S.role === 'interp' ? 'interpreter' : 'coordinator' };
+    o.raster = S.R ? { name: S.R.name, size: sizeOf(S.R), pixel_size: r(S.R.px), coordinate_system: sys(S.rasterCrs), band_roles: S.roles.slice(0, MAX_ROWS) } : null;
+    const K = S.check, sp = S.P && S.built ? PV.points.spareField(S.P.fields) : '';
+    o.points = S.P ? { name: S.P.name, count: S.built ? S.built.pts.length : null, coordinate_system: sys(S.pointsCrs), on_valid_pixels: K.state === 'done' ? K.inside.length : 'not checked yet', left_out: K.state === 'done' ? K.out.length + K.nodata.length : undefined, spare_points: sp ? S.built.pts.filter((p) => PV.points.isSpare(p.attrs[sp])).length : undefined } : null;
+    o.classes = S.classes.slice(0, MAX_ROWS).map((c) => ({ name: c.name, key: c.key, description: c.guide || undefined }));
+    o.unclear_offered = S.unclear;
+    o.views = S.views.map(viewName); o.zoom_levels = S.mags.map((m) => PV.magLabel(m)); o.stretch_percent = [S.lo, S.hi];
+    o.seed = S.seed; o.interpreter_id = S.interp || 'not typed yet';
+    if (PV.aiInterp) { const st = PV.aiInterp.state(), c = PV.aiInterp.counts(); if (st.phase !== 'idle' || c.allDone) o.ai_labelling = { phase: st.phase, labelled: c.allDone || 0, points: c.all || 0, spent_usd: r(st.cost || 0) }; }
+    return o;
+  }
+  const viewName = (k) => { const V = PV.views.byKey(k); return V ? V.name : String(k); };
+  const est = (e) => (e && e.est != null ? { percent: pc(e.est), interval_95: e.noCi || e.lo == null ? 'not estimable' : [pc(e.lo), pc(e.hi)] } : 'not estimable');
+  function compareData() {
+    const S = cmp(), o = { map: mapInfo(S.map, S.mapCrs) };
+    o.labels = S.labels.map((L) => ({ file: L.name, interpreter: L.interp, points: L.rows.size, project_record: !!L.record }));
+    o.sampling_record = S.sampling ? S.sampling.name : null;
+    if (PV.aiJudge) { const j = PV.aiJudge.summary(); if (j.interpreters > 1) o.disagreements = { points: j.disagreements, decided: j.decided }; }
+    const codes = Object.keys(S.mapping);
+    if (codes.length) o.class_mapping = { confirmed_by_the_user: S.mappingConfirmed, map_classes: codes.slice(0, MAX_ROWS).map((c) => ({ code: c, name: S.codeNames[c] || '', reference_class: S.mapping[c] === PV.report.KEEP ? 'kept as its own class' : S.mapping[c] === PV.report.EXCLUDE ? 'excluded' : S.mapping[c] || 'not chosen' })) };
+    o.design = S.design === 'strat' ? 'stratified random by map class' : S.design === 'srs' ? 'simple random or unknown' : 'not chosen yet';
+    const M = S.html ? S.model : null;
+    if (!M) { o.report = 'not built yet (step 6)'; return o; }
+    o.report = { draft: M.meta.draft, incomplete: !!M.meta.incomplete.length, warnings: M.meta.warnCount, classes: M.classes.slice(0, MAX_ROWS), interpreters: M.interpreters.map((I) => Object.assign({ interpreter: I.id, points: I.total }, !I.est ? { result: 'no usable points' } : {
+      points_used: I.est.n, overall_accuracy: est(I.est.overall), kappa: r(I.est.kappa.est, 3),
+      per_class: M.classes.length > 25 ? undefined : I.est.perClass.map((c) => ({ class: c.name, users_accuracy: est(c.ua), producers_accuracy: est(c.pa) })),
+      confusion_matrix: M.classes.length > 15 ? undefined : { rows: 'map class', columns: 'reference class', counts: I.est.counts } })),
+      agreement: M.agreement.map((g) => ({ between: [g.a, g.b], points: g.stat.n, percent: g.stat.percent == null ? null : pc(g.stat.percent), kappa: r(g.stat.kappa.est, 3) })) };
+    return o;
+  }
+
+  /* ---------------- the data of the labelling conversation ---------------- */
+  function blindData(place) {
+    if (place === 'compare/disagreements') { const j = PV.aiJudge.summary(); return { points_left_to_decide: Math.max(0, j.disagreements - j.decided) }; }
+    const S = lab(), o = {};
+    if (place === 'label/join') return o;
+    o.classes = S.classes.map((c) => ({ name: c.name, description: c.guide || '' }));
+    o.unclear_offered = !!S.unclear;
+    o.views = S.views.map(viewName);
+    o.zoom_levels = S.mags.length;
+    if (place === 'label/points' || place === 'label/export') {
+      const done = S.order.filter((id) => S.labels[id]);
+      o.points = S.order.length; o.labelled = done.length; o.left = S.order.length - done.length;
+      o.unclear = done.filter((id) => S.unclear && S.labels[id].label === 'Unclear').length;
+    } else {
+      o.raster_open = !!S.R; o.points_open = !!S.P;
+      if (S.P) { const known = new Set(['id', 'x', 'y', 'crs']); o.extra_columns = S.P.fields.filter((f) => !known.has(String(f).toLowerCase())).length; }
+    }
+    return o;
+  }
+  /* What the labelling conversation may be told, field by field: a type, or a list or an object of such. A field that is not
+     here is not sent, also one added to the pages later. */
+  const BLIND = {
+    page: 'text', place: 'text', step: 'text', role: 'text', steps: ['text'], note: 'text',
+    lines: [{ state: 'text', title: 'text', detail: 'long' }], lines_not_shown: 'number',
+    data: { classes: [{ name: 'text', description: 'long' }], unclear_offered: 'flag', views: ['text'], zoom_levels: 'number', points: 'number', labelled: 'number', left: 'number', unclear: 'number', raster_open: 'flag', points_open: 'flag', extra_columns: 'number', points_left_to_decide: 'number' },
+    controls: [{ id: 'text', label: 'text', filled: 'flag', for_the_user: 'flag' }]
+  };
+  /* The lines of the Checks column that the labelling conversation may be told. t: the whole title must fit; d: the detail is
+     a fixed text of the app and may go too; say: this is told in place of a title that holds something of the files. */
+  const line = (t, o) => Object.assign({ t: new RegExp('^(?:' + t + ')$') }, o), D = { d: true };
+  const BLIND_LINES = [
+    line('Open the project file'), line('Project file read'),
+    line('Open a raster'), line('Raster not readable'), line('Image ready|GeoTIFF readable'), line('Tiled \\d+ × \\d+', D), line('Stripped \\(not tiled\\)', D), line('Rotated grid', D),
+    line('No coordinate system', D), line('EPSG:\\d+ not built in', D), line('No NoData value declared', D), line('\\d+ overview levels?'), line('No overviews', D), line('Not the project raster', D),
+    line('Band roles unique'), line('\\d+ views possible with these bands'), line('No view possible', D),
+    line('Open a points file'), line('Points not readable'), line('\\d+ points read'), line('\\d+ rows without coordinates'), line('Point ids not unique'), line('\\d+ points share coordinates'),
+    line('Not the project points file', D), line('The project file does not say which coordinate system the points use', D), line('Choose the points coordinate system'), line('Same system as the raster'),
+    line('Checking points on the raster'), line('No point falls on valid pixels', D), line('\\d+ of \\d+ points on valid pixels'), line('Points not yet checked on the raster', D),
+    line('\\d+ spare points? in the file'), line('No point can be replaced', D), line('No point left to label', D),
+    line('Add at least two classes'), line('Class names must be unique and not empty'), line('Each class needs its own key \\(not L, M, H or Z\\)'), line('\\d+ classes( \\+ Unclear)?, keys unique'),
+    line('\\d+ of at most \\d+ views'), line('Esri World Imagery next to your image', D), line('Computing the stretch'), line('Stretch \\d+(\\.\\d+)? to \\d+(\\.\\d+)? % for the whole image'), line('Stretch failed'), line('Stretch not computed yet', D),
+    line('Index views now come from reflectance'), line('Index views differ from the project', D),
+    line('Interpreter id missing', D), line('Interpreter id ".*"', { d: true, say: 'Interpreter id typed' }),
+    line('The loaded labels are of ".*"', { say: 'The loaded labels belong to another interpreter id' }), line('\\d+ labels to add from .*', { say: 'Labels to add are loaded' })
+  ];
+
+  /* ---------------- the places that have no step guide ---------------- */
+  const PLACES = {
+    start: { title: 'Start page', text: 'Four paths: 1 Design a sample (before labelling), 2 Set up a labelling project (for the coordinator), 3 Label points for a project (for an interpreter: open the project file you were given), 4 Compare a map with the labels (after labelling). Below them the work saved in this browser can be continued, and "What you need" lists the files of each path.' },
+    'label/points': { title: 'Labelling', text: 'Look at the same views of each point at every zoom level, choose the class with its button or key, then how sure you are (L, M, H), and save with Enter. Esc changes the choice before it is saved. The arrow keys go to the previous and the next point; a saved label can be changed later. If the class cannot be told, choose Unclear when it is offered: a spare point may then take the place of the point. The point is the place at the centre of the image, not the whole image. Labels are kept in this browser; "Finish and export" saves them as files.' },
+    'label/export': { title: 'Export', text: 'Download all saves two files: the labels (*_labels.csv) and the project record (*_record.json). Give both to the coordinator. Export at the end of each sitting. To go on from another computer, open the same project there and load the labels file in the Session step.' },
+    'label/join': { title: 'Join a shared project', text: 'The page lists what the shared project needs. Open the raster and the points it asks for, type an interpreter id (a pseudonym, never a name) and start.' },
+    'compare/disagreements': { title: 'Resolve disagreements', text: 'One card for each point where the interpreters gave different labels. An adjudicator looks at the images and presses the class that is right, or leaves the point undecided. Type an adjudicator id first. The decided labels can be used as one more interpreter in the comparison. An AI second look can label the same points again without seeing any label; the person still decides.' }
+  };
+
+  const TABLE = { sample: SAMPLE, label: LABEL, compare: COMPARE };
+  PV.assistPages = { TABLE, NOT_FOR, BLIND, BLIND_LINES, PLACES, data: { sample: sampleData, label: labelData, compare: compareData }, blindData };
+})();

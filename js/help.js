@@ -1,6 +1,6 @@
 /* Point Verification: the help texts of the small info buttons, in one place, and the popover that shows them. AGPL-3.0-or-later
 
-   Every help text of the pages lives here, so that the AI assistant (js/ai_chat.js, explain_step) reads the same words
+   Every help text of the pages lives here, so that the AI assistant (js/assist.js, explain) reads the same words
    as the person who presses the button. The pieces are HTML strings, as in js/guide.js, and one listener on the document
    handles every click, so nothing has to be wired again after a page draws a step anew.
 

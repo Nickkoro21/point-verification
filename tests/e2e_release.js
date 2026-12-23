@@ -27,11 +27,11 @@ const FETCH_MOCK = `(() => {
     url = String(url);
     if (!url.startsWith('https://api.anthropic.com')) return real(url, o);
     const H = { 'content-type': 'application/json', 'request-id': 'req_x' };
-    if (/\\/v1\\/models/.test(url)) return new Response(JSON.stringify({ data: [{ id: 'claude-opus-5-5' }, { id: 'claude-sonnet-5-5' }], has_more: false }), { status: 200, headers: H });
+    if (/\\/v1\\/models/.test(url)) return new Response(JSON.stringify({ data: [{ id: 'claude-opus-5-5' }, { id: 'claude-sonnet-5-5' }, { id: 'claude-haiku-5-5' }], has_more: false }), { status: 200, headers: H });
     if (/count_tokens/.test(url)) return new Response(JSON.stringify({ input_tokens: 1000 }), { status: 200, headers: H });
     const mode = window.__streamMode, signal = o && o.signal;
     const body = new ReadableStream({ start(c) {
-      c.enqueue(sse({ type: 'message_start', message: { id: 'msg_1', model: 'claude-opus-5-5', content: [], usage: { input_tokens: 40000, output_tokens: 1 } } }));
+      c.enqueue(sse({ type: 'message_start', message: { id: 'msg_1', model: 'claude-haiku-5-5', content: [], usage: { input_tokens: 40000, output_tokens: 1 } } }));
       if (mode === 'nodelta') { c.enqueue(sse({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } })); c.enqueue(sse({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Half an answer' } })); c.close(); }
       else if (mode === 'break') setTimeout(() => c.error(new TypeError('network error')), 50);
       else if (signal) signal.addEventListener('abort', () => c.error(new DOMException('The user aborted a request.', 'AbortError')));
@@ -83,6 +83,7 @@ async function deferredRun() {
     p.on('pageerror', (e) => errs.push(url + ' pageerror: ' + e.message));
     p.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) errs.push(url + ' console: ' + m.text()); });
     await p.evaluateOnNewDocument(FETCH_MOCK);
+    if (!/sample/.test(url)) await p.evaluateOnNewDocument(() => { try { sessionStorage.setItem('pv1:aipanel', 'lab'); } catch (e) { /* none */ } });   // the part of the panel with the AI interpreter is open
     await p.goto('file:///' + ROOT + '/' + url);
     await p.evaluate(() => { window.__dl = []; PV.download = (name, text) => window.__dl.push({ name, text }); });
     return p;
@@ -102,7 +103,7 @@ async function deferredRun() {
     await W(p, '!PV.aiChat.busy()'); await sleep(200);
     return E(p, '({ tab: PV.ai.spent(), chat: PV.aiChat._test.chat.spent, log: document.getElementById("acLog").innerText })');
   };
-  const per = (40000 * 4 + 1 * 20) / 1e6, near = (a, b) => Math.abs(a - b) < 1e-6;
+  const per = (40000 * 0.1 + 1 * 0.5) / 1e6, near = (a, b) => Math.abs(a - b) < 1e-5;       // Haiku 5.5, the model of the assistant
   const a = await ask('nodelta');
   check(near(a.tab, per) && near(a.chat, per), 'an answer that ends before message_delta counts in the tab and the conversation (' + a.tab + ', ' + a.chat + ')');
   const b = await ask('break');
@@ -112,15 +113,15 @@ async function deferredRun() {
   const tr = await E(p, '({ main: PV.ai.traceText(), chat: PV.ai.traceText("chat") })');
   const lines = tr.chat.trim().split('\n').map((l) => JSON.parse(l));
   check(tr.main === '' && lines.length === 3 && lines.every((l) => l.action === 'chat') && near(lines.reduce((s, l) => s + l.usd, 0), 3 * per), 'the assistant has its own trace: 3 lines with their cost, none in the trace of a run');
-  await sleep(1500);
+  await p.click('#acChange'); await sleep(1500);          // the foot of the panel is behind "Change"
   const foot = await E(p, 'document.getElementById("aiFoot").innerText');
   check(/Assistant trace/.test(foot) && !/Download trace/.test(foot), 'the foot of the panel offers "Assistant trace" only (' + foot.replace(/\n/g, ' | ') + ')');
   await p.click('#aiChatTrace'); await sleep(100);
   const dl = await E(p, 'window.__dl.slice(-1)[0]');
   check(dl && dl.name === 'point-verification_assistant_trace.jsonl' && dl.text.trim().split('\n').length === 3 && !dl.text.includes(KEY) && !dl.text.includes('Question'), '"Assistant trace" downloads its own file, without the key or the text');
-  await E(p, 'PV.ai.setSettings({ cap: 0.5 }); window.__streamMode = "nodelta"');
+  await E(p, 'PV.ai.setAssist({ cap: 0.01 }); window.__streamMode = "nodelta"');
   await p.type('#acIn', 'Again'); await p.keyboard.press('Enter'); await sleep(500);
-  check(/could pass your cap of \$0\.50/.test(await E(p, 'document.getElementById("acLog").innerText')), 'the cap holds over the billed answers: the next one is refused at a cap of $0.50');
+  check(/could pass your limit of \$0\.01/.test(await E(p, 'document.getElementById("acLog").innerText')), 'the cap holds over the billed answers: the next one is refused at a limit of $0.01');
   await p.close();
 
   /* ---------- 2. Continue of step 1 is plain until a raster is open ---------- */

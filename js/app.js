@@ -70,7 +70,7 @@
 
   /* ---------------- checks ledger ---------------- */
   function checks() {
-    const C = [], add = (g, st, t, d, a) => C.push({ g, st, t, d: d || '', a: a || '' });   // a: trusted HTML after the line (js/stacpanel.js)
+    const C = [], add = (g, st, t, d, a, s) => C.push({ g, st, t, d: d || '', a: a || '', s });   // a: trusted HTML after the line (js/stacpanel.js); s: what the assistant gets in place of a detail that names points (js/assist.js)
     const R = S.R;
     if (S.role === 'interp') {
       if (!S.project) add('Project', 'pend', 'Open the project file', '');
@@ -104,9 +104,9 @@
     else {
       const B = S.built;
       add('Points', B.pts.length ? 'pass' : 'fail', B.pts.length + ' points read', S.P.name + (S.P.skipped ? ', ' + S.P.skipped + ' non-point features ignored' : ''));
-      if (B.bad.length) add('Points', 'warn', B.bad.length + ' rows without coordinates', B.bad.slice(0, 8).join(', ') + (B.bad.length > 8 ? '…' : ''));
-      if (B.dupIds.length) add('Points', 'fail', 'Point ids not unique', B.dupIds.slice(0, 6).join(', ') + '. Choose another id field in step 3.');
-      if (B.dupXY.length) add('Points', 'warn', B.dupXY.length + ' points share coordinates', B.dupXY.slice(0, 6).join(', '));
+      if (B.bad.length) add('Points', 'warn', B.bad.length + ' rows without coordinates', B.bad.slice(0, 8).join(', ') + (B.bad.length > 8 ? '…' : ''), '', 'The column names them.');
+      if (B.dupIds.length) add('Points', 'fail', 'Point ids not unique', B.dupIds.slice(0, 6).join(', ') + '. Choose another id field in step 3.', '', 'Choose another id field in step 3.');
+      if (B.dupXY.length) add('Points', 'warn', B.dupXY.length + ' points share coordinates', B.dupXY.slice(0, 6).join(', '), '', 'The column names them.');
       if (S.project && S.P.sha256 !== S.project.points.sha256) add('Points', 'fail', 'Not the project points file', 'The file differs from the one in the project file.');
       if (!S.pointsCrs && S.role !== 'coord') add('Points', 'fail', 'The project file does not say which coordinate system the points use', 'Ask the coordinator for a project file saved after the system was chosen in step 3.');
       else if (!S.pointsCrs) add('Points', 'fail', 'Choose the points coordinate system', crsWhy() + ' Choose it in step 3. Nothing is labelled until then.');
@@ -2128,8 +2128,8 @@
       role: S.role, points: S.P ? S.P.name : '' }),
     setGuide: (i, text) => { if (S.role === 'interp' || !S.classes[i]) return; const t = String(text || '').trim(); if (t) S.classes[i].guide = t; else delete S.classes[i].guide; },
     files: (ctx) => withSession(ctx, () => ({ base: (S.P ? S.P.name.replace(/\.[^.]+$/, '') : 'points') + '_' + ctx.interp, csv: labelsCsv(), record: JSON.parse(recordJson()) })),
-    /* for the assistant (js/ai_chat.js): the steps and their guidance, and the files of the person labelling now */
-    steps: STEPS, specs: () => guideSpecs(),
+    /* for the assistant (js/assist.js): the lines of the checks, the steps and their guidance; and the files of the person labelling now */
+    checks, steps: STEPS, specs: () => guideSpecs(),
     humanFiles: () => (S.storeKey && S.R && S.P && S.order.length ? { base: baseName(), csv: labelsCsv(), record: recordJson() } : null)
   };
   PV._test = { S, spareIds, spareMode, canReplace, activeRepl, unclearWithoutSpare, showPoint, labelSet, openRaster, openPoints, applyProject, runCheck, computeStretch, parseClasses, labelsCsv, recordJson, projectObject,

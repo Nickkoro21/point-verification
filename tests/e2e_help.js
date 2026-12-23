@@ -2,7 +2,7 @@
 //   node tests/e2e_help.js
 // The info buttons (js/help.js): every button opens its popover with the texts of the one module, Esc and a click outside
 // close it, one is open at a time, Enter and Space open it and Tab away closes it, the popover stays inside a window of
-// 1366 x 768, a button inside the label of a view does not tick its box, and the assistant's explain_step reads the same
+// 1366 x 768, a button inside the label of a view does not tick its box, and the assistant's explain reads the same
 // texts. sample.html step 4: the formula is MathML (fraction, subscripts, root) on the screen and in the printed sampling
 // plan, which still prints on one A4 page; the list of target standard errors keeps 0.01 by default and gives the same n
 // as the own value of the same number; one line says what the page changed by itself. index.html: the formula of every
@@ -131,10 +131,10 @@ const check = (ok, what) => { n++; if (!ok) fails++; console.log((ok ? '  ok    
     await p.keyboard.press('Escape');
   }
   await p.setViewport({ width: 1366, height: 768 }); await sleep(300);
-  /* the assistant reads the same words (explain_step of js/ai_chat.js) */
+  /* the assistant reads the same words (explain of js/assist.js) */
   const ex = await E(p, () => PV.aiChat._test.explainStep({ step: 'Design' }).text);
   const dTexts = texts.filter((t) => t.where.some((w) => w[0] === 'sample' && w[1] === 3));
-  check(dTexts.length === 5 && dTexts.every((t) => ex.includes(t.title) && t.lines.every((l) => ex.includes(l))), 'the assistant\'s explain_step of Design carries the five texts word for word');
+  check(dTexts.length === 5 && dTexts.every((t) => ex.includes(t.title) && t.lines.every((l) => ex.includes(l))), 'the assistant\'s explain of Design carries the five texts word for word');
 
   /* the list of target standard errors (#8) */
   const se0 = await E(p, () => ({ opts: [...document.querySelectorAll('#tseSel option')].map((o) => o.value + '=' + o.textContent), sel: document.getElementById('tseSel').value, own: !document.getElementById('tse').hidden, se: PV.smpState.design.targetSe, n: PV._smp.plan().n, sum: PV._smp.plan().size.sumWS, label: !!document.querySelector('#tseSel').closest('label') }));
