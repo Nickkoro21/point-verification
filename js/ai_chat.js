@@ -171,7 +171,7 @@
       c.lastState = t;
     }
     q.line = say(c, { k: 'user', t: text });
-    if ($('acIn')) $('acIn').value = '';
+    if ($('acIn')) { $('acIn').value = ''; fit(); }
     await turn(c, q);
   }
   /* the rounds of one question. q: the question, which is taken back when its first round fails; null when a turn goes on
@@ -179,7 +179,7 @@
   async function turn(c, q) {
     busy = c; stopped = false; abort = new AbortController(); refresh();
     const mine = ++runs, over = () => mine !== runs;                             // the page was left (pagehide): this turn does and stores nothing more
-    const takeBack = () => { if (!q) return; c.messages.length = q.start; c.lastState = q.state; if ($('acIn') && cur() === c && !$('acIn').value) $('acIn').value = q.text; };
+    const takeBack = () => { if (!q) return; c.messages.length = q.start; c.lastState = q.state; if ($('acIn') && cur() === c && !$('acIn').value) { $('acIn').value = q.text; fit(); } };
     const end = (t, first) => { unqueue(); if (first) takeBack(); say(c, { k: 'err', t }); };
     const left = (first) => { unqueue(); if (first) takeBack(); say(c, { k: 'note', t: 'Stopped: you moved to another part of the app.' }); };
     let again = false;
@@ -407,9 +407,19 @@
       '<div class="acline muted"><span id="acCost"></span><button class="lnk" type="button" id="acChange" aria-expanded="false" aria-controls="aiMore">Change</button></div>';
     $('acSend').onclick = () => (busy ? stop() : ask($('acIn').value));
     $('acIn').onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (busy) later(); else ask($('acIn').value); } };
-    $('acIn').oninput = unqueue;                // still being written: Enter again
+    $('acIn').oninput = () => { unqueue(); fit(); };   // still being written: Enter again
+    window.addEventListener('resize', fit);     // the panel opens, or the window changes
     $('acWhy').onclick = () => { redSeen = red().join('|'); ask('What blocks this step, and how do I fix it?'); };
     paint(); refresh();
+  }
+  /* the question box grows with its text, up to a third of the window; a longer text scrolls in it */
+  function fit() {
+    const t = $('acIn'); if (!t) return;
+    if (!t.getClientRects().length) { t.style.height = ''; return; }          // the panel is closed: nothing to measure
+    t.style.height = 'auto';
+    const need = t.scrollHeight + t.offsetHeight - t.clientHeight, most = Math.max(60, Math.floor(window.innerHeight / 3));
+    t.style.height = Math.min(need, most) + 'px';
+    if (need <= most) t.scrollTop = 0;
   }
   /* Enter while the assistant is busy: the text stays in the box and goes when the answer is there. Stop, an error or a change of the text keeps it here */
   function later() {
@@ -452,7 +462,7 @@
   AI().on(goOn);
   if (document.readyState === 'complete') setTimeout(arrive, 0); else window.addEventListener('load', () => setTimeout(arrive, 0));
 
-  PV.aiChat = { mount, refresh: moved, ask, stop, reset, busy: () => !!busy, pending: () => !!chats.project.pending || chats.project.goOn,
+  PV.aiChat = { mount, refresh: moved, ask, stop, reset, fit, busy: () => !!busy, pending: () => !!chats.project.pending || chats.project.goOn,
     _test: { get chat() { return cur(); }, chats, invalid, systemText: () => A.systemText(A.kind()), toolList: () => A.tools(A.kind()), setFold: (n) => { foldAt = n; },
       explainStep: (i) => A.explain(A.page() + '/' + ((PV._smp || PV._cmp || PV._ai).steps.indexOf(i.step) + 1), A.kind()) } };
 })();

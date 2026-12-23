@@ -19,6 +19,44 @@
   ui.lab = tab(KEYS.panel) === 'lab'; ui.more = ui.lab || tab(KEYS.panel) === 'more';
   const keepPanel = () => tab(KEYS.panel, ui.lab ? 'lab' : ui.more ? 'more' : '');
   const onLabel = () => !!document.querySelector('#s-label.on');
+  /* the width of the drawer, in px: a preference of this browser (localStorage pv1:aiw), never more than half the window */
+  const WID = { def: 380, min: 320, max: 760, key: 'pv1:aiw' };
+  let wide = WID.def;
+  try { const v = +localStorage.getItem(WID.key); if (Number.isFinite(v) && v >= WID.min && v <= WID.max) wide = v; } catch (e) { /* the default */ }
+  const widest = () => Math.max(WID.min, Math.min(WID.max, Math.round(window.innerWidth / 2)));
+  const width = () => Math.min(widest(), Math.max(WID.min, Math.round(wide)));
+  function applyWidth() {
+    const w = width(), sep = $('aiSep');
+    document.documentElement.style.setProperty('--ai-w', w + 'px');
+    if (sep) { sep.setAttribute('aria-valuenow', String(w)); sep.setAttribute('aria-valuemin', String(WID.min)); sep.setAttribute('aria-valuemax', String(widest())); sep.setAttribute('aria-valuetext', 'AI panel ' + w + ' px wide'); }
+    if (PV.layout) PV.layout.apply();
+    if (CH() && CH().fit) CH().fit();                                   // the question wraps at the new width
+  }
+  function setWidth(v, keep) {
+    wide = Math.min(widest(), Math.max(WID.min, v)); applyWidth();
+    if (keep) { try { if (Math.round(wide) === WID.def) localStorage.removeItem(WID.key); else localStorage.setItem(WID.key, String(Math.round(wide))); } catch (e) { /* kept for this visit only */ } window.dispatchEvent(new Event('resize')); }   // maps in the page fit their new width
+  }
+  function wireWidth(sep) {
+    let drag = false, x0 = 0, w0 = 0, moved = false;
+    sep.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault(); drag = true; moved = false; x0 = e.clientX; w0 = width();
+      try { sep.setPointerCapture(e.pointerId); } catch (x) { /* a synthetic pointer */ }
+      document.body.classList.add('ai-dragging'); sep.focus({ preventScroll: true });
+    });
+    sep.addEventListener('pointermove', (e) => { if (!drag) return; if (Math.abs(e.clientX - x0) > 2) moved = true; if (moved) setWidth(w0 + x0 - e.clientX); });
+    const end = () => { if (!drag) return; drag = false; document.body.classList.remove('ai-dragging'); if (moved) setWidth(wide, true); };
+    sep.addEventListener('pointerup', end); sep.addEventListener('pointercancel', end); sep.addEventListener('lostpointercapture', end);
+    sep.addEventListener('click', (e) => { if (e.detail >= 2 && !moved) setWidth(WID.def, true); });   // a double-click without a move: the default width
+    sep.addEventListener('keydown', (e) => {
+      const step = e.shiftKey ? 80 : 16, w = width();
+      const v = e.key === 'ArrowLeft' ? w + step : e.key === 'ArrowRight' ? w - step : e.key === 'Home' ? WID.min : e.key === 'End' ? widest() : null;
+      if (v == null) return;
+      e.preventDefault(); setWidth(v, true);
+    });
+    window.addEventListener('resize', () => { if (!drag && $('aiDrawer') && document.documentElement.style.getPropertyValue('--ai-w') !== width() + 'px') applyWidth(); });   // a smaller window: at most half of it
+    applyWidth();
+  }
 
   /* ---------------- button and drawer ---------------- */
   function mount() {
@@ -31,9 +69,10 @@
     if (right) { head.insertBefore(b, right); right.style.marginLeft = '4px'; } else head.appendChild(b);
     const d = document.createElement('aside');
     d.className = 'aidrawer'; d.id = 'aiDrawer'; d.hidden = true; d.setAttribute('aria-label', 'AI');
-    d.innerHTML = '<div class="aid-h"><b id="aiTitle"></b><span id="aiInfo"></span><span class="muted" id="aiSub">with your own Anthropic API key</span><button class="lnk" type="button" id="acNew" hidden>New conversation</button><button class="aid-x" id="aiClose" aria-label="Close">✕</button></div>' +
+    d.innerHTML = '<div class="aid-sep" id="aiSep" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Resize the AI panel" title="Drag to resize. Double-click for the default width."></div><div class="aid-h"><b id="aiTitle"></b><span id="aiInfo"></span><span class="muted" id="aiSub">with your own Anthropic API key</span><button class="lnk" type="button" id="acNew" hidden>New conversation</button><button class="aid-x" id="aiClose" aria-label="Close">✕</button></div>' +
       '<div class="aid-b" id="aiBody"><div id="aiMore"><div id="aiSet"></div><div id="aiMain"></div><div id="aiPriv"></div></div><div id="aiChat" hidden></div></div><div class="aid-c" id="aiAsk" hidden></div><div class="aid-f" id="aiFoot"></div>';
     document.body.appendChild(d);
+    wireWidth($('aiSep'));
     b.onclick = () => toggle();
     $('aiClose').onclick = () => toggle(false);
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && ui.open && (d.contains(e.target) || d.contains(document.activeElement))) toggle(false); });

@@ -89,6 +89,34 @@ const DIR = T.dir('assistant_ui'), C = T.counter(), check = C.check;
   await p.focus('#acIn'); await p.keyboard.type('1 h l '); await sleep(100); check(await E(p, 'Object.keys(PV.state.labels).length') === 0 && await E(p, 'document.getElementById("acIn").value') === '1 h l ', 'keys typed into the question box do not label a point');
   await p.keyboard.press('Escape'); await sleep(100); check(await E(p, 'document.getElementById("aiDrawer").hidden'), 'Esc in the panel closes it');
   await size(p, 390, 800); await p.click('#aiBtn'); await sleep(200); const a9 = await audit(p); check(a9.out.length === 0 && a9.foot, 'a narrow window: the panel takes the width and nothing is cut'); await shot(p, 'narrow');
+  /* ---------- the width of the panel and the height of the question box ---------- */
+  {
+    const ctx = await browser.createBrowserContext(), q = await open('sample.html', ctx);
+    await size(q, 1366, 768); await T.connect(q); await sleep(300);
+    const box = () => E(q, '(() => { const t = document.getElementById("acIn"); return { h: Math.round(t.getBoundingClientRect().height), scroll: t.scrollHeight > t.clientHeight + 1, log: document.getElementById("aiBody").getBoundingClientRect().height }; })()');
+    const put = async (v) => { await q.$eval('#acIn', (t, x) => { t.value = x; t.dispatchEvent(new Event('input', { bubbles: true })); }, v); await sleep(80); };
+    const b0 = await box(); await put('one\ntwo\nthree\nfour\nfive\nsix'); const b1 = await box();
+    await put(Array.from({ length: 60 }, (_, i) => 'line ' + i).join('\n')); const b2 = await box(); await shot(q, 'question_long');
+    await put(''); const b3 = await box();
+    check(b1.h > b0.h + 40 && !b1.scroll && b2.h <= 768 / 3 + 1 && b2.h >= 768 / 3 - 12 && b2.scroll && b2.log > 200 && b3.h === b0.h,
+      'the question box grows with its text, stops at a third of the window and scrolls from there, and is small again when empty (' + [b0.h, b1.h, b2.h, b3.h].join(', ') + ' px)');
+    const wid = () => E(q, '({ w: Math.round(document.getElementById("aiDrawer").getBoundingClientRect().width), m: parseFloat(getComputedStyle(document.querySelector("main")).marginRight), over: document.documentElement.scrollWidth - document.documentElement.clientWidth, kept: localStorage.getItem("pv1:aiw"), now: document.getElementById("aiSep").getAttribute("aria-valuenow") })');
+    const w0 = await wid(), r = await E(q, '(() => { const b = document.getElementById("aiSep").getBoundingClientRect(); return { x: b.left + b.width / 2, y: 400 }; })()');
+    await q.mouse.move(r.x, r.y); await q.mouse.down(); await q.mouse.move(r.x - 60, r.y, { steps: 4 }); await q.mouse.move(r.x - 150, r.y, { steps: 4 }); await q.mouse.up(); await sleep(300);
+    const w1 = await wid(); await shot(q, 'panel_wide');
+    check(w0.w === 380 && w0.kept === null && w1.w === 530 && w1.m === 530 && w1.over <= 0 && w1.kept === '530' && w1.now === '530', 'the left border of the panel drags: 380 px, then ' + w1.w + ' px, the page makes room, no sideways scroll, kept in this browser');
+    await q.reload(); await sleep(400); const w2 = await wid();
+    check(w2.w === 530 || (await E(q, 'getComputedStyle(document.documentElement).getPropertyValue("--ai-w").trim()')) === '530px', 'the width is there again after a reload');
+    if (await q.$eval('#aiDrawer', (d) => d.hidden)) { await q.click('#aiBtn'); await sleep(200); }
+    await q.focus('#aiSep'); await q.keyboard.press('Home'); await sleep(100); const k1 = await wid(); await q.keyboard.press('End'); await sleep(100); const k2 = await wid(); await q.keyboard.press('ArrowRight'); await sleep(100); const k3 = await wid();
+    check(k1.w === 320 && k2.w === 683 && k3.w === 667 && k2.over <= 0, 'with the keys: Home the narrowest (320), End half the window (683), an arrow 16 px');
+    await size(q, 1000, 700); await sleep(200); const n1 = await wid(); await size(q, 1366, 768); await sleep(200); const n2 = await wid();
+    check(n1.w === 500 && n2.w === 667, 'a smaller window: at most half of it (' + n1.w + '), and the chosen width is back in the wide one (' + n2.w + ')');
+    const r2 = await E(q, '(() => { const b = document.getElementById("aiSep").getBoundingClientRect(); return { x: b.left + b.width / 2, y: 400 }; })()');
+    await q.mouse.click(r2.x, r2.y, { count: 2 }); await sleep(300); const d1 = await wid();
+    check(d1.w === 380 && d1.kept === null, 'a double-click on the border: the default width, nothing kept');
+    await ctx.close();
+  }
   const words = await E(p, () => [PV.assist.examples().join(), PV.assist.systemText('project'), PV.assist.systemText('blind'), JSON.stringify(PV.assist.tools('project')), JSON.stringify(PV.assist.tools('blind'))].join('\n'));
   check(!/[\u2013\u2014]/.test(words), 'no dash used as a pause in the examples, the system texts and the tools');
   check(!m.errs.length, 'no JavaScript error' + (m.errs.length ? ': ' + m.errs.slice(0, 3).join(' | ') : ''));
