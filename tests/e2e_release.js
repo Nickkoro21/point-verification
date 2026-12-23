@@ -148,7 +148,7 @@ async function deferredRun() {
   for (const f of ['ai_points_ai-opus-5-5', 'ai_points_interp-h']) {
     const r = JSON.parse(fs.readFileSync(AI + '/' + f + '_record.json', 'utf8'));
     r.project.raster.source = src; r.project.raster.content_sha256 = 'sha-good';
-    fs.writeFileSync(OUT + '/' + f + '_record.json', JSON.stringify(r)); fs.copyFileSync(AI + '/' + f + '_labels.csv', OUT + '/' + f + '_labels.csv');
+    fs.writeFileSync(OUT + '/' + f + '_record.json', JSON.stringify(r)); fs.writeFileSync(OUT + '/' + f + '_labels.csv', fs.readFileSync(AI + '/' + f + '_labels.csv'));
     files.push(OUT + '/' + f + '_labels.csv', OUT + '/' + f + '_record.json');
   }
   p = await open('compare.html');

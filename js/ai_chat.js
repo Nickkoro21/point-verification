@@ -288,7 +288,7 @@
     }
     if (e.k === 'note') return '<div class="acn muted">' + esc(e.t) + '</div>';
     if (e.k === 'err') return '<div class="note warn" role="alert">' + esc(e.t) + '</div>';
-    if (e.k === 'card') return e.state !== 'open' ? '<div class="act muted">' + esc(e.title) + ' ' + esc(e.state === 'ok' ? e.done : e.no) + '</div>'      // answered: one quiet line
+    if (e.k === 'card') return e.state !== 'open' ? '<div class="act muted">' + esc(/[.?]$/.test(e.title) ? e.title : e.title + '.') + ' ' + esc(e.state === 'ok' ? e.done : e.no) + '</div>'      // answered: one quiet line
       : '<div class="aicard acc"><b>' + esc(e.title) + '</b>' + (e.text ? '<p class="muted">' + esc(e.text) + '</p>' : '') + (e.lines ? '<ul class="aclist">' + e.lines.map((t) => '<li>' + esc(t) + '</li>').join('') + '</ul>' : '') +
         '<div class="airow"><button class="btn" type="button" data-acok>' + esc(e.ok) + '</button><button class="btn" type="button" data-acno>Cancel</button></div></div>';
     return '';

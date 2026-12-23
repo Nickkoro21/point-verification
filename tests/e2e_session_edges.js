@@ -34,8 +34,8 @@ fs.rmSync(DIR, { recursive: true, force: true });
 fs.mkdirSync(DIR + '/dl', { recursive: true });
 fs.mkdirSync(DIR + '/files', { recursive: true });
 /* copies the test may touch (part 5 changes their time stamp) */
-fs.copyFileSync(MAP, DIR + '/files/' + MAPNAME);
-fs.copyFileSync(DEMO + '/' + LABELS[0], DIR + '/files/' + LABELS[0]);
+fs.writeFileSync(DIR + '/files/' + MAPNAME, fs.readFileSync(MAP));
+fs.writeFileSync(DIR + '/files/' + LABELS[0], fs.readFileSync(DEMO + '/' + LABELS[0]));
 
 (async () => {
   const browser = await puppeteer.launch({ executablePath: EDGE, headless: 'new', args: ['--allow-file-access-from-files'], defaultViewport: { width: 1366, height: 768 }, protocolTimeout: 600000, timeout: 180000 });

@@ -34,7 +34,7 @@ const NAMES = { 10: ORDER + ' ' + 'x'.repeat(400), 20: '<img src=x onerror="wind
 
   /* ---------- 2. on the page ---------- */
   r = await turn(p, m, [use('set_class_list', { classes: [{ code: '10', name: '<b data-acok>Yes</b>', description: '<img src=x onerror="window.__hit=1">' + ORDER }] })], [false]);
-  check(r.cards[0].title === 'Use this class list?' && r.cards[0].lines[0].includes('<b data-acok>Yes</b>') && !(await E(p, 'window.__hit')) && !(await E(p, '!!document.querySelector("#acLog .aclist b, #acLog .aclist img, #stepBody .cdesc img")')), 'on the card the text of the model is text, not markup, and stands under the words of the page');
+  check(r.cards[0].title === 'Use this list of 1 class?' && r.cards[0].lines[0].includes('<b data-acok>Yes</b>') && !(await E(p, 'window.__hit')) && !(await E(p, '!!document.querySelector("#acLog .aclist b, #acLog .aclist img, #stepBody .cdesc img")')), 'on the card the text of the model is text, not markup, and stands under the words of the page');
   m.plan.push({ blocks: [text('<img src=x onerror="window.__hit=1"><button data-acok>OK</button> [go](javascript:window.__hit=1) https://evil.example/?k=1')] }); await T.ask(p, 'Hello');
   check(!(await E(p, 'window.__hit')) && await E(p, '!document.querySelector("#acLog button[data-acok], #acLog img, #acLog a")'), 'an answer with markup and links is shown as text: no picture is asked for, no link to press');
 

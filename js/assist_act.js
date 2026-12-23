@@ -39,7 +39,9 @@
     return { error: !e ? 'There is no control with this id. Use the ids of read_page.' : e.step !== A.place() ? 'This control is in ' + e.step + '. Go there first.' : 'This control is not on the screen now' + (e.when ? ' (it shows when ' + e.when + ')' : '') + '.' };
   }
   const labelOf = (f) => (f.key !== '' && f.els[0].getAttribute('aria-label')) || f.entry.label;
-  const whyOf = (e) => (typeof e.cls === 'function' && e.cls.why ? e.cls.why() : '');
+  /* a button by the words on it, for the lines of the conversation */
+  const shownName = (f) => { const t = A.clean(f.els[0].textContent || '', 60); return f.entry.kind === 'press' && t.length > 2 ? t : labelOf(f); };
+  const whyOf = (e) => (typeof e.cls === 'function' && e.cls.why && e.cls() === 'ask' ? e.cls.why() : '');
   /* what a card says about an action: a title, and maybe a line under it */
   function words(f, v) {
     const e = f.entry, s = e.says ? e.says(v == null && f.key !== '' ? f.key : v) : labelOf(f), p = Array.isArray(s) ? s : String(s).split(/\. (.*)/s);
@@ -202,12 +204,12 @@
     const e = f.entry, el = f.els.find((x) => !x.disabled) || f.els[0], cls = A.classOf(e);
     if (cls === 'person') {
       if (e.point) return { text: e.point(), did: 'Opened ' + quote(e.label) };
-      ring(f.els); return { text: 'This one is for the user alone. It is marked on the page now. Say what it does and let them press it.', did: 'Marked on the page: ' + labelOf(f) };
+      ring(f.els); return { text: 'This one is for the user alone. It is marked on the page now. Say what it does and let them press it.', did: 'Marked on the page: ' + quote(shownName(f)) };
     }
     if (A.isOff(f)) return { error: 'It is locked now. The lines of the Checks column say what is missing.' };
     if (e.kind === 'field') return { error: 'This is a field: use set_fields.' };
     if (e.kind === 'file') return chooseFile(k, f, io);
-    const b = before(k), url = e.link ? e.link() : '';
+    const b = before(k), did = 'Pressed ' + quote(shownName(f)), url = e.link ? e.link() : '';
     if (cls === 'ask') {
       if (e.link && !/^https?:\/\/[^\s]+$/i.test(url)) return { error: 'There is no web address in the field.' };
       if (url.length > MAX_ADDRESS) return { error: 'This address is too long to show. The user presses the button on the page.' };
@@ -219,13 +221,13 @@
       if (!ok) return { text: NO };
       if (!same) return { error: 'The page changed while the card was open, so nothing was done.' };
     } else el.click();
-    const late = await settle(io); if (A.kind() !== k) return { moved: true, did: cls === 'ask' ? '' : 'Pressed ' + quote(labelOf(f)) };
-    return Object.assign(after(k, b, late ? { note: LATER } : {}), cls === 'ask' ? {} : { did: 'Pressed ' + quote(labelOf(f)) });
+    const late = await settle(io); if (A.kind() !== k) return { moved: true, did: cls === 'ask' ? '' : did };
+    return Object.assign(after(k, b, late ? { note: LATER } : {}), cls === 'ask' ? {} : { did });
   });
   /* a file button: the window of the browser opens inside the click on the card */
   async function chooseFile(k, f, io) {
     const b = before(k), p0 = pageText(k), inp = f.els[0], lab = inp.closest('label') || (inp.id && document.querySelector('label[for="' + inp.id + '"]'));
-    if (!(await io.ask({ title: labelOf(f) + ': choose the file', text: whyOf(f.entry), ok: 'Choose file', no: 'No file was chosen.', done: 'The file window is open.', onOk: () => (lab || inp).click() }))) return { text: NO };
+    if (!(await io.ask({ title: labelOf(f) + ': choose the file', text: whyOf(f.entry), ok: 'Choose file', no: 'Cancelled.', done: 'The file window was opened.', onOk: () => (lab || inp).click() }))) return { text: NO };
     /* over when the page has changed and is calm. The window closed without a file: the page has the focus again and stays as it is */
     for (let idle = 0; idle < 30;) {
       await nap(100); if (io.stopped()) return { error: 'The user pressed Stop.' };
@@ -307,7 +309,7 @@
       set = () => PV._ai.setClasses(use.map((c) => ({ name: c.name, key: c.code, guide: c.guide })));
     } else return { error: 'The class list is in sample/3 and in label/5. Go there first.' };
     const b = before(k);
-    if (!(await io.ask({ title: 'Use this class list?', text: why, lines: use.map((c) => (c.code ? c.code + '  ' : '') + c.name + (c.guide ? ': ' + c.guide : '')), ok: 'Use it' }))) return { text: NO };
+    if (!(await io.ask({ title: 'Use this list of ' + use.length + (use.length === 1 ? ' class?' : ' classes?'), text: why, lines: use.map((c) => (c.code ? c.code + '  ' : '') + c.name + (c.guide ? ': ' + c.guide : '')), ok: 'Use it' }))) return { text: NO };
     try { set(); } catch (e) { return { error: A.clean((e && e.message) || e, 300) }; }
     await settle(io); if (A.kind() !== k) return { moved: true };
     return after(k, b, { accepted: use.length, codes_not_on_the_map: unknown.length ? unknown : undefined });

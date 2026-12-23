@@ -155,7 +155,7 @@ const PAGE_HELPERS = `(() => {
     while (Date.now() - t0 < (ms || 60000)) {
       /* the browser still touches a finished download for a moment (its time stamp), and a File picked before that
          cannot be read: the test works on a copy */
-      if (fs.existsSync(f) && fs.statSync(f).size === size) { await sleep(1000); const c = DIR + '/dl_' + name; fs.copyFileSync(f, c); return c; }
+      if (fs.existsSync(f) && fs.statSync(f).size === size) { await sleep(1000); const c = DIR + '/dl_' + name; if (size < 1e9) fs.writeFileSync(c, fs.readFileSync(f)); else fs.copyFileSync(f, c); return c; }
       await sleep(250);
     }
     return null;
@@ -380,7 +380,7 @@ const PAGE_HELPERS = `(() => {
     for (const k of ['A', 'B']) {
       const r = JSON.parse(fs.readFileSync(DEMO + '/synthetic_record_interp-' + k + '.json', 'utf8'));
       for (const key of ['raster', 'roles', 'views', 'mags', 'chipPx', 'stretch', 'lo', 'hi']) r.project[key] = proj[key];
-      fs.writeFileSync(DIR + '/synthetic_record_interp-' + k + '.json', JSON.stringify(r)); fs.copyFileSync(DEMO + '/synthetic_labels_interp-' + k + '.csv', DIR + '/synthetic_labels_interp-' + k + '.csv');
+      fs.writeFileSync(DIR + '/synthetic_record_interp-' + k + '.json', JSON.stringify(r)); fs.writeFileSync(DIR + '/synthetic_labels_interp-' + k + '.csv', fs.readFileSync(DEMO + '/synthetic_labels_interp-' + k + '.csv'));
       recFiles.push(DIR + '/synthetic_labels_interp-' + k + '.csv', DIR + '/synthetic_record_interp-' + k + '.json');
     }
     p = await openPage('file:///' + ROOT + '/compare.html');

@@ -8,6 +8,7 @@
 //   5  Stop, and a page that changes, while a card is open
 //   6  index.html: web address in full on the card, class list and keys, the AI part and the start of labelling
 //   7  compare.html: the confirmation of the mapping is only shown to the user; the whole way to the report
+//   8  a plan from an empty page to the export by calls: the same files as the same plan made by hand with the same seed
 // WHAT THIS DOES NOT PROVE: whether a model uses the tools well. The answers here are written by the test.
 const fs = require('fs');
 const T = require('./assistant_mock.js');
@@ -127,6 +128,20 @@ const C = T.counter(), check = C.check, DIR = T.dir('assistant_actions');
   r = await turn(p, m, [use('press', { id: 'report.html' })], [false]); check(r.cards.length === 1 && r.cards[0].title === 'Save: Report (HTML)?' && /chose not/.test(r.res[0].text), 'a report is saved only after a card: "' + (r.cards[0] || {}).title + '"');
   r = await turn(p, m, [use('go_to', { place: 'compare/2' }), use('press', { id: 'labels.remove.1' }), use('press', { id: 'disagreements.open' })], [false]);
   check(r.cards.length === 1 && /^Remove the labels of interp-B\?$/.test(r.cards[0].title) && await E(p, 'PV.cmpState.labels.length') === 2 && await E(p, 'PV.assist.place()') === 'compare/disagreements', 'the card names whose labels would go: "' + (r.cards[0] || {}).title + '"; Resolve disagreements is reached by its button');
+
+  await p.close();
+
+  /* ---------- 8. the same plan, by hand and by calls ---------- */
+  console.log('8. a whole plan by hand and by calls');
+  const MAP = DEMO + '/worldcover_2021_v200_lesvos_demo.tif', catchFiles = (q) => E(q, () => { window.__dl = {}; PV.download = (n, t) => { window.__dl[n] = t; }; }), got = (q) => W(q, 'Object.keys(window.__dl).length === 4', 30000).then(() => E(q, 'window.__dl'));
+  const setVal = (q, sel, v) => q.$eval(sel, (e, x) => { e.value = x; e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); }, String(v));
+  const q = await open('sample.html'); await catchFiles(q); await (await q.$('#mfile')).uploadFile(MAP); await W(q, 'PV.smpState.areaState === "done"');
+  await step(q, 3); await setVal(q, '#alloc', 'equal'); await sleep(200); await setVal(q, '#ntot', 240); await sleep(200); await step(q, 4); await setVal(q, '#cedge', 20); await sleep(200); await step(q, 5); await setVal(q, '#seed', 24681); await sleep(200); await q.click('#draw'); await W(q, 'PV._smp.exportReady()'); await q.click('#dall'); const hand = await got(q); await q.close();
+  p = await m.attach(await browser.newPage()); await p.evaluateOnNewDocument(() => { try { localStorage.setItem('pv1:basemap', 'none'); } catch (e) { /* none */ } window.showOpenFilePicker = undefined; }); await p.goto(T.url('sample.html')); await catchFiles(p); await T.connect(p);
+  const pick = p.waitForFileChooser({ timeout: 30000 }).then((c) => c.accept([MAP]));
+  r = await turn(p, m, [use('press', { id: 'map.file' }), use('go_to', { place: 'sample/4' }), set({ 'design.alloc': 'equal', 'design.n': '240' }), use('go_to', { place: 'sample/5' }), set({ 'limit.edge': '20' }), use('go_to', { place: 'sample/6' }), set({ 'draw.seed': '24681' }), use('press', { id: 'draw.run' }), use('press', { id: 'export.all' })], [true, true, true]); await pick;
+  const calls = await got(p), flat = (t) => t.replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, 'TIME'), differ = Object.keys(hand).filter((n) => flat(hand[n]) !== flat(calls[n] || ''));
+  check(r.cards.length === 3 && Object.keys(hand).sort().join() === Object.keys(calls).sort().join() && !differ.length && Object.values(hand)[0].split('\n').length > 200, 'three cards (file, draw, download), and the four files are the same as those made by hand with the same seed, but for the time' + (differ.length ? '. DIFFERENT: ' + differ.join(', ') : ''));
 
   const bad = m.bodies.flatMap((b) => T.pairs(b.messages)); check(!bad.length, 'in every body each call has exactly one result' + (bad.length ? ': ' + bad[0] : ''));
   check(!m.errs.length && !m.other.length, 'no JavaScript error, no other address' + (m.errs.concat(m.other).length ? ': ' + m.errs.concat(m.other).slice(0, 3).join(' | ') : ''));

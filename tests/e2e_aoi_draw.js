@@ -317,7 +317,7 @@ const canonSha = (polys) => sha(Buffer.from(canonText(polys), 'utf8'));
     const f = { csv: await download(pg, '#dcsv', o.csv), gj: await download(pg, '#dgj', o.gj), json: await download(pg, '#djson', o.json), int: await download(pg, '#dint', o.int) };
     check(f.csv && f.gj && f.json && f.int, tag + ': ' + o.n + ' points and ' + o.ns + ' spare points drawn; downloaded the four files');
     const keep = {};
-    for (const k of Object.keys(f)) { keep[k] = DIR + '/' + tag + '_' + path.basename(f[k]); fs.copyFileSync(f[k], keep[k]); fs.unlinkSync(f[k]); }
+    for (const k of Object.keys(f)) { keep[k] = DIR + '/' + tag + '_' + path.basename(f[k]); fs.writeFileSync(keep[k], fs.readFileSync(f[k])); fs.unlinkSync(f[k]); }
     return keep;
   }
   const f1 = await drawAndSave(p, 'drawn');
@@ -558,7 +558,7 @@ const canonSha = (polys) => sha(Buffer.from(canonText(polys), 'utf8'));
   await W(p, 'PV._smp.exportReady()');
   const o7 = await E(p, '({ csv: PV.smpState.out.csvName, gj: PV.smpState.out.gjName, json: PV.smpState.out.jsonName, int: PV.smpState.out.intName })');
   const f7 = { csv: await download(p, '#dcsv', o7.csv), gj: await download(p, '#dgj', o7.gj), json: await download(p, '#djson', o7.json), int: await download(p, '#dint', o7.int) };
-  for (const k of Object.keys(f7)) { const keep = DIR + '/over_' + path.basename(f7[k]); fs.copyFileSync(f7[k], keep); fs.unlinkSync(f7[k]); f7[k] = keep; }
+  for (const k of Object.keys(f7)) { const keep = DIR + '/over_' + path.basename(f7[k]); fs.writeFileSync(keep, fs.readFileSync(f7[k])); fs.unlinkSync(f7[k]); f7[k] = keep; }
   const rec7 = JSON.parse(fs.readFileSync(f7.json, 'utf8')), d7 = rec7.aoi.drawn, inside7 = await E(p, 'PV.smpState.classes.reduce((a, c) => a + c.area, 0)');
   const note7 = rec7.notes.find((n) => /overlap/.test(n)) || '';
   check(JSON.stringify(d7.overlaps) === '[[1,2]]' && JSON.stringify(d7.outside_map) === '[3,4]' && Math.abs(d7.map_area_inside_ha * 1e4 - inside7) < 1 && d7.map_area_inside_ha < d7.total_area_ha &&

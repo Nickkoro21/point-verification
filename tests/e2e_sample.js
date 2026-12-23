@@ -44,8 +44,8 @@ const check = (ok, msg) => { if (!ok) failures++; console.log((ok ? '   ok  ' : 
     const file = OUT + '/' + name;
     if (fs.existsSync(file)) fs.unlinkSync(file);
     await page.click(button);
-    for (let i = 0; i < 300 && !fs.existsSync(file); i++) await sleep(100);   // up to 30 s: a busy disk can hold a download
-    await sleep(150);
+    /* up to 30 s: a busy disk can hold a download. The file is there before its last bytes are: its size must stay the same */
+    for (let i = 0, size = 0, same = 0; i < 300 && same < 3; i++) { await sleep(100); const n = fs.existsSync(file) ? fs.statSync(file).size : 0; same = n > 0 && n === size ? same + 1 : 0; size = n; }
     return fs.existsSync(file) ? file : null;
   }
   async function downloads(page, tag) {
@@ -77,7 +77,7 @@ const check = (ok, msg) => { if (!ok) failures++; console.log((ok ? '   ok  ' : 
     }
     /* keep a copy per run: the next run of the same map writes the same names */
     const keep = {};
-    for (const k of Object.keys(f)) { keep[k] = OUT + '/sample_' + tag + '_' + path.basename(f[k]); fs.copyFileSync(f[k], keep[k]); }
+    for (const k of Object.keys(f)) { keep[k] = OUT + '/sample_' + tag + '_' + path.basename(f[k]); fs.writeFileSync(keep[k], fs.readFileSync(f[k])); }
     return keep;
   }
   function python(tag, map, f, aoi) {
@@ -173,7 +173,7 @@ const check = (ok, msg) => { if (!ok) failures++; console.log((ok ? '   ok  ' : 
     check(info.px >= 0.1 || (decs.size === 1 && decs.has(4)), 'x and y written with ' + Array.from(decs).join('/') + ' decimals for a ' + info.px.toFixed(4) + ' m pixel (4 below 10 cm)');
     const notes = JSON.parse(fs.readFileSync(f.json, 'utf8')).notes.join(' ');
     if (!info.exact) check(/one overview cell \(\d+ × \d+ pixels\)/.test(notes), 'record note gives the overview cell in whole pixels: "' + (notes.match(/one overview cell \([^)]*\)/) || [''])[0] + '"');
-    for (const k of Object.keys(f)) fs.copyFileSync(f[k], dest + '/' + path.basename(f[k]).replace(/^sample_own_/, ''));
+    for (const k of Object.keys(f)) fs.writeFileSync(dest + '/' + path.basename(f[k]).replace(/^sample_own_/, ''), fs.readFileSync(f[k]));
     python('own', map, f);
     await shot(page, 'sample_own');
     console.log(errs.length ? 'PAGE ERRORS: ' + errs.join(' || ') : 'no page errors');

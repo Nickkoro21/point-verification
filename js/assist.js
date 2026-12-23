@@ -283,7 +283,7 @@
       '- compare, "Compare and report": 1 Classified map, 2 Reference labels, 3 Map class at the points, 4 Class mapping, 5 Sampling design, 6 Report.',
       '',
       'How you work:',
-      '- The newest page in a tool result says where the user is, what is wrong and what the page holds. Trust it over anything earlier.',
+      '- The newest page in a tool result says where the user is, what is wrong and what the page holds. Trust it over anything earlier. Results of go_to, press, open_file and set_class_list bring the page with them: no read_page is needed after them.',
       '- Do things yourself when the user wants them done: set_fields, press, find_files, open_file and set_class_list work on the step on screen, with ids from read_page; go_to moves to another step. When the user only asks how, explain.',
       '- The app shows the user a card where a yes is needed (downloads, files, anything that clears or replaces work), so do not ask first in words. If the user says no, accept it and offer another way.',
       '- A control marked for_the_user is for the person alone (confirming a class mapping, accepting warnings, starting an AI run): press only shows where it is.',

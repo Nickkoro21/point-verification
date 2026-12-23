@@ -515,7 +515,7 @@ const show = (x) => (Number.isNaN(x) ? 'NaN' : +x.toFixed(4));
     for (const k of ['A', 'B']) {
       const r = JSON.parse(fs.readFileSync(DEMO + '/synthetic_record_interp-' + k + '.json', 'utf8'));
       for (const key of ['raster', 'roles', 'views', 'mags', 'chipPx', 'stretch', 'lo', 'hi']) r.project[key] = proj[key];
-      fs.writeFileSync(RS + '/synthetic_record_interp-' + k + '.json', JSON.stringify(r)); fs.copyFileSync(DEMO + '/synthetic_labels_interp-' + k + '.csv', RS + '/synthetic_labels_interp-' + k + '.csv');
+      fs.writeFileSync(RS + '/synthetic_record_interp-' + k + '.json', JSON.stringify(r)); fs.writeFileSync(RS + '/synthetic_labels_interp-' + k + '.csv', fs.readFileSync(DEMO + '/synthetic_labels_interp-' + k + '.csv'));
       csvs.push(RS + '/synthetic_labels_interp-' + k + '.csv'); recs.push(RS + '/synthetic_record_interp-' + k + '.json');
     }
     async function rasterFirst(raster) {

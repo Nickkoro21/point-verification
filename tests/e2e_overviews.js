@@ -194,7 +194,7 @@ async function main() {
   async function waitFile(sub, name, size, ms) {
     const f = DL + '/' + sub + '/' + name, t0 = Date.now();
     while (Date.now() - t0 < (ms || 120000)) {
-      if (fs.existsSync(f) && fs.statSync(f).size === size) { await sleep(800); const c = DL + '/' + sub + '/copy_' + name; fs.copyFileSync(f, c); return c; }
+      if (fs.existsSync(f) && fs.statSync(f).size === size) { await sleep(800); const c = DL + '/' + sub + '/copy_' + name; if (size < 1e9) fs.writeFileSync(c, fs.readFileSync(f)); else fs.copyFileSync(f, c); return c; }
       await sleep(250);
     }
     return null;
@@ -567,7 +567,7 @@ async function main() {
   for (const k of ['A', 'B']) {
     const r = JSON.parse(fs.readFileSync(DEMO + '/synthetic_record_interp-' + k + '.json', 'utf8'));
     for (const key of ['raster', 'roles', 'views', 'mags', 'chipPx', 'stretch', 'lo', 'hi']) r.project[key] = proj[key];
-    fs.writeFileSync(DIR + '/synthetic_record_interp-' + k + '.json', JSON.stringify(r)); fs.copyFileSync(DEMO + '/synthetic_labels_interp-' + k + '.csv', DIR + '/synthetic_labels_interp-' + k + '.csv');
+    fs.writeFileSync(DIR + '/synthetic_record_interp-' + k + '.json', JSON.stringify(r)); fs.writeFileSync(DIR + '/synthetic_labels_interp-' + k + '.csv', fs.readFileSync(DEMO + '/synthetic_labels_interp-' + k + '.csv'));
     recFiles.push(DIR + '/synthetic_labels_interp-' + k + '.csv', DIR + '/synthetic_record_interp-' + k + '.json');
   }
   p = await openPage('compare.html', 'resolve');
