@@ -74,7 +74,7 @@
   function top(S) {
     const blk = projSource(S), pr = projRaster(S);
     if (!blk) return PV.composite ? PV.composite.top(S) : '';           // a project that adds satellite bands to the user's image (js/composite.js)
-    if (S.R && S.R.fingerprint === pr.fingerprint && (S.R.virtual || !wrongCopy(S.R, pr))) return '';   // a GeoTIFF with other pixels keeps the card (js/tiffwrite.js)
+    if (S.R && S.R.fingerprint === pr.fingerprint && (S.R.virtual || !wrongCopy(S.R, pr)) && !S.R.waterBad) return '';   // a GeoTIFF with other pixels keeps the card (js/tiffwrite.js)
     const L = U.load, d = blk.datetime ? fmtDate(blk.datetime.slice(0, 10)) : '';
     const size = PV.stac.sizeText(blk.area_lonlat);
     return '<div class="stacload" id="stacLoad"><div class="stacload-t"><b>This project uses a satellite image</b><span class="muted">' +
@@ -107,7 +107,7 @@
     const pr = projRaster(S);
     if (!PV.tiffwrite || !R || R.virtual || !pr || !pr.source || !pr.content_sha256 || R.fingerprint !== pr.fingerprint) return;
     const st = $('rstat'); if (st) st.textContent = 'Checking the pixels against the project image…';
-    if (await PV.tiffwrite.isCopyOf(R, pr)) { R.copyOf = pr.source; R.source = PV.stac.completeValues ? await PV.stac.completeValues(pr.source) : pr.source; }   // a source record of before 0.4.9 may lack the scale of its bands (js/stac.js)
+    if (await PV.tiffwrite.isCopyOf(R, pr)) { R.copyOf = pr.source; R.source = PV.stac.completeValues ? await PV.stac.completeValues(pr.source) : pr.source; }   // a source record of before 0.5.0 may lack the scale of its bands (js/stac.js)
     else if (!R.contentSha) R.contentSha = 'unreadable';
   }
 
@@ -223,7 +223,7 @@
     const e = estimateNow(); if (!e) return '';
     if (!e.fits || e.small) return '';
     const mb = (b) => (b >= 1e6 ? Math.max(1, Math.round(b / 1e6)) + ' MB' : 'less than 1 MB');
-    return 'About ' + mb(e.dl) + ' to download, ' + mb(e.mem * 1.33) + ' in memory. ' + e.W + ' × ' + e.H + ' pixels at ' + e.pixelText + '.';
+    return 'About ' + mb(e.dl) + ' to download, ' + mb((e.mem + e.mask) * 1.33) + ' in memory. ' + e.W + ' × ' + e.H + ' pixels at ' + e.pixelText + '.';
   }
   function checkEstimate() {
     if (cmpOn()) {                                                  // the limits of adding the bands; "Use this image" checks its own when pressed
@@ -382,7 +382,7 @@
       const R = await PV.vraster.build(blk, { signal: ac.signal, onProgress: prog });
       U.load = { busy: false, prog: null, msg: '' };
       await U.ctx.open(R);
-      if (R.contentSha === projRaster(S).content_sha256) PV.toast('The project image is loaded.', 3000);
+      if (R.contentSha === projRaster(S).content_sha256) PV.toast(R.waterBad ? 'The project image is loaded, without the water mask of the project. See the checks.' : 'The project image is loaded.', R.waterBad ? 6000 : 3000);
     } catch (e) {
       const stopped = e && e.name === 'AbortError';
       U.load = { busy: false, prog: null, msg: stopped ? 'Stopped. Nothing was kept.' : 'The image of this project could not be loaded: ' + String((e && e.userMsg) || (e && e.message) || e).replace(/\.$/, '') + '. Check your connection, or ask the coordinator for a GeoTIFF copy.' };

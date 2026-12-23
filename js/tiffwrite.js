@@ -44,9 +44,9 @@
   }
 
   /* ---------------- TIFF directory ---------------- */
-  /* an entry: [tag, type, values]; type 2 (ASCII) takes a string, 3 SHORT, 4 LONG, 12 DOUBLE, 16 LONG8 take arrays.
+  /* an entry: [tag, type, values]; type 2 (ASCII) and 7 (bytes) take the bytes, 3 SHORT, 4 LONG, 12 DOUBLE, 16 LONG8 take arrays.
      big: the directory of a BigTIFF (entries of 20 bytes, offsets of 8 bytes, values up to 8 bytes kept in the entry) */
-  const TSIZE = { 2: 1, 3: 2, 4: 4, 12: 8, 16: 8 };
+  const TSIZE = { 2: 1, 7: 1, 3: 2, 4: 4, 12: 8, 16: 8 };
   const setU64 = (dv, at, v) => { dv.setUint32(at, v % 4294967296, true); dv.setUint32(at + 4, Math.floor(v / 4294967296), true); };
   const ascii = (s) => { const b = new TextEncoder().encode(String(s)), o = new Uint8Array(b.length + 1); o.set(b); return o; };
   const count = (e) => e[2].length;
@@ -59,7 +59,7 @@
   function writeVals(dv, at, e) {
     const [, type, v] = e;
     for (let i = 0; i < v.length; i++) {
-      if (type === 2) dv.setUint8(at + i, v[i]);
+      if (type === 2 || type === 7) dv.setUint8(at + i, v[i]);
       else if (type === 3) dv.setUint16(at + 2 * i, v[i], true);
       else if (type === 4) dv.setUint32(at + 4 * i, v[i], true);
       else if (type === 16) setU64(dv, at + 8 * i, v[i]);
@@ -204,6 +204,7 @@
       if (f.meta) e.push([42112, 2, ascii(f.meta)]);
     } else if (f.ovrMeta) e.push([42112, 2, ascii(f.ovrMeta)]);
     if (f.nd != null) e.push([42113, 2, ascii(f.nd)]);
+    if (!k && f.water) e.push([PV.water.TAG, 7, f.water]);    // the water mask of the scene, in a private tag other software passes over (js/water.js)
     return e;
   }
   /* the directories of a file in their order: every level, each followed by its mask where it has one */
@@ -437,6 +438,7 @@
     const pal = Array.isArray(R.palette) && nb === 1 && R.dtype === 'UInt8' ? R.palette : null;
     const cmap = pal ? [0, 1, 2].reduce((a, ch) => a.concat(Array.from({ length: 256 }, (_, v) => (pal[v] ? pal[v][ch] : 0) * 257)), []) : null;
     const F = { nb, bits, fmt, deflate, predictor, levels, nd, meta, cmap, geo: [[33550, 12, [R.px, R.py || R.px, 0]], [33922, 12, [0, 0, 0, R.origin[0], R.origin[1], 0]], [34735, 3, keys]] };
+    if (R.water && R.water.full && PV.water) F.water = await PV.water.encode(R);
     const out = o.sink ? streamer(F, o.sink, { bigtiff: o.bigtiff }) : null;
     if (out && o.check !== false && !R.contentSha && PV.overviews) held.sum = await PV.overviews.rowHasher(nb, R.W * R.H * nb * (bits / 8), o.ctl);
     for (let k = 0; k < levels.length; k++) {
@@ -484,6 +486,7 @@
       const sha = await readBack(blob, out ? o.reopen : null, async (b) => {
         blob = b;
         const tiff = await GeoTIFF.fromBlob(b), img = await tiff.getImage(0);
+        if (F.water && !(await PV.water.decode(img))) return '';
         return out && PV.overviews ? PV.overviews.contentSha({ img, nb, W: R.W, H: R.H, dtype: R.dtype }, step, o.ctl) : contentSha({ img, nb }, step);
       });
       if (sha !== want) throw fail('The copy does not match the image in memory. Try again; if it happens again, load the image again first.', 'check');

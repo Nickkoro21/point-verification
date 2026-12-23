@@ -503,11 +503,12 @@
       if (!still()) return;
     }
     if (S.R.fingerprint !== r.fingerprint) throw fail('This is not the image of the project: its size, bands or position differ.', 'other');
-    if (S.R.virtual) j.R = S.R;                               // read once: coming back to this screen reads nothing again
+    if (S.R.virtual && !S.R.waterBad) j.R = S.R;                               // read once: coming back to this screen reads nothing again
     j.need = false;
     await H.runCheck();
     if (!still()) return;
     const no = H.checks().find((c) => (c.st === 'fail' || c.st === 'pend') && c.g !== 'Session');
+    if (no && S.R.waterBad === 'missing' && S.R.virtual && /water mask/.test(no.t)) throw fail('The water mask of the project image could not be read. Check your connection and try again.', 'net');
     if (no) throw fail(no.t + (no.d ? '. ' + no.d : '.'), 'check');
     j.count = H.labelSet().length;
     j.ready = true; j.busy = ''; paintJoin();
@@ -560,7 +561,7 @@
     if (j.ask) return '<h1>' + esc(title(j)) + '</h1><p>You have ' + (j.back === 'label' ? 'labels' : 'a setup') + ' open in this tab. ' + (j.back === 'label' ? 'They are' : 'It is') + ' saved in this browser: you find ' + (j.back === 'label' ? 'them' : 'it') + ' on the start page when you come back.</p>' +
       '<div class="row"><button type="button" class="btn pri" id="jOpen">Open the shared project</button><button type="button" class="btn" id="jBack">Back to my work</button></div>';
     const names = pr.classes.map((c) => c.name.trim()), prev = j.prev || [], img = nameOfImage(j);
-    let h = '<div class="muted">Shared project</div><h1>' + esc(title(j)) + '</h1><p>For every point you see the same views and choose one of ' + names.length + ' classes: ' + esc(names.slice(0, 8).join(', ')) + (names.length > 8 ? ' and ' + (names.length - 8) + ' more' : '') + '. Everything is set up.</p>';
+    let h = '<div class="muted">Shared project</div><h1>' + esc(title(j)) + '</h1><p>' + (pr.view_choice ? 'Every point opens with the same views, and you choose' : 'For every point you see the same views and choose') + ' one of ' + names.length + ' classes: ' + esc(names.slice(0, 8).join(', ')) + (names.length > 8 ? ' and ' + (names.length - 8) + ' more' : '') + '. Everything is set up.</p>' + (pr.esri_imagery ? '<p class="muted" id="jEsri">The column Esri World Imagery needs the internet and sends the place of each point to Esri.</p>' : '');
     /* the image: one line, or what is missing */
     if (j.busy) h += '<div class="stac-prog"><div class="stac-prog-t"><span id="jPmsg">' + esc(j.busy) + '</span></div><div class="prog"><i id="jPbar" style="width:0"></i></div></div>';
     else if (j.ready) h += '<p class="jok"><span aria-hidden="true">✓</span> ' + (j.sure ? 'The image is ready and is the one of the project.' : 'The image is ready. Its size and position are those of the project; the project holds no checksum of its pixels.') + '</p>';

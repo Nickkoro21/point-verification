@@ -23,17 +23,18 @@
     { name: 'NIR', asset: 'nir', rec: true }, { name: 'NIR narrow', asset: 'nir08', rec: true },
     { name: 'SWIR1', asset: 'swir16', rec: true }, { name: 'SWIR2', asset: 'swir22', rec: true }
   ];
+  /* water: the quality file of the provider and its class or bit for water (js/water.js); never offered as a band */
   const S2_PC = S2_ES.map((b, i) => Object.assign({}, b, { asset: ['B02', 'B03', 'B04', 'B05', 'B06', 'B07', 'B08', 'B8A', 'B11', 'B12'][i] }));
   const SOURCES = [
     { id: 's2', label: 'Sentinel-2, 10 m', short: 'Sentinel-2', api: ES, provider: ES_NAME, collection: 'sentinel-2-c1-l2a', title: 'Sentinel-2 L2A Collection 1',
-      clouds: true, dates: true, signing: null, tile: 1024, px: 10, bytes: 2, bands: S2_ES, licence: COPERNICUS, credit: (y) => 'Contains modified Copernicus Sentinel data ' + y },
+      clouds: true, dates: true, signing: null, tile: 1024, px: 10, bytes: 2, bands: S2_ES, water: { asset: 'scl', class: 6, px: 20, bytes: 1 }, licence: COPERNICUS, credit: (y) => 'Contains modified Copernicus Sentinel data ' + y },
     { id: 'landsat', label: 'Landsat 8 and 9, 30 m', short: 'Landsat', api: PC, provider: PC_NAME, collection: 'landsat-c2-l2', title: 'Landsat Collection 2 Level-2',
-      query: { platform: { in: ['landsat-8', 'landsat-9'] } }, clouds: true, dates: true, signing: 'planetary-computer', tile: 256, px: 30, bytes: 2,
+      query: { platform: { in: ['landsat-8', 'landsat-9'] } }, clouds: true, dates: true, signing: 'planetary-computer', tile: 256, px: 30, bytes: 2, water: { asset: 'qa_pixel', bit: 7, px: 30, bytes: 2 },
       bands: [{ name: 'Blue', asset: 'blue', rec: true, tc: true }, { name: 'Green', asset: 'green', rec: true, tc: true }, { name: 'Red', asset: 'red', rec: true, tc: true },
         { name: 'NIR', asset: 'nir08', rec: true }, { name: 'SWIR1', asset: 'swir16', rec: true }, { name: 'SWIR2', asset: 'swir22', rec: true }, { name: 'Thermal', asset: 'lwir11' }],
       licence: 'Landsat data, public domain (U.S. Geological Survey)', credit: () => 'Landsat data courtesy of the U.S. Geological Survey' },
     { id: 's2pc', more: true, label: 'Sentinel-2, 10 m, from Planetary Computer', short: 'Sentinel-2', api: PC, provider: PC_NAME, collection: 'sentinel-2-l2a', title: 'Sentinel-2 L2A',
-      clouds: true, dates: true, signing: 'planetary-computer', tile: 512, px: 10, bytes: 2, bands: S2_PC, values: 's2-product', licence: COPERNICUS, credit: (y) => 'Contains modified Copernicus Sentinel data ' + y },
+      clouds: true, dates: true, signing: 'planetary-computer', tile: 512, px: 10, bytes: 2, bands: S2_PC, water: { asset: 'SCL', class: 6, px: 20, bytes: 1 }, values: 's2-product', licence: COPERNICUS, credit: (y) => 'Contains modified Copernicus Sentinel data ' + y },
     { id: 'naip', more: true, label: 'Aerial photos, USA only (NAIP)', short: 'NAIP', api: PC, provider: PC_NAME, collection: 'naip', title: 'NAIP aerial imagery',
       clouds: false, dates: false, signing: 'planetary-computer', tile: 512, px: 0.6, bytes: 1, values: 'brightness',   // no reflectance: nothing to look for (js/app.js, indexChecks)
       bands: [{ name: 'Red', asset: 'image', index: 0, rec: true, tc: true }, { name: 'Green', asset: 'image', index: 1, rec: true, tc: true },
@@ -332,7 +333,7 @@
     sel.forEach((b, i) => { bands[i] = off == null ? { scale: null, offset: null, nodata: 0, source: null } : { scale: 1 / 10000, offset: off / 10000, nodata: 0, source: 'processing baseline' }; });
     return { bands, info };
   }
-  /* A source block written before 0.4.9 for a source whose items state no scale (Sentinel-2 of Planetary Computer): its
+  /* A source block written before 0.5.0 for a source whose items state no scale (Sentinel-2 of Planetary Computer): its
      numbers are read now, from the item and its product metadata. Gives the block to use: a copy with the numbers, or
      the block itself when nothing is missing or nothing could be read (the bands are then read as stored). Its NoData
      stays as the project has it, so the points of the project stay the same. */
@@ -362,6 +363,6 @@
   }
 
   PV.stac = { SOURCES, source, sourceOf, search, more, dedupe, coverage, inGeom, sizeKm, sizeText, kmText, epsgOf, crsFor, nativePixel, bytesOf, rasterBand, sign, blobKey, sensorTag,
-    bandValues, completeValues, parseS2Product, s2Baseline,
+    bandValues, completeValues, limited, parseS2Product, s2Baseline,
     searchBody, fail, _tokens: tokens, ES, PC, PC_SAS };
 })();

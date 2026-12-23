@@ -10,8 +10,8 @@
 #   Sentinel-2 L2A, baseline 04.00 on     DN = reflectance x 10000 + 1000           reflectance = (DN - 1000) / 10000
 #   Sentinel-2 L2A, earlier baselines     DN = reflectance x 10000                  reflectance = DN / 10000
 # DN 0 is NoData. An index (a - b) / (a + b) is computed here from the stored integers with the formula of the provider,
-# never with the code of the page: a negative reflectance counts as 0, and where both bands are then 0 the index has no
-# value. The check compares, for every pixel of every image, the index the page computed, the stretch it took from the
+# never with the code of the page. In NDVI, NDRE and GNDVI a pixel with a negative reflectance in either band has no value;
+# in NDWI and NBR a negative reflectance counts as 0, and where both bands are then 0 the index has no value. The check compares, for every pixel of every image, the index the page computed, the stretch it took from the
 # overview, and the scale and offset in the GeoTIFF copy the page saved.
 import json
 import os
@@ -31,6 +31,7 @@ OUT = os.path.join(HERE, '_shots', 'reflectance')
 NODATA_CODE, NOVALUE_CODE = -9999.0, 9999.0            # in the files of expected and computed values: NoData, no index value
 
 INDICES = {'ndvi': ('NIR', 'Red'), 'ndre': ('NIR', 'RedEdge'), 'gndvi': ('NIR', 'Green'), 'ndwi': ('Green', 'NIR'), 'nbr': ('NIR', 'SWIR2')}
+VEGETATION = ('ndvi', 'ndre', 'gndvi')                  # a negative band: no value (it would read as dense vegetation over the sea)
 L_SCALE, L_OFFSET = 0.0000275, -0.2
 T_SCALE, T_OFFSET = 0.00341802, 149.0
 
@@ -91,8 +92,8 @@ def landsat_dn():
     i = {nm: k for k, nm in enumerate(names)}
     dn[:, 0:10, 0:10] = 0                                         # a block of NoData
     dn[i['Red'], 20:30, 0:10] = 7000; dn[i['NIR'], 20:30, 0:10] = 7100; dn[i['Green'], 20:30, 0:10] = 7050; dn[i['SWIR2'], 20:30, 0:10] = 7200   # every band below 0: no index value
-    dn[i['Red'], 30:40, 0:10] = 7000; dn[i['NIR'], 30:40, 0:10] = 8000     # red below 0, NIR above: NDVI = 1
-    dn[i['Red'], 40:50, 0:10] = 8000; dn[i['NIR'], 40:50, 0:10] = 7000     # NIR below 0, red above: NDVI = -1
+    dn[i['Red'], 30:40, 0:10] = 7000; dn[i['NIR'], 30:40, 0:10] = 8000     # red below 0, NIR above: NDVI has no value (counted as 0 it would be 1)
+    dn[i['Red'], 40:50, 0:10] = 8000; dn[i['NIR'], 40:50, 0:10] = 7000     # NIR below 0, red above: NDVI has no value; NBR = -1
     dn[i['NIR'], 50, 0] = 20545; dn[i['Red'], 50, 0] = 10655               # reflectance 0.365 and 0.093: NDVI 0.594, from the integers 0.317
     dn[i['NIR'], 51, 0] = 0                                                # one band NoData only: the index is NoData there
     return ds, names, dn
@@ -119,8 +120,13 @@ def sentinel_dn(offset):
     return ds, names, dn, gt
 
 
-def index(a, b):
-    """(a - b) / (a + b) of two reflectances: negative counts as 0, both 0 gives no value (NaN)"""
+def index(a, b, vegetation):
+    """(a - b) / (a + b) of two reflectances; no value is NaN: for a vegetation index where a band is negative, for the
+    others a negative band counts as 0; both 0 gives no value"""
+    if vegetation:
+        s = a + b
+        with np.errstate(divide='ignore', invalid='ignore'):
+            return np.where((a >= 0) & (b >= 0) & (s > 0), (a - b) / s, np.nan)
     a = np.where(a < 0, 0.0, a)
     b = np.where(b < 0, 0.0, b)
     s = a + b
@@ -136,7 +142,7 @@ def expected(dn, names, refl, nodata=0):
         if x not in i or y not in i:
             continue
         a, b = dn[i[x]], dn[i[y]]
-        v = index(refl(a.astype(np.float64)), refl(b.astype(np.float64)))
+        v = index(refl(a.astype(np.float64)), refl(b.astype(np.float64)), k in VEGETATION)
         v = np.where(np.isnan(v), NOVALUE_CODE, v)
         v = np.where((a == nodata) | (b == nodata), NODATA_CODE, v)
         out[k] = v
@@ -266,10 +272,12 @@ def verify():
             check(abs(s[0] - want[0]) < 1e-9 and abs(s[1] - want[1]) < 1e-9, '%s %s: stretch %.4f to %.4f, as the 2nd and 98th percentile of the overview' % (name, k.upper(), s[0], s[1]))
     print('3. where both reflectances are 0 or less, and where one band is NoData')
     _, nm, d, _ = read(os.path.join(OUT, 'l9_packed.tif'))
-    exp = expected(d, nm, REFL['landsat'])['ndvi']
+    both = expected(d, nm, REFL['landsat'])
+    exp, nbr = both['ndvi'], both['nbr']
     m = MARKS
-    check(exp[m['novalue'][1], m['novalue'][0]] == NOVALUE_CODE and exp[m['plus1'][1], m['plus1'][0]] == 1.0 and exp[m['minus1'][1], m['minus1'][0]] == -1.0,
-          'Landsat: red and NIR below 0 give no value; red below 0 gives 1; NIR below 0 gives -1')
+    check(exp[m['novalue'][1], m['novalue'][0]] == NOVALUE_CODE and exp[m['plus1'][1], m['plus1'][0]] == NOVALUE_CODE and exp[m['minus1'][1], m['minus1'][0]] == NOVALUE_CODE
+          and nbr[m['novalue'][1], m['novalue'][0]] == NOVALUE_CODE and nbr[m['minus1'][1], m['minus1'][0]] == -1.0,
+          'Landsat NDVI: no value where red, NIR or both are below 0; NBR: no value where both bands are, -1 where NIR alone is')
     check(exp[m['nodata'][1], m['nodata'][0]] == NODATA_CODE and exp[m['nodata_one_band'][1], m['nodata_one_band'][0]] == NODATA_CODE and abs(exp[m['usgs'][1], m['usgs'][0]] - 0.594) < 5e-4,
           'DN 0 in one band of the index is NoData, decided before the scale; the pixel of DN 20545 and 10655 reads 0.594')
     print('4. the GeoTIFF copy of a scene that the page saved')
@@ -289,7 +297,7 @@ def verify():
         a = np.stack([ds.GetRasterBand(i + 1).ReadAsArray() for i in range(ds.RasterCount)])
         i = {n: k for k, n in enumerate(names)}
         refl = (lambda x: (x + c['add_offset']) / 10000.0)
-        v = index(refl(a[i['NIR']].astype(np.float64)), refl(a[i['Red']].astype(np.float64)))
+        v = index(refl(a[i['NIR']].astype(np.float64)), refl(a[i['Red']].astype(np.float64)), True)
         v = np.where(np.isnan(v), NOVALUE_CODE, v)
         v = np.where((a[i['NIR']] == 0) | (a[i['Red']] == 0), NODATA_CODE, v)
         g = np.fromfile(os.path.join(OUT, c['ndvi']), dtype='<f8').reshape(v.shape)

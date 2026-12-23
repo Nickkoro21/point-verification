@@ -300,7 +300,7 @@ const show = (x) => (Number.isNaN(x) ? 'NaN' : +x.toFixed(4));
     const satLine = (pt.comp.split('\n').find((l) => /^Satellite bands/.test(l)) || '');
     check(satLine === 'Satellite bands added to the image: Sentinel-2A, scene of 10 Oct 2025 (Blue at 10 m; RedEdge, S2 RedEdge2, S2 RedEdge3, S2 NIR narrow, SWIR1 and SWIR2 at 20 m), resampled onto the image pixels by bilinear interpolation. One satellite pixel spans 20 image pixels or more, so these bands show only broad patterns.',
       'AI protocol: the satellite bands, their source, scene date, native pixels and resampling: "' + satLine + '"');
-    /* 0.4.9: what the values are, one line for every kind of image, and how the index views are made */
+    /* 0.5.0: what the values are, one line for every kind of image, and how the index views are made */
     const valLine = (pt.comp.split('\n').find((l) => /^Values at the point/.test(l)) || '');
     check(valLine === 'Values at the point: Blue, RedEdge, S2 RedEdge2, S2 RedEdge3, S2 NIR narrow, SWIR1 and SWIR2 with the scale and offset of the image applied (reflectance); Red, Green and NIR as stored in the image file.' && /\nValues at the point: the values stored in the image file\.\n/.test(pt.alone),
       'AI protocol: which bands are reflectance and which are as stored: "' + valLine + '"');

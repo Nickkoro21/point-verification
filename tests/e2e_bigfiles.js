@@ -162,7 +162,7 @@ async function main(mode) {
 
   /* the test rasters, written by GDAL when they are missing */
   const TR = ['mask_rgba_f32_600x400.tif', 'rgba_u8_1001x777.tif', 'graya_u16_600x500.tif', 'rgba_u8_band_613x511.tif', 'ms7a_f32_601x403.tif', 'ms4a_u16_601x400.tif', 'rgba_f32_601x403.tif', 'mask_u8_rgb_1001x777.tif', 'mask_f32_7b_613x511.tif', 'mask_u16_513x300.tif', 'mask_rgba_u8_600x400.tif', 'map_u8_mask_1001x777.tif', 'map_u8_alpha_600x500.tif'];
-  /* NoData together with an alpha band or a mask, and a mask in a band-interleaved file (since 0.4.9): the rule of the page */
+  /* NoData together with an alpha band or a mask, and a mask in a band-interleaved file (since 0.5.0): the rule of the page */
   const RULE = ['rgba_nodata_600x400.tif', 'mask_nodata_600x400.tif', 'mask_band_600x400.tif', 'nd_rgba_u8_255_1001x777.tif', 'nd_rgba_u8_m10000_601x403.tif', 'nd_ms7a_f32_613x511.tif', 'nd_ms5a_u16_601x400.tif', 'nd_rgba_f32_nan_601x403.tif', 'nd_rgba_f32_huge_600x400.tif', 'nd_mask_i16_601x403.tif',
     'nd_mask_f32_band_613x511.tif', 'nd_mask_rgba_u8_600x400.tif', 'mask_band_u8_2003x1555.tif', 'map_u8_nd_mask_601x500.tif', 'map_u8_nd_alpha_600x500.tif'], NEW = TR.concat(RULE);
   const NO = [['jpeg_mask_nodata_600x400.tif', 'JPEG inside, with a mask and NoData']];

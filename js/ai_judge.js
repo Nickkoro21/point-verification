@@ -119,12 +119,19 @@
         else { J.R.copyOf = pr.raster.source; J.R.source = PV.stac && PV.stac.completeValues ? await PV.stac.completeValues(pr.raster.source) : pr.raster.source; J.R._pvScales = null; }   // the scale and offset of its bands as the project has them, as on the labelling page
       }
       if (J.fileErr && fromCatalogue() && J.R && !J.R.virtual && !(J.R.contentSha && J.R.contentSha === pr.raster.content_sha256)) J.R = null;   // keeps "Load the project image" in view
+      if (!J.fileErr && J.R) await waterCheck(pr);
       if (!J.fileErr && J.R) { await indexStretch(pr); J.okR = J.R; J.okPr = pr; J.imgs = {}; J.P = null; }
     } finally { J.verifying = false; J.loading = false; J.loadMsg = ''; }
   }
+  /* the water masks of the record (js/water.js): the second look shows the same black pixels, or says why it cannot */
+  async function waterCheck(pr) {
+    if (!PV.water) return;
+    await PV.water.settle(J.R, pr);
+    if (J.R.waterBad && pr.views.some((k) => (PV.views.byKey(k) || {}).veg)) { J.fileErr = PV.water.badText(J.R, true); if (fromCatalogue()) J.R = null; }   // keeps "Load the project image" in view
+  }
   /* The stretch the grid is drawn with: the project's. Its index views are made from reflectance wherever the scale and
      offset of the bands are known (js/views.js), with the two numbers the coordinator typed, if any. A record of before
-     0.4.9 holds an index stretch made from the stored values: it is computed again here, as the labelling page does, and
+     0.5.0 holds an index stretch made from the stored values: it is computed again here, as the labelling page does, and
      one line under the raster says that the interpreters of that record saw other colours. */
   async function indexStretch(pr) {
     const R = J.R, iv = pr.index_values;
@@ -138,7 +145,7 @@
     const how = pr.views.map(PV.views.byKey).filter((V) => V && V.fn).map((V) => PV.views.indexHow(V, pr.roles, R).how);
     if (!how.some((h) => iv || h !== 'file')) return;       // no index view of the project shows the change
     J.st.note = iv ? ' The scale and offset of the bands of this image are not those of the record, so the index views were stretched again here.'
-      : ' Index views are drawn from reflectance here; version ' + (pr.version || 'before 0.4.9') + ', which wrote the record, drew them from the stored values, so its interpreters saw other colours in them.';
+      : ' Index views are drawn from reflectance here; version ' + (pr.version || 'before 0.5.0') + ', which wrote the record, drew them from the stored values, so its interpreters saw other colours in them.';
   }
   function checkLater() {
     if (!unchecked()) return;
@@ -165,7 +172,7 @@
     try {
       const R = await PV.vraster.build(pr.raster.source, { onProgress: prog });
       if (pr.raster.content_sha256 && R.contentSha !== pr.raster.content_sha256) J.fileErr = 'The image read from the catalogue is not the project image (its pixels changed). Ask the coordinator for a GeoTIFF copy.';
-      else { J.R = R; J.imgs = {}; J.P = null; await indexStretch(pr); J.okR = R; J.okPr = pr; }
+      else { J.R = R; J.imgs = {}; J.P = null; await waterCheck(pr); if (!J.fileErr) { await indexStretch(pr); J.okR = R; J.okPr = pr; } }
     } catch (e) {
       J.fileErr = 'The project image could not be loaded: ' + String((e && e.userMsg) || (e && e.message) || e).replace(/\.$/, '') + '. Check your connection, or ask the coordinator for a GeoTIFF copy.';
       if (PV.vraster._opened) PV.vraster._opened.clear();
