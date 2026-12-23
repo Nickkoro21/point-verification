@@ -442,7 +442,7 @@
     if (FSA && kind && lab) lab.addEventListener('click', async (e) => {
       if (e.target === inp || fsaOff) return;                // the plain file input, used when the picker is not available
       e.preventDefault();
-      try { const [h] = await window.showOpenFilePicker({ types: PICK[kind], multiple: false }); onFile(await h.getFile(), h); }
+      try { const [h] = await window.showOpenFilePicker({ types: PICK[kind], multiple: false }), f = await h.getFile(); if (!PV.emptyFile([f], inp)) onFile(f, h); }
       catch (err) { if (!(err && err.name === 'AbortError')) { console.warn('file picker', err); fsaOff = true; inp.click(); } }   // from now on the plain file input
     });
     z.ondragover = (e) => { e.preventDefault(); z.classList.add('over'); };
@@ -702,7 +702,7 @@
   function parseClasses(text, name) {
     let list = [];
     if (/\.json$/i.test(name)) {
-      let j = JSON.parse(text); if (j && !Array.isArray(j)) j = j.classes || [];
+      let j = JSON.parse(text); if (j && !Array.isArray(j)) j = (j.kind === 'point-verification-sampling' ? j.strata : j.classes) || [];   // a sampling record names its classes too
       list = j.map((c) => (typeof c === 'string' ? { name: c } : { name: c.name || c.label || c.class, key: c.key != null ? String(c.key) : undefined, guide: c.guide || c.description }));
     } else {
       const rows = Papa.parse(text.trim(), { skipEmptyLines: true }).data;
@@ -724,10 +724,17 @@
     return out;
   }
 
+  /* the list of the assistant (js/assist_act.js): a key that is taken, or that labelling needs, is replaced by a free one */
+  function setClasses(list) {
+    const used = new Set();
+    S.classes = parseClasses(JSON.stringify(list.map((c) => { let k = String(c.key || '').trim().toLowerCase(); if (k.length !== 1 || used.has(k) || RESERVED.includes(k) || (S.unclear && k === '9')) k = ''; if (k) used.add(k); return { name: c.name, key: k, guide: c.guide }; })), 'list.json');
+    sortClasses(); rerender();
+  }
+
   /* ---------------- raster ---------------- */
   /* keep: the raster that was open, when src is its copy with overviews (js/overviews.js) */
   async function openRaster(src, keep) {
-    S.rasterErr = ''; $('rstat') && ($('rstat').textContent = 'Opening…');
+    S.rasterErr = ''; $('rstat') && ($('rstat').textContent = 'Opening…'); S.reading = (S.reading || 0) + 1;
     try {
       const R = src && src.virtual ? src : await PV.raster.open(src);   // a satellite image already read into memory (js/vraster.js)
       if (!R.virtual && PV.stacpanel && PV.stacpanel.checkCopy) await PV.stacpanel.checkCopy(S, R);   // a GeoTIFF copy of it (js/tiffwrite.js)
@@ -769,7 +776,7 @@
     } catch (e) {
       if (!(e && e.notTiff)) console.error(e);
       S.R = null; S.rasterErr = (e && e.message) || String(e);
-    }
+    } finally { S.reading--; }
     rerender();
   }
 
@@ -793,7 +800,7 @@
   }
   function rebuild() { S.built = PV.points.build(S.P); invalidateCheck(); rerender(); }
   async function openPoints(file, opts) {
-    S.pointsErr = '';
+    S.pointsErr = ''; S.reading = (S.reading || 0) + 1;
     try {
       const P = await PV.points.parse(file, opts);
       const RS = S.resume && S.resume.setup && !S.resume.ready ? S.resume : null, want = RS && RS.project.points;
@@ -818,7 +825,7 @@
     } catch (e) {
       console.error(e);
       S.P = null; S.built = null; S.pointsErr = (e && e.message) || String(e);
-    }
+    } finally { S.reading--; }
     rerender();
   }
 
@@ -2158,6 +2165,7 @@
     view: () => ({ R: S.R, roles: S.roles.slice(), views: S.views.slice(), mags: S.mags.slice(), chipPx: S.chipPx, stretch: S.stretch, lo: S.lo, hi: S.hi,
       classes: S.classes.map((c) => ({ name: c.name.trim(), key: c.key.trim(), guide: (c.guide || '').trim() })), unclear: S.unclear, units: S.rasterCrs ? S.rasterCrs.units : 'm', isND,
       role: S.role, points: S.P ? S.P.name : '' }),
+    setClasses, reading: () => S.reading > 0,
     setGuide: (i, text) => { if (S.role === 'interp' || !S.classes[i]) return; const t = String(text || '').trim(); if (t) S.classes[i].guide = t; else delete S.classes[i].guide; },
     files: (ctx) => withSession(ctx, () => ({ base: (S.P ? S.P.name.replace(/\.[^.]+$/, '') : 'points') + '_' + ctx.interp, csv: labelsCsv(), record: JSON.parse(recordJson()) })),
     /* for the assistant (js/assist.js): the lines of the checks, the steps and their guidance; and the files of the person labelling now */

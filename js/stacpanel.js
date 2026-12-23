@@ -476,5 +476,11 @@
 
   /* the panel is open: its own action is the primary button of step 1, so js/app.js makes Continue plain */
   const isOpen = () => !!((U.open || (PV.elevation && PV.elevation.isOpen())) && U.ctx && U.ctx.S.role === 'coord');
-  PV.stacpanel = { top, entry, wire, checks, checkCopy, isOpen, load: loadProject, _U: U, _paint: paint };   // load: the image of a project or saved setup, read again from its record
+  /* the images of the last search as they are listed, at most max of them, for the assistant (js/assist_pages.js) */
+  function results(max) {
+    const R = U.open && U.stage === 2 && U.res; if (!R) return null;
+    const l = sorted(R.items.filter((it) => it.cover >= 0.99 || (U.partial && it.cover > 0)));
+    return l.slice(0, max).map((it) => ({ control: 'image.pick.' + R.items.indexOf(it), date: it.date, clouds_percent: it.cloud == null ? undefined : Math.round(it.cloud), sensor: it.platform, area_covered_percent: Math.round(100 * it.cover) }));
+  }
+  PV.stacpanel = { results, top, entry, wire, checks, checkCopy, isOpen, load: loadProject, _U: U, _paint: paint };   // load: the image of a project or saved setup, read again from its record
 })();

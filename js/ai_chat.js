@@ -11,8 +11,9 @@
   const PV = (window.PV = window.PV || {});
   const $ = (id) => document.getElementById(id), esc = (s) => PV.esc(s);
   const AI = () => PV.ai, A = PV.assist;
-  const MAX_TOKENS = 4000, MAX_ROUNDS = 12, EFFORT = 'low', V = 1;
+  const MAX_TOKENS = 4000, MAX_ROUNDS = 12, EFFORT = 'low', V = 2;
   const SLOT = { project: 'pv1:chat:project', blind: 'pv1:chat:blind' };
+  const PICTURE = 1600;                                      // tokens of one picture of at most 1000 x 1000 px, rounded up
   const CHARS = 2;                                           // characters per token, for text not counted yet: low on purpose, Greek needs about this many
   let foldAt = 60000;                                        // tokens: a longer conversation goes on without its older messages
   const LAST = 6, LAST_CHARS = 1500;                         // the exchanges that a shortened conversation keeps, as plain text
@@ -20,16 +21,17 @@
   const MOVED = 'The user moved to a place with a conversation of its own. Nothing about that place is known here.';
   const RELOADED = 'The page changed before this ran.';
 
-  const fresh = (kind) => ({ kind, system: null, tools: null, model: '', messages: [], log: [], spent: 0, allowNames: false, ctx: 0, seen: 0, lastState: '', earlier: null, pending: null, goOn: false });
+  const fresh = (kind) => ({ kind, system: null, tools: null, model: '', messages: [], log: [], spent: 0, keep: { allowNames: false, pictures: 0 }, ctx: 0, seen: 0, lastState: '', earlier: null, pending: null, goOn: false });
   const chats = { project: fresh('project'), blind: fresh('blind') };
   const cur = () => chats[A.kind()];
+  const files = { project: {}, blind: {} };                  // the names find_files gave, by control; only for as long as the page is open
   let busy = null, abort = null, stopped = false, seq = 0, noStore = false, root = null, form = null, redSeen = '';
 
   /* ---------------- the slots of the tab ---------------- */
   function save(c) {
     try {
-      const log = c.log.filter((e) => e.k !== 'card' || e.state !== 'open').map((e) => ({ k: e.k, t: e.t, title: e.title, text: e.text, state: e.state, done: e.done, no: e.no }));
-      sessionStorage.setItem(SLOT[c.kind], JSON.stringify({ v: V, system: c.system, tools: c.tools, model: c.model, messages: c.messages, log, spent: c.spent, allowNames: c.allowNames, ctx: c.ctx, seen: c.seen, lastState: c.lastState, earlier: c.earlier, pending: c.pending, goOn: c.goOn }));
+      const log = c.log.filter((e) => (e.k !== 'card' || e.state !== 'open') && !e.wait).map((e) => ({ k: e.k, t: e.t, lines: e.k === 'tool' ? e.lines : undefined, title: e.title, state: e.state, done: e.done, no: e.no }));
+      sessionStorage.setItem(SLOT[c.kind], JSON.stringify({ v: V, system: c.system, tools: c.tools, model: c.model, messages: c.messages, log, spent: c.spent, keep: c.keep, ctx: c.ctx, seen: c.seen, lastState: c.lastState, earlier: c.earlier, pending: c.pending, goOn: c.goOn }));
     } catch (e) { if (!noStore) { noStore = true; say(c, { k: 'note', t: 'This browser does not keep the conversation. It ends when you leave this page.' }); } }
   }
   function load(kind) {
@@ -46,19 +48,37 @@
   /* ---------------- the tools ---------------- */
   /* the input of a tool, checked against its schema before it runs (the inputs stream in and are not checked by the API) */
   function invalid(tool, input) {
-    const s = tool.input_schema;
-    if (!input || typeof input !== 'object' || Array.isArray(input)) return 'the input is not an object';
-    for (const k of Object.keys(input)) if (!Object.prototype.hasOwnProperty.call(s.properties, k)) return 'unknown field ' + A.clean(k, 40);
-    for (const k of s.required) if (!Object.prototype.hasOwnProperty.call(input, k)) return 'missing field ' + k;
-    for (const [k, p] of Object.entries(s.properties)) {
-      if (p.type === 'string' && typeof input[k] !== 'string') return k + ' must be a string';
-      if (p.enum && !p.enum.includes(input[k])) return k + ' must be one of ' + p.enum.join(', ');
-    }
-    return '';
+    const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+    const bad = (s, v, name) => {
+      if (s.type === 'object') {
+        if (!v || typeof v !== 'object' || Array.isArray(v)) return name + ' is not an object';
+        for (const k of Object.keys(v)) if (!has(s.properties, k)) return 'unknown field ' + A.clean(k, 40);
+        for (const k of s.required) if (!has(v, k)) return 'missing field ' + k;
+        for (const [k, p] of Object.entries(s.properties)) { const w = bad(p, v[k], k); if (w) return w; }
+      } else if (s.type === 'array') {
+        if (!Array.isArray(v)) return name + ' must be a list';
+        for (const x of v) { const w = bad(s.items, x, 'an item of ' + name); if (w) return w; }
+      } else if (typeof v !== 'string') return name + ' must be a string';
+      return s.enum && !s.enum.includes(v) ? name + ' must be one of ' + s.enum.join(', ') : '';
+    };
+    return bad(tool.input_schema, input, 'the input');
   }
   const nap = (ms) => new Promise((r) => setTimeout(r, ms));
   function pageText(c) { const s = A.state(c.kind); return s ? JSON.stringify(s) : null; }
+  /* the actions (js/assist_act.js): this conversation's side of them */
+  function acting(name) {
+    return async (c, i) => {
+      let w = null;
+      const io = { keep: c.keep, files: files[c.kind], stopped: () => stopped, ask: (o) => card(c, o), wait: () => { if (!w) w = say(c, { k: 'tool', t: 'Waiting for the page…', wait: true }); } };
+      try {
+        const r = await PV.assistAct[name](c.kind, i, io);
+        try { const p = r.text && JSON.parse(r.text); if (p && p.page) c.lastState = JSON.stringify(p.page); } catch (e) { /* a plain text */ }
+        return r;
+      } finally { if (w) unsay(c, w); }
+    };
+  }
   const RUN = {
+    set_fields: acting('setFields'), press: acting('press'), find_files: acting('findFiles'), open_file: acting('openFile'), set_class_list: acting('setClassList'), read_image: acting('readImage'),
     read_page: (c, i) => {
       if (i.part === 'checks') { const s = A.checks(c.kind); return s ? { text: JSON.stringify(s), did: 'Read the checks' } : { moved: true }; }
       const t = pageText(c); if (t == null) return { moved: true };
@@ -93,8 +113,9 @@
   }
   /* the tokens of the next request: those counted by the last answer, and what was added since */
   function nextTokens(c) {
-    const add = JSON.stringify(c.messages.slice(c.ctx ? c.seen : 0)).length + (c.ctx ? 0 : c.system.length + JSON.stringify(c.tools).length);
-    return c.ctx + Math.ceil(add / CHARS) + (c.ctx ? 0 : 400);
+    let pics = 0;
+    const add = JSON.stringify(c.messages.slice(c.ctx ? c.seen : 0), (k, v) => (v && v.type === 'base64' ? (pics++, 0) : v)).length + (c.ctx ? 0 : c.system.length + JSON.stringify(c.tools).length);
+    return c.ctx + Math.ceil(add / CHARS) + pics * PICTURE + (c.ctx ? 0 : 400);
   }
   /* a long conversation starts again in its slot: the fixed texts, and its last exchanges as plain text in the first result */
   function fold(c) {
@@ -194,8 +215,8 @@
           }
           if (out.moved || A.kind() !== c.kind) moved = true;
           calls.push({ name: u.name, ok: !out.error });
-          if (out.did) say(c, { k: 'tool', t: out.did });
-          results.push(moved ? result(u.id, MOVED) : result(u.id, out.error || out.text, !!out.error));
+          if (out.did) say(c, typeof out.did === 'string' ? { k: 'tool', t: out.did, undo: out.undo } : { k: 'tool', t: out.did.title, lines: out.did.lines, undo: out.undo });
+          results.push(moved ? result(u.id, MOVED) : result(u.id, out.error || out.content || out.text, !!out.error));
         }
         trace(); keep(results);
         if (moved) return;
@@ -211,7 +232,7 @@
   function stop() { stopped = true; if (abort) abort.abort(); Object.values(chats).forEach(closeCards); }
   function reset() {
     if (busy) return;
-    const k = A.kind(); chats[k] = fresh(k);
+    const k = A.kind(); chats[k] = fresh(k); files[k] = {};
     try { sessionStorage.removeItem(SLOT[k]); } catch (e) { /* blocked */ }
     paint(); refresh(); hint('');
   }
@@ -240,7 +261,7 @@
   /* ---------------- a card that waits for the user ---------------- */
   /* its texts are written by the app. It counts only at the place where it was made, and only for a real click */
   function card(c, o) {
-    return new Promise((resolve) => { say(c, { k: 'card', title: o.title, text: o.text || '', ok: o.ok, done: o.done || 'Done.', no: o.no || 'Cancelled.', onOk: o.onOk, at: A.place(), resolve, state: 'open' }); });
+    return new Promise((resolve) => { say(c, { k: 'card', title: o.title, text: o.text || '', lines: o.lines, ok: o.ok || 'OK', done: o.done || 'Done.', no: o.no || 'Cancelled.', onOk: o.onOk, at: A.place(), resolve, state: 'open' }); });
   }
   function closeCards(c) { c.log.filter((e) => e.k === 'card' && e.state === 'open').forEach((e) => { e.state = 'no'; paintEntry(c, e); e.resolve(false); }); }
 
@@ -261,14 +282,26 @@
   function entryHtml(e) {
     if (e.k === 'user') return '<div class="acq">' + esc(e.t) + '</div>';
     if (e.k === 'bot') return '<div class="aca">' + (e.t ? md(e.t) : '<p class="muted">' + esc(e.wait || 'Thinking…') + '</p>') + (e.t && e.wait ? '<p class="muted">' + esc(e.wait) + '</p>' : '') + '</div>';
-    if (e.k === 'tool') return '<div class="act muted">' + esc(e.t) + '</div>';
+    if (e.k === 'tool') {
+      const undo = e.undo ? ' <button class="lnk" type="button" data-acundo>Undo</button>' : '';
+      return e.lines ? '<details class="act muted"><summary>' + esc(e.t) + undo + '</summary><ul>' + e.lines.map((t) => '<li>' + esc(t) + '</li>').join('') + '</ul></details>' : '<div class="act muted">' + esc(e.t) + undo + '</div>';
+    }
     if (e.k === 'note') return '<div class="acn muted">' + esc(e.t) + '</div>';
     if (e.k === 'err') return '<div class="note warn" role="alert">' + esc(e.t) + '</div>';
-    if (e.k === 'card') return '<div class="aicard acc' + (e.state === 'open' ? '' : ' shut') + '"><b>' + esc(e.title) + '</b>' + (e.text ? '<p class="muted">' + esc(e.text) + '</p>' : '') +
-      (e.state === 'open' ? '<div class="airow"><button class="btn" type="button" data-acok>' + esc(e.ok) + '</button><button class="btn" type="button" data-acno>Cancel</button></div>' : '<p class="muted">' + esc(e.state === 'ok' ? e.done : e.no) + '</p>') + '</div>';
+    if (e.k === 'card') return e.state !== 'open' ? '<div class="act muted">' + esc(e.title) + ' ' + esc(e.state === 'ok' ? e.done : e.no) + '</div>'      // answered: one quiet line
+      : '<div class="aicard acc"><b>' + esc(e.title) + '</b>' + (e.text ? '<p class="muted">' + esc(e.text) + '</p>' : '') + (e.lines ? '<ul class="aclist">' + e.lines.map((t) => '<li>' + esc(t) + '</li>').join('') + '</ul>' : '') +
+        '<div class="airow"><button class="btn" type="button" data-acok>' + esc(e.ok) + '</button><button class="btn" type="button" data-acno>Cancel</button></div></div>';
     return '';
   }
   function wireEntry(c, e, el) {
+    const u = el.querySelector('[data-acundo]');
+    if (u) u.onclick = async (ev) => {
+      ev.preventDefault(); if (busy || !e.undo) return;
+      const f = e.undo; e.undo = null; u.disabled = true;
+      let t = ''; try { t = await f(); } catch (x) { console.error(x); }
+      if (t === 'Undone.') { e.t = 'Undone: ' + e.t.replace(/^Set /, ''); } else e.t += '. ' + (t || 'Not undone: this is another part of the app.');
+      paintEntry(c, e); save(c); refresh();
+    };
     if (e.k !== 'card' || e.state !== 'open') return;
     el.querySelector('[data-acok]').onclick = (ev) => {
       if (!ev.isTrusted || e.state !== 'open') return;
@@ -303,7 +336,7 @@
   function mount(el, box) {
     root = el; form = box; if (!root || !form) return;
     root.innerHTML = '<div id="acLog" class="aclog" aria-live="polite"></div>' +
-      '<div id="acFirst"><p class="acintro">Ask the assistant about this page. It reads the steps and the checks and explains them.</p><div class="acsugg" id="acSugg"></div></div>';
+      '<div id="acFirst"><p class="acintro">Ask the assistant about this page, or let it set things up with you. It asks before it replaces, downloads or saves anything.</p><div class="acsugg" id="acSugg"></div></div>';
     form.innerHTML = '<div class="acred muted" id="acRed" hidden><span></span> <button class="lnk" type="button" id="acWhy">Explain</button></div>' +
       '<div class="note" id="acHint" role="status" hidden></div>' +
       '<div class="acform"><textarea class="inp" id="acIn" rows="2" maxlength="2000" placeholder="Your question" aria-label="Your question to the assistant"></textarea><button class="btn" type="button" id="acSend">Send</button></div>' +

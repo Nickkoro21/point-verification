@@ -131,4 +131,19 @@ function counter() {
 }
 const dir = (name) => { const d = ROOT + '/tests/_shots/' + name; fs.mkdirSync(d, { recursive: true }); return d; };
 
-module.exports = { ROOT, DEMO: ROOT + '/demo', KEY, CORS, MODELS, sleep, text, think, use, sse, tif, mock, pairs, extendsBody, E, W, idle, launch, url, connect, ask, log, counter, dir };
+/* one turn with the given calls: the answers to its cards in order (true: the button of the card, false: Cancel). Gives the results, the
+   cards as { title, text, ok } and whether the turn went on. Everything is clicked like a user does */
+async function turn(p, m, uses, yes, q) {
+  const n = m.bodies.length, cards = [], a = (yes || []).slice(); m.plan.push({ blocks: uses }, { blocks: [text('Done.')] });
+  await ask(p, q || 'Please go on.', false); await sleep(80);
+  for (let i = 0; i < 2400 && !(await E(p, '!PV.aiChat.busy()')); i++) {
+    if (await p.$('#acLog [data-acok]')) { cards.push(await E(p, () => { const c = document.querySelector('#acLog .aicard.acc'); return { title: c.querySelector('b').innerText, text: Array.from(c.querySelectorAll('p')).map((x) => x.innerText).join(' '), lines: Array.from(c.querySelectorAll('li')).map((x) => x.innerText), ok: c.querySelector('[data-acok]').innerText }; })); const y = a.shift(); await p.click(y ? '#acLog [data-acok]' : '#acLog [data-acno]'); await sleep(60); }
+    await sleep(40);
+  }
+  await idle(p); await sleep(60);
+  const went = m.bodies.length === n + 2; if (!went) m.plan.length = 0;
+  const res = went ? m.bodies[n + 1].messages.slice(-1)[0].content.map((x) => { let j = null; try { j = JSON.parse(x.content); } catch (e) { /* a plain text */ } return { err: !!x.is_error, text: typeof x.content === 'string' ? x.content : '', content: x.content, j }; }) : [];
+  return { res, cards, went, n: m.bodies.length - n };
+}
+
+module.exports = { turn, ROOT, DEMO: ROOT + '/demo', KEY, CORS, MODELS, sleep, text, think, use, sse, tif, mock, pairs, extendsBody, E, W, idle, launch, url, connect, ask, log, counter, dir };

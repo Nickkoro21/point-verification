@@ -20,7 +20,8 @@ const C = T.counter(), check = C.check;
       const shown = (e) => e.type === 'file' || e.getClientRects().length > 0;
       const ctl = [...document.querySelectorAll('main .screen.on :is(button, input, select, textarea, a[href], [role="button"], [contenteditable="true"])')].filter(shown);
       const bad = ctl.filter((e) => !known.has(e) && !known.has(e.control) && !e.closest(not)).map((e) => e.tagName.toLowerCase() + (e.id ? '#' + e.id : '') + [...e.attributes].filter((a) => /^(data-|name|class|type)/.test(a.name)).map((a) => '[' + a.name + '=' + a.value.slice(0, 30) + ']').join('') + ' "' + (e.textContent || '').trim().slice(0, 30) + '"');
-      const both = found.filter((f) => f.els.some((e) => e.closest(not))).map((f) => f.id);
+      const both = found.filter((f) => f.id !== 'project.file' && f.els.some((e) => e.closest(not)))      /* that one stands inside a card of the start page */
+       .map((f) => f.id);
       return { pl, ids: [...new Set(found.map((f) => f.entry.id))], bad, both, n: ctl.length, st: !!(PV.assist.state('project') || PV.assist.state('blind')) };
     });
     r.ids.forEach((i) => { seen[i] = 1; }); r.bad.forEach((b) => { (unknown[b] = unknown[b] || []).push(what); }); if (r.both.length) off.push(what + ': ' + r.both.join(', '));
@@ -73,7 +74,7 @@ const C = T.counter(), check = C.check;
   check(!noWhen.length, (t.all.length - never.length) + ' of ' + t.all.length + ' entries were on screen; the others say when they are' + (noWhen.length ? '. WITHOUT: ' + noWhen.map((e) => e.id).join(', ') : ''));
   console.log('   --   never on screen here: ' + never.map((e) => e.id + ' (' + e.when + ')').join(', '));
   const ids = t.all.map((e) => e.pg + ':' + e.id), dup = ids.filter((x, i) => ids.indexOf(x) !== i);
-  const odd = t.all.filter((e) => !(e.label && /^((sample|label|compare)\/[1-6]|label\/export)$/.test(e.step) && e.step.startsWith(e.pg) && /^(field|press|file)$/.test(e.kind) && /^(now|ask|person|fn)$/.test(e.cls) && /^(project|blind|both)$/.test(e.see) && e.help)).map((e) => JSON.stringify(e));
+  const odd = t.all.filter((e) => !(e.label && (/^((sample|label|compare)\/[1-6]|label\/export)$/.test(e.step) && e.step.startsWith(e.pg) || (e.step === 'start' && e.pg === 'label')) && /^(field|press|file)$/.test(e.kind) && /^(now|ask|person|fn)$/.test(e.cls) && /^(project|blind|both)$/.test(e.see) && e.help)).map((e) => JSON.stringify(e));
   check(!dup.length && !odd.length, 'every entry has one id, a step, a kind, a label, who acts, who may see it, and a help text that exists' + (dup.length ? ': twice ' + dup.join(', ') : '') + (odd.length ? ': ' + odd.slice(0, 5).join(' ') : ''));
   check(t.all.filter((e) => e.cls === 'ask').every((e) => e.says === 'function'), 'every entry that asks first can say what it will do' + ': ' + t.all.filter((e) => e.cls === 'ask' && e.says !== 'function').map((e) => e.id).join(', '));
   check(!/[\u2013\u2014]/.test(t.text) && t.not.every((x) => x.length === 2 && x[1]), 'no dash is used as a pause in the texts for the model, and every control left out has its reason');

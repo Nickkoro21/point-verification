@@ -349,7 +349,7 @@
 
   /* ---------------- the files the folder offers ---------------- */
   const X = (s) => new RegExp('\\.(' + s + ')$', 'i');
-  const POLY = { dirs: ['map'], ext: X('geojson|json|zip|gpkg'), first: /(^|_)aoi(_\d+)?\./i }, CLS = { dirs: ['project'], ext: X('json|csv|txt'), not: /(_(project|share)(_\d+)?\.json$|^points|sample)/i };
+  const POLY = { dirs: ['map'], ext: X('geojson|json|zip|gpkg'), first: /(^|_)aoi(_\d+)?\./i }, CLS = { dirs: ['project', 'sample'], ext: X('json|csv|txt'), not: /(_(project|share)(_\d+)?\.json$|^points|sample)/i };
   const PROJ = { dirs: ['project'], ext: /project(_\d+)?\.json$/i };
   /* the files that belong with a file and open with it: the record of a labels file, the full points of a sampling record
      (the first name that is there) */
@@ -472,7 +472,7 @@
   function lookAgain() { if (document.visibilityState === 'hidden') lookT = setTimeout(lookAgain, 5000); else decorate(); }
   /* a file of the folder goes to the page as a chosen file does: with its handle where the page keeps handles */
   function deliver(inp, items) {
-    if (!items.length) return;
+    if (!items.length || PV.emptyFile(items.map((x) => x.file), inp)) return;
     if (typeof inp._pvOpen === 'function') { inp._pvOpen(items); return; }
     const dt = new DataTransfer();
     items.forEach((x) => dt.items.add(x.file));
@@ -480,12 +480,13 @@
     inp.dispatchEvent(new Event('change', { bubbles: true }));
   }
   async function openOffer(id, paths) {
-    const inp = $(id), cfg = INPUTS[id]; if (!inp || !cfg || inp.disabled) return;
+    const inp = $(id), cfg = INPUTS[id]; if (!inp || !cfg || inp.disabled) return false;
     const items = [];
     try {
       for (const p of paths) { const i = p.indexOf('/'), h = await (await subdir(p.slice(0, i))).getFileHandle(p.slice(i + 1)); items.push({ file: await h.getFile(), handle: h }); }
-    } catch (e) { console.warn('work folder', e); cache.clear(); decorateSoon(); PV.toast('That file is no longer in the work folder.', 4000); return; }
+    } catch (e) { console.warn('work folder', e); cache.clear(); decorateSoon(); PV.toast('That file is no longer in the work folder.', 4000); return false; }
     deliver($(id) || inp, items);
+    return true;
   }
   /* The file window of a button opens in its subfolder, also while the folder waits for its question: a remembered handle
      is enough to name the place, and the file the user picks there comes with its own permission. */
@@ -633,5 +634,5 @@
   })();
 
   PV.workfolder = { can: () => CAN, active: () => ST.state !== 'none', state: () => ST.state, name: () => ST.name, role: () => ST.role, ready: () => ST.ready,
-    save, writeBlob, writeNew, dirFor, fits, names, fresh, make, take, giveBack, lost: () => setGone(true), unlock, forget, choose, list, readmeText, keyOf, nameIn, numbered, NAMES, DIRS, ROLES, README, INPUTS, NOFOLDER, _ST: ST, _UI: UI, _decorate: decorate };
+    save, writeBlob, writeNew, dirFor, fits, names, fresh, make, take, giveBack, lost: () => setGone(true), unlock, forget, choose, list, found, openOffer, pathsOf, readmeText, keyOf, nameIn, numbered, NAMES, DIRS, ROLES, README, INPUTS, NOFOLDER, _ST: ST, _UI: UI, _decorate: decorate };
 })();

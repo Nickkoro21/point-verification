@@ -73,10 +73,17 @@
 .act{font-size:12.5px;padding-left:10px;border-left:2px solid var(--mist)}
 details.act>summary{cursor:pointer}
 details.act .act{border:0}
+.act .lnk{font-size:inherit;margin-left:4px}
+.act ul{margin:4px 0 0;padding-left:18px}
+.cdesc{font-size:12.5px;margin-top:2px}
+.aclist{margin:6px 0 0;padding:0;list-style:none;max-height:220px;overflow:auto;font-size:13px;color:var(--ink)}
+.aclist li{padding:3px 0;border-top:1px solid var(--mist);overflow-wrap:anywhere}
+.acc p{overflow-wrap:anywhere}
+/* the control the assistant changed or points at */
+.acring{outline:3px solid var(--aegean)!important;outline-offset:3px;border-radius:var(--r)}
 .acn{font-size:12.5px}
 .acintro{margin:0 0 8px;color:var(--ink)}
 .acc{margin:0}
-.acc.shut{border-left-color:var(--mist)}
 .acc p{margin:4px 0 0}
 .acsugg{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 8px}
 .acsugg[hidden]{display:none}

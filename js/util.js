@@ -214,6 +214,30 @@
     }
   };
 
+  /* A file just copied in Windows can have a size of 0 for the browser until something has opened it: choosing it again
+     reads it. Every file button of the pages is served here: a file that is chosen or dropped is seen before the page sees
+     it, and an empty one goes no further. PV.emptyFile(files, inp) is for the ways that end in no such event (the file
+     window of the browser, js/session.js and js/app.js, and the work folder): true when a file is empty and the user was told.
+     The line stands under the file button; on the cards of the start page it is a short message. */
+  PV.EMPTY = 'The browser sees this file as empty. Choose it again.';
+  PV.emptyFile = function (files, inp) {
+    document.querySelectorAll('[data-emptyfile]').forEach((e) => e.remove());
+    const l = Array.from(files || []); if (!l.some((f) => f && f.size === 0)) return false;
+    const lab = inp && (inp.closest('label') || (inp.id && document.querySelector('label[for="' + inp.id + '"]')));
+    const at = inp && (inp.closest('.drop') || (lab && !lab.matches('.path') && (lab.closest('.row, p, .or') || lab)));
+    if (inp) inp.value = '';
+    if (at && at.getClientRects().length) at.insertAdjacentHTML('afterend', '<div class="err" role="alert" data-emptyfile>' + PV.EMPTY + '</div>'); else PV.toast(PV.EMPTY, 6000);
+    return true;
+  };
+  if (typeof window !== 'undefined' && window.addEventListener) {
+    window.addEventListener('change', (e) => { const t = e.target; if (t && t.type === 'file' && !t.webkitdirectory && PV.emptyFile(t.files, t)) e.stopImmediatePropagation(); }, true);
+    window.addEventListener('drop', (e) => {
+      const z = e.target && e.target.closest && e.target.closest('.drop'), d = e.dataTransfer; if (!z || !d) return;
+      if (Array.from(d.items || []).some((i) => { const x = i.webkitGetAsEntry && i.webkitGetAsEntry(); return x && x.isDirectory; })) return;      // a folder has no size either: the page says what it needs
+      if (PV.emptyFile(d.files, z.querySelector('input[type="file"]'))) { e.preventDefault(); e.stopImmediatePropagation(); z.classList.remove('over'); }
+    }, true);
+  }
+
   PV.readFileText = (file) => file.text();
   PV.readFileBuf = (file) => file.arrayBuffer();
 

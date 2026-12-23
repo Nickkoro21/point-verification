@@ -11,8 +11,12 @@
        see     which conversation may see it: project, blind or both
        info    the id of its help text in js/help.js, if it has one
        when    a control that is on screen only sometimes: when
-       says    (value) => what a card or a line of the conversation says
+       says    (value) => what a card says: its title, and after the first ". " or as a list the line under it
        value   (element) => its value, where the element itself does not say it (a file field)
+       auto    of a field that the page fills by itself until a number is typed: the button that goes back to that
+       point   of a control for the user alone: shows it in another way than a ring around it
+       link    () => the address the card must show in full
+     The way a class was found may say why it asks (cls.why): what is cleared or replaced.
    A control that is not in a table does not exist for the assistant. NOT_FOR lists the others, with the reason.
 
    Blindness. While points are labelled or disagreements are resolved the assistant must not know the map class of a point,
@@ -30,9 +34,11 @@
   const by = (a) => (k) => '[' + a + '="' + CSS.escape(k) + '"]';
   const nameOf = (get) => () => { const x = get(); return x ? x.name : ''; };
   /* a change that clears something the user already made asks first */
-  const drawn = () => (smp().draw.state === 'done' ? 'ask' : 'now');
-  const labelled = () => (Object.keys(lab().labels || {}).length ? 'ask' : 'now');
-  const filled = (get) => () => (get() ? 'ask' : 'now');
+  const saves = (t) => () => (/^(Download|Print|Save)/.test(t) ? t : 'Save: ' + t);
+  const why = (fn, text) => Object.assign(fn, { why: text });
+  const drawn = why(() => (smp().draw.state === 'done' ? 'ask' : 'now'), () => 'The sample that is drawn is cleared.');
+  const labelled = why(() => (Object.keys(lab().labels || {}).length ? 'ask' : 'now'), () => 'Points are labelled already.');
+  const filled = (get) => why(() => (get() ? 'ask' : 'now'), () => { const x = get(); return x && x.name ? 'It takes the place of "' + x.name + '".' : 'It takes the place of the one that is open.'; });
   const set = (what) => (v) => 'Set ' + what + ' to ' + v;
   const tick = (what) => (v) => (v === 'on' ? 'Tick ' : 'Untick ') + '"' + what + '"';
 
@@ -51,7 +57,7 @@
     field('map.ready.area', 'sample/1', 'input[name="lcArea"]', 'Area of the ready map', { when: 'the ready maps are open' }),
     file('map.ready.areafile', 'sample/1', '#lcFile', 'Area from a file', { when: 'the ready maps are open and the area is a file', value: () => '' }),
     press('map.ready.draw', 'sample/1', '#lcDraw', 'Draw the area', { cls: 'person', when: 'the ready maps are open and the area is drawn' }),
-    press('map.ready.get', 'sample/1', '#lcGet', 'Get the map', { cls: 'ask', when: 'the ready maps are open', says: () => 'Download this map for your area' }),
+    press('map.ready.get', 'sample/1', '#lcGet', 'Get the map', { cls: 'ask', when: 'the ready maps are open', says: () => 'Download this map for your area' + (smp().map ? '. It takes the place of the map that is open' : '') }),
     press('map.ready.close', 'sample/1', '#lcClose', 'Close the ready maps', { when: 'the ready maps are open' }),
     file('area.file', 'sample/2', '#afile', 'Area of interest', { cls: filled(() => smp().aoi), value: nameOf(() => smp().aoi), when: 'no polygons are being drawn', says: (v) => 'Use the area of interest ' + v }),
     press('area.remove', 'sample/2', '#arem', 'Remove the area of interest', { cls: 'ask', when: 'an area of interest is open', says: () => 'Remove the area of interest' }),
@@ -67,11 +73,11 @@
     file('class.file', 'sample/3', '#clfile', 'Names from a class list', { cls: drawn, when: 'the class areas are measured', value: () => (smp().classList ? smp().classList.file : ''), says: (v) => 'Take the class names from ' + v }),
     field('design.type', 'sample/4', 'input[name="dtype"]', 'Design', { cls: drawn, when: 'the class areas are measured', says: set('the design') }),
     field('design.alloc', 'sample/4', '#alloc', 'Allocation', { cls: drawn, info: 'design.alloc', when: 'the design is stratified', says: set('the allocation') }),
-    field('design.minper', 'sample/4', '#mper', 'At least this many points per class', { cls: drawn, info: 'design.minper', when: 'the allocation is Compromise', says: set('the smallest number of points per class') }),
+    field('design.minper', 'sample/4', '#mper', 'At least this many points per class', { cls: drawn, auto: 'design.minper.auto', info: 'design.minper', when: 'the allocation is Compromise', says: set('the smallest number of points per class') }),
     press('design.minper.auto', 'sample/4', '#mauto', 'At least: use the default', { cls: drawn, when: 'the number was typed' }),
     field('design.se.choice', 'sample/4', '#tseSel', 'Target standard error (list)', { cls: drawn, info: 'design.se', when: 'the class areas are measured', says: set('the target standard error') }),
     field('design.se', 'sample/4', '#tse', 'Target standard error (own value)', { cls: drawn, info: 'design.se', when: 'the class areas are measured', says: set('the target standard error') }),
-    field('design.n', 'sample/4', '#ntot', 'Number of points n', { cls: drawn, info: 'design.n', when: 'the class areas are measured', says: set('the number of points') }),
+    field('design.n', 'sample/4', '#ntot', 'Number of points n', { cls: drawn, auto: 'design.n.auto', info: 'design.n', when: 'the class areas are measured', says: set('the number of points') }),
     press('design.n.auto', 'sample/4', '#nauto', 'Number of points: use the formula', { cls: drawn, when: 'the number was typed' }),
     field('design.expected', 'sample/4', by('data-u'), 'Expected accuracy of a class', { keys: attrs('data-u'), cls: drawn, info: 'design.u', when: 'the class areas are measured', says: set('the expected accuracy') }),
     field('design.custom', 'sample/4', by('data-cn'), 'Points in a class', { keys: attrs('data-cn'), cls: drawn, when: 'the allocation is Custom', says: set('the points of the class') }),
@@ -86,19 +92,20 @@
     press('limit.fix.scale', 'sample/5', '#fscale', 'Take a smaller sample', { cls: drawn, when: 'some points may not fit' }),
     field('draw.seed', 'sample/6', '#seed', 'Seed', { cls: drawn, when: 'the design is ready', says: set('the seed') }),
     press('draw.newseed', 'sample/6', '#newseed', 'New seed', { cls: drawn, when: 'the design is ready' }),
-    press('draw.run', 'sample/6', '#draw', 'Draw the points', { cls: 'ask', when: 'the design is ready', says: () => 'Draw the points' + (smp().draw.state === 'done' ? '. This replaces the sample drawn earlier' : '') }),
+    press('draw.run', 'sample/6', '#draw', 'Draw the points', { cls: 'ask', when: 'the design is ready', says: () => { const P = PV._smp.plan(); return 'Draw ' + (P && P.n > 0 ? P.n + ' points in ' + P.C.length + (P.C.length === 1 ? ' class' : ' classes') : 'the points') + ' with seed ' + smp().seed + (smp().draw.state === 'done' ? '. This replaces the sample drawn earlier' : ''); } }),
     press('draw.fix.fewer', 'sample/6', '#sfew', 'Take fewer points there', { cls: 'ask', when: 'some points did not fit', says: () => 'Take fewer points where they did not fit' }),
     press('draw.fix.closer', 'sample/6', '#sdist', 'Use a smaller distance', { cls: 'ask', when: 'some points did not fit', says: () => 'Draw again with a smaller distance' }),
     press('draw.fix.scale', 'sample/6', '#sscale', 'Draw a smaller sample', { cls: 'ask', when: 'some points did not fit', says: () => 'Draw a smaller sample' }),
     ...[['all', 'dall', 'Download all'], ['points', 'dint', 'Points for interpreters'], ['full', 'dcsv', 'Full points (CSV)'], ['geo', 'dgj', 'Full points (GeoJSON)'], ['record', 'djson', 'Sampling record'], ['print', 'dprint', 'Print the sampling plan']]
-      .map(([k, id, t]) => press('export.' + k, 'sample/6', '#' + id, t, { cls: 'ask', when: 'the points are drawn', says: () => t }))
+      .map(([k, id, t]) => press('export.' + k, 'sample/6', '#' + id, t, { cls: 'ask', when: 'the points are drawn', says: saves(t) }))
   ];
 
   /* ---------------- Label points ---------------- */
   const LABEL = [
+    file('project.file', 'start', '#projFile', 'Project file you were given', { cls: 'ask', value: () => '', says: (v) => ['Open the project ' + v, 'With a project of somebody else you go on as an interpreter.'] }),
     file('raster.file', 'label/1', '#rfile', 'Raster', { see: 'both', cls: filled(() => lab().R), value: nameOf(() => lab().R), says: (v) => 'Open the raster ' + v }),
-    field('raster.url', 'label/1', '#rurl', 'Address of a Cloud-Optimised GeoTIFF', { cls: 'ask', says: (v) => 'Open the address ' + v }),
-    press('raster.url.open', 'label/1', '#rurlgo', 'Open the address', { cls: 'ask', says: () => 'Open the address in the field' }),
+    field('raster.url', 'label/1', '#rurl', 'Address of a Cloud-Optimised GeoTIFF', { says: set('the address') }),
+    press('raster.url.open', 'label/1', '#rurlgo', 'Open the address', { cls: 'ask', says: () => 'Open this address', link: () => document.getElementById('rurl').value.trim() }),
     ...crs('raster.crs', 'label/1', 'r', 'Coordinate system of the raster'),
     press('image.search', 'label/1', '#stacOpen', 'Find free satellite imagery', { when: 'the setup is made by the coordinator' }),
     ...[['area', 'input[name="stacArea"]', 'Area of the search'], ['source', '#stacSrc', 'Image source'], ['from', '#stacFrom', 'From date'], ['to', '#stacTo', 'To date'], ['cloud', '#stacCloud', 'Clouds at most'], ['sort', '#stacSort', 'Sort the images']]
@@ -154,9 +161,10 @@
     press('session.project', 'label/6', '#psave', 'Save the project file', { cls: 'ask', when: 'the setup is made by the coordinator', says: () => 'Save the project file' }),
     press('session.share', 'label/6', '#pshare', 'Share', { when: 'the setup is made by the coordinator' }),
     press('session.share.link', 'label/6', '#shLink', 'Make the link', { cls: 'ask', when: 'Share is open', says: () => 'Make a link that holds the project' }),
+    press('ai.label', 'label/6', '[data-ai-open]', 'Label with AI', { see: 'both', cls: 'person', point: () => { PV.aiUi.openLab(); return 'The part "Label with AI" is open in this panel. It shows what a run costs and has its own Start button, which the user presses.'; } }),
     press('session.start', 'label/6', '#startBtn', 'Start labelling', { see: 'both', cls: 'ask', says: () => 'Start labelling' }),
     ...[['all', 'dlall', 'Download all'], ['csv', 'dlcsv', 'Labels (CSV)'], ['json', 'dljson', 'Project record (JSON)']]
-      .map(([k, id, t]) => press('done.' + k, 'label/export', '#' + id, t, { see: 'blind', cls: 'ask', says: () => t }))
+      .map(([k, id, t]) => press('done.' + k, 'label/export', '#' + id, t, { see: 'blind', cls: 'ask', says: saves(t) }))
   ];
 
   /* ---------------- Compare and report ---------------- */
@@ -167,7 +175,7 @@
     ...crs('map.crs', 'compare/1', 'm1', 'Coordinate system of the map'),
     press('map.ready.load', 'compare/1', '#lcLoadGo', 'Load the map of the sampling record', { cls: 'ask', when: 'the sampling record used a ready map', says: () => 'Download the map of the sampling record' }),
     file('labels.add', 'compare/2', '#lfile', 'Labels and records', { value: () => cmp().labels.map((L) => L.name).join(', '), says: (v) => 'Open ' + v }),
-    press('labels.remove', 'compare/2', by('data-rm'), 'Remove an interpreter', { keys: attrs('data-rm'), cls: 'ask', when: 'labels are open', says: () => 'Remove the labels of this interpreter' }),
+    press('labels.remove', 'compare/2', by('data-rm'), 'Remove an interpreter', { keys: attrs('data-rm'), cls: 'ask', when: 'labels are open', says: (k) => 'Remove the labels of ' + PV.assist.clean((cmp().labels[+k] || {}).interp || 'this interpreter', 40) }),
     press('sampling.remove', 'compare/2', by('data-rmsamp'), 'Remove the sampling record or its points', { keys: attrs('data-rmsamp'), cls: 'ask', when: 'a sampling record is open', says: () => 'Remove the sampling file' }),
     field('labels.swap', 'compare/2', '#pswap', 'Swap x and y', { cls: 'ask', when: 'labels are open', says: tick('Swap x and y') }),
     ...crs('labels.crs', 'compare/2', 'p2', 'Coordinate system of the points'),
@@ -183,7 +191,7 @@
     field('design.area', 'compare/5', by('data-area'), 'Area of a map class', { keys: attrs('data-area'), when: 'the areas are typed', says: set('the area') }),
     field('report.accept', 'compare/6', '#wack', 'Accept the warnings', { cls: 'person', when: 'the report has warnings' }),
     ...[['all', 'rall', 'Download all'], ['print', 'rprint', 'Print or save as PDF'], ['html', 'rhtml', 'Report (HTML)'], ['tables', 'rcsv', 'Tables (CSV)'], ['disagreements', 'rdis', 'Disagreements (CSV)']]
-      .map(([k, id, t]) => press('report.' + k, 'compare/6', '#' + id, t, { cls: 'ask', when: 'the report is built', says: () => t }))
+      .map(([k, id, t]) => press('report.' + k, 'compare/6', '#' + id, t, { cls: 'ask', when: 'the report is built', says: saves(t) }))
   ];
 
   /* Controls inside <main> that the assistant does not get, and why. A new control belongs either here or in a table. */
@@ -196,9 +204,9 @@
     ['#lcls, #lconf, #lnote, #lprev, #lnext, #cfy, #cfn, .zb, #zreset, [data-col].vsel, [data-l], [data-c], #s-label select', 'labelling a point: the person alone'],
     ['#s-resolve', 'deciding a disagreement: the person alone'],
     ['#s-join', 'joining a shared project: the person follows the page'],
-    ['[data-ai-open], #jKey', 'the AI panel and the key'],
+    ['#jKey', 'the key'],
     ['#wfStart, .wfoffer, [data-wf-open], [data-wf-all], [data-wf-older], [data-wf-setup], [data-wf-pick], [data-wf-back], [data-wf-yes], [data-wf-tree], [data-wf-change], [data-wf-stop], [data-wf-connect], [name="wfRole"]', 'the work folder: choosing it needs the window of the browser'],
-    ['#projFile, #coordProj, #shareFolder, #shareDirIn, .sharecard, #shAgain', 'opening a project changes the role: the person alone'],
+    ['#coordProj, #shareFolder, #shareDirIn, .sharecard, #shAgain', 'opening a project changes the role: the person alone'],
     ['#resume, [data-resume], [data-del], [data-sess-go], [data-sess-del], #sessDelAll, #sessOpen, #sessRetry, #sessStop, #sessGo, #delAll, #rsmOpen, #rsmInterp, [data-yes], [data-no]', 'saved work of this browser: continuing or deleting it is for the person'],
     ['#sharePanel', 'the parts of a shared project: the person chooses what to send'],
     ['[data-pv-ovr], [data-pv-ovrstop], [data-pv-save], [id^="tw"], .tiffsave', 'writing a copy of a large file: it needs the window of the browser'],
@@ -219,7 +227,7 @@
     o.area_of_interest = S.aoi ? { name: S.aoi.drawn ? 'drawn on the map' : S.aoi.name, polygons: S.aoi.nPolys } : 'none';
     if (S.classes.length) o.classes = S.classes.slice(0, MAX_ROWS).map((c) => {
       const i = P ? P.C.indexOf(c) : -1;
-      return { code: c.code, name: c.name, in_sample: c.include, share_percent: i >= 0 ? pc(P.W[i]) : undefined, expected_accuracy: i >= 0 ? c.U : undefined, planned_points: i >= 0 && P.nh ? P.nh[i] : undefined };
+      return { code: c.code, name: c.name, description: c.guide || undefined, in_sample: c.include, share_percent: i >= 0 ? r(100 * P.W[i], 2) : undefined, expected_accuracy: i >= 0 ? c.U : undefined, planned_points: i >= 0 && P.nh ? P.nh[i] : undefined };
     });
     if (S.classes.length > MAX_ROWS) o.classes_not_listed = S.classes.length - MAX_ROWS;
     if (P) {
@@ -237,6 +245,7 @@
     o.points = S.P ? { name: S.P.name, count: S.built ? S.built.pts.length : null, coordinate_system: sys(S.pointsCrs), on_valid_pixels: K.state === 'done' ? K.inside.length : 'not checked yet', left_out: K.state === 'done' ? K.out.length + K.nodata.length : undefined, spare_points: sp ? S.built.pts.filter((p) => PV.points.isSpare(p.attrs[sp])).length : undefined } : null;
     o.classes = S.classes.slice(0, MAX_ROWS).map((c) => ({ name: c.name, key: c.key, description: c.guide || undefined }));
     o.unclear_offered = S.unclear;
+    const found = PV.stacpanel && PV.stacpanel.results(12); if (found) o.images_found = found;
     o.views = S.views.map(viewName); o.zoom_levels = S.mags.map((m) => PV.magLabel(m)); o.stretch_percent = [S.lo, S.hi];
     o.seed = S.seed; o.interpreter_id = S.interp || 'not typed yet';
     if (PV.aiInterp) { const st = PV.aiInterp.state(), c = PV.aiInterp.counts(); if (st.phase !== 'idle' || c.allDone) o.ai_labelling = { phase: st.phase, labelled: c.allDone || 0, points: c.all || 0, spent_usd: r(st.cost || 0) }; }
@@ -287,7 +296,8 @@
     page: 'text', place: 'text', step: 'text', role: 'text', steps: ['text'], note: 'text',
     lines: [{ state: 'text', title: 'text', detail: 'long' }], lines_not_shown: 'number',
     data: { classes: [{ name: 'text', description: 'long' }], unclear_offered: 'flag', views: ['text'], zoom_levels: 'number', points: 'number', labelled: 'number', left: 'number', unclear: 'number', raster_open: 'flag', points_open: 'flag', extra_columns: 'number', points_left_to_decide: 'number' },
-    controls: [{ id: 'text', label: 'text', filled: 'flag', for_the_user: 'flag' }]
+    controls: [{ id: 'text', label: 'text', type: 'text', filled: 'flag', for_the_user: 'flag' }],
+    results: [{ id: 'text', result: 'text' }], checks_changed: [{ state: 'text', title: 'text' }], files: [{ name: 'text', size: 'text', date: 'text', opens_with: 'text' }]
   };
   /* The lines of the Checks column that the labelling conversation may be told. t: the whole title must fit; d: the detail is
      a fixed text of the app and may go too; say: this is told in place of a title that holds something of the files. */
@@ -303,10 +313,21 @@
     line('\\d+ spare points? in the file'), line('No point can be replaced', D), line('No point left to label', D),
     line('Add at least two classes'), line('Class names must be unique and not empty'), line('Each class needs its own key \\(not L, M, H or Z\\)'), line('\\d+ classes( \\+ Unclear)?, keys unique'),
     line('\\d+ of at most \\d+ views'), line('Esri World Imagery next to your image', D), line('Computing the stretch'), line('Stretch \\d+(\\.\\d+)? to \\d+(\\.\\d+)? % for the whole image'), line('Stretch failed'), line('Stretch not computed yet', D),
+    /* the water mask (js/water.js): that there is one and why labelling waits, never how much of the image is water */
+    line('Water is black in .*', { say: 'Water is black in the vegetation views' }), line('Not the water mask of the project'), line('The water mask of the project is missing'), line('Water mask not read'), line('No water mask in this file'),
     line('Index views now come from reflectance'), line('Index views differ from the project', D),
     line('Interpreter id missing', D), line('Interpreter id ".*"', { d: true, say: 'Interpreter id typed' }),
     line('The loaded labels are of ".*"', { say: 'The loaded labels belong to another interpreter id' }), line('\\d+ labels to add from .*', { say: 'Labels to add are loaded' })
   ];
+
+  /* ---------------- the page is at work ---------------- */
+  /* an action of the assistant is over when none of these is true any more (js/assist_act.js) */
+  const panel = (U) => !!U && (U.busy || (U.load && U.load.busy) || (U.c && U.c.busy));
+  const BUSY = {
+    sample: () => { const S = smp(); return S.mapBusy || S.aoiBusy || S.areaState === 'running' || S.draw.state === 'running' || panel(PV.lcpanel && PV.lcpanel._U); },
+    label: () => { const S = lab(); return PV._ai.reading() || S.check.state === 'running' || S.stretchState === 'running' || panel(PV.stacState) || panel(PV.elevation && PV.elevation._U); },
+    compare: () => { const S = cmp(); return S.mapBusy || S.sample.state === 'running' || S.areasState === 'running' || panel(PV.lcpanel && PV.lcpanel._U) || !!document.querySelector('main .screen.on #rwait:not(.warn)'); }
+  };
 
   /* ---------------- the places that have no step guide ---------------- */
   const PLACES = {
@@ -318,5 +339,5 @@
   };
 
   const TABLE = { sample: SAMPLE, label: LABEL, compare: COMPARE };
-  PV.assistPages = { TABLE, NOT_FOR, BLIND, BLIND_LINES, PLACES, data: { sample: sampleData, label: labelData, compare: compareData }, blindData };
+  PV.assistPages = { BUSY, TABLE, NOT_FOR, BLIND, BLIND_LINES, PLACES, data: { sample: sampleData, label: labelData, compare: compareData }, blindData };
 })();

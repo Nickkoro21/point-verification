@@ -53,6 +53,12 @@
       'One folder on your computer for one assessment. The page makes its subfolders, offers the files it finds in them where a step asks for one, and saves every result in its place.',
       'A file that is already there is never changed: a result made again with other contents is saved beside it with a number (sample_2.csv).',
       'The browser asks once in a visit to let the page read and save there (Edge and Chrome; other browsers save to your downloads). Nothing is uploaded, and without a work folder everything works as before.'] },
+    /* the assistant of the AI panel (js/ai_chat.js) */
+    assistant: { title: 'The assistant', where: [], lines: [
+      'It explains the page, and it can work on it: fill fields, press buttons, write a class list, open files of your work folder and go to another step. Filled fields have Undo.',
+      'It asks with a card before it clears, replaces, downloads or saves something, sends a picture or opens another page. Nothing happens until you press the button on the card.',
+      'It cannot label a point, confirm the class mapping, accept warnings, start an AI labelling run or delete files. It shows you where those buttons are.',
+      'While you label, it is a separate conversation that knows nothing about the map or the sampling plan.'] },
     /* Share (js/share.js): step 6 of the labelling project */
     share: { title: 'Share this project', where: [['label', 0], ['label', 5]], lines: [
       'With a satellite image found in the app, or an image at a public address, you send one link that holds everything. The interpreter\'s page reads the image again and checks its pixels (at an address, a sample).',

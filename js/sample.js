@@ -579,13 +579,13 @@
         code, name: o ? o.name : t ? t.name : wc ? wc[0] : code, nameSrc: o ? o.nameSrc : t ? 'source' : wc ? 'preset' : '',
         colour: o ? o.colour : fileCol || (wc ? wc[1] : COLOURS[i % COLOURS.length]),
         area: S.areas.byCode[code], pixels: S.areas.pixels[code] != null ? S.areas.pixels[code] : null, shareAll: total > 0 ? S.areas.byCode[code] / total : 0,
-        include: o ? o.include : t ? t.include !== false : true, auto: !o && t ? t.include === false : o ? o.auto : false, U: o ? o.U : DEFAULT_U
+        include: o ? o.include : t ? t.include !== false : true, auto: !o && t ? t.include === false : o ? o.auto : false, U: o ? o.U : DEFAULT_U, guide: o ? o.guide : undefined
       };
     });
     S.classes.forEach((c) => { seen[c.code] = c; });
   }
   /* class names from a class list file, in the formats of the labelling page (JSON, or CSV with one class per line),
-     plus an optional code column that ties each name to a map code */
+     plus an optional code column that ties each name to a map code. guide: the description of a class, if the list has one */
   function readClassList(text, fname) {
     let list = [];
     const str = (v) => (v == null ? '' : String(v).trim());
@@ -594,17 +594,17 @@
       try { j = JSON.parse(text); } catch (e) { throw new Error('This JSON file cannot be read (' + e.message + ').'); }
       if (j && !Array.isArray(j)) j = j.classes;
       if (!Array.isArray(j)) throw new Error('This JSON file has no list of classes. Use {"classes": [{"code": 1, "name": "Tree"}, ...]}.');
-      list = j.map((c) => (typeof c === 'string' ? { name: c } : c && typeof c === 'object' ? { name: c.name || c.label || c.class, code: c.code != null ? c.code : c.value, key: c.key } : {}));
+      list = j.map((c) => (typeof c === 'string' ? { name: c } : c && typeof c === 'object' ? { name: c.name || c.label || c.class, code: c.code != null ? c.code : c.value, key: c.key, guide: c.description || c.guide } : {}));
     } else {
       const rows = Papa.parse(text.trim(), { skipEmptyLines: true }).data.map((r) => r.map(str));
       const head = (rows[0] || []).map((h) => h.toLowerCase());
       if (head.some((h) => /^(name|class|label|code|value|key)$/.test(h))) {
-        const ix = (re) => head.findIndex((h) => re.test(h)), ni = ix(/^(name|class|label)$/), ci = ix(/^(code|value)$/), ki = ix(/^key$/);
+        const ix = (re) => head.findIndex((h) => re.test(h)), ni = ix(/^(name|class|label)$/), ci = ix(/^(code|value)$/), ki = ix(/^key$/), gi = ix(/^(description|guide)$/);
         if (ni < 0) throw new Error('This CSV has no name column. Use the columns code,name.');
-        list = rows.slice(1).map((r) => ({ name: r[ni], code: ci >= 0 ? r[ci] : null, key: ki >= 0 ? r[ki] : null }));
+        list = rows.slice(1).map((r) => ({ name: r[ni], code: ci >= 0 ? r[ci] : null, key: ki >= 0 ? r[ki] : null, guide: gi >= 0 ? r[gi] : null }));
       } else list = rows.map((r) => (/^-?\d+$/.test(r[0]) && r[1] && !/^-?\d+$/.test(r[1]) ? { code: r[0], name: r[1] } : { name: r[0], key: r[1] }));
     }
-    list = list.map((c) => ({ name: str(c.name), code: str(c.code) || null, key: str(c.key) || null })).filter((c) => c.name);
+    list = list.map((c) => ({ name: str(c.name), code: str(c.code) || null, key: str(c.key) || null, guide: str(c.guide) })).filter((c) => c.name);
     if (!list.length) throw new Error('No class names were found in this file.');
     return list;
   }
@@ -617,7 +617,7 @@
     else if (list.length === S.classes.length) { how = 'order'; pairs = S.classes.map((cl, i) => [cl, list[i], cl.code]); }
     else throw new Error('The ' + plural(list.length, 'name') + ' in ' + fname + ' cannot be matched to the ' + plural(S.classes.length, 'code') + ' of the map. Add a code column to the file (code,name).');
     const used = pairs.filter((p) => p[0]);
-    used.forEach(([cl, c]) => { cl.name = c.name; cl.nameSrc = 'list'; });
+    used.forEach(([cl, c]) => { cl.name = c.name; cl.nameSrc = 'list'; if (c.guide) cl.guide = c.guide; else delete cl.guide; });
     S.classList = { file: fname, how, n: used.length, unknown: pairs.filter((p) => !p[0]).map((p) => p[2]), missing: S.classes.filter((cl) => !used.some((p) => p[0] === cl)).map((cl) => cl.code), err: '' };
     invalidateDraw();
   }
@@ -841,7 +841,7 @@
         n_spare_planned: D.sp.total,
         n_planned_total: P.n, n_formula: P.size.n, min_per_class: P.strat ? P.minPer : null, expected_se_oa: Number.isFinite(P.seExp) ? P.seExp : null, spacing_m: P.spacing },
       area_source: S.areas.source,
-      strata: P.C.map((c, i) => ({ code: c.code, name: c.name, area_m2: c.area, share: P.W[i], expected_ua: c.U, n_planned: P.strat ? P.nh[i] : null, n_drawn: D.perClass[i].main, n_spare_planned: P.strat ? D.sp.per[i] : null, n_backup: D.perClass[i].spare })),
+      strata: P.C.map((c, i) => ({ code: c.code, name: c.name, description: c.guide || undefined, area_m2: c.area, share: P.W[i], expected_ua: c.U, n_planned: P.strat ? P.nh[i] : null, n_drawn: D.perClass[i].main, n_spare_planned: P.strat ? D.sp.per[i] : null, n_backup: D.perClass[i].spare })),
       excluded: S.classes.filter((c) => !c.include).map((c) => ({ code: c.code, name: c.name, area_m2: c.area })),
       points_file: { name: csvName, sha256: await PV.sha256(enc.encode(csv)), rows: D.pts.length },
       points_geojson: { name: gjName, sha256: await PV.sha256(enc.encode(geojson)), rows: D.pts.length },
@@ -1269,7 +1269,7 @@
       aoi: !A ? null : A.drawn ? { kind: 'drawn' } : { kind: 'file', name: A.name, size: A.size, sha256: A.sha256, crs: userCrs(A.crs), fromReadyMap: !!A.fromReadyMap },
       drawn: { open: D.open, dirty: D.dirty, src: D.src, polys: D.polys.map((p) => ({ name: p.name, note: p.note, ring: p.ring })) },
       skipped: PV.guide.skipped(GPAGE),
-      seen: Object.keys(seen).reduce((o, k) => { const c = seen[k]; o[k] = { name: c.name, nameSrc: c.nameSrc, colour: c.colour, include: c.include, auto: c.auto, U: c.U }; return o; }, {}),
+      seen: Object.keys(seen).reduce((o, k) => { const c = seen[k]; o[k] = { name: c.name, nameSrc: c.nameSrc, colour: c.colour, include: c.include, auto: c.auto, U: c.U, guide: c.guide }; return o; }, {}),
       preset: S.preset, classList: S.classList, design: S.design, cons: S.cons, seed: S.seed, carry: S.carry,
       draw: dr.state === 'done' && S.out ? { seed: dr.seed, created: dr.created, choice: dr.choice, n: dr.pts.length, sha256: S.out.rec.points_file.sha256, saved: filesSaved() } : null,
       lc: { src: U.src, areaMode: U.areaMode, box: U.box }
@@ -1630,7 +1630,7 @@
       const inc = included(), tot = inc.reduce((a, c) => a + c.area, 0), canPreset = !S.map.source && S.classes.every((c) => MC.WORLDCOVER[c.code]) && S.classes.some((c) => c.nameSrc !== 'preset');
       h += '<table class="kv" id="ctab"><thead><tr><th>In the sample</th><th>Code</th><th>Name</th><th>Colour</th><th class="r">Area (ha)</th><th class="r">Share</th></tr></thead><tbody>' +
         S.classes.map((c, i) => '<tr' + (c.include ? '' : ' class="nop"') + '><td><input type="checkbox" data-inc="' + i + '"' + (c.include ? ' checked' : '') + ' aria-label="Include ' + esc(c.name) + '"></td><td class="num">' + esc(c.code) + '</td>' +
-          '<td><input class="inp" data-name="' + i + '" value="' + esc(c.name) + '" aria-label="Name of class ' + esc(c.code) + '">' + (c.nameSrc === 'preset' ? ' <span class="src assumed">preset</span>' : c.nameSrc === 'source' ? ' <span class="src">from the map</span>' : '') + '</td>' +
+          '<td><input class="inp" data-name="' + i + '" value="' + esc(c.name) + '" aria-label="Name of class ' + esc(c.code) + '">' + (c.nameSrc === 'preset' ? ' <span class="src assumed">preset</span>' : c.nameSrc === 'source' ? ' <span class="src">from the map</span>' : '') + (c.guide ? '<div class="muted cdesc">' + esc(c.guide) + '</div>' : '') + '</td>' +
           '<td><input type="color" data-col="' + i + '" value="' + esc(toHex(c.colour) || '#888888') + '" aria-label="Colour of ' + esc(c.name) + '"></td>' +
           '<td class="r num">' + ha(c.area) + '</td><td class="r num">' + (c.include && tot > 0 ? pct(c.area / tot) : '<span class="muted">left out</span>') + '</td></tr>').join('') +
         '<tr><td></td><td></td><td><b>Total in the sample</b></td><td></td><td class="r num"><b>' + ha(tot) + '</b></td><td class="r num"><b>' + (inc.length ? '100.00 %' : '') + '</b></td></tr></tbody></table>' +
@@ -1898,6 +1898,6 @@
   if (PV.layout) PV.layout.mount('sample');               // the three columns, their borders and widths (js/layout.js)
   PV.guide.history();                                     // Back and Forward of the browser move between the steps
 
-  PV._smp = { S, SES, saveSession, resumeStart, leaveWhy, filesSaved, outFiles, planTitle, sparePlan, openMap, useReadyMap, openAoi, removeAoi, drawTool: () => DT, applyDrawn, saveDrawn, measure, runDraw, resolveShort, plan, feasibility, checks, blocking, exportReady, mapStatus, goStep: (i) => { S.step = i; renderStep(); },
+  PV._smp = { setClasses: (list) => { applyClassList(list, 'the assistant'); rerender(); }, S, SES, saveSession, resumeStart, leaveWhy, filesSaved, outFiles, planTitle, sparePlan, openMap, useReadyMap, openAoi, removeAoi, drawTool: () => DT, applyDrawn, saveDrawn, measure, runDraw, resolveShort, plan, feasibility, checks, blocking, exportReady, mapStatus, goStep: (i) => { S.step = i; renderStep(); },
     steps: STEPS, specs: () => GUIDE.map((g, i) => Object.assign({ status: STATUS[i] }, g)) };     // for the assistant (js/assist.js)
 })();

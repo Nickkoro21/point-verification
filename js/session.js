@@ -152,7 +152,7 @@
       try {
         const hs = await window.showOpenFilePicker({ types: opts.types, multiple: !!opts.multiple, id: opts.id });
         const got = []; for (const h of hs) got.push({ file: await h.getFile(), handle: h });
-        if (got.length) onFiles(got);
+        if (got.length && !PV.emptyFile(got.map((x) => x.file), inp)) onFiles(got);
       } catch (err) { if (!(err && err.name === 'AbortError')) { console.warn('file picker', err); pickerOff = true; inp.click(); } }
     });
     if (!zone) return;

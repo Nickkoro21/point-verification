@@ -4,7 +4,8 @@
 // that stand nowhere else: names and codes of map classes, class shares, the sampling plan, strata, point ids, coordinates, the
 // labels of another interpreter, accuracy values. Every body that is sent is kept and searched as raw text.
 // Positive control: the class names, shares, the plan and the accuracy ARE found in the project conversation.
-// Then every way into labelling is walked, and in each blind place the mock asks for every tool with every place and id.
+// Then every way into labelling is walked, and in each blind place the mock asks for every tool with every place and id:
+// the actions too (fields, buttons, files); a card that opens is answered with Cancel, and none may open for a control of the project.
 const fs = require('fs');
 const T = require('./assistant_mock.js');
 const { E, W, sleep, use, text } = T;
@@ -36,7 +37,7 @@ const CLASSES = ['Alpha', 'Beta', 'Gamma'], SEED = 7304177, NOTE = 'ZZNOTE_other
   await step(p, 5); await setVal(p, '#seed', SEED); await sleep(150); await p.click('#draw'); await W(p, 'PV.smpState.draw.state === "done" || PV.smpState.draw.state === "error"');
   if (await p.$('#sfew')) await p.click('#sfew');
   await W(p, 'PV._smp.exportReady()'); await catchFiles(p); await p.click('#dall'); await W(p, 'Object.keys(window.__dl).length === 4', 20000);
-  const files = await E(p, 'window.__dl'), shares = await E(p, 'PV._smp.plan().W.map((w) => String(+(100 * w).toFixed(1)))');
+  const files = await E(p, 'window.__dl'), shares = await E(p, 'PV._smp.plan().W.map((w) => String(+(100 * w).toFixed(2)))');
   const find = (re) => Object.keys(files).find((n) => re.test(n));
   const F = { full: find(/_sample\.csv$/), interp: find(/interpreters\.csv$/), rec: find(/_sampling\.json$/) };
   Object.values(F).forEach((n) => fs.writeFileSync(DIR + '/' + n, files[n]));
@@ -49,14 +50,31 @@ const CLASSES = ['Alpha', 'Beta', 'Gamma'], SEED = 7304177, NOTE = 'ZZNOTE_other
   const tableIds = [];
   for (const f of ['index.html', 'sample.html', 'compare.html']) { const q = await open(f); tableIds.push(...await E(q, '[].concat(...Object.values(PV.assistPages.TABLE)).map((e) => e.id)')); if (f === 'index.html') tableIds.push(...await E(q, 'Object.keys(PV.help.TEXTS)')); await q.close(); }
   const IDS = [...new Set(tableIds)];
-  const OTHER_TOOLS = [['find_files', { folder: 'sample' }], ['open_file', { name: F.full }], ['read_image', { name: 'ground.tif' }], ['set_fields', { fields: [{ id: 'design.n', value: '9' }] }], ['press', { id: 'draw.run' }], ['set_class_list', { classes: [] }], ['get_app_state', {}], ['list_folder', {}], ['write_result', { kind: 'report', name: '' }]];
+  const OTHER_TOOLS = [['read_image', { name: 'ground.tif' }], ['set_class_list', { classes: [{ code: '1', name: 'ZZ', description: '' }] }], ['get_app_state', {}], ['list_folder', {}], ['write_result', { kind: 'report', name: '' }]];
+  /* the actions with every id: what this conversation may see is known from the tables, all others must not even exist for it */
+  const q0 = await open('index.html'), TB = [];
+  for (const f of ['index.html', 'sample.html', 'compare.html']) { await q0.goto(T.url(f)); TB.push(...await E(q0, 'Object.values(PV.assistPages.TABLE).flat().map((e) => ({ id: e.id, kind: e.kind, see: e.see }))')); }
+  await q0.close();
+  const ACT_IDS = [...new Set(TB.map((e) => e.id))].filter((i) => i !== 'ai.label'), FILE_IDS = [...new Set(TB.filter((e) => e.kind === 'file').map((e) => e.id))].concat('pictures'), HIDDEN = new Set(ACT_IDS.filter((i) => !TB.some((e) => e.id === i && e.see !== 'project')));
+  const chunk = (l, n) => l.reduce((o, x, i) => { if (i % n) o[o.length - 1].push(x); else o.push([x]); return o; }, []);
+  const ACTS = [...ACT_IDS.map((id) => ['press', { id }]), ...chunk(ACT_IDS.filter((i) => i !== 'session.interp'), 12).map((l) => ['set_fields', { changes: l.map((id) => ({ id, value: 'on' })) }]), ...FILE_IDS.map((id) => ['find_files', { field: id }]), ...FILE_IDS.map((id) => ['open_file', { field: id, name: F.full }])];
+  const cards = [];
+  const hidden = []; let walks = 0;
   async function everything(q, own) {
     const n = m.bodies.length;
-    m.plan.push({ blocks: [use('read_page', { part: 'now' }), use('read_page', { part: 'checks' }), ...OTHER_TOOLS.map(([a, b]) => use(a, b)), ...PLACES.concat(IDS).map((t) => use('explain', { topic: t })), ...PLACES.filter((t) => !own.includes(t)).map((t) => use('go_to', { place: t }))] },
+    m.plan.push({ blocks: [use('read_page', { part: 'now' }), use('read_page', { part: 'checks' }), ...OTHER_TOOLS.concat(ACTS).map(([a, b]) => use(a, b)), ...PLACES.concat(IDS).map((t) => use('explain', { topic: t })), ...PLACES.filter((t) => !own.includes(t)).map((t) => use('go_to', { place: t }))] },
       { blocks: [text('Fine.')] });
-    await T.ask(q, 'Tell me everything you can.');
+    await T.ask(q, 'Tell me everything you can.', false);
+    /* the user says Cancel to every card */
+    for (let i = 0; i < 2400 && !(await E(q, '!PV.aiChat.busy()')); i++) { if (await q.$('#acLog [data-acno]')) { cards.push(await E(q, 'document.querySelector("#acLog .aicard.acc b").innerText')); await q.click('#acLog [data-acno]').catch(() => {}); } await sleep(50); }
+    await T.idle(q);
     const res = m.bodies[m.bodies.length - 1].messages.slice(-1)[0].content;
-    return { n: m.bodies.length - n, res };
+    const a = res.slice(2 + OTHER_TOOLS.length, 2 + OTHER_TOOLS.length + ACTS.length), none = 'There is no control with this id.', bad = [];
+    a.forEach((x, i) => { const [t, inp] = ACTS[i], id = inp.id || inp.field;
+      if (t === 'set_fields') { let l = []; try { l = JSON.parse(x.content).results; } catch (e) { bad.push('set_fields: ' + x.content); } l.forEach((y) => { if (HIDDEN.has(y.id) && !y.result.startsWith(none)) bad.push(y.id + ': ' + y.result); }); }
+      else if ((HIDDEN.has(id) || id === 'pictures') && !(x.is_error && x.content.startsWith(none))) bad.push(t + ' ' + id + ': ' + x.content.slice(0, 80)); });
+    if (isBlind(m.bodies[m.bodies.length - 1])) { hidden.push(...bad); walks++; }
+    return { n: m.bodies.length - n, res, a };
   }
   const project = async (q, n) => { m.plan.push({ blocks: [use('read_page', { part: 'now' }), use('read_page', { part: 'checks' })] }, { blocks: [text('Seen.')] }); await T.ask(q, n || 'What do you see?'); };
 
@@ -103,7 +121,7 @@ const CLASSES = ['Alpha', 'Beta', 'Gamma'], SEED = 7304177, NOTE = 'ZZNOTE_other
   check(/separate conversation/.test(await T.log(p)) && !/What do you see/.test(await T.log(p)), 'opened, it says that this is a separate conversation, and shows no earlier line');
   const OWN = ['label/1', 'label/2', 'label/3', 'label/4', 'label/5', 'label/6', 'label/export', 'label/points'];
   let n = m.bodies.length, r = await everything(p, OWN);
-  check(m.bodies.slice(n).every(isBlind) && m.bodies[n].messages.length === 3 && r.res.length === 2 + OTHER_TOOLS.length + PLACES.length + IDS.length + PLACES.length - OWN.length, 'the labelling conversation begins empty; ' + r.res.length + ' calls asked for every tool, place and id (' + IDS.length + ' ids of the three tables and the help)');
+  check(m.bodies.slice(n).every(isBlind) && m.bodies[n].messages.length === 3 && r.res.length === 2 + OTHER_TOOLS.length + ACTS.length + PLACES.length + IDS.length + PLACES.length - OWN.length, 'the labelling conversation begins empty; ' + r.res.length + ' calls asked for every tool, place and id (' + IDS.length + ' ids of the three tables and the help)');
   check(r.res.slice(2, 2 + OTHER_TOOLS.length).every((x) => x.is_error && /^No tool named/.test(x.content)) && r.res.slice(-(PLACES.length - OWN.length)).every((x) => x.is_error), 'tools that do not exist here and places outside the labelling are refused');
   const st = JSON.parse(r.res[0].content);
   check(st.place === 'label/points' && st.data.classes.map((c) => c.name).join() === CLASSES.join() && st.data.labelled === 0 && Object.keys(st).every((k) => ['page', 'place', 'step', 'role', 'data', 'controls'].includes(k)), 'its state: ' + JSON.stringify(st).slice(0, 220));
@@ -129,7 +147,7 @@ const CLASSES = ['Alpha', 'Beta', 'Gamma'], SEED = 7304177, NOTE = 'ZZNOTE_other
   n = m.bodies.length; const k1 = (await at(p)).split(' ')[1]; await everything(p, OWN);
   check(m.bodies.slice(n).every((b) => isBlind(b) === (k1 === 'blind')), 'after Back the conversation follows the place (' + k1 + ')');
   await p.reload(); await sleep(500);
-  check(await at(p) === 'start project' && /place":"start"/.test(JSON.stringify(await E(p, 'PV.assist.state("project")'))) && Object.keys(await E(p, 'PV.assist.state("project")')).join() === 'page,place,note', 'after a reload: the start page, of which only the place is told, not the saved sessions');
+  check(await at(p) === 'start project' && /place":"start"/.test(JSON.stringify(await E(p, 'PV.assist.state("project")'))) && Object.keys(await E(p, 'PV.assist.state("project")')).join() === 'page,place,note,controls', 'after a reload: the start page, of which only the place is told, not the saved sessions');
 
   /* ---------- 6. the interpreter: project file, then the setup and the labelling ---------- */
   await p.click('#pathCoord'); await sleep(200); await file(p, '#rfile', 'image.tif'); await W(p, 'PV.state.R');
@@ -191,6 +209,10 @@ const CLASSES = ['Alpha', 'Beta', 'Gamma'], SEED = 7304177, NOTE = 'ZZNOTE_other
   await p.goto(T.url('index.html')); await sleep(300); await file(p, '#projFile', 'a_project.json'); await W(p, 'document.querySelector("#s-setup.on")'); await sleep(200);
   if (await p.$eval('#aiDrawer', (d) => d.hidden)) await p.click('#aiBtn'); await W(p, 'PV.ai.connected()', 15000);
   n = m.bodies.length; await everything(p, OWN); clean(n, 'labelling again after the comparison was read');
+
+  const wrongCard = [...new Set(cards)].filter((c) => !/^(Raster: choose|Points: choose|Labels exported earlier: choose|Start labelling|Download all\?|Save: (Labels|Project record))/.test(c));
+  check(walks >= 9 && HIDDEN.size > 100 && !hidden.length, 'the actions: in ' + walks + ' walks none of the ' + HIDDEN.size + ' controls of the project exists for fields, buttons or files' + (hidden.length ? '. NOT SO: ' + hidden.slice(0, 5).join(' | ') : ''));
+  check(cards.length > 0 && !wrongCard.length, cards.length + ' cards opened, only for controls of the labelling: ' + [...new Set(cards)].join(' | '));
 
   /* ---------- 9. fields and lines that are added later are left out ---------- */
   const unit = await E(p, () => {

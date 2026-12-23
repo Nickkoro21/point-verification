@@ -31,7 +31,7 @@
     if (right) { head.insertBefore(b, right); right.style.marginLeft = '4px'; } else head.appendChild(b);
     const d = document.createElement('aside');
     d.className = 'aidrawer'; d.id = 'aiDrawer'; d.hidden = true; d.setAttribute('aria-label', 'AI');
-    d.innerHTML = '<div class="aid-h"><b id="aiTitle"></b><span class="muted" id="aiSub">with your own Anthropic API key</span><button class="lnk" type="button" id="acNew" hidden>New conversation</button><button class="aid-x" id="aiClose" aria-label="Close">✕</button></div>' +
+    d.innerHTML = '<div class="aid-h"><b id="aiTitle"></b><span id="aiInfo" hidden>' + (PV.help ? PV.help.btn('assistant') : '') + '</span><span class="muted" id="aiSub">with your own Anthropic API key</span><button class="lnk" type="button" id="acNew" hidden>New conversation</button><button class="aid-x" id="aiClose" aria-label="Close">✕</button></div>' +
       '<div class="aid-b" id="aiBody"><div id="aiMore"><div id="aiSet"></div><div id="aiMain"></div><div id="aiPriv"></div></div><div id="aiChat" hidden></div></div><div class="aid-c" id="aiAsk" hidden></div><div class="aid-f" id="aiFoot"></div>';
     document.body.appendChild(d);
     b.onclick = () => toggle();
@@ -100,7 +100,7 @@
     if (!on) h = ui.checking ? '<div class="aicard"><p class="muted">Checking your key…</p></div>' : keyCard();
     else if (hasLab) h = '<details class="aimore ailab" id="aiLab"' + (ui.lab ? ' open' : '') + '><summary>' + (H() ? 'Label with AI' : 'AI second look') + runLine() + '</summary>' + (ui.lab ? settingsLine() + pageCard() : '') + '</details>';
     const more = !on || ui.more;
-    $('aiTitle').textContent = on ? 'Assistant' : 'AI'; $('aiSub').hidden = on;
+    $('aiTitle').textContent = on ? 'Assistant' : 'AI'; $('aiSub').hidden = on; $('aiInfo').hidden = !on;
     $('aiMore').hidden = !more;
     if ($('acChange')) { $('acChange').textContent = ui.more ? 'Close' : 'Change'; $('acChange').setAttribute('aria-expanded', String(ui.more)); }
     const set = on ? assistSettings() : '', priv = on ? privacy() : '';
@@ -136,7 +136,8 @@
       '<li>A web page cannot read your computer\'s environment variables. To avoid pasting, open a .env or .txt file with a line ANTHROPIC_API_KEY=…; only that value is kept.</li>' +
       '<li>Requests go from your browser straight to Anthropic (api.anthropic.com). There is no server of ours in between.</li>' +
       '<li>What the assistant sends: your questions, the steps and lines of the Checks column, and what the page holds: names of files and classes, the design, counts and, in Compare, the results. Never the map class, the label or the place of a single point.</li>' +
-      '<li>While points are labelled or disagreements are resolved, the assistant uses a separate conversation. It gets only the names and descriptions of the classes, the names of the views, your progress and a few lines of the checks. What you type yourself is sent as you wrote it, so do not tell it what the map says.</li>' +
+      '<li>If you allow it once in a conversation, it also gets the names, sizes and dates of the files in your work folder that fit a step, never what is in them. A picture of the folder is sent only after you say yes to that picture, at most three in a conversation.</li>' +
+      '<li>While points are labelled or disagreements are resolved, the assistant uses a separate conversation. It gets only the names and descriptions of the classes, the names of the views, your progress, a few lines of the checks and, if you allow it, the names of the image, points and label files of your own. What you type yourself is sent as you wrote it, so do not tell it what the map says.</li>' +
       '<li>What an AI labelling run sends: the image chips of each point, the band values at the point, the class descriptions and the settings. Not sent: coordinates, point ids, the map class, other interpreters\' labels.</li>' +
       '<li>Anthropic handles the data under its commercial terms and your organisation\'s data retention settings. Organisations with zero data retention may block requests from a browser.</li>' +
       '<li>API use is billed per token to your Anthropic account, separately from any Claude subscription. Use a key with a spend limit.</li>' +
