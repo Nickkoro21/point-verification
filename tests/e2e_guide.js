@@ -181,7 +181,7 @@ const check = (ok, what) => { n++; if (!ok) fails++; console.log((ok ? '  ok    
   const empty = path.join(OUT, 'empty.tif'); fs.writeFileSync(empty, '');
   await (await page2.$('#rfile')).uploadFile(empty); await W(page2, 'PV.state.rasterErr && !/not a GeoTIFF/.test(PV.state.rasterErr)');
   const we = await page2.evaluate('PV.state.rasterErr');
-  check(we === 'This file is empty, or not completely downloaded yet. Choose it again.', 'a file of 0 bytes: "' + we + '"');
+  check(we === 'The browser sees this file as empty. Choose it again.', 'a file of 0 bytes: "' + we + '"');
   const wc = await page2.evaluate((csv, many) => { const t = (text, name) => { try { return 'accepted ' + PV._test.parseClasses(text, name).length; } catch (e) { return e.message; } }; return [t(csv, 'points.csv'), t(many, 'many.csv'), t('Tree,1\nBuilding,2\nWater', 'ok.csv')]; },
     fs.readFileSync(path.join(DEMO, 'points_demo_utm.csv'), 'utf8'), Array.from({ length: 31 }, (_, i) => 'Class ' + (i + 1)).join('\n'));
   check(/does not look like a class list: it has \d+ columns/.test(wc[0]) && /at most 30/.test(wc[1]) && wc[2] === 'accepted 3', 'a points CSV given as the class list is refused ("' + wc[0] + '"), and so is a list of 31 classes; a real list still loads');
