@@ -13,9 +13,11 @@
 //   4  a link opened in a tab with work open: asked first, and the work comes back
 //   5  many points: a small file instead of the link, opened by "Open project file"
 //   6  an image of the coordinator: the folder for the interpreters, with and without the image, what is in it, and the
-//      interpreter who opens it; a browser without the folder window
+//      interpreter who opens it; a browser without the folder window; the coordinator who tries it in the same browser and
+//      gets the work folder back; a work folder that was moved
 //      also an image from a public address (a link), from an address with a key in it (never shared), and an image of
-//      the coordinator with satellite bands added
+//      the coordinator with satellite bands added; an image that was replaced at its address, or in the small file, is
+//      refused by its pixels; which addresses are never shared; columns "group" and "order" that may name the map class
 //   7  the key file: in no storage, link, file, folder or log, and gone after a reload
 //   8  the interface at 1366 x 768 and 1920 x 1080
 // NOT PROVEN HERE: the folder window (answered by the browser's private file system, as in e2e_workfolder.js), how a mail
@@ -71,7 +73,7 @@ async function answer(r) {
   if (LIVE) return r.continue();
   if (r.method() === 'OPTIONS') return r.respond({ status: 204, headers: CORS, body: '' });
   if (u.startsWith('https://api.anthropic.com/v1/models')) { net.auth.push(r.headers().authorization || ''); return r.respond({ status: 200, headers: Object.assign({ 'Content-Type': 'application/json' }, CORS), body: JSON.stringify({ data: [{ id: 'claude-opus-5-5' }, { id: 'claude-haiku-5-5' }] }) }); }
-  if (u.startsWith('https://img.example.org/')) { if (net.down) return r.abort('failed'); return bytes(r, own(0)); }
+  if (u.startsWith('https://img.example.org/')) { if (net.down) return r.abort('failed'); return bytes(r, own(net.other || 0)); }
   const a = u.startsWith(HOST) && (/\/([a-z]+)\.tif/.exec(u) || [])[1], f = a && (net.changed ? CHANGED : FILES)[a];
   if (!f || net.down) return r.abort('failed');
   if (net.delay) await sleep(net.delay);
@@ -146,6 +148,8 @@ const WORK = () => { const o = {}; for (let i = 0; i < localStorage.length; i++)
   const LABELLING = 'document.querySelector("#s-label.on") && document.querySelectorAll("#rows canvas").length && !document.querySelector("#rows .ld")';
   const label = async (p, k) => { await p.keyboard.press(k); await sleep(100); await p.keyboard.press('h'); await sleep(100); await p.keyboard.press('Enter'); await sleep(200); await W(p, LABELLING); };
   const joined = (p) => W(p, 'document.querySelector("#s-join.on") && !!document.querySelector(".jok")');
+  const toastOn = (p) => E(p, 'document.getElementById("toast").classList.contains("on")');
+  const quiet = (p) => W(p, '!document.getElementById("toast").classList.contains("on")', 20000);      // the message of an earlier step is gone
   const setId = async (p, id) => { await p.focus('#jId'); await p.keyboard.down('Control'); await p.keyboard.press('a'); await p.keyboard.up('Control'); await p.keyboard.type(id); };
   const input = async (p, sel, name, data) => { const f = DIR + '/' + name; fs.writeFileSync(f, data); await (await p.$(sel)).uploadFile(f); };
 
@@ -199,7 +203,7 @@ const WORK = () => { const o = {}; for (let i = 0; i < localStorage.length; i++)
     A = await setup(C1, { block: BLOCK, points: 'testmap_sample.csv', csv: FULL });
     await share(A);
     const t1 = await txt(A, '#sharePanel');
-    check(/^Share this project ?i Interpreters must not see every column of your points file: stratum_code, stratum_name may name the map class of a point\. Make a points file without them The project then uses it\. Your file stays as it is\.$/.test(t1) && !(await A.$('#shLink')), 'a points file that names the map class is not shared: "' + t1.slice(20, 160) + '"');
+    check(/^Share this project ?i Interpreters must not see every column of your points file: stratum_code, stratum_name, order may name the map class of a point\. Make a points file without them The project then uses it\. Your file stays as it is\.$/.test(t1) && !(await A.$('#shLink')), 'a points file that names the map class is not shared: "' + t1.slice(20, 160) + '"');
     await shot(A, '1_columns_1366');
     await A.click('#shPts'); await W(A, '!!document.getElementById("shLink")'); await sleep(300);
     const made = await waitDl('testmap_sample_interpreters.csv');
@@ -210,8 +214,8 @@ const WORK = () => { const o = {}; for (let i = 0; i < localStorage.length; i++)
     const len = await txt(A, '#shLen'), o = unpack(LINK);
     check(LINK.startsWith('https://nickkoro21.github.io/point-verification/#share=1.') && /\.[0-9a-f]{8}$/.test(LINK), 'from a file:// page the link goes to the public page, with everything after the "#"');
     check(len === LINK.length.toLocaleString('en') + ' characters: short enough for one mail or chat message.', 'its length is said: "' + len + '"');
-    await A.click('#shCopy'); await sleep(200);
-    check((await E(A, 'window.__clip')) === LINK && /^Link copied\./.test(await txt(A, '#toast')), 'Copy the link copies it whole');
+    await quiet(A); await A.click('#shCopy'); await sleep(200);
+    check((await E(A, 'window.__clip')) === LINK && (await txt(A, '#shCopy')).endsWith('Copied') && !(await toastOn(A)) && (await txt(A, '#shLen')) === len, 'Copy the link copies it whole; the button says so, and no message covers the length of the link');
     check(Object.keys(o).sort().join() === 'image,kind,points,project,v,version' && o.points.text === INT && o.project.points.sha256 === sha(INT) && o.project.for_role === 'interpreter' && !('made_by' in o.project), 'the link holds the project, the points for interpreters and nothing else');
     check(!leaks(JSON.stringify(o)).length && !leaks(LINK).length && leaks(FULL).length > 0, 'blind: no stratum code, stratum name, sampling record or key in the link, packed or unpacked');
     check(!net.log.some((u) => /share=|Kappastratum/.test(u)), 'nothing of the project was sent to a server');
@@ -265,12 +269,15 @@ const WORK = () => { const o = {}; for (let i = 0; i < localStorage.length; i++)
     await shut(p); p = await open(I1, HASH); await joined(p);
     check((await p.$eval('#jId', (e) => e.value)) === 'interp-07' && (await txt(p, '#jStart')) === 'Continue labelling', 'the same link opened again finds the labels of this browser');
     await setId(p, 'interp-08'); check((await txt(p, '#jStart')) === 'Start labelling', 'another person on the same computer types another id');
+    await E(p, () => { Object.assign(PV.state, { typed: { scale: 1 }, typedOpen: true, idxUp: {}, idxEarlier: {}, viewsOpen: true, esri: true }); });      // settings a shared project may bring
     await p.click('#jLeave'); await sleep(300);
+    check(await E(p, () => ['typed', 'idxUp', 'idxEarlier'].every((k) => PV.state[k] === null) && ['typedOpen', 'viewsOpen', 'esri'].every((k) => PV.state[k] === false)), 'Not now: no setting of the shared project is left for the next setup');
     const st = await E(p, () => ({ start: !!document.querySelector('#s-start.on'), card: (document.getElementById('shareCard') || {}).innerText, R: !!PV.state.R, role: PV.state.role, setups: PV.session.list('setup').length }));
     check(st.start && /24 points on Sentinel-2A/.test(st.card || '') && !st.R && st.role === 'coord' && st.setups === 0, 'Not now: the start page, with the shared project on a card and no unfinished setup left behind');
     await p.click('#shAgain'); await joined(p); check(true, 'the card opens it again');
     await p.goBack(); await sleep(400); check(await E(p, '!!document.querySelector("#s-start.on")'), 'Back leaves the screen');
     await p.goForward(); await joined(p); check(true, 'and Forward returns to it');
+    { const b = await open(I1, ''); await E(b, (h) => { location.hash = '#' + h; }, HASH); await joined(b); await b.goBack(); await sleep(500); check(await E(b, '!!document.querySelector("#s-start.on")'), 'a link pasted in a tab on the start page: Back once returns to it'); await shut(b); }
     await p.reload({ timeout: 120000 }); await joined(p); check(true, 'a reload of the screen opens the project of the link again');
     await shut(p);
   }
@@ -290,7 +297,7 @@ const WORK = () => { const o = {}; for (let i = 0; i < localStorage.length; i++)
       ['with one character changed', HASH.slice(0, 900) + (HASH[900] === 'A' ? 'B' : 'A') + HASH.slice(901), /This link is not complete/],
       ['of a newer version', HASH.replace('share=1.', 'share=2.'), /shared by a newer version of the app\. Reload this page to get the newest version/],
       ['with a view this version does not know', pack(mod((c) => { c.version = '9.9.0'; c.project.version = '9.9.0'; c.project.views = ['rgb', 'nextyear']; })), /newer version of the app \(9\.9\.0\)/],
-      ['with a column that names the map class', pack(mod((c) => points(c, FULL))), /hold more than an interpreter may see \(stratum_code, stratum_name\)\. Ask the coordinator to press Share again\./],
+      ['with a column that names the map class', pack(mod((c) => points(c, FULL))), /hold more than an interpreter may see \(stratum_code, stratum_name, order\)\. Ask the coordinator to press Share again\./],
       ['with code where a number belongs', pack(mod((c) => { c.project.seed = IMGX; })), /This shared project is damaged/],
       ['with code in a text of the image', pack(mod((c) => { c.project.raster.source.provider = IMGX; })), /This shared project is damaged/],
       ['with points that are not those of the project', pack(mod((c) => { c.points.text += 'P999,455500,4336000,EPSG:32635,0,GBCD,\n'; })), /This shared project is damaged/],
@@ -383,7 +390,7 @@ const WORK = () => { const o = {}; for (let i = 0; i < localStorage.length; i++)
     const t = await txt(p, '#sharePanel');
     check(/The image own image\.tif is your own file, so the project is shared as a folder: for_interpreters\. Put a copy of the image in it \(1 MB\) Make the folder In your work folder pv_coord\. Or save one small file, and send it with the image$/.test(t) && !(await p.$eval('#shImg', (e) => e.checked)), 'the image is copied only when asked: "' + t.slice(21) + '"');
     await shot(p, '6_folder_1366');
-    const n0 = await E(p, 'window.__picks.length'), before6 = await E(p, 'window.__dump("pv_coord")');
+    const n0 = await E(p, 'window.__picks.length'), before6 = await E(p, 'window.__dump("pv_coord")'); await quiet(p);
     await p.click('#shDir'); await W(p, '!!document.getElementById("shMade")');
     WITHOUT = await E(p, 'window.__dump("pv_coord/for_interpreters")');
     const after6 = await E(p, 'window.__dump("pv_coord")');
@@ -395,7 +402,7 @@ const WORK = () => { const o = {}; for (let i = 0; i < localStorage.length; i++)
     const allText = (T) => Object.keys(T).filter((k) => !/\.tif$/.test(k)).map((k) => k + '\n' + dec(k, T)).join('\n');
     check(!leaks(allText(WITHOUT)).length && leaks(dec('sample/sample.csv', after6)).length > 0, 'blind: no stratum code or name, sampling record or key in any file of the folder');
     check(/^Made pv_coord\/for_interpreters\. Send the whole folder to each interpreter \(as a zip, or on a drive\)\. The image is not in it: the interpreter puts own image\.tif in its folder "images"\.$/.test(await txt(p, '#shMade')), 'the panel says what to send: "' + (await txt(p, '#shMade')) + '"');
-    await shot(p, '6_made_1366');
+    check(!(await toastOn(p)), 'and no message covers it'); await shot(p, '6_made_1366');
     await p.click('#shDir'); await W(p, '/^Already there/.test((document.getElementById("shMade") || {}).innerText || "")');
     check(JSON.stringify(await E(p, 'window.__dump("pv_coord")')) === JSON.stringify(after6), 'the same project again: nothing is written');
     await p.click('#shImg'); await p.click('#shDir'); await W(p, '/^Made pv_coord\\/for_interpreters_2\\./.test((document.getElementById("shMade") || {}).innerText || "")');
@@ -410,10 +417,29 @@ const WORK = () => { const o = {}; for (let i = 0; i < localStorage.length; i++)
     await E(p, () => { FileSystemFileHandle.prototype.createWritable = window.__cw; }); await p.click('#shDir'); await W(p, '/^Made pv_coord\\/for_interpreters_3\\./.test((document.getElementById("shMade") || {}).innerText || "")'); check(true, 'made again, it takes the same empty folder');
     await p.click('#shFile'); await W(p, '/_share\\.json/.test(document.getElementById("toast").textContent)');
     const sf = await E(p, 'window.__dump("pv_coord/project")'), one = Object.keys(sf).find((k) => /_share\.json$/.test(k));
-    check(one === 'points_share.json' && !leaks(dec(one, sf)).length, 'or one small file, saved in "project": ' + one);
+    check(one === 'points_share.json' && !leaks(dec(one, sf)).length && JSON.parse(dec(one, sf)).project.raster.file.sha256 === sha(IMG), 'or one small file, saved in "project", with the SHA-256 of the image: ' + one);
     const SHAREFILE = Buffer.from(sf[one], 'base64');
     await E(p, () => { window.__pickName = 'pv_coord'; PV.go('start'); }); await sleep(300); await p.click('#shareFolder'); await W(p, '!!document.querySelector("#shareCard .note")');
     check(/pv_coord is the folder of the whole assessment: its files name the map class of the points\. Ask the coordinator for the folder for_interpreters, which Share makes\./.test(await txt(p, '#shareCard')) && (await E(p, 'PV.workfolder.name()')) === 'pv_coord', 'the folder of the whole assessment is not opened as a shared one: "' + (await txt(p, '#shareCard')).slice(35, 160) + '…"');
+    /* the coordinator tries the shared folder in the same browser: the folder of the assessment makes way for this labelling only */
+    await E(p, () => { window.__pickName = 'pv_coord/for_interpreters_2'; }); await p.click('#shareFolder'); await joined(p);
+    check(/Your labels are saved in for_interpreters_2\/labels\. Your work folder pv_coord is used again when you go back to the start page\./.test(await txt(p, '#joinBody')), 'the coordinator tries it in the same browser: the screen says that the work folder comes back');
+    await shot(p, '6_try_1366'); await setId(p, 'interp-00'); await p.click('#jStart'); await W(p, LABELLING); await W(p, 'PV.workfolder.name() === "for_interpreters_2"'); await label(p, '1');
+    const wfNow = () => ({ n: PV.workfolder.name(), r: PV.workfolder.role(), s: PV.workfolder.state() }), q6 = await open(X, '', { file: 'sample.html' }); await W(q6, 'PV.workfolder.active()'); const o6 = await E(q6, wfNow); await shut(q6);
+    await p.click('[data-go="done"]'); await sleep(200); await p.click('#dlall'); await W(p, '/work folder/.test(document.getElementById("toast").textContent)');
+    const l6 = Object.keys(await E(p, 'window.__dump("pv_coord")')).filter((k) => /interp-00_(labels|record)/.test(k));
+    await E(p, () => PV.go('start')); await W(p, 'PV.workfolder.name() === "pv_coord"'); const b6 = await E(p, wfNow);
+    check(o6.n === 'pv_coord' && o6.r === 'coord' && b6.r === 'coord' && b6.s === 'on' && l6.length === 2 && l6.every((k) => k.startsWith('for_interpreters_2/labels/')), 'its labels go to the shared folder; the other pages keep pv_coord, and this one has it back on the start page');
+    await p.reload({ timeout: 120000 }); await W(p, 'PV.workfolder.active()'); check((await E(p, 'PV.workfolder.name()')) === 'pv_coord', 'and after a reload');
+    const st6 = await E(p, async () => { const d = await window.__dirAt('pv_coord/for_interpreters_2'); await PV.workfolder.take(d, 'interp', true); const n = PV.workfolder.name(); await PV.workfolder.forget(); return n + ' ' + PV.workfolder.name(); });
+    await p.reload({ timeout: 120000 }); await W(p, 'PV.workfolder.active()'); check(st6 === 'for_interpreters_2 pv_coord' && (await E(p, 'PV.workfolder.name()')) === 'pv_coord', '"Stop using it" on the shared folder gives the work folder back, and forgets nothing');
+    await shut(p);
+    /* the work folder was moved while the panel was open */
+    p = await setup(X, { image: 'own image.tif', data: IMG, points: 'points.csv', csv: INT }); await E(p, async () => { window.__pickName = 'pv_moved'; await PV.workfolder.choose('coord'); }); await share(p);
+    await E(p, async () => { await (await navigator.storage.getDirectory()).removeEntry('pv_moved', { recursive: true }); }); await p.click('#shDir'); await W(p, '!!document.querySelector("#sharePanel .note.fail")');
+    const mv = await txt(p, '#sharePanel .note.fail'); await shot(p, '6_moved_1366'); await E(p, () => { window.__pickName = 'pv_moved2'; }); await p.click('#sharePanel [data-wf-pick]'); await W(p, 'PV.workfolder.name() === "pv_moved2"'); await sleep(200);
+    check(mv === 'The work folder is not where it was. Choose it again, then press Make the folder. Choose it again' && !(await p.$('#sharePanel .note.fail')) && /In your work folder pv_moved2\./.test(await txt(p, '#sharePanel')), 'a work folder that was moved: "' + mv + '"');
+    await p.click('#shDir'); await W(p, '/^Made pv_moved2\\/for_interpreters\\./.test((document.getElementById("shMade") || {}).innerText || "")'); check(true, 'chosen again, the folder is made there');
     await shut(p);
 
     if (RUN(6)) {
@@ -449,8 +475,11 @@ const WORK = () => { const o = {}; for (let i = 0; i < localStorage.length; i++)
       await shut(p);
       /* a browser without the folder window: the coordinator sends one file, the interpreter opens it or a folder */
       const F = await person(); p = await setup(F, { image: 'own image.tif', data: IMG, points: 'points.csv', csv: INT, noPicker: true }); await share(p);
-      check(/The image own image\.tif is your own file\. Save the project as one small file, and send it with the image\. Save the file to send$/.test(await txt(p, '#sharePanel')), 'Firefox and Safari, the coordinator: one small file, sent with the image'); await shut(p);
-      const G = await person(); p = await open(G, '', { noPicker: true }); await input(p, '#projFile', 'points_share.json', SHAREFILE); await W(p, '!!document.getElementById("jNeed")'); await setId(p, 'interp-14'); await input(p, '#jFile', 'own image.tif', IMG); await joined(p); await p.click('#jStart'); await W(p, LABELLING); check(true, 'the interpreter opens the file, chooses the image and starts');
+      check(/The image own image\.tif is your own file\. Save the project as one small file, and send it with the image\. Save the file to send$/.test(await txt(p, '#sharePanel')), 'Firefox and Safari, the coordinator: one small file, sent with the image');
+      await p.click('#shFile'); const ff = JSON.parse((await waitDl('points_share.json')) || '{}'); check(ff.project && ff.project.raster.file.sha256 === sha(IMG) && ff.project.raster.file.size === IMG.length && (fs.renameSync(DL + '/points_share.json', DL + '/points_share_own.json'), true), 'the small file holds the size and SHA-256 of the image'); await shut(p);
+      const G = await person(); p = await open(G, '', { noPicker: true }); await input(p, '#projFile', 'points_share.json', SHAREFILE); await W(p, '!!document.getElementById("jNeed")'); await setId(p, 'interp-14');
+      await input(p, '#jFile', 'own image.tif', OTHER); await W(p, '!!document.getElementById("jMsg")'); check(/its checksum differs/.test(await txt(p, '#jMsg')) && (await p.$eval('#jStart', (b) => b.disabled)), 'the interpreter chooses an image with other pixels on the same grid: refused');
+      await input(p, '#jFile', 'own image.tif', IMG); await joined(p); await p.click('#jStart'); await W(p, LABELLING); check(true, 'the interpreter opens the file, chooses the image and starts');
       await label(p, '1'); await p.reload({ timeout: 120000 }); await sleep(400); await p.click('#resume [data-resume]'); await W(p, '!!document.getElementById("jNeed")'); await input(p, '#jFile', 'own image.tif', IMG); await joined(p); check((await txt(p, '#jStart')) === 'Continue labelling', 'after a reload only the image is asked for'); await shut(p);
       const d2 = DIR + '/folder_input/for_interpreters_2'; toDisk(d2, WITH); p = await open(G, '', { noPicker: true });
       await (await p.$('#shareDirIn')).uploadFile(d2); await joined(p); check(/24 points on own image\.tif/.test(await txt(p, '#joinBody')), 'a shared folder opens there too, through the folder input'); await shut(p);
@@ -461,13 +490,25 @@ const WORK = () => { const o = {}; for (let i = 0; i < localStorage.length; i++)
     console.log('--- 6b. an image from an address, and an image with satellite bands');
     let p = await setup(await person(), { url: 'https://img.example.org/pub/area.tif', points: 'points.csv', csv: INT }); await share(p);
     const l = await E(p, '(document.getElementById("shLink") || {}).value || ""'), o = l ? unpack(l) : {};
-    check(!!l && o.image.kind === 'url' && o.image.url === 'https://img.example.org/pub/area.tif', 'an image at a public address: a link, with the address of the image'); await shut(p);
+    check(!!l && o.image.kind === 'url' && o.image.url === 'https://img.example.org/pub/area.tif', 'an image at a public address: a link, with the address of the image');
+    check(/^[0-9a-f]{64}$/.test(o.image.pixels || '') && o.image.pixels === (await E(p, async (d) => PV.share.pixels(await PV.raster.open(new File([Uint8Array.from(atob(d), (c) => c.charCodeAt(0))], 'copy.tif'))), IMG.toString('base64'))), 'and a checksum of a sample of its pixels, the same for a copy of the file');
+    const adr = await E(p, (l2) => l2.map((u) => PV.share.forAll(u)), ['https://img.example.org/a.tif', 'https://img.example.org/a.tif?raw=true', 'http://img.example.org/a.tif', 'http://192.168.1.20/a.tif', 'https://10.0.0.5/a.tif', 'https://172.20.1.1/a.tif', 'https://100.64.0.9/a.tif', 'https://[fd00::1]/a.tif', 'https://localhost/a.tif', 'https://gis-server/a.tif', 'https://nas.local/a.tif', 'https://img.example.org/a.tif?k=abcdef0123456789', 'blob:null/1']);
+    check(adr.join() === 'true,true' + ',false'.repeat(11), 'not shared as a link: http, a private network, a server name without a dot, a long value after the "?"');
+    /* columns that tie spare points to the others only as "Design a sample" writes them */
+    const cols = await E(p, (l3) => l3.map((c) => PV.share.extraOf(c, { idField: 'point_id', csv: { xField: 'x', yField: 'y' } }).join()), ['point_id,x,y,crs,order\nP1,1,2,E,90417\nP2,1,3,E,90523\n', 'point_id,x,y,crs,group\nP1,1,2,E,GRSS\nP2,1,3,E,GRVL\n', 'point_id,x,y,crs,backup,group,order\nP1,1,2,E,0,GBCD,90417\nB1,1,3,E,1,GBCD,4\n', 'point_id,x,y,crs,backup,group,order\nP1,1,2,E,0,GBCD,\nB1,1,3,E,1,GBCD,4\n', 'point_id,x,y,crs,backup,group\nP1,1,2,E,scrub,GBCD\n']);
+    check(cols.join('|') === 'order|group|order||backup,group', 'a column "order" or "group" that may name the map class is found: "' + cols.join('|') + '"'); await shut(p);
+    p = await setup(await person(), { block: BLOCK, points: 'soil.csv', csv: 'point_id,x,y,crs,order\n' + Array.from({ length: 12 }, (_, i) => ['S' + i, X0 + 500 + i * 100, Y0 - 500 - i * 100, 'EPSG:32635', 90417 + (i % 3)].join(',')).join('\n') + '\n' }); await share(p);
+    const so = await txt(p, '#sharePanel'); await p.click('#shPts'); await W(p, '!!document.getElementById("shLink")'); const sl = unpack(await E(p, 'document.getElementById("shLink").value'));
+    check(/every column of your points file: order may name the map class of a point\./.test(so) && sl.points.text.startsWith('point_id,x,y,crs\n') && !leaks(JSON.stringify(sl)).length, 'a soil order in a column "order" is left out of the link'); await shut(p);
     p = await open(await person(), l.split('#')[1]); await joined(p); await setId(p, 'interp-17'); await p.click('#jStart'); await W(p, LABELLING); check(true, 'the interpreter reads the image from that address and starts'); await shut(p);
     net.down = true; p = await open(await person(), l.split('#')[1]); await W(p, '!!document.getElementById("jMsg")'); const m = await txt(p, '#jMsg'); net.down = false; await p.click('#jAgain'); await joined(p);
     check(/Try again Choose the image$/.test(m), 'when it does not answer: "' + m.slice(0, 120) + '…", and Try again reads it'); await shut(p);
+    net.other = 1; p = await open(await person(), l.split('#')[1]); await setId(p, 'interp-19'); await W(p, '!!document.getElementById("jMsg")'); const mo = await txt(p, '#jMsg'); net.other = 0;
+    check(/^The image at its address is not the one the project was set up with \(its pixels changed\)\. Ask the coordinator for the image file and choose it here\. Choose the image$/.test(mo) && (await p.$eval('#jStart', (b) => b.disabled)), 'an image that was replaced at its address, on the same grid: "' + mo + '"'); await shot(p, '6_replaced_1366');
+    await input(p, '#jFile', 'other.tif', OTHER); await W(p, '/^other\\.tif lies/.test((document.getElementById("jMsg") || {}).innerText || "")'); await input(p, '#jFile', 'area copy.tif', IMG); await joined(p); check(true, 'another file is refused too, and the right one is taken'); await shut(p);
     p = await setup(await person(), { url: 'https://img.example.org/pub/area.tif?X-Amz-Signature=secretpart0123', points: 'points.csv', csv: INT }); await share(p);
     const t = await txt(p, '#sharePanel'); await p.click('#shFile'); await W(p, '/points_share/.test(document.getElementById("toast").textContent)'); const f = await waitDl('points_share.json');
-    check(/The image area\.tif was opened from an address that others cannot use\. Save the project as one small file, and send it with the image\. Save the file to send$/.test(t) && !!f && !f.includes('secretpart') && !f.includes('Amz'), 'an address with a key in it is never shared: "' + t.slice(21) + '"'); await shut(p);
+    check(/The image area\.tif was opened from an address that others cannot use\. Save the project as one small file, and send it with the image\. Save the file to send$/.test(t) && !!f && !f.includes('secretpart') && !f.includes('Amz') && /^[0-9a-f]{64}$/.test(JSON.parse(f).image.pixels), 'an address with a key in it is never shared: "' + t.slice(21) + '"'); await shut(p);
     /* satellite bands added to the image of the coordinator */
     const IT = { f: { id: BLOCK.item, properties: { datetime: BLOCK.datetime, 'proj:epsg': 32635 }, assets: { nir: { href: HOST + 'nir.tif', 'raster:bands': [{ nodata: 0, data_type: 'uint16', spatial_resolution: 10, scale: 0.0001, offset: -0.1 }] } } }, datetime: BLOCK.datetime, platform: 'Sentinel-2A', cloud: 5.2 };
     const X = await person(); p = await setup(X, { image: 'own image.tif', data: IMG, add: IT, points: 'points.csv', csv: INT });
