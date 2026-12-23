@@ -202,6 +202,7 @@
      other software (a security scan); the browser then refuses the copy it was handed, and choosing the file again
      reads it. PV.readAgain reads with fn(file); a refused file is asked once more from its handle, where there is one. */
   PV.UNREADABLE = 'The browser could not read this file just now. Choose it again.';
+  PV.CHANGED = 'The file has changed on the disk since it was opened. Open it again in step 1.';
   PV.unreadable = (e) => !!e && (e.unreadable === true || e.name === 'NotReadableError');
   PV.readAgain = async function (file, handle, fn) {
     try { return await fn(file); }
@@ -241,6 +242,19 @@
   }
 
   PV.readFileText = (file) => file.text();
+  /* The text of a table that a person wrote. Excel can save a CSV in the code page of its Windows, not in UTF-8, and the
+     names then came out as broken characters. Bytes that are not UTF-8 are read as Windows-1253 when that gives Greek
+     words, else as Windows-1252. A few bad bytes in a text that is UTF-8 otherwise change nothing. note: how it was read. */
+  PV.textOf = function (buf, name) {
+    const dec = (n) => new TextDecoder(n).decode(buf).replace(/^\uFEFF/, ''), t = dec('utf-8'), n = (re, s) => (s.match(re) || []).length;
+    if (!t.includes('\uFFFD') || n(/[^\x00-\x7f\uFFFD]/g, t) > n(/\uFFFD/g, t)) return { text: t, note: '' };
+    const g = dec('windows-1253'), words = g.match(/\p{L}+/gu) || [], isG = /[\u0370-\u03ff]/;
+    const greek = words.filter((w) => w.length > 1 && isG.test(w) && !/[^\u0370-\u03ff]/.test(w)).length, mixed = words.filter((w) => isG.test(w) && /[A-Za-z]/.test(w)).length;
+    return { text: greek > mixed ? g : dec('windows-1252'), note: (name || 'This file') + ' is not in UTF-8. It was read as ' + (greek > mixed ? 'Greek (Windows-1253)' : 'Western European (Windows-1252)') + '.' };
+  };
+  PV.fileText = async (file) => PV.textOf(await file.arrayBuffer(), file.name);
+  PV.json = (text) => { try { return JSON.parse(text); } catch (e) { throw new Error('This JSON file is damaged or cut off.'); } };
+  PV.sqlite = (buf) => { if (new TextDecoder('latin1').decode(new Uint8Array(buf, 0, Math.min(15, buf.byteLength))) !== 'SQLite format 3') throw new Error('This is not a GeoPackage, or it is damaged.'); return new Uint8Array(buf); };
   PV.readFileBuf = (file) => file.arrayBuffer();
 
   /* Keyboard: a file button is a <label> over a hidden file input, which Tab would skip. Every such label (and the

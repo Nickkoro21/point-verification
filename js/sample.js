@@ -192,18 +192,55 @@
     blockCache = { key, val };
     return val;
   }
+  /* the distance of a place to the edge of the map and of the area of interest, in metres, for the edge buffer */
+  function edgeMetres(bbox, A, Mt) {
+    return (x, y, least) => {
+      const kx = Mt.mx(y), ky = Mt.my(y), d = Math.min((x - bbox[0]) * kx, (bbox[2] - x) * kx, (y - bbox[1]) * ky, (bbox[3] - y) * ky);
+      return A && d >= (least || 0) ? Math.min(d, SP.edgeDistance(A.polys, x, y, kx, ky)) : d;
+    };
+  }
+  const metric = (bbox) => SP.metric({ degree: isDeg(), toMeter: toMeter(), latMaxAbs: Math.max(Math.abs(bbox[1]), Math.abs(bbox[3])) });
+  /* What the edge buffer leaves of the map: left(code) is the part of a class (0 to 1), looked at in places spread evenly
+     over it (every pixel of a small map without an area of interest); none: there is no place that far from the edge. */
+  let roomCache = { key: null, val: null };
+  function bufferRoom() {
+    const b = S.cons.edge; if (!(b > 0) || S.areaState !== 'done') return null;
+    const g = S.map.kind === 'raster' ? S.grid : null, A = S.areas.aoi, key = S.areas;
+    if (roomCache.key === key && roomCache.b === b) return roomCache.val;
+    const bbox = mapBbox(), Mt = metric(bbox), dist = edgeMetres(bbox, A, Mt), n = A ? 2e4 : 1e6;
+    const R = g ? S.map.R : null, B = g || !A ? bbox : [Math.max(bbox[0], A.bbox[0]), Math.max(bbox[1], A.bbox[1]), Math.min(bbox[2], A.bbox[2]), Math.min(bbox[3], A.bbox[3])];
+    const w = g ? g.w : 150, h = g ? g.h : 150, dx = g ? g.fx * R.res[0] : (B[2] - B[0]) / w, dy = g ? g.fy * R.res[1] : (B[1] - B[3]) / h, x0 = g ? R.origin[0] : B[0], y0 = g ? R.origin[1] : B[3];
+    const inside = g && S.mask ? S.mask.reduce((a, v) => a + (v & 1), 0) : w * h, step = Math.max(1, Math.ceil(Math.sqrt(inside / n)));
+    const ym = (bbox[1] + bbox[3]) / 2, cell = Math.hypot(step * dx * Mt.mx(ym), step * dy * Mt.my(ym)), all = new Map(), ok = new Map();
+    let near = false, tot = 0, sum = 0;
+    for (let r = Math.floor(step / 2); r < h; r += step) for (let c = Math.floor(step / 2); c < w; c += step) {
+      const x = x0 + (c + 0.5) * dx, y = y0 + (r + 0.5) * dy, p = r * w + c;
+      let code = null;
+      if (g && S.mask && !(S.mask[p] & 3)) continue;           // outside the area of interest
+      if (g) { if (g.idx[p] !== g.NONE && !(S.mask && !(S.mask[p] & 1))) code = g.codes[g.idx[p]]; } else if (!A || SP.inPolys(A.polys, x, y)) { const t = S.vec.classAt(x, y); if (t && t.ci >= 0) code = S.vec.codes[t.ci]; }
+      if (near && code == null) continue;
+      const d = dist(x, y, b - cell); if (d >= b - cell && (!A || SP.inPolys(A.polys, x, y))) near = true;   // a place far enough from the edge has one of these places within a cell of it
+      if (code == null) continue;
+      code = String(code); tot++; all.set(code, (all.get(code) || 0) + 1);
+      if (d >= b) { sum++; ok.set(code, (ok.get(code) || 0) + 1); }
+    }
+    const val = { none: !near || (step === 1 && !!g && g.exact && !sum), left: (code) => (code != null && all.get(String(code)) ? (ok.get(String(code)) || 0) / all.get(String(code)) : tot ? sum / tot : 1) };
+    roomCache = { key, b, val };
+    return val;
+  }
   /* per class: how many points are asked for and how many are likely to fit at the minimum distance */
   function feasibility(P) {
     const d = S.cons.minDist;
     if (!P) return [];
-    const sp = sparePlan(P);
+    const sp = sparePlan(P), room = bufferRoom(), left = (c) => (room ? room.left(c) : 1);
     if (!P.strat) {
-      const want = P.n + sp.total, pk = SP.packing(P.tot, d);
-      return [{ name: 'the map', code: '', want, area: P.tot, typical: pk.typical, upper: pk.upper, cells: null }];
+      const want = P.n + sp.total, pk = SP.packing(P.tot * left(null), d);
+      return [{ name: 'the map', code: '', want, area: P.tot, typical: pk.typical, upper: pk.upper, cells: left(null) > 0 ? null : 0 }];
     }
     const bl = blocks(d);
-    return P.C.map((c, i) => { const pk = SP.packing(c.area, d), typ = bl && bl[c.code] != null ? Math.max(pk.typical, Math.round(0.35 * bl[c.code])) : pk.typical; return { name: c.name, code: c.code, want: P.nh[i] + sp.per[i], area: c.area, typical: typ, upper: pk.upper, cells: c.pixels != null && S.grid && S.grid.exact ? c.pixels : null }; });
+    return P.C.map((c, i) => { const f = left(c.code), pk = SP.packing(c.area * f, d), typ = bl && bl[c.code] != null ? Math.max(pk.typical, Math.round(0.35 * bl[c.code] * f)) : pk.typical; return { name: c.name, code: c.code, want: P.nh[i] + sp.per[i], area: c.area, typical: typ, upper: pk.upper, cells: c.pixels != null && S.grid && S.grid.exact ? Math.round(c.pixels * f) : f > 0 ? null : 0 }; });
   }
+  const noRoom = () => 'No place of the map' + (S.areas.aoi ? ' inside the area of interest' : '') + ' is ' + metres(S.cons.edge) + ' from the edge. Set a smaller edge buffer in step 5.';
   const tight = (f) => f.want > f.typical || (f.cells != null && f.want > f.cells);
   /* a distance at which every class should reach its number, rounded down to something readable */
   function easierDistance(P) {
@@ -315,7 +352,7 @@
     }
     S.aoiErr = ''; S.aoiBusy = true; rerender();
     try {
-      if (/\.tiff?$/i.test(file.name)) throw new Error('The area of interest has to be polygons (GeoJSON, zipped Shapefile or GeoPackage), not a raster.');
+      if (!/\.(geojson|json|zip|gpkg)$/i.test(file.name)) throw new Error('The area of interest has to be polygons (GeoJSON, zipped Shapefile or GeoPackage)' + (/\.tiff?$/i.test(file.name) ? ', not a raster' : '') + '.');
       const rec = await recordPolygons(file), V = rec ? null : await PV.readAgain(file, opts && opts.handle, (f) => MC.openVector(f));
       const own = rec || (AD ? await AD.fromVector(V) : null);   // polygons saved here: they open as drawn polygons, with their names and notes
       S.drawn.pending = null;
@@ -590,8 +627,7 @@
     let list = [];
     const str = (v) => (v == null ? '' : String(v).trim());
     if (/\.json$/i.test(fname) || /^\s*[[{]/.test(text)) {
-      let j;
-      try { j = JSON.parse(text); } catch (e) { throw new Error('This JSON file cannot be read (' + e.message + ').'); }
+      let j = PV.json(text);
       if (j && !Array.isArray(j)) j = j.classes;
       if (!Array.isArray(j)) throw new Error('This JSON file has no list of classes. Use {"classes": [{"code": 1, "name": "Tree"}, ...]}.');
       list = j.map((c) => (typeof c === 'string' ? { name: c } : c && typeof c === 'object' ? { name: c.name || c.label || c.class, code: c.code != null ? c.code : c.value, key: c.key, guide: c.description || c.guide } : {}));
@@ -633,24 +669,20 @@
     const my = ++drawToken, t0 = performance.now();
     if (!SES.resume) SES.note = '';
     S.out = null; S.draw = { state: 'running', msg: 'Preparing' }; rerender();
+    let last = 0;
     const prog = async (text, f) => {
       if (my !== drawToken) throw new Error('@cancelled');
+      if (performance.now() - last < 40 && text === S.draw.msg) return;      // a pause every time made a long search last minutes
+      last = performance.now();
       S.draw.msg = text; const e = $('dprog'), t = $('dmsg'); if (e) e.style.width = (100 * f) + '%'; if (t) t.textContent = text;
       await new Promise((r) => setTimeout(r, 0));
     };
     try {
       const deg = isDeg(), bbox = mapBbox(), A = S.areas.aoi, cons = Object.assign({}, S.cons);
-      const Mt = SP.metric({ degree: deg, toMeter: toMeter(), latMaxAbs: Math.max(Math.abs(bbox[1]), Math.abs(bbox[3])) });
+      const Mt = metric(bbox);
       const inhib = SP.inhibitor(P.type === 'systematic' ? 0 : cons.minDist, Mt, bbox[0], bbox[1]);
       const rng = PV.rng(S.seed), buf = cons.edge, sp = sparePlan(P, cons);
-      const accept = (x, y) => {
-        if (buf > 0) {
-          const kx = Mt.mx(y), ky = Mt.my(y);
-          if ((x - bbox[0]) * kx < buf || (bbox[2] - x) * kx < buf || (y - bbox[1]) * ky < buf || (bbox[3] - y) * ky < buf) return false;
-          if (A && SP.edgeDistance(A.polys, x, y, kx, ky) < buf) return false;
-        }
-        return !A || SP.inPolys(A.polys, x, y);
-      };
+      const dist = edgeMetres(bbox, A, Mt), accept = (x, y) => !(buf > 0 && dist(x, y, buf) < buf) && (!A || SP.inPolys(A.polys, x, y));
       const C = P.C, codeIx = new Map(C.map((c, i) => [c.code, i]));
       const stats = C.map(() => ({ proposed: 0, read: 0, rejClass: 0, rejDistance: 0, rejArea: 0, rejDuplicate: 0, exhausted: false }));
       const all = { proposed: 0, read: 0, rejClass: 0, rejDistance: 0, rejArea: 0, rejDuplicate: 0 };
@@ -741,9 +773,9 @@
       const short = [];
       if (P.strat) C.forEach((c, i) => {
         const want = P.nh[i] + sp.per[i], got = main[i].length + spare[i].length;
-        if (got < want) short.push({ code: c.code, name: c.name, want, got, exhausted: !!stats[i].exhausted });
+        if (got < want) short.push({ code: c.code, name: c.name, want, got, exhausted: !!stats[i].exhausted, edge: stats[i].rejArea ? cons.edge : 0 });
       });
-      else if (P.type === 'simple-random' && nMain + nSpare < P.n + sp.total) short.push({ code: '', name: 'the map', want: P.n + sp.total, got: nMain + nSpare, exhausted: false });
+      else if (P.type === 'simple-random' && nMain + nSpare < P.n + sp.total) short.push({ code: '', name: 'the map', want: P.n + sp.total, got: nMain + nSpare, exhausted: false, edge: all.rejArea ? cons.edge : 0 });
       S.draw = {
         state: 'done', P, cons, sp, seed: S.seed, pts, nMain, nSpare, perClass: C.map((c, i) => ({ code: c.code, main: main[i].length, spare: spare[i].length, stats: stats[i] })),
         all, short, choice: short.length ? null : 'none', nodes: nodes ? nodes.length : null, ms: performance.now() - t0, created: new Date().toISOString(),
@@ -757,7 +789,7 @@
     }
     rerender();
   }
-  const shortSentence = (s, d) => 'Only ' + s.got + ' of ' + s.want + ' points fit in ' + s.name + (d > 0 ? ' at ' + metres(d) + ' apart' : ': it has no more pixels') + '.';
+  const shortSentence = (s, d) => 'Only ' + s.got + ' of ' + s.want + ' points fit in ' + s.name + (d > 0 ? ' at ' + metres(d) + ' apart' + (s.edge ? ' and ' + metres(s.edge) + ' from the edge' : '') : s.edge ? ': the edge buffer of ' + metres(s.edge) + ' leaves no more room' : ': it has no more pixels') + '.';
 
   /* notes of the record: plain sentences about approximations and about what was reduced */
   function notes() {
@@ -937,7 +969,7 @@
     /* a browser without page margin boxes (Firefox) prints a head of its own, with the title and "about:srcdoc", unless the page margin
        is too small for it: the margin comes back as padding on every page (as in js/report.js) */
     '@supports (not at-rule(@top-left)) and (box-decoration-break:clone){@page{margin:3mm 3mm 7mm}@media print{body{padding:11mm 12mm 7mm;box-decoration-break:clone}}}',
-    '@media screen{html{background:#dfe5ea}body{padding:10px 0 30px}.sheet{background:#fff;width:210mm;min-height:297mm;margin:14px auto;padding:14mm 15mm;box-shadow:0 1px 6px rgba(25,42,61,.25)}}'
+    '@media screen{html{background:#dfe5ea}body{padding:10px 0 30px}.sheet{zoom:var(--fit,1);background:#fff;width:210mm;min-height:297mm;margin:14px auto;padding:14mm 15mm;box-shadow:0 1px 6px rgba(25,42,61,.25)}}'
   ].join('\n');
   /* the sample size formula (#6) as MathML, which the browser draws itself: fraction, subscripts and root, on the screen
      (big: fractions at full size) and in the printed plan (inline fractions, so that the plan keeps to one A4 page) */
@@ -1020,7 +1052,7 @@
       if (R.rotated) add('Map', 'fail', 'Rotated grid', 'Rotated or sheared rasters are not supported. Warp it to a north-up grid first.');
       add('Map', R.nodata != null ? 'pass' : 'warn', R.nodata != null ? 'NoData ' + PV.raster.nodataText(R.nodata, R.dtype) : 'No NoData value declared', R.nodata != null ? 'No point is placed on it.' : 'Every value counts as a class, also 0. Leave it out in step 3 if it is not a class.');
     } else {
-      add('Map', 'pass', M.format + ' readable', M.feats.length + ' polygons' + (M.layer ? ', layer ' + M.layer : '') + (M.skipped ? ', ' + M.skipped + ' features without polygons ignored' : ''));
+      add('Map', 'pass', M.format + ' readable', plural(M.feats.length, 'polygon') + (M.layer ? ', layer ' + M.layer : '') + (M.skipped ? ', ' + M.skipped + ' features without polygons ignored' : ''));
       add('Map', M.classField ? 'pass' : 'fail', M.classField ? 'Class field "' + M.classField + '"' : 'Choose the class field', M.classField ? '' : 'The field that holds the class of each polygon (step 1).');
     }
     if (M) {
@@ -1062,7 +1094,8 @@
       if (!S.classes.length) add('Classes', 'fail', S.aoi && S.aoi.drawn ? 'The polygons lie outside the map' : S.aoi ? 'The area of interest does not overlap the map' : 'No class found on the map',
         S.aoi && S.aoi.drawn ? 'Draw them inside the dashed line in step 2.' : S.aoi ? 'Most likely a wrong coordinate system for one of the two files.' : '');
       else {
-        const ex = S.classes.filter((c) => !c.include);
+        const ex = S.classes.filter((c) => !c.include), nm = inc.map((c) => c.name.trim().toLowerCase()), dn = inc.find((c, i) => nm.indexOf(nm[i]) !== i);
+        if (dn) add('Classes', 'fail', 'Class names must be unique', '"' + dn.name + '" is there twice. Give each class its own name in step 3.');   // the rule of the labelling page
         if (S.classes.some((c) => c.nameSrc === 'source')) add('Classes', 'pass', 'Class names from ' + (M.source ? M.source.title : 'the file'), 'From the class table of the map. You can rename classes in step 3.');
         add('Classes', inc.length ? (ex.length ? 'warn' : 'pass') : 'fail', inc.length ? plural(inc.length, 'class', 'classes') + ' in the sample' : 'No class left in the sample', ex.length ? (ex.every((c) => c.auto) ? 'Left out because it is not land cover (tick it in step 3 to include it): ' : 'Left out by you: ') + ex.map((c) => c.code + (c.name !== c.code ? ' ' + c.name : '')).join(', ') + '.' + (ex.every((c) => c.auto) ? '' : ' It can still be the class of a point: keep it in the class list for labelling.') : '');
         if (S.classList && S.classList.how === 'order' && S.classes.some((c) => c.nameSrc === 'list')) add('Classes', 'warn', 'Class names matched by order', 'The list ' + S.classList.file + ' has no code column. Check in step 3 that each name sits on the right code.');
@@ -1092,11 +1125,12 @@
           if (P.C.length < 2) add('Design', 'warn', 'Only one class', 'A stratified sample with one class is a simple random sample.');
         }
       }
-      const cons = S.cons, F = feasibility(P), bad = F.filter(tight);
+      const cons = S.cons, F = feasibility(P), bad = F.filter(tight), room = bufferRoom();
+      if (room && room.none) add('Constraints', 'fail', 'The edge buffer leaves no room', noRoom());
       if (P.type === 'systematic') add('Constraints', 'pass', 'Edge buffer ' + (cons.edge > 0 ? metres(cons.edge) : 'none'), 'Minimum distance and spare points do not apply to a systematic sample.');
       else {
         add('Constraints', 'pass', 'Minimum distance ' + (cons.minDist > 0 ? metres(cons.minDist) : 'none') + ', edge buffer ' + (cons.edge > 0 ? metres(cons.edge) : 'none'), 'Spare points: ' + spareText(P) + '. NoData is never sampled.');
-        if (bad.length) add('Constraints', 'warn', 'Some points may not fit', bad.map((f) => (f.cells != null && f.want > f.cells ? f.name + ' has ' + int(f.cells) + ' pixels for ' + f.want + ' points' : 'about ' + Math.min(f.want, f.typical) + ' of ' + f.want + ' fit in ' + f.name + ' at ' + metres(cons.minDist) + ' apart')).join('; ') + '. Step 5 offers the choices.');
+        if (bad.length && !(room && room.none)) add('Constraints', 'warn', 'Some points may not fit', bad.map((f) => (f.cells != null && f.want > f.cells ? f.name + ' has ' + (room ? 'about ' : '') + int(f.cells) + ' pixels ' + (room ? metres(cons.edge) + ' from the edge ' : '') + 'for ' + f.want + ' points' : 'about ' + Math.min(f.want, f.typical) + ' of ' + f.want + ' fit in ' + f.name + ' at ' + metres(cons.minDist) + ' apart')).join('; ') + '. Step 5 offers the choices.');
       }
       const D2 = S.draw;
       if (D2.state === 'running') add('Draw', 'pend', 'Drawing the points', D2.msg || '');
@@ -1586,7 +1620,7 @@
           '<tr><td class="k">Overviews</td><td>' + (R.ovr.length ? plural(R.ovr.length, 'level') : 'none') + '</td></tr>' +
           '<tr><td class="k">Colour table</td><td>' + (M.hasPalette ? 'yes, used for the class colours' : 'none') + '</td></tr>';
       } else {
-        h += '<tr><td class="k">Kind</td><td>Polygons, ' + esc(M.format) + ', ' + M.feats.length + ' features</td></tr>';
+        h += '<tr><td class="k">Kind</td><td>Polygons, ' + esc(M.format) + ', ' + plural(M.feats.length, 'feature') + '</td></tr>';
         if (M.layerNames && M.layerNames.length > 1) h += '<tr><td class="k">Layer</td><td><select class="inp" id="mlayer" aria-label="Layer">' + M.layerNames.map((l) => '<option' + (l === M.layer ? ' selected' : '') + '>' + esc(l) + '</option>').join('') + '</select></td></tr>';
         else if (M.layer) h += '<tr><td class="k">Layer</td><td>' + esc(M.layer) + '</td></tr>';
         h += '<tr><td class="k">Class field</td><td><select class="inp" id="mfield" aria-label="Class field"><option value="">choose…</option>' + M.fields.map((f) => '<option' + (f === M.classField ? ' selected' : '') + '>' + esc(f) + '</option>').join('') + '</select> <span class="muted">the field that holds the class of each polygon</span></td></tr>';
@@ -1691,13 +1725,14 @@
             'They are drawn after the main points and marked backup = 1. The labelling page uses them to replace points that the interpreter labels Unclear (not visible, for example under cloud or shadow, or with missing data): the next spare point of the same ' + (P.strat ? 'class' : 'sample') + ', in the order drawn. Other labels never call for a spare point, because replacing points where the map looks wrong would make the map look more accurate than it is.</div>') + '</td></tr>' +
         '<tr><td class="k">NoData</td><td>Never sampled.' + (R && R.nodata == null ? ' <span class="muted">This file declares no NoData value: untick such a code in step 3.</span>' : '') + '</td></tr></tbody></table>';
       if (!sys) {
-        const F = feasibility(P), bad = F.filter(tight);
+        const F = feasibility(P), bad = F.filter(tight), room = bufferRoom();
         h += '<h3 style="margin-top:18px">Will the points fit?</h3><table class="kv" id="ftab"><thead><tr><th>' + (P.strat ? 'Class' : 'Where') + '</th><th class="r">Area (ha)</th><th class="r">Points asked</th><th class="r">Should fit, about</th><th></th></tr></thead><tbody>' +
           F.map((f) => { const lim = Math.min(f.typical, f.cells != null ? f.cells : Infinity); return '<tr><td>' + esc(f.name) + '</td><td class="r num">' + ha(f.area) + '</td><td class="r num">' + int(f.want) + '</td><td class="r num">' + (Number.isFinite(lim) ? int(lim) : 'no limit') + '</td><td>' + (tight(f) ? '<span class="tag warn">may not fit</span>' : '<span class="tag pass">fits</span>') + '</td></tr>'; }).join('') + '</tbody></table>' +
-          '<p class="muted" style="margin-top:8px">' + (c.minDist > 0 ? 'Points placed at random ' + metres(c.minDist) + ' apart fill about 0.70 × area / distance² places before no room is left (the densest possible packing holds 1.15 × area / distance²). A class in many small patches can hold more: on a raster the estimate is then one point for every three blocks of that size that hold the class. It is an estimate; the draw in step 6 gives the real number.' : 'Without a minimum distance a class can take as many points as it has pixels.') + '</p>';
-        if (bad.length) {
+          '<p class="muted" style="margin-top:8px">' + (c.minDist > 0 ? 'Points placed at random ' + metres(c.minDist) + ' apart fill about 0.70 × area / distance² places before no room is left (the densest possible packing holds 1.15 × area / distance²). A class in many small patches can hold more: on a raster the estimate is then one point for every three blocks of that size that hold the class. It is an estimate; the draw in step 6 gives the real number.' : 'Without a minimum distance a class can take as many points as it has pixels' + (c.edge > 0 ? ' away from the edge' : '') + '.') + '</p>';
+        if (room && room.none) h += '<div class="note fail">' + esc(noRoom()) + '</div>';
+        else if (bad.length) {
           const nd = c.minDist > 0 ? easierDistance(P) : null, sf = Math.min.apply(null, F.map((x) => fitLimit(x) / x.want).concat([1]));
-          h += '<div class="note warn">' + bad.map((f) => (f.cells != null && f.want > f.cells && !(f.want > f.typical) ? 'Only ' + int(f.cells) + ' of ' + f.want + ' points fit in ' + esc(f.name) + ': it has no more pixels.' : 'About ' + Math.min(f.want, f.typical) + ' of ' + f.want + ' points are expected to fit in ' + esc(f.name) + ' at ' + metres(c.minDist) + ' apart.')).join(' ') +
+          h += '<div class="note warn">' + bad.map((f) => (f.cells != null && f.want > f.cells && !(f.want > f.typical) ? 'Only ' + (room ? 'about ' : '') + int(f.cells) + ' of ' + f.want + ' points fit in ' + esc(f.name) + (room ? ': the edge buffer of ' + metres(c.edge) + ' leaves no more room.' : ': it has no more pixels.') : 'About ' + Math.min(f.want, f.typical) + ' of ' + f.want + ' points are expected to fit in ' + esc(f.name) + ' at ' + metres(c.minDist) + ' apart.')).join(' ') +
             ' This is an estimate: you can leave it and see what the draw gives. Or choose now:<div class="row" style="margin-top:8px">' + (P.strat ? '<button class="btn sm" id="ffew">Take fewer in ' + (bad.length === 1 ? 'that class' : 'those classes') + ' only</button>' : '') + (nd ? '<button class="btn sm" id="fdist">Lower the distance to ' + metres(nd) + '</button>' : '') + (sf > 0 ? '<button class="btn sm" id="fscale">Scale all classes down to ' + pct(sf, 0) + '</button>' : '') + '</div></div>';
         }
       }
@@ -1720,7 +1755,8 @@
         const P2 = D.P;
         if (D.short.length) {
           h += '<div class="note ' + (D.choice ? '' : 'warn') + '" id="shortbox">' + D.short.map((s) => esc(shortSentence(s, D.cons.minDist))).join(' ');
-          if (!D.choice) {
+          if (!D.pts.length) h += D.cons.edge > 0 || D.cons.minDist > 0 ? ' Set ' + (D.cons.minDist > 0 ? 'a lower minimum distance' + (D.cons.edge > 0 ? ' or a smaller edge buffer' : '') : 'a smaller edge buffer') + ' in step 5.' : '';     // taking fewer of nothing gives nothing
+          else if (!D.choice) {
             const fix = shortFix(D), none = D.short.some((s) => s.got === 0);
             h += ' Choose what to do:<div class="row" style="margin-top:8px"><button class="btn sm pri" id="sfew">Take fewer in ' + (D.short.length === 1 ? 'that class' : 'those classes') + ' only</button>' +
               (fix.dist != null ? '<button class="btn sm" id="sdist">Lower the distance to ' + metres(fix.dist) + ' and draw again</button>' : '') +
@@ -1741,7 +1777,7 @@
         /* one primary button: Download all saves the four files one after the other; the single files are small buttons under it */
         h += '<h3 style="margin-top:20px">Files</h3><div class="rbar" style="margin-top:8px"><button class="btn' + (ok ? ' pri' : '') + '" id="dall"' + dis + '>Download all (4 files)</button><button class="btn" id="dprint"' + dis + '>Print the sampling plan</button></div>' +
           '<div class="rbar one"><span class="muted">Single files:</span><button class="btn sm" id="dint"' + dis + '>Points for interpreters (CSV)</button><button class="btn sm" id="dcsv"' + dis + '>Full points (CSV)</button><button class="btn sm" id="dgj"' + dis + '>Full points (GeoJSON)</button><button class="btn sm" id="djson"' + dis + '>Sampling record (JSON)</button></div>' +
-          '<p class="muted" id="fnote"><b>' + esc(S.out.intName) + '</b> is the file for the people who label: point ids and coordinates in the order of the ids, without the map class. Its group column (random letters, one code per stratum) only tells which spare points may replace a point. The size of a group can hint at its class, so keep the sampling plan and the sampling record away from the interpreters too. Open it in step 3 of <a href="index.html">Set up a labelling project</a>; ' + (S.mapCrs.code ? 'it needs no settings there, because its crs column names the coordinate system (' + esc(crsShort(S.mapCrs)) + ').' : 'the map has a coordinate system without an EPSG code, so set the system of the points there by hand, or use the GeoJSON.') + '</p>' +
+          '<p class="muted" id="fnote"><b>' + esc(S.out.intName) + '</b> is the file for the people who label: point ids and coordinates in the order of the ids, without the map class. Its group column (random letters, one code per stratum) only tells which spare points may replace a point. The size of a group can hint at its class, so keep the sampling plan and the sampling record away from the interpreters too. Open it in step 3 of <a href="index.html#setup">Set up a labelling project</a>; ' + (S.mapCrs.code ? 'it needs no settings there, because its crs column names the coordinate system (' + esc(crsShort(S.mapCrs)) + ').' : 'the map has a coordinate system without an EPSG code, so set the system of the points there by hand, or use the GeoJSON.') + '</p>' +
           '<p class="muted">' + esc(S.out.csvName) + ' and ' + esc(S.out.gjName) + ' are the full points files. They name the map class of every point (stratum_code, stratum_name), so keep them away from interpreters: labelling is blind only if the interpreter does not know what the map says. Keep them, with ' + esc(S.out.jsonName) + ', for <a href="compare.html">Compare</a>.</p>' +
           (ok ? '<iframe id="pframe" class="rframe" title="Sampling plan preview"></iframe>' : '');
       }
@@ -1801,7 +1837,7 @@
       if ($('preset')) $('preset').onclick = () => { applyPreset(); rerender(); };
       if ($('clfile')) $('clfile').onchange = async (e) => {
         const f = e.target.files[0]; if (!f) return;
-        try { applyClassList(readClassList(await f.text(), f.name), f.name); } catch (err) { S.classList = { file: f.name, err: err.message || String(err) }; }
+        try { const { text, note } = await PV.fileText(f); applyClassList(readClassList(text, f.name), f.name); if (note) PV.toast(note, 7000); } catch (err) { S.classList = { file: f.name, err: err.message || String(err) }; }
         rerender();
       };
     },
@@ -1823,7 +1859,8 @@
       if ($('tse')) $('tse').onchange = () => { const v = num($('tse').value); tweak('tse', () => { if (v > 0 && v < 0.5) D.targetSe = v; }); };
       if ($('ntot')) $('ntot').onchange = () => { const v = intIn('ntot', 1); tweak('ntot', () => { D.nUser = v; }); };
       if ($('nauto')) $('nauto').onclick = () => tweak('nauto', () => { D.nUser = null; });
-      document.querySelectorAll('[data-u]').forEach((e) => (e.onchange = () => { const v = num(e.value), c = S.classes.find((x) => x.code === e.dataset.u); tweak('u', () => { if (v > 0 && v < 1) c.U = v; }); }));
+      document.querySelectorAll('[data-u]').forEach((e) => (e.onchange = () => { const t = num(e.value), v = t > 1 && t < 100 ? t / 100 : t, c = S.classes.find((x) => x.code === e.dataset.u);   // 90 is 90 %
+         tweak('u', () => { if (v > 0 && v < 1) c.U = v; }); }));
       document.querySelectorAll('[data-cn]').forEach((e) => (e.onchange = () => { const v = Math.round(num(e.value)); tweak('cn', () => { D.custom[e.dataset.cn] = Number.isFinite(v) && v >= 0 ? v : 0; }); }));
     },
     () => {
@@ -1876,7 +1913,8 @@
         if (PV.layout) PV.layout.markFinish(filesSaved());           // the check mark of Finish once the four files are saved
       }; };
       dl('dall', ['int', 'csv', 'gj', 'json']); dl('dint', ['int']); dl('dcsv', ['csv']); dl('dgj', ['gj']); dl('djson', ['json']);
-      if ($('pframe')) $('pframe').srcdoc = o.html;
+      /* a sheet wider than the frame is shown smaller, never cut; the print keeps its size */
+      if ($('pframe')) { const f = $('pframe'), fit = () => { const d = f.contentDocument, s = d && d.querySelector('.sheet'); if (s) d.documentElement.style.setProperty('--fit', Math.min(1, (d.documentElement.clientWidth - 8) / 794)); }; f.onload = () => { fit(); f.contentWindow.addEventListener('resize', fit); }; f.srcdoc = o.html; }
       if ($('dprint')) $('dprint').onclick = () => PV.printFrame($('pframe'), planTitle());   // the PDF is named like the other files
     }
   ];

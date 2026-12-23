@@ -104,12 +104,14 @@
       const dup = roles.find((r, i) => roles.indexOf(r) !== i);
       add('Bands', dup ? 'fail' : 'pass', dup ? 'Role ' + dup + ' used twice' : 'Band roles unique', '');
       const av = PV.views.available(S.roles).length;
-      add('Bands', av ? 'pass' : 'fail', av ? av + ' views possible with these bands' : 'No view possible', av ? '' : 'Give at least Red, Green and Blue, or one Thermal, nDSM or DEM band.');
+      add('Bands', av ? 'pass' : 'fail', av ? av + (av === 1 ? ' view' : ' views') + ' possible with these bands' : 'No view possible', av ? '' : 'Give at least Red, Green and Blue, or one Thermal, nDSM or DEM band.');
     }
     if (!S.P) add('Points', S.pointsErr ? 'fail' : 'pend', S.pointsErr ? 'Points not readable' : 'Open a points file', S.pointsErr);
     else {
       const B = S.built;
-      add('Points', B.pts.length ? 'pass' : 'fail', B.pts.length + ' points read', S.P.name + (S.P.skipped ? ', ' + S.P.skipped + ' non-point features ignored' : ''));
+      add('Points', B.pts.length ? 'pass' : 'fail', B.pts.length.toLocaleString('en') + (B.pts.length === 1 ? ' point' : ' points') + ' read', S.P.name + (S.P.skipped ? ', ' + S.P.skipped + ' non-point features ignored' : ''));
+      const told = S.role === 'coord' && PV.share ? PV.share.told() : '';
+      if (told) add('Points', 'warn', 'Not for interpreters as it is', told + ' may name the map class of a point. Step 3 makes a points file without ' + (/,/.test(told) ? 'them' : 'it') + '. If you label alone, leave it.', '', 'Some of its columns may name the map class of a point. Step 3 makes a points file without them.');
       const other = !!S.project && S.P.sha256 !== S.project.points.sha256;     // another file: said once, below; what does not fit in it is no matter of settings
       if (B.bad.length && !other) add('Points', 'warn', B.bad.length + ' rows without coordinates', B.bad.slice(0, 8).join(', ') + (B.bad.length > 8 ? '…' : ''), '', 'The column names them.');
       const idHelp = S.role === 'interp' ? 'Ask the coordinator for a points file with unique ids.' : 'Choose another id field in step 3.';
@@ -127,7 +129,7 @@
       else if (K.state === 'done') {
         const lost = K.out.length + K.nodata.length;
         add('Points', K.inside.length === 0 ? 'fail' : lost ? 'warn' : 'pass',
-          K.inside.length === 0 ? 'No point falls on valid pixels' : K.inside.length + ' of ' + B.pts.length + ' points on valid pixels',
+          K.inside.length === 0 ? 'No point falls on valid pixels' : K.inside.length.toLocaleString('en') + ' of ' + B.pts.length.toLocaleString('en') + ' points on valid pixels',
           K.inside.length === 0 ? 'Most likely a wrong coordinate system, or lat and lon swapped (step 4).' : lost ? K.out.length + ' outside, ' + K.nodata.length + ' on NoData: left out and listed in the project record.' : '');
         if (K.minDist != null) {
           const wide = Math.max.apply(null, S.mags.map((m) => (S.chipPx / m) * S.R.px));
@@ -142,7 +144,7 @@
         if (K.state === 'done' && K.inside.length && !labelSet().length) add('Points', 'fail', 'No point left to label', 'Every point on valid pixels is a spare point. Choose "Label the spare points too" in step 3.');
       }
     }
-    const names = S.classes.map((c) => c.name.trim()), keys = S.classes.map((c) => c.key.trim().toLowerCase());
+    const names = S.classes.map((c) => c.name.trim().toLowerCase()), keys = S.classes.map((c) => c.key.trim().toLowerCase());
     if (S.classes.length < 2) add('Classes', S.visited.has(4) ? 'fail' : 'pend', 'Add at least two classes', '');
     else {
       const dn = names.find((n, i) => !n || names.indexOf(n) !== i), dk = keys.find((k, i) => !k || keys.indexOf(k) !== i || RESERVED.includes(k) || (S.unclear && k === unclearKey()));
@@ -151,6 +153,9 @@
     }
     if (S.R) {
       const ref = PV.columns.refOn(S), nv = S.views.length + (ref ? 1 : 0);
+      /* a view the image has no bands for draws nothing (fitViews leaves it out; a project file can still ask for it) */
+      const no = noBands(), wrong = !!S.project && S.R.fingerprint !== S.project.raster.fingerprint;
+      if (no.length && !wrong) add('Views', S.role === 'interp' && no.length < S.views.length ? 'warn' : 'fail', 'No bands for ' + viewNames(no), S.role === 'interp' ? 'The project asks for ' + (no.length > 1 ? 'these views' : 'this view') + ', but its image cannot show ' + (no.length > 1 ? 'them' : 'it') + '. Tell the coordinator.' : 'Untick ' + (no.length > 1 ? 'them' : 'it') + ' in step 5, or set the band roles in step 2.');
       add('Views', S.views.length >= 1 && nv <= PV.views.MAX ? 'pass' : 'fail', nv + ' of at most ' + PV.views.MAX + ' views', nv > PV.views.MAX && ref ? 'The Esri World Imagery column takes one place. Untick a view, or the column.' : S.viewsOpen ? 'Interpreters may change them at a point.' : '');
       if (ref) add('Views', 'pass', 'Esri World Imagery next to your image', 'Needs the internet. The place of each point is sent to Esri; the capture dates go into the record.');
       if (S.stretchState === 'running') add('Views', 'pend', 'Computing the stretch', S.stretchMsg);
@@ -160,7 +165,7 @@
       indexChecks().forEach((c) => add('Views', c.st, c.t, c.d));
     }
     const id = S.interp.trim();
-    if (!id) add('Session', S.visited.has(5) ? 'fail' : 'pend', 'Interpreter id missing', 'A pseudonym such as interp-01, not a name.');
+    if (!id) add('Session', S.visited.has(5) && S.role === 'interp' ? 'fail' : 'pend', 'Interpreter id missing', 'A pseudonym such as interp-01, not a name.');
     else add('Session', /@|\s/.test(id) ? 'warn' : 'pass', 'Interpreter id "' + id + '"', /@|\s/.test(id) ? 'Looks like a name or e-mail. A pseudonym keeps the export anonymous.' : '');
     add('Session', 'pass', 'Seed ' + S.seed, 'The same seed gives the same order.');
     if (S.importLab && importClash()) add('Session', 'fail', 'The loaded labels are of "' + S.importLab.who + '"', 'Type ' + S.importLab.who + ' as interpreter id, or remove the loaded labels in step 6.');
@@ -530,6 +535,7 @@
         const p = S.built.pts[0];
         h += '<p class="muted" style="margin-top:10px">First point: id ' + esc(p.id) + ', coordinates ' + PV.fmt(p.x) + ', ' + PV.fmt(p.y) + ' as read from the file.</p>';
       }
+      if (S.role === 'coord' && PV.share) h += PV.share.toldHtml();
       return h;
     },
     /* 4 coordinate systems */
@@ -570,7 +576,7 @@
         h += '<h3 style="margin-bottom:8px">Views <span class="muted" style="font-weight:400">(up to ' + PV.views.MAX + ')</span></h3>' + PV.views.VIEWS.map((V) => {
           const ok = av.includes(V.k), on = S.views.includes(V.k);
           const sw = V.ramp ? PV.rampCss(V.ramp) : V.k === 'rgb' ? 'linear-gradient(90deg,#6b8f4e,#b8a98a,#8a8f95)' : V.k === 'cir' ? 'linear-gradient(90deg,#c8323c,#e7a0a0,#6f7f9a)' : 'linear-gradient(90deg,#3f7f3f,#c8b46e,#7d6bb0)';
-          return '<label class="vw' + (ok ? '' : ' off') + '"><input type="checkbox" data-v="' + V.k + '" aria-label="' + esc(PV.views.viewName(V, S.R, S.roles)) + '"' + (on ? ' checked' : '') + (ok ? '' : ' disabled') + '><span class="sw" style="background:' + sw + '"></span>' + esc(PV.views.viewName(V, S.R, S.roles)) + viewHelp(V) +
+          return '<label class="vw' + (ok ? '' : ' off') + '"><input type="checkbox" data-v="' + V.k + '" aria-label="' + esc(PV.views.viewName(V, S.R, S.roles)) + '"' + (on ? ' checked' : '') + (ok || on ? '' : ' disabled') + '><span class="sw" style="background:' + sw + '"></span>' + esc(PV.views.viewName(V, S.R, S.roles)) + viewHelp(V) +
             '<span class="req">' + (ok ? V.req.join(', ') : 'needs ' + V.req.filter((r) => !S.roles.includes(r)).join(', ')) + '</span></label>';
         }).join('') + PV.columns.setupHtml(S);
         const units = S.rasterCrs ? S.rasterCrs.units : 'm';
@@ -594,7 +600,7 @@
         '<div id="limpbox">' + importLine() + '</div></td></tr></table>' + (PV.aiUi ? PV.aiUi.sessionLink() : '');
       if (S.resume && S.resume.ready && S.resume.n) h += '<div class="note">Everything is restored. ' + S.resume.n + (S.resume.n === 1 ? ' label is' : ' labels are') + ' waiting: press Start labelling to go on.</div>';
       if (S.role === 'coord') h += '<div class="foot"><button class="btn" id="psave">Save project file</button>' + (PV.share ? PV.share.button() : '') + '<span class="muted">Share makes one link, file or folder with all an interpreter needs.</span></div>' + (PV.share ? PV.share.html() : '');
-      if (blocking()) h += '<p class="muted" id="lockmsg" style="margin-top:14px;color:var(--fail)">Start stays locked until the checks on the right marked ✕ or · are resolved.</p>';
+      if (blocking()) h += '<p class="muted" id="lockmsg" style="margin-top:14px' + (S.role === 'interp' || checks().some((c) => c.st === 'fail') ? ';color:var(--fail)' : '') + '">Start stays locked until the checks on the right marked ✕ or · are resolved.</p>';
       return h;
     }
   ];
@@ -604,13 +610,13 @@
       dropZone('rdrop', 'rfile', (f, h) => { S.handles.raster = h; openRaster(f); }, 'raster');
       $('rurlgo').onclick = () => { const u = $('rurl').value.trim(); if (u) { S.handles.raster = null; openRaster(u); } };
       wireCrs('r', (c) => { S.rasterCrs = c; });
-      if (PV.stacpanel) PV.stacpanel.wire({ S, open: (R) => { S.handles.raster = null; return openRaster(R); }, rerender });
+      if (PV.stacpanel) PV.stacpanel.wire({ S, open: (R) => { S.handles.raster = null; return openRaster(R); }, rerender, fitViews });
     },
     () => {
       document.querySelectorAll('.role').forEach((s) => (s.onchange = () => {
         S.roles[+s.dataset.i] = s.value;
         if (!S.viewsTouched) S.views = PV.views.defaults(S.roles);
-        S.views = S.views.filter((k) => PV.views.available(S.roles).some((v) => v.k === k));
+        S.views = S.views.filter((k) => !noBands().includes(k));
         const had = !!$('idxVal');
         if (had !== !!typedHtml()) rerender(); else renderChecks();   // the line about scale and offset comes and goes with the roles
       }));
@@ -630,6 +636,7 @@
       if ($('pyf')) $('pyf').onchange = (e) => { P.csv.yField = e.target.value; rebuild(); };
       $('pid').onchange = (e) => { P.idField = e.target.value; rebuild(); };
       if ($('pspare')) $('pspare').onchange = (e) => { S.spares = ['replace', 'label', 'out'].includes(e.target.value) ? e.target.value : null; rerender(); };
+      if (PV.share) PV.share.wireTold();
       wireChooser();
       wireCrs('p', (c) => { S.pointsCrs = c; S.crsConfirmed = true; });
     },
@@ -657,8 +664,8 @@
       $('cfile').onchange = async (e) => {
         const f = e.target.files[0]; if (!f) return;
         try {
-          const text = await f.text(); S.classes = parseClasses(text, f.name); sortClasses(); rerender(); const n = S.classes.filter((c) => c.guide).length, out = leftOut(text, f.name);
-          const say = [n ? n + (n === 1 ? ' class description' : ' class descriptions') + ' read too. Interpreters see them under Class guide.' : '', out.length ? 'Not in this list, because the sample leaves ' + (out.length === 1 ? 'it' : 'them') + ' out: ' + out.slice(0, 5).join(', ') + (out.length > 5 ? ' and ' + (out.length - 5) + ' more' : '') + '. Add what can occur in the area.' : ''].filter(Boolean).join(' ');
+          const { text, note } = await PV.fileText(f); S.classes = parseClasses(text, f.name); sortClasses(); rerender(); const n = S.classes.filter((c) => c.guide).length, out = leftOut(text, f.name);
+          const say = [note, n ? n + (n === 1 ? ' class description' : ' class descriptions') + ' read too. Interpreters see them under Class guide.' : '', out.length ? 'Not in this list, because the sample leaves ' + (out.length === 1 ? 'it' : 'them') + ' out: ' + out.slice(0, 5).join(', ') + (out.length > 5 ? ' and ' + (out.length - 5) + ' more' : '') + '. Add what can occur in the area.' : ''].filter(Boolean).join(' ');
           if (say) PV.toast(say, out.length ? 9000 : 5000);
         } catch (err) { $('cerr').textContent = err.message; }
       };
@@ -670,8 +677,12 @@
         renderChecks();
       }));
       PV.columns.wireSetup(S, renderChecks);
-      document.querySelectorAll('[data-m]').forEach((s) => (s.onchange = () => { S.mags[+s.dataset.m] = +s.value; rerender(); }));
-      const pc = () => { S.lo = clampNum($('slo').value, 0, 20, 2); S.hi = clampNum($('shi').value, 80, 100, 98); renderChecks(); };
+      document.querySelectorAll('[data-m]').forEach((s) => (s.onchange = () => {
+        const i = +s.dataset.m, m = +s.value;
+        if (S.mags.some((x, j) => j !== i && x === m)) { s.value = S.mags[i]; PV.toast(PV.magLabel(m) + ' is already one of the zoom levels.'); return; }
+        S.mags[i] = m; rerender();
+      }));
+      const pc = () => { S.lo = clampNum($('slo').value, 0, 20, 2); S.hi = clampNum($('shi').value, 80, 100, 98); $('slo').value = S.lo; $('shi').value = S.hi; renderChecks(); };   // the fields show what is used
       if ($('slo')) { $('slo').onchange = pc; $('shi').onchange = pc; }
     },
     () => {
@@ -722,7 +733,7 @@
   function parseClasses(text, name) {
     let list = [];
     if (/\.json$/i.test(name)) {
-      let j = JSON.parse(text); if (j && !Array.isArray(j)) j = (j.kind === 'point-verification-sampling' ? j.strata : j.classes) || [];   // a sampling record names its classes too
+      let j = PV.json(text); if (j && !Array.isArray(j)) j = (j.kind === 'point-verification-sampling' ? j.strata : j.classes) || [];   // a sampling record names its classes too
       list = j.map((c) => (typeof c === 'string' ? { name: c } : { name: c.name || c.label || c.class, key: c.key != null ? String(c.key) : undefined, guide: c.guide || c.description }));
     } else {
       const rows = Papa.parse(text.trim(), { skipEmptyLines: true }).data;
@@ -752,6 +763,18 @@
   }
 
   /* ---------------- raster ---------------- */
+  /* The views chosen before that the bands of a new image cannot show are left out, and one line names them; the others
+     and their order stay. With none left, the usual views of the image. Bands added to an image open it before its roles
+     are back (js/composite.js, js/elevation.js: S.rolesLater), and look again themselves. */
+  const noBands = () => { const av = new Set(PV.views.available(S.roles).map((v) => v.k)); return S.views.filter((k) => !av.has(k)); };
+  const viewNames = (l) => l.map((k) => PV.views.byKey(k)).map((v) => (v ? PV.views.viewName(v, S.R, S.roles).replace(/ \(.*\)$/, '') : '')).filter(Boolean).join(', ');
+  function fitViews() {
+    const no = noBands(); if (!no.length) return;
+    const names = viewNames(no);
+    S.views = S.views.filter((k) => !no.includes(k));
+    if (!S.views.length) { S.views = PV.views.defaults(S.roles); S.viewsTouched = false; }
+    PV.toast('This image has no bands for ' + names + ', so ' + (no.length > 1 ? 'they are' : 'it is') + ' not among the views.', 7000);
+  }
   /* keep: the raster that was open, when src is its copy with overviews (js/overviews.js) */
   async function openRaster(src, keep) {
     S.rasterErr = ''; $('rstat') && ($('rstat').textContent = 'Opening…'); S.reading = (S.reading || 0) + 1;
@@ -788,6 +811,7 @@
       }
       /* the same grid and pixels: the band roles, the coordinate system and the views chosen so far stay */
       if (keep && R.fingerprint === keep.fingerprint) { R.builtFrom = keep.name; R.builtSaved = keep.saved || ''; if (!pr) { S.roles = keep.roles; S.rasterCrs = keep.crs; S.views = keep.views; } }
+      if (!pr && !S.rolesLater && !(S.resume && PV.composite && PV.composite.isBaseOf(R, S.resume.project.raster))) fitViews();
       /* the stretch of the index views was made from other numbers (a project of before 0.5.0): made again (js/views.js). Only
          for the image of the project itself: the user's own image waits for its satellite bands, another file is refused */
       syncTyped();
@@ -826,7 +850,9 @@
       const P = await PV.points.parse(file, opts);
       const RS = S.resume && S.resume.setup && !S.resume.ready ? S.resume : null, want = RS && RS.project.points;
       if (want && want.sha256 && P.sha256 !== want.sha256) { S.handles.points = null; RS.msg = notSetupFile(P.name, want.name, 'points file'); rerender(); return; }
+      if (!S.P || S.P.sha256 !== P.sha256) S.swap = false;     // the choice was made for the file before
       S.P = P;
+      if (P.textNote) PV.toast(P.textNote, 7000);
       /* as for the raster: from the project file, or from the saved project being continued when this is its points file */
       const rp = !(S.role === 'interp' && S.project) && S.resume && P.sha256 === S.resume.project.points.sha256 ? S.resume.project.points : null;
       if ((S.role === 'interp' && S.project) || rp) {
@@ -1827,8 +1853,11 @@
         break;
       }
     }
+    if (S.resume === r && !r.ready && !r.msg) r.msg = noLink(r);
     if ($('s-setup').classList.contains('on')) rerender();
   }
+  /* the points file of a project that no handle remembers, for example one made here and saved to the downloads folder */
+  const noLink = (r) => (r.project.points.sha256 && !fileOk('points') && !(r.handles && r.handles.points) ? 'Choose ' + r.project.points.name + ' yourself in step 3: the browser does not remember where it is.' : '');
 
   /* ---------------- the setup kept in this browser (js/session.js) ----------------
      A reload in the middle of the setup used to lose it. From the moment a raster or a points file is open, the setup is
@@ -1944,7 +1973,7 @@
       if (ask[i].k === 'raster') { S.handles.raster = ask[i].h; await openRaster(rs[i].file); } else { S.handles.points = ask[i].h; await openPoints(rs[i].file); }
       if (S.resume !== RS) return;                            // everything is back
     }
-    const no = SS.handlesMsg(rs.filter((r) => !r.file));   // said last, so that a file that did come back does not take it away
+    const no = [SS.handlesMsg(rs.filter((r) => !r.file)), noLink(RS)].filter(Boolean).join(' ');   // said last, so that a file that did come back does not take it away
     if (no) { RS.msg = [RS.msg, no].filter(Boolean).join(' '); }
     rerender();
   }
@@ -1965,6 +1994,7 @@
     S.step = Math.max(0, Math.min(5, Math.floor(+d.step) || 0));
     S.visited = new Set((Array.isArray(d.visited) ? d.visited : []).concat([0, S.step]));
     if (d.role !== 'interp' && d.pr && Array.isArray(d.pr.views)) S.views = d.pr.views.slice();   // a raster opened on the way (the image of a composite) may have set the default views
+    if (S.R && d.role !== 'interp') fitViews();                // a setup kept by 0.5.0 can hold a view of an earlier image
     SETUP.id = r.id; SETUP.kept = true; SETUP.h = { raster: S.handles.raster || null, points: S.handles.points || null }; SETUP.done = '';
     SS.claim(SPAGE, r.id).then((mine) => {
       if (!mine) { SETUP.id = SS.newId(); SETUP.h = {}; saveSetupSoon(); }
@@ -2056,7 +2086,7 @@
       if (!csvF) throw new Error(recF ? 'Add the labels file (*_labels.csv) too: the record alone holds no labels.' : 'Choose a labels file (*_labels.csv).');
       if (!S.P || !S.built) throw new Error('Open the points file in step 3 first.');
       if (S.classes.length < 2) throw new Error('Set the classes in step 5 first.');
-      const res = Papa.parse(await csvF.text(), { header: true, skipEmptyLines: 'greedy', dynamicTyping: false }), f = res.meta.fields || [];
+      const res = Papa.parse((await PV.fileText(csvF)).text, { header: true, skipEmptyLines: 'greedy', dynamicTyping: false }), f = res.meta.fields || [];
       if (!f.includes('point_id') || !f.includes('label')) throw new Error(csvF.name + ' is not a labels file of Point Verification: it has no point_id and label columns.');
       const rows = res.data.filter((r) => String(r.label || '').trim());
       if (!rows.length) throw new Error(csvF.name + ' holds no labels.');
@@ -2158,6 +2188,7 @@
     /* leaving the page asks first while labelling, and in the setup from the moment a raster or points are open (the setup
        is kept in this browser, but a reload closes the files) */
     window.addEventListener('beforeunload', (e) => { if (leaveWhy()) { e.preventDefault(); e.returnValue = ''; } });
+    if (location.hash === '#setup') $('pathCoord').click();  // the link of sample.html, which opens the setup itself
     if (PV.layout) PV.layout.mount('label');                // the three columns of the setup (js/layout.js)
     if (PV.share) PV.share.boot({ S, go, applyProject, newSetup, openRaster, openPoints, runCheck, checks, blocking, labelSet, projectObject, readIndex, leaveWhy, urlKept, rerender });   // a link with a shared project (js/share.js)
     renderStart();

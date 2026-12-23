@@ -212,7 +212,7 @@
     const buf = await file.arrayBuffer(), name = file.name.toLowerCase();
     let V;
     if (name.endsWith('.geojson') || name.endsWith('.json')) {
-      const gj = JSON.parse(new TextDecoder('utf-8').decode(buf));
+      const gj = PV.json(new TextDecoder('utf-8').decode(buf));
       const list = gj.type === 'FeatureCollection' ? gj.features : gj.type === 'Feature' ? [gj] : [];
       /* aoiMeta: the file-level metadata of an area of interest saved by sample.html (js/aoidraw.js) */
       V = Object.assign({ format: 'GeoJSON', crs: geojsonCrs(gj), aoiMeta: gj.metadata && typeof gj.metadata === 'object' ? gj.metadata : null }, fromGeojsonFeatures(list));
@@ -222,7 +222,7 @@
       const hasPrj = /\.prj/i.test(new TextDecoder('latin1').decode(new Uint8Array(buf)));
       V = Object.assign({ format: 'Shapefile (.zip)', crs: hasPrj ? PV.crs.fromEpsg(4326, '.prj (the Shapefile reader converted the polygons to WGS 84)') : null }, fromGeojsonFeatures(gj.features || []));
     } else if (name.endsWith('.gpkg')) {
-      const SQL = await loadSql(), db = new SQL.Database(new Uint8Array(buf));
+      const SQL = await loadSql(), db = new SQL.Database(PV.sqlite(buf));
       try {
         const layers = q(db, "SELECT c.table_name AS t, g.column_name AS g, g.srs_id AS s, g.geometry_type_name AS gt FROM gpkg_contents c JOIN gpkg_geometry_columns g ON g.table_name=c.table_name WHERE c.data_type='features'");
         if (!layers.length) throw new Error('No feature layers in this GeoPackage.');

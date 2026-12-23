@@ -128,12 +128,16 @@
     };
   }
 
+  /* A file changed or moved on the disk while it is open: the browser refuses every read from then on, and geotiff.js hands
+     over the event of its reader, which says nothing. told(fn) runs a read and says it in words. */
+  const told = async (fn) => { try { return await fn(); } catch (e) { if (e && !(e instanceof Error) && e.target && e.target.error) { const er = new Error(PV.CHANGED); er.unreadable = true; throw er; } throw e; } };
   const readable = async (file) => { try { await file.slice(0, 8).arrayBuffer(); return true; } catch (e) { return false; } };
 
   /* A file on a server, read by range requests: the client geotiff.js asks, and the first look at a file (probe). A web
      filter on the user's computer can answer a range now and then with status 204 and no bytes, and the same request works
      a little later. An answer without bytes, or one that is neither 200 nor 206 and no refusal (4xx), is asked for again
-     after a short pause, for at most 6 s; silent: the network still gave nothing. The requests that follow at once are then
+     after a short pause, for at most 6 s. So is a request that fails in the browser itself (its cache can refuse a read),
+     twice, and every second try goes past the cache. silent: the network still gave nothing. The requests that follow at once are then
      not asked again, so that one band does not wait twice. */
   const AGAIN_MS = [300, 700, 1500, 2500], AGAIN_MAX = 6000;
   function remote(url) {
@@ -146,9 +150,15 @@
       async request(o) {
         const t0 = Date.now();
         for (let k = 0; ; k++) {
-          const r = await fetch(c.url, { headers: o.headers, signal: o.signal });
-          /* 200 is the whole file: never read here, only its length is looked at */
-          const data = r.status === 206 ? await r.arrayBuffer() : null, empty = data ? !data.byteLength : r.status === 200 ? r.headers.get('content-length') === '0' : r.status < 400;
+          let r, data;
+          try {
+            r = await fetch(c.url, { headers: o.headers, signal: o.signal, cache: k ? 'no-store' : 'default' });
+            data = r.status === 206 ? await r.arrayBuffer() : null;   // 200 is the whole file: never read here, only its length is looked at
+          } catch (e) {
+            if ((e && e.name === 'AbortError') || k >= 2 || navigator.onLine === false || Date.now() < c.tired) { c.tired = Date.now() + 1000; throw e; }
+            await pause(AGAIN_MS[k], o.signal); continue;
+          }
+          const empty = data ? !data.byteLength : r.status === 200 ? r.headers.get('content-length') === '0' : r.status < 400;
           if (!empty && r.status < 500 && r.status !== 429) return { status: r.status, ok: r.ok, getHeader: (n) => r.headers.get(n), getData: async () => data || r.arrayBuffer() };
           if (k >= AGAIN_MS.length || navigator.onLine === false || Date.now() < c.tired || Date.now() - t0 + AGAIN_MS[k] > AGAIN_MAX) {
             c.silent = empty; c.tired = Date.now() + 1000;
@@ -227,6 +237,7 @@
     /* the tie point as stored in the file, so a PixelIsPoint file keeps the fingerprint it had before 0.4.0 */
     R.fingerprint = [R.W, R.H, R.nb, R.dtype, tie[0].toFixed(4), tie[1].toFixed(4), R.px.toPrecision(8)].join('|');
     R.pixelIsPoint = isPoint(img);
+    if (isFile) for (const o of [img, mask].concat(ovr.map((v) => v.img))) if (o) { const rr = o.readRasters.bind(o); o.readRasters = (opts) => told(() => rr(opts)); }   // every read of the file, whoever asks
     R.hasMask = hasMask;                                   // js/overviews.js carries the mask into its copy
     R.mask = mask;                                         // the mask of the full image as an image of one band, or null
     if (PV.water) await PV.water.fromFile(R);              // the provider's water mask inside a GeoTIFF copy (js/water.js)

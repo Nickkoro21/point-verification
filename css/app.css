@@ -354,7 +354,7 @@ kbd{font:12px/1 inherit;border:1px solid var(--mist);border-bottom-width:2px;bor
 /* start page: the saved project to continue, and the list of projects saved in this browser */
 .resume:empty{display:none}
 .resume{margin:0 0 22px}
-.rcard{display:flex;gap:16px;align-items:center;background:var(--white);border:1px solid var(--mist);border-left:3px solid var(--aegean);border-radius:var(--r);padding:14px 18px}
+.rcard{display:flex;flex-wrap:wrap;gap:16px;align-items:center;background:var(--white);border:1px solid var(--mist);border-left:3px solid var(--aegean);border-radius:var(--r);padding:14px 18px}
 .rinfo{display:flex;flex-direction:column;gap:3px;min-width:0;flex:1}
 .rfiles{color:var(--ink);font-size:16px;font-weight:650;overflow-wrap:anywhere}
 .rprog{flex:none;width:100%;max-width:260px;margin-top:4px}

@@ -269,8 +269,8 @@
       stop(ac.signal);
       if (S.R !== R0) throw new DOMException('Stopped', 'AbortError');   // another raster was opened meanwhile
       Object.assign(U, { busy: false, abort: null, open: false, prog: null });
-      await openKeep(CTX, R, R0);
-      PV.toast(done, 5000);
+      const out = (await openKeep(CTX, R, R0)) || [], names = out.map((k) => PV.views.byKey(k).name.replace(/ \(.*/, '')).join(', ');
+      PV.toast(done + (names ? ' It takes the place of ' + names + ' among the views.' : ''), names ? 8000 : 5000);
     } catch (e) {
       opened.clear();
       const stopped = e && e.name === 'AbortError';
@@ -286,7 +286,7 @@
   async function openKeep(ctx, R, R0) {
     const S = ctx.S, n = R.source.bands.length, roles = S.roles.slice(0, n), views = S.views.slice(), hadEl = !!ofImage(R0);
     if (S.resume && S.resume.ready && S.resume.own) S.resume = null;   // his own project file, opened to be changed: from here on a setup like any other
-    await ctx.open(R);
+    S.rolesLater = true; try { await ctx.open(R); } finally { S.rolesLater = false; }   // js/app.js fitViews
     if (S.R !== R) return;
     const used = new Set(roles.filter((r) => r !== 'Other' && r !== 'Ignore')), el = ofImage(R);
     S.roles = roles.concat((el ? el.bands : []).map((b) => { if (b.role === 'Other' || used.has(b.role)) return 'Other'; used.add(b.role); return b.role; }));
@@ -298,6 +298,7 @@
       S.views = PV.views.VIEWS.map((x) => x.k).filter((k) => v.includes(k));
     }
     ctx.rerender();
+    return views.filter((k) => av.includes(k) && !S.views.includes(k));   // left out to make room
   }
   function wire(ctx) {
     CTX = ctx;

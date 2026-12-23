@@ -365,10 +365,10 @@
       const file = it.file;
       try {
         if (!file.size) throw new Error(PV.EMPTY.replace(/\.$/, ''));
-        const buf = await PV.readAgain(file, it.handle, (f) => f.arrayBuffer()), text = new TextDecoder('utf-8').decode(buf).replace(/^﻿/, '');
+        const buf = await PV.readAgain(file, it.handle, (f) => f.arrayBuffer()), { text, note } = PV.textOf(buf, file.name);
         const sha = await PV.sha256(buf);
         if (/\.(geo)?json$/i.test(file.name)) {
-          const obj = JSON.parse(text);
+          const obj = PV.json(text);
           if (obj && obj.kind === 'point-verification-project') { extra.push(file.name + ' (a project file of the labelling page)'); continue; }
           if (obj && obj.kind === SAMPLING_KIND) { setSampling(file, sha, obj); samplingSet = true; keep(it, sha, text); continue; }
           if (obj && obj.type === 'FeatureCollection') {
@@ -393,6 +393,7 @@
         }
         const res = Papa.parse(text, { header: true, skipEmptyLines: 'greedy', dynamicTyping: false });
         const f = res.meta.fields || [];
+        if (note) notes.push(note);
         if (!f.includes('label') && f.includes('point_id') && f.includes('stratum_code')) { setSamplePoints(file, sha, 'CSV', res.data); keep(it, sha, text); continue; }
         if (!f.includes('label') && f.includes('point_id') && f.includes('x') && f.includes('y') && f.includes('backup')) { errs.push({ interp: file.name }); continue; }   // the points file for interpreters: said below, once every file is read
         labelsChanged = true;

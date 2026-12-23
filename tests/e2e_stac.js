@@ -155,7 +155,8 @@ async function handle(req) {
     /* nothing: a web filter on the computer answers a range of this file with no bytes, so many times (Infinity: always).
        at 'head': status 204 for any range; 'pixels': an empty 206 for the pixels only */
     if (mock.nothing && mock.nothing.n > 0 && url.includes('/' + mock.nothing.band + '.') && (mock.nothing.at === 'head' || +((/bytes=(\d+)/.exec(req.headers().range || '') || [])[1] || 0) > 0)) {
-      mock.nothing.n--; return req.respond({ status: mock.nothing.at === 'head' ? 204 : 206, headers: CORS, body: '' });
+      mock.nothing.n--; if (mock.nothing.fail) return req.abort('failed');   // the browser itself fails, as with ERR_CACHE_OPERATION_NOT_SUPPORTED
+      return req.respond({ status: mock.nothing.at === 'head' ? 204 : 206, headers: CORS, body: '' });
     }
     if (mock.delay) await sleep(mock.delay);
     const rg = /bytes=(\d+)-(\d*)/.exec(req.headers().range || '');
@@ -487,6 +488,13 @@ async function handle(req) {
     mock.nothing = { band: 'red', n: 2, at: 'head' }; await useImage(p);
     const px9 = await E(p, '(async () => { const R = PV.state.R; if (!R) return null; const d = await R.img.readRasters({ window: [10, 10, 11, 11] }), g = R.names.map((n) => n); return { red: d[g.indexOf("Red")][0], blue: d[g.indexOf("Blue")][0] }; })()');
     check(mock.nothing.n === 0 && !!px9 && px9.red - px9.blue === 200, 'status 204 twice at the first look at the file: the image opens with the right pixels (' + JSON.stringify(px9) + ')');
+    await p.close();
+    p = await coordinator(null, true, PTS_MOCK.file);
+    await openPanel(p); await p.click('input[name=stacArea][value=points]'); await sleep(150);
+    await find(p); await p.click('.scard'); await sleep(150);
+    await E(p, 'window.__c9 = []; { const f0 = window.fetch; window.fetch = (u, o) => { if (/red\\./i.test(String(u)) && o && o.headers) window.__c9.push(o.cache || ""); return f0(u, o); }; }');
+    mock.nothing = { band: 'red', n: 1, at: 'pixels', fail: true }; await useImage(p); const seen9 = await E(p, 'window.__c9');
+    check(mock.nothing.n === 0 && (await E(p, '!!PV.state.R')) && seen9.filter((c) => c === 'no-store').length === 1, 'a request that fails once in the browser is asked for again without its cache: the image opens without a message (' + ((await msg(p)) || seen9.join(', ')) + ')');
     mock.nothing = null;
     await p.close();
   }

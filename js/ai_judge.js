@@ -77,7 +77,7 @@
       try {
         if (!f.size) throw new Error(PV.EMPTY);
         if (/\.json$/i.test(f.name)) {
-          const o = JSON.parse(await f.text());
+          const o = PV.json(await f.text());
           const pr = o && o.kind === 'point-verification-project' ? o : o && o.kind === 'point-verification-record' && o.project ? o.project : null;
           if (!pr || !pr.raster || !pr.views || !pr.stretch) throw new Error('this is not a Point Verification project file');
           J.project = pr; J.projFrom = f.name; J.imgs = {}; J.pics = {}; J.P = null;

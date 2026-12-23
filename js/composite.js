@@ -565,13 +565,13 @@
   /* open the composite in step 1, keeping the remembered file of the user's image and its band roles */
   async function openKeep(ctx, R) {
     const S = ctx.S, h = S.handles.raster, url = S.rasterUrl, prev = S.R, roles = S.roles.slice();
-    await ctx.open(R);
+    S.rolesLater = true; try { await ctx.open(R); } finally { S.rolesLater = false; }   // js/app.js fitViews
     S.handles.raster = h; S.rasterUrl = url;
     if (S.R !== R || S.project || (S.resume && R.fingerprint === S.resume.project.raster.fingerprint)) return;
     const nbB = R.base.nb, baseRoles = prev && baseOf(prev) === R.base ? roles.slice(0, nbB) : S.roles.slice(0, nbB);
     const used = new Set(baseRoles.filter((r) => r !== 'Other' && r !== 'Ignore'));
     S.roles = baseRoles.concat(R.composite.satellite.bands.map((b) => { const r = PV.views.suggestRole(b.name); if (r && !used.has(r)) { used.add(r); return r; } return 'Other'; }));
-    if (!S.viewsTouched) S.views = viewsFor(baseRoles, S.roles, nbB);
+    if (!S.viewsTouched) S.views = viewsFor(baseRoles, S.roles, nbB); else if (ctx.fitViews) ctx.fitViews();
     ctx.rerender();
   }
   /* the default views of a composite: the defaults of its roles, without an index view that takes one band from each source

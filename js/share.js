@@ -98,6 +98,27 @@
     if (rows.some((r) => r.length > head.length)) out.push('cells without a column');
     return Array.from(new Set(out));
   }
+  /* The columns an interpreter must not see, for the check and the line of step 3, which hold for "Save project file" too:
+     their names, '' when there are none. Read again only when the file or its columns change. */
+  function told() {
+    const P = S.P; if (!P || !S.built || !S.built.pts.length) return '';
+    const key = [P.idField, P.csv && P.csv.xField, P.csv && P.csv.yField].join('|');
+    if (P.told == null || P.toldKey !== key) {
+      const x = P.format === 'CSV' ? extraOf(P.text, P) : P.fields.filter((f) => f !== P.idField && !/^(crs|x|y)$/i.test(f.trim()));
+      P.told = x.slice(0, 5).join(', ') + (x.length > 5 ? ' and ' + (x.length - 5) + ' more' : ''); P.toldKey = key;
+    }
+    return P.told;
+  }
+  function toldHtml() {
+    const x = told(); if (!x) return '';
+    const ready = S.pointsCrs && !S.pointsCrs.missingDef && S.crsConfirmed;
+    return '<div class="note warn" id="ptsTold">Interpreters must not see every column of this file: ' + esc(x) + ' may name the map class of a point.' +
+      (ready ? '<div class="row" style="margin-top:8px"><button type="button" class="btn sm" id="ptsClean">Make a points file without them</button><span class="muted">The project then uses it. Your file stays as it is.</span></div>' : ' Set the coordinate system, then make a points file without them here.') + '</div>';
+  }
+  function wireTold() {
+    const b = $('ptsClean'); if (!b) return;
+    b.onclick = async () => { b.disabled = true; try { await usePointsFor(b); } catch (x) { console.warn('share', x); PV.toast('The points file could not be made: ' + text(x), 6000); b.disabled = false; } };
+  }
   /* the text of the points file as it is, with the bytes the project names; null when it cannot be sent as text */
   async function exactText() {
     if (S.P.format !== 'CSV' || !/\.csv$/i.test(S.P.name)) return null;
@@ -726,5 +747,5 @@
     if (!J.taking && !J.ask && S.project !== J.project) { adopt(J); return; }
     J.away = false; J.prev = before(J.project); paintJoin();
   }
-  PV.share = { KIND, V, LINK_MAX, LINK_CHAT, SITE, PACK, code, read, check, typed, extraOf, pointsFor, stamp, pixels, forAll, open, again, openFolder, button, html, wire, boot, show, startCard, waiting, hash, can: () => !!J, site, _U: U, _J: () => J };
+  PV.share = { KIND, V, LINK_MAX, LINK_CHAT, SITE, PACK, code, read, check, typed, told, toldHtml, wireTold, extraOf, pointsFor, stamp, pixels, forAll, open, again, openFolder, button, html, wire, boot, show, startCard, waiting, hash, can: () => !!J, site, _U: U, _J: () => J };
 })();

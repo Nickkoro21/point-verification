@@ -16,14 +16,14 @@
   function guessId(fields) { return pick(fields, ID_NAMES); }
 
   async function parseCsv(file, buf) {
-    const text = new TextDecoder('utf-8').decode(buf).replace(/^﻿/, '');
+    const { text, note } = PV.textOf(buf, file.name);
     const res = Papa.parse(text, { header: true, skipEmptyLines: 'greedy', dynamicTyping: false });
     if (!res.meta.fields || !res.meta.fields.length) throw new Error('The CSV has no header row.');
     const fields = res.meta.fields.filter((f) => f !== '');
     const lon = pick(fields, LON_NAMES), lat = pick(fields, LAT_NAMES), x = pick(fields, X_NAMES), y = pick(fields, Y_NAMES);
     const csv = lon && lat ? { mode: 'lonlat', xField: lon, yField: lat } : { mode: 'xy', xField: x, yField: y };
     return { format: 'CSV', fields, rows: res.data.map((r) => ({ attrs: r, xy: null })), crs: csv.mode === 'xy' ? csvCrsColumn(fields, res.data) : null, csv,
-      crsText: csvCrsText(fields, res.data), parseErrors: res.errors.length };
+      crsText: csvCrsText(fields, res.data), parseErrors: res.errors.length, text, textNote: note };
   }
   /* what the crs column says, for the message when the app cannot use it: the value when every row holds the same
      one (for example "custom", written by "Design a sample" for a map without an EPSG code), "" otherwise */
@@ -82,7 +82,7 @@
   }
 
   async function parseGeojson(file, buf) {
-    const gj = JSON.parse(new TextDecoder('utf-8').decode(buf));
+    const gj = PV.json(new TextDecoder('utf-8').decode(buf));
     const feats = gj.type === 'FeatureCollection' ? gj.features : gj.type === 'Feature' ? [gj] : [];
     const r = fromFeatures(feats);
     if (!r.rows.length) throw new Error('No point features in this GeoJSON.');
@@ -135,7 +135,7 @@
   const q = (db, sql, params) => { const st = db.prepare(sql); if (params) st.bind(params); const out = []; while (st.step()) out.push(st.getAsObject()); st.free(); return out; };
   async function parseGpkg(file, buf, layer) {
     const SQL = await loadSql();
-    const db = new SQL.Database(new Uint8Array(buf));
+    const db = new SQL.Database(PV.sqlite(buf));
     try {
       const layers = q(db, "SELECT c.table_name AS t, g.column_name AS g, g.srs_id AS s, g.geometry_type_name AS gt FROM gpkg_contents c JOIN gpkg_geometry_columns g ON g.table_name=c.table_name WHERE c.data_type='features'");
       if (!layers.length) throw new Error('No feature layers in this GeoPackage.');

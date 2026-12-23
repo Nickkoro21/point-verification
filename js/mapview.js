@@ -251,8 +251,8 @@
       if (!st.geoKey) { st.msg = R ? 'Set the raster coordinate system in step 1 to see it on the map.' : ''; syncControls(); note(); return; }
       const sk = o.stretch ? o.stretch.band.map((b) => b.join(':')).join(',') : 'own';
       const prevKey = geoKey + '|' + o.roles.join(',') + '|' + sk;
-      if (prevKey === st.prevKey) { syncControls(); return; }
-      st.prevKey = prevKey;
+      if (prevKey === st.prevKey && st.prevR === R) { syncControls(); return; }   // the same file opened again is drawn again: it may have failed before
+      st.prevKey = prevKey; st.prevR = R;
       const token = ++st.token;
       const coarse = !pickSource(R) && !!(PV.raster.canCoarse && PV.raster.canCoarse(R));
       const outlineOnly = (slow) => {

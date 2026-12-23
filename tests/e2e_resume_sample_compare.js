@@ -384,7 +384,7 @@ async function handle(req) {
   dl = await reload(p);
   check(dl.length === 1 && dl[0] === 'beforeunload', 'a reload asks "Leave site?" first');
   card = await text(p, 'sess');
-  check(/^Continue where you left off \| worldcover_2021_v200_lesvos_demo\.tif, step 6 \| .* · 3 interpreters \| Continue \| Saved in this browser \(1\)/.test(card) && JSON.stringify(await pri(p)) === '["Choose the map"]', 'the card: "' + card.split(' | ').slice(1, 3).join(' | ') + '", Continue a plain button');
+  check(/^Continue where you left off \| worldcover_2021_v200_lesvos_demo\.tif, step 6 \| .* · 2 interpreters \| Continue \| Saved in this browser \(1\)/.test(card) && JSON.stringify(await pri(p)) === '["Choose the map"]', 'the card: "' + card.split(' | ').slice(1, 3).join(' | ') + '", Continue a plain button');
   await p.click('#sessGo'); await sleep(500);
   bar = await text(p, 'sessBar');
   check(/^Continue the saved comparison\. Open these files again; everything else is restored\. \| · \| Map \| worldcover_2021_v200_lesvos_demo\.tif \| in step 1 \| · \| Labels \| synthetic_labels_interp-A\.csv \| in step 2/.test(bar) && /✓ \| Labels \| [^|]*decided-adj-01_labels\.csv \| made here, kept in this browser/.test(bar) && /Sampling record \| demo_sampling\.json/.test(bar) && /Sample points \| demo_sample\.csv/.test(bar) && /Project record \| synthetic_record_interp-B\.json/.test(bar),

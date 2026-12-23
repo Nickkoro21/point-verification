@@ -130,7 +130,7 @@ const check = (ok, msg) => { if (!ok) failures++; console.log((ok ? '   ok  ' : 
     r = await load('short.json', JSON.stringify({ classes: [{ name: 'Only' }, { name: 'Two' }] }));
     check(/cannot be matched to the \d+ codes of the map\. Add a code column/.test(r.msg) && r.names.every((n, i) => n === 'Order ' + i), 'two names without codes for ' + codes.length + ' codes: a clear error, the names stay: "' + r.msg + '"');
     r = await load('bad.json', '{"classes": oops}');
-    check(/This JSON file cannot be read/.test(r.msg), 'a broken JSON file: "' + r.msg + '"');
+    check(/^This JSON file is damaged or cut off\.$/.test(r.msg), 'a broken JSON file: "' + r.msg + '"');
     await setVal(pg, '[data-name="0"]', 'Typed by hand');
     check(await E(pg, 'PV.smpState.classes[0].name === "Typed by hand"'), 'a name typed by hand after loading a list is kept');
     await shot(pg, 'sample_classlist');
