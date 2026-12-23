@@ -8,9 +8,12 @@
 //      between a classic TIFF and a BigTIFF at the 4 GB mark
 //   1  byte for byte: every copy the page of 0.4.5 could make (the test rasters of tests/e2e_overviews.js through
 //      "Build overviews", and images in memory through "Save a copy as GeoTIFF") is written by the code of 0.4.5, taken
-//      from git, and by the code of today, in the same browser, and the two files are compared by SHA-256
-//   2  transparency: files with an alpha band or a mask of their own are offered the copy and built; the files the page
-//      still does not copy say why; the page reads the mask of its own copy
+//      from git, and by the code of today, in the same browser, and the two files are compared by SHA-256; the same
+//      for the files with an alpha band or a mask that 0.4.8 could copy, against the code of 0.4.8
+//   2  transparency: files with an alpha band or a mask of their own are offered the copy and built, also when they
+//      declare NoData too and when the mask is in a band-interleaved file (the rule of the page, see transparency() in
+//      js/overviews.js; tests/bigfiles_gdal_check.py works the rule out with numpy); a file with JPEG inside is still
+//      not copied; the page reads the mask of its own copy
 //   3  a copy too large to hold in memory goes to a folder the user chooses: asked once, progress and Cancel, read back
 //      from the disk through its handle, the handle remembered; a cancelled, failed or damaged write leaves no file; a
 //      closed window changes nothing; a file that is already in the folder, the original among them, is never touched:
@@ -42,6 +45,7 @@ const ROOT = path.resolve(__dirname, '..').replace(/\\/g, '/'), OUT = ROOT + '/t
 const EDGE = process.env.PV_BROWSER || 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
 const PY = process.env.PV_PYTHON || 'C:/Program Files/ArcGIS/Pro/bin/Python/envs/arcgispro-py3/python.exe';
 const BASE = process.env.PV_BASE_COMMIT || 'b8d0395';       // 0.4.5: the code whose files must stay as they are
+const BASE8 = process.env.PV_BASE_COMMIT_ALPHA || '4132571';   // 0.4.8: the first that copies files with an alpha band or a mask
 const PARTS = process.env.PV_BIG_PARTS ? process.env.PV_BIG_PARTS.split(',') : null, RUN = (k) => !PARTS || PARTS.indexOf(k) >= 0;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0, oks = 0;
@@ -158,16 +162,19 @@ async function main(mode) {
 
   /* the test rasters, written by GDAL when they are missing */
   const TR = ['mask_rgba_f32_600x400.tif', 'rgba_u8_1001x777.tif', 'graya_u16_600x500.tif', 'rgba_u8_band_613x511.tif', 'ms7a_f32_601x403.tif', 'ms4a_u16_601x400.tif', 'rgba_f32_601x403.tif', 'mask_u8_rgb_1001x777.tif', 'mask_f32_7b_613x511.tif', 'mask_u16_513x300.tif', 'mask_rgba_u8_600x400.tif', 'map_u8_mask_1001x777.tif', 'map_u8_alpha_600x500.tif'];
-  const NO = [['rgba_nodata_600x400.tif', 'an alpha band together with NoData'], ['mask_nodata_600x400.tif', 'a mask together with NoData'], ['mask_band_600x400.tif', 'a mask in a file with its bands stored one after the other']];
+  /* NoData together with an alpha band or a mask, and a mask in a band-interleaved file (since 0.4.9): the rule of the page */
+  const RULE = ['rgba_nodata_600x400.tif', 'mask_nodata_600x400.tif', 'mask_band_600x400.tif', 'nd_rgba_u8_255_1001x777.tif', 'nd_rgba_u8_m10000_601x403.tif', 'nd_ms7a_f32_613x511.tif', 'nd_ms5a_u16_601x400.tif', 'nd_rgba_f32_nan_601x403.tif', 'nd_rgba_f32_huge_600x400.tif', 'nd_mask_i16_601x403.tif',
+    'nd_mask_f32_band_613x511.tif', 'nd_mask_rgba_u8_600x400.tif', 'mask_band_u8_2003x1555.tif', 'map_u8_nd_mask_601x500.tif', 'map_u8_nd_alpha_600x500.tif'], NEW = TR.concat(RULE);
+  const NO = [['jpeg_mask_nodata_600x400.tif', 'JPEG inside, with a mask and NoData']];
   const PLAIN = ['img_f32_1700x1300.tif', 'map_u8_2100x1500.tif'];
   const OLD = ['img_u8_rgb_1001x777.tif', 'img_u16_600x500.tif', 'img_i16_513x300.tif', 'img_f32_1001x777.tif', 'img_f32nan_614x300.tif', 'img_f32_600x777.tif', 'img_i32_614x500.tif', 'img_f64_515x601.tif', 'map_u8_1001x777.tif', 'map_u8_2049x1200.tif', 'map_i16_600x500.tif',
     'map_u16_300x2000.tif', 'map_u8_custom_700x400.tif', 'map_big_7000x6000.tif', 's2_demo_noovr.tif', 'img_f32_narrow_3x5000.tif', 'map_u8_narrow_10x10000.tif'];
   const before = {};
   if (mode !== 'virtual') {
     const mk = (script, dir, need) => { if (!need.every((f) => fs.existsSync(dir + '/' + f))) { try { execFileSync(PY, ['-I', ROOT + '/tests/' + script, '--make', dir], { encoding: 'utf8' }); } catch (e) { console.log(' FAIL  the test rasters could not be written with GDAL (' + PY + '): ' + String(e.message).split('\n')[0]); process.exit(2); } } };
-    mk('bigfiles_gdal_check.py', FX, TR.concat(NO.map((x) => x[0]), PLAIN)); mk('overviews_gdal_check.py', FXO, OLD);
-    check(TR.concat(NO.map((x) => x[0]), PLAIN).every((f) => fs.existsSync(FX + '/' + f)) && OLD.every((f) => fs.existsSync(FXO + '/' + f)), 'test rasters in tests/_shots/bigfiles/fixtures and tests/_shots/overviews/fixtures (written by the two GDAL scripts with --make)');
-    for (const f of TR.concat(NO.map((x) => x[0]), PLAIN)) before[FX + '/' + f] = sha256(FX + '/' + f);
+    mk('bigfiles_gdal_check.py', FX, NEW.concat(NO.map((x) => x[0]), PLAIN)); mk('overviews_gdal_check.py', FXO, OLD);
+    check(NEW.concat(NO.map((x) => x[0]), PLAIN).every((f) => fs.existsSync(FX + '/' + f)) && OLD.every((f) => fs.existsSync(FXO + '/' + f)), 'test rasters in tests/_shots/bigfiles/fixtures and tests/_shots/overviews/fixtures (written by the two GDAL scripts with --make)');
+    for (const f of NEW.concat(NO.map((x) => x[0]), PLAIN)) before[FX + '/' + f] = sha256(FX + '/' + f);
     for (const f of OLD) before[FXO + '/' + f] = sha256(FXO + '/' + f);
   }
 
@@ -295,12 +302,29 @@ async function main(mode) {
     check(sameW === cases.length, '"Save a copy as GeoTIFF": ' + sameW + ' of ' + cases.length + ' images in memory (' + cases.map((c) => c.name).join(', ') + ') give the same file byte for byte, under the same name' + (diffW.length ? ' | differ: ' + diffW.join(', ') : ''));
   }
 
+  if (RUN('1')) {
+    let o8 = null; try { o8 = ['js/tiffwrite.js', 'js/overviews.js'].map((f) => execFileSync('git', ['-C', ROOT, 'show', BASE8 + ':' + f], { encoding: 'utf8', maxBuffer: 1 << 26 })); } catch (e) { o8 = null; }
+    if (!o8) console.log(' skipped  the code of ' + BASE8 + ' is not in this checkout: the files with transparency are not compared');
+    else {
+      await E(p, (o) => { const w = { PV: Object.create(PV), GeoTIFF: window.GeoTIFF }, d = { addEventListener() {}, querySelectorAll: () => [] }; o.forEach((t) => new Function('window', 'document', t)(w, d)); window.__old8 = w.PV; }, o8);
+      await give(p, TR.concat(RULE).map((f) => FX + '/' + f));
+      const diff = []; let bytes = 0, refused = 0;
+      for (const f of TR) {
+        const r = await E(p, async (name) => { const kind = /^map_/.test(name) ? 'map' : 'image', file = window.__file(name), a = await PV.overviews.build(await PV.raster.open(file), { kind }), b = await window.__old8.overviews.build(await PV.raster.open(file), { kind }); return { a: await window.__sha(a.blob), b: await window.__sha(b.blob), n: b.blob.size, stats: JSON.stringify(a.stats) === JSON.stringify(b.stats) }; }, f);
+        bytes += r.n; if (r.a !== r.b || !r.stats) diff.push(f);
+      }
+      for (const f of RULE) if (await E(p, async (name) => window.__old8.overviews.refusal(await PV.raster.open(window.__file(name))), f)) refused++;
+      check(!diff.length && await E(p, 'window.__old8.overviews !== PV.overviews'), '"Build overviews": the ' + TR.length + ' files with an alpha band or a mask that 0.4.8 copied give the same file byte for byte (SHA-256 of ' + (bytes / 1e6).toFixed(1) + ' MB)' + (diff.length ? ' | differ: ' + diff.join(', ') : ''));
+      check(refused === RULE.length, 'and the ' + RULE.length + ' files copied since then are those 0.4.8 refused (' + refused + ')');
+    }
+  }
+
   /* =============================== 2. transparency =============================== */
   const made = {};
   if (RUN('2')) {
   console.log('--- 2. files with an alpha band or a mask of their own');
   await p.click('#pathCoord');
-  await give(p, TR.concat(NO.map((x) => x[0]), PLAIN).map((f) => FX + '/' + f));
+  await give(p, NEW.concat(NO.map((x) => x[0]), PLAIN).map((f) => FX + '/' + f));
   /* through the link of step 1: an RGBA image */
   await (await p.$('#rfile')).uploadFile(FX + '/rgba_u8_1001x777.tif'); await W(p, 'PV.state.R && PV.state.R.name === "rgba_u8_1001x777.tif"');
   const l1 = await E(p, () => ({ why: PV.overviews.refusal(PV.state.R), links: [...document.querySelectorAll('#stepBody .pv-ovr')].map((e) => e.innerText.replace(/\s+/g, ' ').trim()), tr: PV.overviews.transparency(PV.state.R) }));
@@ -315,7 +339,7 @@ async function main(mode) {
   if (f1) manifest.cases.push({ name: 'rgba_u8 (the link of step 1)', original: FX + '/rgba_u8_1001x777.tif', copy: f1, kind: 'image', bigtiff: false, cog: true });
   await shot(p, '2_rgba_copy_step1');
   /* every file with transparency, built by the page */
-  for (const f of TR) {
+  for (const f of NEW) {
     const kind = /^map_/.test(f) ? 'map' : 'image';
     const r = await E(p, async (name, kind) => {
       const R = await PV.raster.open(window.__file(name)), why = PV.overviews.refusal(R); if (why) return { why };
@@ -326,7 +350,7 @@ async function main(mode) {
     const file = r.why ? null : await pull(p, 'mem_' + r.name, 'window.__made[' + JSON.stringify(f) + ']');
     check(r.why === '' && r.checked && !!file && r.ovr === r.levels && r.again === 'has' && r.extra === r.src && r.hasMask === r.tr.mask && r.mask === r.tr.mask,
       f + ': ' + r.method + ', ' + r.levels + ' levels, valid pixels taken from ' + (r.tr.by === 'none' ? 'nothing (the alpha band is a band like the others)' : r.tr.by === 'mask' ? 'the mask' : 'the alpha band') + (r.tr.mask ? '; the page reads the mask of its own copy' : '') + (r.extra ? '; ExtraSamples ' + r.extra + ' as in the file' : '') + (r.why ? ' NOT COPIED: ' + r.why : ''));
-    if (file) { made[f] = file; manifest.cases.push({ name: f.replace(/\.tif$/, ''), original: FX + '/' + f, copy: file, kind, method: r.method, content_sha256: r.sha, bigtiff: false, cog: true }); }
+    if (file) { made[f] = file; manifest.cases.push({ name: f.replace(/\.tif$/, ''), original: FX + '/' + f, copy: file, kind, method: r.method, content_sha256: r.sha, bigtiff: false, cog: true, rule: RULE.indexOf(f) >= 0 || undefined, nodata: /huge/.test(f) ? -Number.MAX_VALUE : undefined }); }
   }
   for (const f of PLAIN) {                                   // the copies in memory the streamed ones are compared with
     const r = await E(p, async (name) => { const R = await PV.raster.open(window.__file(name)), o = await PV.overviews.build(R, { kind: /^map_/.test(name) ? 'map' : 'image' }); window.__made[name] = o.blob; return { name: o.name, sha: o.contentSha, method: o.method }; }, f);
@@ -335,10 +359,15 @@ async function main(mode) {
   }
   saveManifest();
   /* the files the page still does not copy: no link, and the check gives the command */
+  /* a drone orthophoto with NoData and an alpha band is offered the copy like any other file, without one more word */
+  await (await p.$('#rfile')).uploadFile(FX + '/nd_ms7a_f32_613x511.tif'); await W(p, 'PV.state.R && PV.state.R.name === "nd_ms7a_f32_613x511.tif"');
+  const l2 = await E(p, () => ({ links: [...document.querySelectorAll('#stepBody .pv-ovr')].map((e) => e.innerText.replace(/\s+/g, ' ').trim()), ck: [...document.querySelectorAll('#checkList .ck')].map((c) => c.innerText.replace(/\s+/g, ' ')).find((c) => /No overviews/.test(c)) || '' }));
+  check(l2.links.length === 1 && l2.links[0] === 'Build overviews ' + NOTE && !/gdaladdo/.test(l2.ck), 'an orthophoto with NoData and an alpha band is offered the copy with the words of every other file: "' + l2.links[0] + '"');
+  await shot(p, '2_nodata_alpha_step1');
   for (const [f, what] of NO) {
     await (await p.$('#rfile')).uploadFile(FX + '/' + f); await W(p, 'PV.state.R && PV.state.R.name === ' + JSON.stringify(f));
     const r = await E(p, () => ({ why: PV.overviews.refusal(PV.state.R), links: document.querySelectorAll('.pv-ovr').length, ck: [...document.querySelectorAll('#checkList .ck')].map((c) => c.innerText.replace(/\s+/g, ' ')).find((c) => /No overviews/.test(c)) || '' }));
-    check(r.why === 'alpha' && r.links === 0 && /The page cannot copy this file\. Add overviews inside it: gdaladdo --config TIFF_USE_OVR NO -r average /.test(r.ck), f + ' (' + what + '): not offered, and the check "No overviews" gives the gdaladdo command');
+    check(r.why === 'lossy' && r.links === 0 && /The page cannot copy this file\. Add overviews inside it: gdaladdo --config TIFF_USE_OVR NO -r average /.test(r.ck), f + ' (' + what + '): not offered, and the check "No overviews" gives the gdaladdo command');
   }
 
   /* =============================== 3. a copy written to a folder the user chooses =============================== */
@@ -458,7 +487,7 @@ async function main(mode) {
   const fs3 = await pull(p, 'stream_' + s3.name, 'PV.state.handles.raster.getFile()');
   if (fs3) manifest.cases.push({ name: 'img_f32_1700x1300, written to a file (the link of step 1)', original: FX + '/img_f32_1700x1300.tif', copy: fs3, kind: 'image', content_sha256: s3.sha, bigtiff: false, same_as: made['img_f32_1700x1300.tif'], cog: false });
   /* the BigTIFF layout asked for small files: with a mask, with an alpha band, and a map; read by the page's own reader */
-  for (const f of ['mask_f32_7b_613x511.tif', 'rgba_u8_1001x777.tif', 'map_u8_2100x1500.tif']) {
+  for (const f of ['mask_f32_7b_613x511.tif', 'rgba_u8_1001x777.tif', 'nd_mask_f32_band_613x511.tif', 'map_u8_2100x1500.tif']) {
     const kind = /^map_/.test(f) ? 'map' : 'image';
     const r = await E(p, async (name, kind) => {
       const TW = PV.tiffwrite; TW.BIG_FROM = 0;
@@ -474,7 +503,7 @@ async function main(mode) {
     const file = await pull(p, 'big_' + f.replace(/\.tif$/, '_ovr.tif'), 'window.__bigh[' + JSON.stringify(f) + '].getFile()');
     check(r.bigtiff && r.streamed && r.checked && r.magic === 43 && r.big === true && r.size === r.bytes && r.ovr === r.levels && r.fp && r.px && r.deep && !!file,
       f + ' as a BigTIFF (' + (r.bytes / 1e6).toFixed(2) + ' MB): the page reads it with its own reader, ' + r.ovr + ' overviews' + (r.hasMask ? ', the mask' : '') + ', the same pixel under a point, the same fingerprint');
-    if (file) manifest.cases.push({ name: f.replace(/\.tif$/, '') + ', BigTIFF', original: FX + '/' + f, copy: file, kind, method: r.method, content_sha256: r.sha, bigtiff: true, same_as: made[f], cog: false });
+    if (file) manifest.cases.push({ name: f.replace(/\.tif$/, '') + ', BigTIFF', original: FX + '/' + f, copy: file, kind, method: r.method, content_sha256: r.sha, bigtiff: true, same_as: made[f], cog: false, rule: RULE.indexOf(f) >= 0 || undefined });
   }
   saveManifest();
   await E(p, () => { PV.tiffwrite.STREAM_FROM = null; });

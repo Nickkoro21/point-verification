@@ -17,6 +17,7 @@
   const IDS_LINE = 80, IDS_WHOLE = 5;   // the list of the points left out: characters of point ids to a printed line, and the most lines of ids that are never split
   const TWO_FROM_ROWS = 6, TWO_MAX_LABEL = 18, TWO_MAX_ID = 12;   // on paper a list of points is set two points to a line from this many points, when class names and point ids are at most this long (characters)
   const SHEET = { size: 'A4', w: 210, h: 297, top: 17, right: 14, bottom: 16, left: 14 };   // millimetres
+  const BARE = { edge: 3, foot: 7, lead: 3 };   // millimetres: the page margins in a browser that draws no margin boxes, and how much higher a page starts there (see runners)
   const INKS = { map: '#192a3d', interp: ['#2872fa', '#b45309', '#16794f', '#7c3aed', '#be185d', '#0e7490', '#4d7c0f', '#475569'] };   // eight interpreters get eight colours
   const GROUP = 'Remote Sensing & GIS research group, University of the Aegean';   // credit line of every page foot
   const DRAFT_WORD = 'Draft';          // watermark of a report built while warnings are still open
@@ -405,17 +406,20 @@
   const sha = (s) => (s ? '<span class="sha">' + esc(s) + '</span>' : NA);
   const areaFmt = (M) => (M.areas && M.areas.unit === 'm2' ? { f: (v) => PV.haText(v), u: 'ha' } : { f: (v) => (+v.toPrecision(6)).toString(), u: 'typed units' });
 
+  const SYNTHETIC = 'Synthetic labels, for testing. Not a real accuracy assessment.';
+  /* the foot of every page: the credit, then when the report was made and the advice */
+  const footText = (M) => cssStr(M.meta.credit) + ' "\\A " ' + cssStr('Generated ' + M.meta.stampText + ' · Check the inputs under Data and provenance before citing.');
   /* paper: the print rules switched on for good, to measure the printed layout in a hidden frame (see fitted) */
   function css(M, paper) {
     const head = '8pt -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif';
     const mb = (pos, content, extra) => '@' + pos + '{content:' + content + ';font:' + head + ';color:#5f7186;' + (extra || '') + '}';
-    const band = M.meta.synthetic ? mb('top-center', cssStr('Synthetic labels, for testing. Not a real accuracy assessment.'), 'color:#975500;font-weight:700;') : '';
+    const band = M.meta.synthetic ? mb('top-center', cssStr(SYNTHETIC), 'color:#975500;font-weight:700;') : '';
     const B = PV.brand, icon = B && DATA_PNG.test(B.icon) ? B.icon : '';
     /* the mark of the group opens the running head; the foot has two lines: the credit, then when it was made and the advice */
     const F = M.figure, cw = SHEET.w - SHEET.left - SHEET.right;
     const text = '@page{size:' + SHEET.size + ' portrait;margin:' + SHEET.top + 'mm ' + SHEET.right + 'mm ' + SHEET.bottom + 'mm ' + SHEET.left + 'mm;' +
       mb('top-left', cssStr(M.meta.kind), 'white-space:nowrap;' + (icon ? 'background:url(' + icon + ') no-repeat left center/9pt 9pt;padding-left:12pt;' : '')) + mb('top-right', cssStr(M.meta.identity), 'padding-left:6mm;') + band +
-      mb('bottom-left', cssStr(M.meta.credit) + ' "\\A " ' + cssStr('Generated ' + M.meta.stampText + ' · Check the inputs under Data and provenance before citing.'), 'white-space:pre;font-size:7.5pt;line-height:1.35;') +
+      mb('bottom-left', footText(M), 'white-space:pre;font-size:7.5pt;line-height:1.35;') +
       mb('bottom-right', '"Page " counter(page) " of " counter(pages)') + '}' +
       '@page:first{@top-left{content:none;background:none}@top-right{content:none}}' +
       '@page wide{size:' + SHEET.size + ' landscape}' + CSS +
@@ -423,8 +427,39 @@
       (F && F.png ? '\n.fp-img{background-image:url(' + F.png + ')}' : '') +
       (M.meta.mark ? '\n.wm{display:none}@media print{.wm{display:block;position:fixed;inset:0;z-index:-1;background:url("' + draftMark(false, M.meta.mark) + '") center/contain no-repeat}}' +
         '@media screen{section{background-image:url("' + draftMark(false, M.meta.mark) + '");background-repeat:repeat-y;background-position:center top;background-origin:content-box;background-size:' + cw + 'mm ' + (SHEET.h - SHEET.top - SHEET.bottom) + 'mm}' +
-        'section.wide{background-image:url("' + draftMark(true, M.meta.mark) + '");background-size:' + (SHEET.h - SHEET.left - SHEET.right) + 'mm ' + (SHEET.w - SHEET.top - SHEET.bottom) + 'mm}}' : '');
+        'section.wide{background-image:url("' + draftMark(true, M.meta.mark) + '");background-size:' + (SHEET.h - SHEET.left - SHEET.right) + 'mm ' + (SHEET.w - SHEET.top - SHEET.bottom) + 'mm}}' : '') + (paper ? '' : runners(M, icon));
     return paper ? text.replace(/@media print\{/g, '@media all{').replace(/@media screen\{/g, '@media not all{') + '\nhtml{overflow:hidden}' : text;
+  }
+  /* The running head and foot for a browser that knows no margin boxes (Firefox). The browser says so itself (@supports), so nothing is
+     drawn twice where the boxes work, also when a report saved in one browser is printed from another; a browser that does not know the
+     question prints as it always did. The page margins become so small that the browser leaves out its own head (the title and
+     "about:srcdoc"); the space comes back as padding that every page repeats, so the pages break where they would. The head and the
+     foot are fixed boxes, which every page repeats too. The foot margin keeps room for the browser's own foot: only the browser
+     knows the number of the page and of all pages. Under a padding the space above a heading is not dropped at the top of a page, as it
+     is under a page margin: the space between two sections goes below the first one, and every page starts a little higher (lead,
+     about the space above a small heading), so no page holds less than it should. The words are written by the style, so the text of
+     the document is the same. */
+  function runners(M, icon) {
+    const e = BARE.edge, side = SHEET.left - e, top = SHEET.top - e - BARE.lead, low = SHEET.bottom - BARE.foot, syn = M.meta.synthetic;
+    return '\n.pgm{display:none}@supports (not at-rule(@top-left)) and (box-decoration-break:clone){@page{margin:' + e + 'mm ' + e + 'mm ' + BARE.foot + 'mm}@media print{' +
+      'body{padding:' + top + 'mm ' + side + 'mm ' + low + 'mm;box-decoration-break:clone}section + section{margin-top:0}section:not(:last-of-type){margin-bottom:9mm}#sec-summary{margin-top:' + BARE.lead + 'mm}.wm{inset:' + (top + BARE.lead) + 'mm ' + side + 'mm ' + low + 'mm}' +
+      '.pgm{display:block;font-size:8pt;line-height:1.15;color:var(--muted)}.pgm i{font-style:normal}' +
+      /* the head stands at the bottom of its box, on two lines at most: a printer that leaves 4 mm or more free makes the browser print its own
+         head after all, and that one stays above this one; a warning about synthetic labels is the second line on the left */
+      '.pgm .h,.pgm .band1{position:fixed;top:0;left:' + side + 'mm;right:' + side + 'mm;height:' + (SHEET.top - 2 * e) + 'mm;box-sizing:border-box;padding-bottom:1mm;display:flex;align-items:flex-end;justify-content:space-between;gap:6mm}' +
+      '.pgm .h i::before{content:' + cssStr(M.meta.kind) + '}.pgm .h i{white-space:nowrap;' + (icon ? 'background:url(' + icon + ') no-repeat left center/9pt 9pt;padding-left:12pt' : '') + '}' +
+      '.pgm .h b{font-weight:400;text-align:right;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden' + (syn ? ';max-width:' + (SHEET.w - 2 * SHEET.left - 92) + 'mm' : '') + '}.pgm .h b::before{content:' + cssStr(M.meta.identity) + '}' +
+      /* the first page opens with the title of the report itself: a white strip lies over the head there */
+      '.pgm .one{position:absolute;top:0;left:0;right:0;height:' + (SHEET.top - 2 * e) + 'mm;background:#fff;z-index:1}' +
+      (syn ? '.pgm .h i{margin-bottom:1.15em}.pgm .band1{z-index:2;color:#975500;font-weight:700}.pgm .band1::before{content:' + cssStr(SYNTHETIC) + '}' : '') +
+      /* centred: the browser writes the number of the page on the left and the date on the right, on some printers at the same height */
+      '.pgm .f{position:fixed;bottom:1mm;left:' + side + 'mm;right:' + side + 'mm;font-size:7.5pt;line-height:1.35;white-space:pre-line;text-align:center}.pgm .f::before{content:' + footText(M) + '}}}';
+  }
+  /* whether this browser draws the margin boxes of a page: the page asks, to say the right thing about the browser's own head and foot */
+  let boxes = null;
+  function marginBoxes() {
+    if (boxes == null) { try { const t = new CSSStyleSheet(); t.replaceSync('@page{@top-left{content:"a"}}'); boxes = !!(t.cssRules[0].cssRules && t.cssRules[0].cssRules.length); } catch (e) { boxes = true; } }
+    return boxes;
   }
   const DATA_PNG = /^data:image\/png;base64,[A-Za-z0-9+/=]+$/;
   /* the watermark of a draft or an incomplete report: one faint word across the sheet, as an SVG picture that the section repeats
@@ -760,7 +795,8 @@
       '<meta name="generator" content="' + esc(M.meta.app + ' ' + M.meta.version) + '"><meta name="author" content="' + esc(M.meta.app + ' ' + M.meta.version) + '">' +
       '<meta name="description" content="' + esc('Accuracy assessment of ' + M.map.name + ' against the reference labels of ' + I.map((x) => x.id).join(', ') + '. ' + M.design.label + '.') + '">' +
       '<meta name="keywords" content="' + esc(M.meta.keywords.join(', ')) + '"><meta name="date" content="' + esc(M.meta.generated) + '">' +
-      '<style>' + css(M, paper) + '</style></head><body>' + (M.meta.mark ? '<div class="wm" aria-hidden="true"></div>' : '');
+      '<style>' + css(M, paper) + '</style></head><body>' + (M.meta.mark ? '<div class="wm" aria-hidden="true"></div>' : '') +
+      (paper ? '' : '<div class="pgm" aria-hidden="true"><div class="h"><i></i><b></b></div><div class="one"></div>' + (M.meta.synthetic ? '<div class="band1"></div>' : '') + '<div class="f"></div></div>');
 
     /* ---- 1 summary ---- */
     const B = PV.brand;
@@ -1029,5 +1065,5 @@
     return html(M);
   }
 
-  PV.report = { UNCLEAR, KEEP, EXCLUDE, POINTS_FILES, KEEP_SUFFIX, TOP_CONFUSED, SHEET, REFS, FIG, GROUP, DRAFT_WORD, INCOMPLETE_WORD, build, html, fitted, measureFigure, tablesCsv, tableRows, disagreementsCsv, unfinished, imageryText, drawnAoiText };
+  PV.report = { UNCLEAR, KEEP, EXCLUDE, POINTS_FILES, KEEP_SUFFIX, TOP_CONFUSED, SHEET, REFS, FIG, GROUP, DRAFT_WORD, INCOMPLETE_WORD, build, html, fitted, marginBoxes, measureFigure, tablesCsv, tableRows, disagreementsCsv, unfinished, imageryText, drawnAoiText };
 })();

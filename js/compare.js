@@ -1231,7 +1231,7 @@
       let h = '<h2>Report</h2>';
       const bad = checks().filter((c) => c.st === 'fail' || c.st === 'pend');
       if (bad.length) return h + '<p class="sub muted">The report opens when every check is settled.</p><div class="note warn"><b>Still open:</b><ul class="open">' + bad.map((c) => '<li>' + esc(c.g) + ': ' + esc(c.t) + '</li>').join('') + '</ul></div>';
-      h += '<p class="sub muted">What you see below is what prints. In the print window choose A4 and "Save as PDF" to keep it as a file; switch the browser\'s own headers and footers off, the report has its own.</p>' +
+      h += '<p class="sub muted">What you see below is what prints. In the print window choose A4 and "Save as PDF" to keep it as a file' + (RP.marginBoxes() ? '; switch the browser\'s own headers and footers off, the report has its own' : '') + '.</p>' +
         incompleteNote() + warnRow() + exportBar() +
         '<div class="note" id="rwait">Drawing the map figure…</div><iframe id="rframe" class="rframe" title="Report preview"></iframe>';
       return h;
@@ -1453,7 +1453,7 @@
   function exportBar() {
     const dr = isDraft(), n = S.labels.length > 1 ? 3 : 2, w = dr ? 'draft ' : '';
     const one = (id, what) => { const t = (dr ? 'Draft ' + what : what.charAt(0).toUpperCase() + what.slice(1)); return '<button class="btn sm" id="' + id + '" aria-label="Download the ' + w + what + '">' + t + '</button>'; };
-    return '<div class="rbar"><button class="btn' + (dr ? '' : ' pri') + '" id="rall">Download all (' + n + ' ' + w + 'files)</button><button class="btn" id="rprint">' + (dr ? 'Print or save the draft as PDF' : 'Print or save as PDF') + '</button></div>' +
+    return '<div class="rbar"><button class="btn' + (dr ? '' : ' pri') + '" id="rall">Download all (' + n + ' ' + w + 'files)</button><button class="btn" id="rprint">' + (dr ? 'Print or save the draft as PDF' : 'Print or save as PDF') + '</button>' + (RP.marginBoxes() ? '' : '<span class="muted" id="rheads" style="align-self:center">To print, leave the browser\'s headers and footers on: they number the pages.</span>') + '</div>' +
       '<div class="rbar one"><span class="muted">Single files:</span>' + one('rhtml', 'report (HTML)') + one('rcsv', 'tables (CSV)') + (S.labels.length > 1 ? one('rdis', 'disagreements (CSV)') : '') + '</div>';
   }
   function reportFiles() {
@@ -1522,7 +1522,7 @@
         limits: ['The stratified design needs the area of every map class with points: measured on the map, typed, or taken from the sampling record.', 'A systematic sample is counted with the simple random estimators; the report says so.'] },
       { status: 'check',
         purpose: 'The accuracy assessment as it will print. It is built by the page; read it before you use it.',
-        todo: ['Read the warnings in the checks and accept them. Until then every page carries a "Draft" watermark.', 'To print or save a PDF: choose A4 and switch the browser\'s own headers and footers off.'],
+        todo: ['Read the warnings in the checks and accept them. Until then every page carries a "Draft" watermark.', 'To print or save a PDF: choose A4' + (RP.marginBoxes() ? ' and switch the browser\'s own headers and footers off.' : '.')],
         gives: ['*_ACCURACY_REPORT.html: the whole report in one file, with the logo and the map figure inside', '*_TABLES.csv: every number of the report', '*_DISAGREEMENTS.csv: the points where two interpreters differ (with two or more interpreters)'],
         limits: ['The report opens when no check is marked ✕ or ·.', 'While an interpreter has points without a label, every page is marked "Incomplete"; accepting the warnings does not remove it.', 'The map figure is drawn from your map file only. No web map tiles are used, and nothing is uploaded.'] }
     ];
