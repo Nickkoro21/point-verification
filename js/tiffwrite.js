@@ -325,7 +325,12 @@
      moment it is chosen, before the page can see which file it is, so the original itself could be lost. Here the page
      looks first and takes a name that is free (name_2.tif, name_3.tif ...): no file of the user is ever opened for
      writing, emptied or removed. */
-  async function pick(name, srcHandle) {
+  async function pick(name, srcHandle, kind) {
+    /* with a work folder (js/workfolder.js) the copy goes to its subfolder (map or images) and nothing is asked again */
+    if (PV.workfolder && PV.workfolder.active()) {
+      const k = kind === 'map' ? 'map' : 'images', d = await PV.workfolder.dirFor(k);
+      if (d) { const t = await begin(d, name); t.where = k + '/' + t.handle.name; return t; }
+    }
     const o = { id: 'pv-copy', mode: 'readwrite' };
     let dir = null;
     if (srcHandle) o.startIn = srcHandle;
@@ -337,6 +342,10 @@
         console.error(e); throw fail('The browser could not open the window that asks where to save.', 'picker');
       }
     }
+    return begin(dir, name);
+  }
+  /* a NEW file in the folder, under the first name that is free */
+  async function begin(dir, name) {
     const dot = name.lastIndexOf('.'), stem = dot > 0 ? name.slice(0, dot) : name, ext = dot > 0 ? name.slice(dot) : '';
     try {
       for (let i = 1; ; i++) {
@@ -497,6 +506,8 @@
   /* note: true for the line under the Raster step (the reason in one line), false for the checks list */
   const linkHtml = (note) => '<span class="pv-savecopy" data-note="' + (note ? 1 : 0) + '">' + inner(note) + '</span>';
   const paintAll = () => document.querySelectorAll('.pv-savecopy').forEach((el) => { el.innerHTML = inner(el.dataset.note === '1'); });
+  /* the subfolder of the work folder for "Save a copy as GeoTIFF": a ready land cover map on the sample and compare pages, an image elsewhere */
+  const copyKind = () => (/(^|\/)(sample|compare)(\.html)?$/i.test(location.pathname) ? 'map' : 'images');
   function download(name, blob) {
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob); a.download = name;
@@ -512,7 +523,7 @@
     let target = null, sink = null;
     if (toFile(R)) {
       UI.asking = true; paintAll();
-      try { target = await pick(fileName(R)); } catch (e) { UI.err = (e && e.userMsg) || 'The copy could not be saved.'; }
+      try { target = await pick(fileName(R), null, copyKind()); } catch (e) { UI.err = (e && e.userMsg) || 'The copy could not be saved.'; }
       UI.asking = false;
       if (!target) { UI.busy = false; paintAll(); return; }  // the window was closed: nothing changes
       UI.ctl = { cancelled: false }; guard(true);
@@ -524,8 +535,11 @@
         onProgress: (f) => { UI.f = f; if (UI.ctl && UI.ctl.cancelled) return; const el = document.querySelectorAll('.pv-savecopy [role=status]'); el.forEach((x) => (x.textContent = 'Saving a copy… ' + Math.round(100 * f) + ' %')); } });
       if (target) out.name = target.handle.name;
       UI.last = out; UI.lastR = R; UI.lastAt = Date.now();
-      if (!target) download(out.name, out.blob);
-      PV.toast('Copy saved: ' + out.name + '. It opens in step 1 like any GeoTIFF.', 6000);
+      /* a copy held in memory: into the work folder when there is one, else to the downloads */
+      const put = !target && PV.workfolder && PV.workfolder.active() ? await PV.workfolder.writeBlob(copyKind(), out.name, out.blob) : null;
+      if (put) out.name = put.name; else if (!target) download(out.name, out.blob);
+      const at = (target && target.where) || (put && put.where);
+      PV.toast('Copy saved: ' + (at ? at + ' in your work folder' : out.name) + '. It opens in step 1 like any GeoTIFF.', 6000);
     } catch (e) {
       /* nothing half written stays: the file this copy began is removed, finished or not */
       if (target) { if (sink) await sink.abort(); await discard(target); }

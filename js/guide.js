@@ -154,6 +154,7 @@
      so files that are open stay open.
        opts.go(name)      shows a screen of the page ('start', 'setup', 'label', 'done'); only for pages with screens
        opts.allow(name)   false when that screen cannot be shown now (labelling before the checks pass)
+       opts.hash(name)    the hash of a screen that has its own (a shared project, js/share.js), else null
      A hash that names an element (index.html#prepare) is left alone, and a <details> with that id is opened. */
   let tracking = false;
   function track(opts) {
@@ -169,7 +170,7 @@
       return cur ? 'step-' + (+cur.dataset.step + 1) : 'setup';
     }
     const base = () => location.href.split('#')[0];
-    const urlOf = (p) => base() + (p === 'start' ? '' : '#' + p);
+    const urlOf = (p) => { const own = opts.hash && opts.hash(p); return base() + (own ? '#' + own : p === 'start' ? '' : '#' + p); };
     const parse = (hash) => {
       const h = String(hash || '').replace(/^#/, '');
       if (!h) return multi ? 'start' : 'step-1';
@@ -181,7 +182,7 @@
     const anchor = location.hash && !parse(location.hash) ? document.getElementById(location.hash.slice(1)) : null;
     if (anchor) { if (anchor.tagName === 'DETAILS') { anchor.open = true; anchor.scrollIntoView(); } try { H.replaceState({ pv: last }, '', location.href); } catch (e) { /* see write */ } }
     else write(last, false);
-    const seen = () => { const p = here(); if (p !== last) { last = p; write(p, true); } };
+    const seen = () => { const p = here(); if (p !== last) { last = p; const own = opts.hash && opts.hash(p); write(p, !(own && location.hash === '#' + own)); } };      // a pasted link is a place in the history already
     const obs = new MutationObserver(seen);
     const watch = () => {
       const sl = document.getElementById('stepList'); if (sl) obs.observe(sl, { childList: true });

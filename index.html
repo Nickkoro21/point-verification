@@ -8,6 +8,8 @@
 <link rel="icon" href="assets/rsgis_icon.png">
 <link rel="stylesheet" href="vendor/leaflet-1.9.4.css">
 <link rel="stylesheet" href="css/app.css">
+<link rel="stylesheet" href="css/workfolder.css">
+<link rel="stylesheet" href="css/share.css">
 <link rel="stylesheet" href="css/ai.css">
 <!-- Point Verification. Copyright (C) 2026 the authors. Licensed under the GNU Affero General Public License v3.0 or later (see LICENSE).
      Third-party libraries in vendor/ keep their own licences (vendor/licenses/). -->
@@ -44,6 +46,7 @@
         <h3>Label points for a project</h3>
         <span>For an interpreter. Open the project file you were given, then the same raster and points. Everything else is already set, so every interpreter sees the same views.</span>
         <span class="go">Open project file</span>
+        <span class="muted">or <button type="button" class="lnk" id="shareFolder">open a shared folder</button> you were sent</span>
         <input type="file" id="projFile" accept=".json,application/json" hidden>
         <span class="err" id="projErr"></span>
       </label>
@@ -226,6 +229,8 @@
 <script src="js/help.js"></script>
 <script src="js/layout.js"></script>
 <script src="js/session.js"></script>
+<script src="js/workfolder.js"></script>
+<script src="js/share.js"></script>
 <script src="js/crs.js"></script>
 <script src="js/raster.js"></script>
 <script src="js/points.js"></script>
