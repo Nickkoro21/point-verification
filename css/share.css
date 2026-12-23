@@ -1,0 +1,23 @@
+/* Point Verification: share a labelling project (js/share.js). AGPL-3.0-or-later */
+/* step 6: the panel under "Save project file" and "Share" */
+.share{margin-top:14px;padding:14px 16px;background:var(--white);border:1px solid var(--mist);border-left:3px solid var(--aegean);border-radius:var(--r);font-size:14px}
+.share p{margin:8px 0}
+.share p:last-child{margin-bottom:0}
+.share-h b{color:var(--ink)}
+.share .row{margin:8px 0}
+.share .lnk{font-size:13.5px}
+#shLink{flex:1 1 260px;min-width:0;font-size:13px;color:var(--slate);text-overflow:ellipsis}
+/* the screen of an interpreter who opened a shared project */
+.join{max-width:680px;margin:0 auto;padding:56px 24px 40px}
+.join h1{font-size:28px;font-weight:700;margin:4px 0 12px;overflow-wrap:anywhere}
+.join p{margin:10px 0}
+.join .jid{margin-top:22px;gap:10px 12px}
+.join .jid b{color:var(--ink)}
+.join .jid input{width:170px;padding:8px 10px}
+.join .note .row{margin-top:8px}
+.join .note .row:empty{display:none}
+.join .jok{color:var(--pass)}
+.join .jai{margin:22px 0 14px;border-top:1px solid var(--mist);padding-top:12px;font-size:14px}
+.join .jai summary{cursor:pointer;color:var(--slate)}
+#shareCard{margin:0 0 18px}
+#shareCard .note{margin:0}

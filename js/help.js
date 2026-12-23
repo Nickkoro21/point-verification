@@ -48,6 +48,16 @@
   const VIEWS = [['label', 4]];                 // index.html, step 5 "Classes and views" (and the labelling screen)
   const DESIGN = [['sample', 3]];               // sample.html, step 4 "Design"
   const TEXTS = {
+    /* the work folder (js/workfolder.js): on the start page, and behind the button in the header of every page */
+    workfolder: { title: 'Work folder', where: [['label', 0], ['label', 5], ['sample', 0], ['sample', 5], ['compare', 0], ['compare', 5]], lines: [
+      'One folder on your computer for one assessment. The page makes its subfolders, offers the files it finds in them where a step asks for one, and saves every result in its place.',
+      'A file that is already there is never changed: a result made again with other contents is saved beside it with a number (sample_2.csv).',
+      'The browser asks once in a visit to let the page read and save there (Edge and Chrome; other browsers save to your downloads). Nothing is uploaded, and without a work folder everything works as before.'] },
+    /* Share (js/share.js): step 6 of the labelling project */
+    share: { title: 'Share this project', where: [['label', 0], ['label', 5]], lines: [
+      'With a satellite image found in the app, or an image at a public address, you send one link: everything is in the link itself, and the page of the interpreter reads the image again and checks its pixels.',
+      'With an image of your own you send a folder, with the image or with its name and checksum. Many points make a link too long: then you send a small file.',
+      'Interpreters get the settings, the classes and the points (ids and coordinates). Never the map class of a point, the sampling record or an API key. Nothing is sent to a server.'] },
     /* sample.html, step 4 */
     'design.u': { title: 'Expected accuracy U', where: DESIGN, lines: [
       'Your guess, before you measure, of the user\'s accuracy of each class: the share of the points of that map class that the map has right.',

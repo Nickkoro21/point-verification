@@ -100,7 +100,13 @@
     for (let i = 0; i < t.length; i++) h = Math.imul(h ^ t.charCodeAt(i), 16777619);      // every character: a file that changed is a new file
     return f.name + '|' + t.length + '|' + (h >>> 0);
   };
+  /* With a work folder (js/workfolder.js) the files are written into its subfolders, with the same signs; the downloads
+     stay the way out when the folder cannot be used just now. */
   PV.save = function (btn, files, opts) {
+    const wf = PV.workfolder;
+    return wf && wf.active() ? wf.save(btn, files, opts, toDownloads) : toDownloads(btn, files, opts);
+  };
+  function toDownloads(btn, files, opts) {
     opts = opts || {};
     const now = Date.now(), todo = [], skipped = [];
     for (const [k, t] of lastSave) if (now - t >= PV.SAVE_GUARD_MS) lastSave.delete(k);
@@ -128,7 +134,7 @@
     if (todo.length) PV.download(todo[0].name, todo[0].text, todo[0].mime);      // the first one inside the click itself
     if (todo.length < 2) return Promise.resolve(out);
     return new Promise((done) => todo.slice(1).forEach((f, i, rest) => setTimeout(() => { PV.download(f.name, f.text, f.mime); if (i === rest.length - 1) done(out); }, (i + 1) * 250)));
-  };
+  }
   /* Print the document of a preview frame. The browser names the PDF after the title of the printed document, so the
      title is set to the name the file should get and put back when the print window closes. */
   PV.printFrame = function (frame, title) {
