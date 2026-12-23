@@ -104,6 +104,8 @@ const C = T.counter(), check = C.check, DIR = T.dir('assistant_actions');
   r = await turn(p, m, [use('go_to', { place: 'label/5' }), use('set_class_list', { classes: [{ code: 'f', name: 'Forest', description: 'Trees.' }, { code: 'l', name: 'Lake', description: '' }, { code: 'f', name: 'Field', description: '' }] })], [true]);
   const cl = await E(p, 'PV.state.classes.map((c) => [c.name, c.key, c.guide || ""].join("/"))');
   check(cl.length === 3 && cl.includes('Forest/f/Trees.') && new Set(cl.map((x) => x.split('/')[1])).size === 3 && !cl.some((x) => /\/[lmhz]\//.test(x)), 'the class list of the labelling page; keys that are taken or reserved are replaced: ' + cl.join(', '));
+  const back = await E(p, (t) => PV._test.parseClasses(t, 'x_sampling.json').map((c) => c.name + '/' + (c.guide || '')), JSON.stringify(rec));
+  check(back.length === 8 && back.includes('Trees/Tree cover above 10 percent.') && back.includes('Shrubs/'), 'the sampling record of part 4 is read as a class list, with the description');
   await step(p, 3); await W(p, 'PV.state.check.state === "done"');
   r = await turn(p, m, [use('go_to', { place: 'label/6' }), set({ 'session.interp': 'interp-07' }), use('press', { id: 'ai.label' })]);
   check(await E(p, 'PV.state.interp') === 'interp-07' && await E(p, '!!document.querySelector("#aiMain")?.getClientRects().length') && await E(p, '!PV.aiRun || !(PV.aiRun.running && PV.aiRun.running())') && /Start button/.test(r.res[2].text), 'the part "Label with AI" is opened, not started');

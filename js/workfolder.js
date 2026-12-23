@@ -349,7 +349,7 @@
 
   /* ---------------- the files the folder offers ---------------- */
   const X = (s) => new RegExp('\\.(' + s + ')$', 'i');
-  const POLY = { dirs: ['map'], ext: X('geojson|json|zip|gpkg'), first: /(^|_)aoi(_\d+)?\./i }, CLS = { dirs: ['project', 'sample'], ext: X('json|csv|txt'), not: /(_(project|share)(_\d+)?\.json$|^points|sample)/i };
+  const POLY = { dirs: ['map'], ext: X('geojson|json|zip|gpkg'), first: /(^|_)aoi(_\d+)?\./i }, CLS = { dirs: ['project'], ext: X('json|csv|txt'), not: /(_(project|share)(_\d+)?\.json$|^points|sample)/i };
   const PROJ = { dirs: ['project'], ext: /project(_\d+)?\.json$/i };
   /* the files that belong with a file and open with it: the record of a labels file, the full points of a sampling record
      (the first name that is there) */
