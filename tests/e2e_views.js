@@ -197,6 +197,12 @@ async function handle(req) {
       const six = await E(p, () => ({ cols: PV.state.cols.join(), plus: [document.querySelector('.vsel.add').classList.contains('full'), [...document.querySelector('[data-col="+"]').options].slice(1).every((x) => x.disabled), document.querySelector('[data-col="+"]').options[0].textContent].join(), w: document.querySelector('.matrix').scrollWidth <= document.querySelector('.matrix').clientWidth + 1, }));
       check(six.cols === 'rgb,cir,swir,ndwi,nbr,ndre' && six.plus === 'true,true,Six columns at most: close one first' && six.w, 'two more with "+": six on screen, all of them in the window; the list of "+" now says that one has to be closed first');
       await shot(p, '2_six_1366');
+      /* a narrow window: six columns take all the width there is, and "+" can wait */
+      await p.setViewport({ width: 1010, height: 768 }); await sleep(500); await drawn(p); await sleep(150);
+      const nar = await E(p, () => ({ add: document.querySelectorAll('.addv').length, x: document.querySelectorAll('#rows .vx').length, w: document.querySelector('.matrix').scrollWidth - document.querySelector('.matrix').clientWidth })); await shot(p, '2_six_1010');
+      await shut(p, 'ndre'); const nar5 = await E(p, () => [document.querySelectorAll('.addv').length, document.querySelector('.matrix').scrollWidth - document.querySelector('.matrix').clientWidth].join());
+      await pickIn(p, '[data-col="+"]', 'ndre'); await p.setViewport({ width: 1366, height: 768 }); await sleep(500); await drawn(p); await sleep(150);
+      check(nar.x === 6 && nar.add === 0 && nar5.startsWith('1,') && (await cols(p)) === 'rgb,cir,swir,ndwi,nbr,ndre', 'in a window 1010 px wide the "+" leaves its place to the six images (over the edge by ' + nar.w + ' px), and is there again with five (' + nar5.split(',')[1] + ' px)' + (nar.add ? ' ' + JSON.stringify(nar) : ''));
       check(!(await E(p, () => PV.columns.choose(PV.state, '4', 'rgb') || PV.columns.choose(PV.state, '+', 'gndvi') || PV.columns.choose(PV.state, '4', 'thermal') || PV.columns.choose(PV.state, '4', 'esri') || PV.columns.close(PV.state, 'esri') || PV.columns.choose(PV.state, '0', '-'))), 'a view twice, a seventh, a view without its band, the Esri column in a project without it, or no view at all: refused');
       await shut(p, 'nbr');
       check((await E(p, 'PV.state.cols.join()')) === 'rgb,cir,swir,ndwi,ndre' && (await heads(p)).length === 5, '× closes a column');
@@ -305,6 +311,12 @@ async function handle(req) {
         check((await cols(q)) === 'rgb,swir,ndvi,nbr' && !(await E(q, () => 'view_choice' in PV._test.projectObject())), 'a project file ' + w + ' opens, and the interpreter chooses the columns');
         await close(q);
       }
+      /* the water mask of the project is missing, and no view of the project needs it: labelling goes on, and the vegetation indices are not offered */
+      ({ q } = await asInterp(JSON.stringify(Object.assign(JSON.parse(pr), { views: ['rgb', 'cir'] }))));
+      await E(q, () => { PV.state.R.waterBad = 'missing'; }); await q.type('#iid', 'dry-01'); await W(q, '!document.getElementById("startBtn").disabled'); await q.click('#startBtn'); await drawn(q);
+      const dry = await E(q, () => ({ on: [...document.querySelector('[data-col="+"]').options].filter((o) => !o.disabled).map((o) => o.value).join(), off: [...document.querySelector('[data-col="+"]').options].filter((o) => o.disabled).map((o) => o.textContent), no: PV.columns.choose(PV.state, '+', 'ndvi') }));
+      check(dry.on === ',swir,ndwi,nbr' && dry.off.length === 3 && dry.off[0] === 'NDVI: the water mask of the project is missing' && !dry.no, 'without the water mask of the project the list of "+" says why NDVI, NDRE and GNDVI cannot be added, and offers the others');
+      await close(q);
       /* somebody else's project with the Esri column on, then a project of one's own in the same tab */
       ({ q } = await asInterp(JSON.stringify(Object.assign(JSON.parse(pr), { esri_imagery: true }))));
       const own0 = await E(q, () => [PV.state.role, PV.state.esri].join());
@@ -399,7 +411,7 @@ async function handle(req) {
       for (let k = 0; k < 3; k++) await p.click('[data-zj="0"][data-zd="1"]'); await sleep(250); await drawn(p); await refDone(p); await sleep(250); const en2 = await enl();
       check(en2.on[0] && !en2.blank && en2.z['×32'].zoom === 18 && !mock.log.some((u) => /tile\/(19|2\d)\//.test(u)), 'at ×32 where Esri says that its last level is 18: that level is drawn, enlarged, and none beyond it is asked for: "' + en2.t.replace(/^.*Vantor\. /, '') + '"');
       await shot(p, '4_enlarged_1366');
-      mock.deepest = 19; mock.max = 19; await E(p, () => { PV.refImagery._metas.clear(); PV.refImagery._tiles.clear(); }); await p.click('#zreset'); await sleep(200); await drawn(p); await refDone(p); await sleep(150);
+      mock.deepest = 19; mock.max = 19; await E(p, () => { PV.refImagery._metas.clear(); PV.refImagery._tiles.clear(); }); await p.click('#lnext'); await sleep(200); await drawn(p); await refDone(p); await sleep(150);      // the next point: the browser may still hold the grey tiles of this one
       check((await enl()).on.join() === 'false,false,false', 'and says nothing where the imagery is fine enough');
       { const z = (await record(p)).zoom; check(z.steps.join() === '0.125,0.25,0.5,1,2,4,8,16,32' && z.per_point[pid] === 3, 'the record names the levels that can be chosen (up to ×' + z.steps[z.steps.length - 1] + ') and counts the changes at a point, as before'); }
       const c = await csvOf(p), rec = await record(p), cell = (id) => c.data.find((r) => r.point_id === id).esri_imagery_date;
@@ -469,6 +481,10 @@ async function handle(req) {
     const r = await E(p, () => ({ d: document.getElementById('refDate').textContent, e: PV.state.saw.get(PV.state.order[PV.state.I]).esri, off: document.querySelectorAll('.chip.ref.off').length, var: (() => { const c = document.querySelector('canvas[data-ref="0"]'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let s = 0, q = 0; for (let i = 0; i < d.length; i += 4) { s += d[i]; q += d[i] * d[i]; } const n = d.length / 4; return Math.sqrt(q / n - (s / n) ** 2); })() }));
     check(r.off === 0 && /^\d{1,2} \w{3} \d{4}$/.test(r.d) && r.var > 5, 'the real imagery and its capture date from a page on file://: ' + r.d + ', levels ' + Object.entries(r.e.levels).map(([k, v]) => k + ' zoom ' + v.zoom + ' ' + v.date + ' ' + v.resolution_m + ' m').join('; '));
     await shot(p, 'live_1366');
+    for (let k = 0; k < 3; k++) await p.click('[data-zj="0"][data-zd="1"]'); await sleep(300); await drawn(p); await refDone(p); await sleep(500);
+    const l32 = await E(p, () => ({ v: PV.state.saw.get(PV.state.order[PV.state.I]).esri.levels['×32'], off: document.querySelectorAll('.chip.ref.off').length, enl: [...document.querySelectorAll('.chip.ref')].map((c) => !!c.querySelector('.enl')), t: document.querySelector('.chip.ref').title }));
+    check(l32.v && l32.v.zoom >= 17 && !l32.off && l32.enl[0] === /is enlarged/.test(l32.t), 'at ×32 (50 m across) the real imagery is there, at the zoom level ' + (l32.v && l32.v.zoom) + (l32.enl[0] ? ', enlarged: ' : ': ') + l32.t);
+    await shot(p, 'live_x32_1366');
     await close(p);
     const h = await browser.newPage(); await h.setRequestInterception(true);
     h.on('request', (q) => { if (q.url().startsWith('https://pv-test.example/')) q.respond({ status: 200, contentType: 'text/html', body: '<!doctype html><title>t</title>' }); else q.continue(); });

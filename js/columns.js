@@ -49,6 +49,7 @@
   /* a vegetation index is not offered while the water mask of the project is missing or another one (js/water.js): its
      black pixels would not be those another interpreter sees */
   const allowed = (S) => PV.views.available(S.roles).filter((v) => !(v.veg && S.R && S.R.waterBad)).map((v) => v.k).concat(refOn(S) ? [ESRI] : []);
+  const masked = (S) => PV.views.available(S.roles).filter((v) => v.veg && S.R && S.R.waterBad && !S.cols.includes(v.k)).map((v) => v.k);
   const images = (S) => S.cols.filter((k) => k !== ESRI);
   const refShown = (S) => S.cols.includes(ESRI);
   /* the columns of the project, or those kept from an earlier visit (kept()) while the project still has the same ones */
@@ -64,7 +65,7 @@
   const free = (S) => allowed(S).filter((k) => !S.cols.includes(k));
   const full = (S) => S.cols.length >= PV.views.MAX;
   const canClose = (S, k) => S.cols.includes(k) && (k === ESRI || images(S).length > 1);
-  const opt = (S, k, off) => '<option value="' + k + '"' + (off ? ' disabled' : '') + '>' + esc(nameOf(S, k) + (S.views.includes(k) ? ' (project)' : '')) + '</option>';
+  const opt = (S, k, off, why) => '<option value="' + k + '"' + (off ? ' disabled' : '') + '>' + esc(nameOf(S, k) + (why || (S.views.includes(k) ? ' (project)' : ''))) + '</option>';
   /* the small arrow beside the name of a view: a list of the browser itself, laid over the button, so it works with the
      keyboard and a screen reader. '' where the image has no other view */
   function pick(S, k) {
@@ -75,8 +76,8 @@
   /* "+" after the last column. With six columns its list still opens, and says that one has to be closed first. '' when
      everything is on screen. words: with its name beside it, where there is room */
   function plus(S, words) {
-    const l = free(S), no = full(S); if (!l.length) return '';
-    return '<span class="vsel add' + (no ? ' full' : '') + '" title="' + (no ? 'Six columns at most: close one first' : 'Add a view') + '"><select data-col="+" aria-label="Add a view' + (no ? ': six columns at most, close one first' : '') + '"><option value="" selected>' + (no ? 'Six columns at most: close one first' : 'Add a view') + '</option>' + l.map((k) => opt(S, k, no)).join('') + '</select></span>' + (words ? '<span class="muted" aria-hidden="true">Add a view</span>' : '');
+    const l = free(S), no = full(S), dry = masked(S); if (!l.length && !dry.length) return '';
+    return '<span class="vsel add' + (no ? ' full' : '') + '" title="' + (no ? 'Six columns at most: close one first' : 'Add a view') + '"><select data-col="+" aria-label="Add a view' + (no ? ': six columns at most, close one first' : '') + '"><option value="" selected>' + (no ? 'Six columns at most: close one first' : 'Add a view') + '</option>' + l.map((k) => opt(S, k, no)).join('') + dry.map((k) => opt(S, k, true, ': the water mask of the project is missing')).join('') + '</select></span>' + (words ? '<span class="muted" aria-hidden="true">Add a view</span>' : '');
   }
   /* A list that was closed without a choice keeps the focus, out of sight, and a letter typed then would change the view. So
      only the keys of a list stay with it (Space, Enter, Tab, up and down): Esc leaves it, and a letter, a digit, left or right goes on
@@ -151,5 +152,5 @@
     return out;
   }
 
-  PV.columns = { ESRI, ESRI_NOTE, refOn, refShown, images, startRef, maxViews, config, read, setupHtml, wireSetup, start, changed, kept, pick, cross, plus, leaveList, choose, close, sawViews, sawRef, labelFields, csvHead, csvCells, fromCsv, record, sameViews, isAI };
+  PV.columns = { ESRI, ESRI_NOTE, refOn, refShown, images, startRef, maxViews, config, read, setupHtml, wireSetup, start, changed, kept, full, pick, cross, plus, leaveList, choose, close, sawViews, sawRef, labelFields, csvHead, csvCells, fromCsv, record, sameViews, isAI };
 })();

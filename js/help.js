@@ -129,8 +129,9 @@
 
     /* index.html, step 5 and the labelling screen: views changed at a point (js/columns.js), the reference column (js/refimagery.js) */
     'views.open': { title: 'Views while labelling', where: VIEWS, lines: [
-      'The views ticked here are what every interpreter sees first. While labelling, × closes a column, + adds any other view the bands allow, and the arrow beside a name shows another view in its place. Six columns at most.',
-      'The choice stays for the next points, until "Reset" brings the views of the project back. A view is drawn in the same colours for everybody. The labels file and the record keep which views were on screen at each point.',
+      'The views ticked here are what every interpreter sees first. While labelling, × closes a column, + adds any other view the bands allow, and the arrow beside a name swaps the view. Six columns at most.',
+      'The choice stays for the next points; "Reset" brings the views of the project back. A view has the same colours for everybody.',
+      'The labels file and the record keep which views were on screen at each point.',
       'An AI interpreter always gets the views of the project.'] },
     'views.esri': { title: 'Esri World Imagery', where: VIEWS, lines: [
       'High-resolution imagery of the same ground. It helps with buildings and roads in images of 10 to 30 m. It is of another date than your image, so not for crops, water or anything else that changes.',

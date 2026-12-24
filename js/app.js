@@ -218,9 +218,8 @@
   function waterChecks(idx) {
     const R = S.R, W = PV.water, veg = idx.filter((V) => V.veg), names = veg.map((V) => V.name).join(', ');
     if (!W) return [];
-    const bad = R.waterBad === 'changed' ? 'Not the water mask of the project' : 'The water mask of the project is missing';
-    if (R.waterBad && veg.length) return [{ st: 'fail', t: bad, d: W.badText(R) }];
-    if (R.waterBad) { const l = PV.views.available(S.roles).filter((V) => V.veg).map((V) => V.name).join(', '); return l ? [{ st: 'warn', t: bad, d: 'No view of the project needs it. ' + l + ' cannot be added while labelling.' }] : []; }
+    if (R.waterBad && veg.length) return [{ st: 'fail', t: R.waterBad === 'changed' ? 'Not the water mask of the project' : 'The water mask of the project is missing', d: W.badText(R) }];
+    if (R.waterBad) return [];                              // no view of the project needs it; "+" does not offer those that do (js/columns.js)
     if (!veg.length) return [];
     const on = veg.filter((V) => PV.views.masksOf(V, S.roles, R).length), below = ' or a band below 0';
     if (on.length) {
@@ -1326,8 +1325,8 @@
     const aw = m.clientWidth - 34, ah = Math.max(300, window.innerHeight - top - 70), nm = S.mags.length, gap = 6;
     const a = Math.min((aw - 124 - gap * nm) / nm, (ah - 30 - (plus ? 44 : 0) - gap * nv) / nv);
     const b = Math.min((aw - 100 - (plus ? 28 : 0) - gap * nv) / nv, (ah - 96 - gap * nm) / nm);
-    const byView = a >= b;
-    return { byView, labW: byView ? 124 : 100, cs: Math.max(nv >= 6 ? 88 : 96, Math.min(340, Math.floor(byView ? a : b))) };   // six views may go a little smaller, so they still fit 1024 px
+    const byView = a >= b, cs = Math.max(nv >= 6 ? 88 : 96, Math.min(340, Math.floor(byView ? a : b)));   // six views may go a little smaller, so they still fit 1024 px
+    return { byView, labW: byView ? 124 : 100, cs, wide: !byView && 100 + nv * (cs + 6) + (plus ? 28 : 0) > aw };   // wide: even so it does not fit
   }
   let rsz = null;
   /* a resize (the window, or the AI panel opening) draws the chips again; a class, confidence or note not saved yet stays as it is */
@@ -1440,7 +1439,9 @@
     if (dr) $('lstatus').textContent += d ? '. Your change is not saved yet' : ', not saved yet';
     if (dr && dr.pend && (dr.pend.c || isUnclearLabel(dr.pend.l))) openConfirm();
     const C = PV.columns, V = C.images(S).map(PV.views.byKey), ref = C.refShown(S), nv = S.cols.length;      // js/columns.js: the columns, and × and +
-    const L = matrixLayout(nv, !!C.plus(S)), plus = C.plus(S, L.byView);
+    let L = matrixLayout(nv, !!C.plus(S)), plus = C.plus(S, L.byView);
+    /* six columns in a narrow window (the AI panel open on a laptop): the "+", which can add nothing then, leaves its place to the images */
+    if (L.wide && plus && C.full(S)) { plus = ''; L = matrixLayout(nv, false); }
     const viewLab = (v) => '<div class="mlab' + (S.views.includes(v.k) ? '' : ' chg') + '"><b>' + esc(PV.views.viewName(v, S.R, S.roles)) + '<span class="vbtn">' + C.pick(S, v.k) + viewHelp(v) + C.cross(S, v.k) + '</span></b><span class="num" data-val="' + v.k + '"></span>' + (v.ramp ? '<div class="ramp" style="background:' + PV.rampCss(v.ramp) + '"></div><span class="muted num">' + esc(PV.views.rangeText(v, S.roles, S.stretch, S.R)) + '</span>' : '') + '</div>';
     const chipEl = (v, j) => '<div class="chip"><canvas data-v="' + v.k + '" data-j="' + j + '" aria-label="' + esc(PV.views.viewName(v, S.R, S.roles)) + ', ' + PV.magLabel(S.zoom[j]) + '"></canvas><div class="ld">Loading…</div></div>';
     const refEl = (j) => ('<div class="chip ref"><canvas data-ref="' + j + '" data-j="' + j + '" aria-label="' + PV.refImagery.NAME + ', ' + PV.magLabel(S.zoom[j]) + '"></canvas><div class="ld">Loading…</div></div>');
