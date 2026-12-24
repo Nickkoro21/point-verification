@@ -418,7 +418,7 @@
     lcRecFile: { dirs: ['sample'], ext: /sampling(_\d+)?\.json$/i },
     rsFiles: { dirs: ['images'], ext: X('tif|tiff') }
   };
-  const SHOW = 4, SHOW_MANY = 8;
+  const SHOW = 4, SHOW_MANY = 8, GUIDE = /^(README|CHECKLIST)(_\d+)?\.(md|pdf)$/i;      // GUIDE: files of the page itself, never listed as files of the user
   const cache = new Map();                                    // key -> { t, list }: a folder is listed again after a moment
   async function list(key) {
     const c = cache.get(key);
@@ -428,7 +428,7 @@
       const dir = await subdir(key);
       let n = 0;
       for await (const [name, h] of dir.entries()) {
-        if (h.kind !== 'file' || /\.crswap$/i.test(name)) continue;      // the browser's own file while it writes; the file itself is empty until then
+        if (h.kind !== 'file' || /\.crswap$/i.test(name) || GUIDE.test(name)) continue;      // the browser's own file while it writes; the file itself is empty until then
         if (++n > 300) break;
         try { const f = await h.getFile(); if (f.size) out.push({ key, name, handle: h, size: f.size, t: f.lastModified }); } catch (e) { /* cannot be read just now */ }
       }

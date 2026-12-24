@@ -756,6 +756,7 @@ const AUDIT = () => {
     await old('wf_old'); await chooseHere(p, 'wf_old', 'coord'); await W(p, 'PV.workfolder.name() === "wf_old"');
     let t = await E(p, 'window.__tree("wf_old")');
     check(!(await p.$('#wfStart [data-wf-yes]')) && t['README.txt'] === sha(OLD) && t['sample/sample.csv'] === sha('mine') && same(Object.keys(t), GUIDES(COORD).concat('README.txt', 'sample/sample.csv')) && GUIDES(COORD).every((f) => t[f] === sha(SRC('coord', f))), 'a folder made by 0.6.0 and chosen again gets the guides; its README.txt and its files stay as they are');
+    check(JSON.stringify(await E(p, async () => [(await PV.workfolder.list('sample')).map((x) => x.name), await PV.workfolder.list('project')])) === '[["sample.csv"],[]]', 'the guides are never listed as files of the user');
     await chooseHere(p, 'wf_old', 'interp'); check(/is the folder of a whole assessment/.test(await E(p, 'document.getElementById("wfStart").innerText')), 'and it is still not taken for labelling only'); await p.click('#wfStart [data-wf-back]');
     /* a guide the user wrote in is left alone, also without its PDF */
     await E(p, async () => { const d = await window.__dirAt('wf_old'), f = await window.__text('wf_old/CHECKLIST.md'); await d.removeEntry('CHECKLIST.pdf'); await window.__put('wf_old/CHECKLIST.md', btoa(f.replace('- [ ]', '- [x]'))); });
