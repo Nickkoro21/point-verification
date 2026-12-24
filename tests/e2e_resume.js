@@ -23,7 +23,7 @@ fs.mkdirSync(DIR, { recursive: true });
     p.on('pageerror', (e) => errs.push('pageerror: ' + e.message));
     p.on('console', (m) => { if (m.type() === 'error') errs.push('console: ' + m.text()); });
     const cdp = await p.createCDPSession();
-    await cdp.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: DIR.replace(/\//g, '\\') });
+    await cdp.send('Browser.setDownloadBehavior', Object.assign({ behavior: 'allow', downloadPath: DIR.replace(/\//g, '\\') }, ctx && ctx.id ? { browserContextId: ctx.id } : {}));      // a context of its own has its own folder, else the file lands in the Downloads of the user
     await p.goto('file:///' + ROOT + '/index.html');
     return p;
   }
@@ -158,6 +158,8 @@ fs.mkdirSync(DIR, { recursive: true });
     await E(q, '["limperr","limpok"].forEach((i)=>{const e=document.getElementById(i); if(e) e.remove();})');   // wait for the new message, not a fixed time (a busy disk)
     const el = await q.$('#limp'); await el.uploadFile(...files);
     await W(q, '!!(document.getElementById("limperr")||document.getElementById("limpok"))').catch(() => {}); await sleep(100); return E(q, '({err:(document.getElementById("limperr")||{}).textContent||"", ok:(document.getElementById("limpok")||{}).textContent||""})'); };
+  /* a file that Edge has just downloaded reaches the next page with size 0 now and then (seen in 1 of 14 runs): written once more by the test, it does not */
+  { const got = DIR + '/points_demo_latlon_interp-01_labels.csv'; fs.writeFileSync(got, fs.readFileSync(got)); }
   let r = await imp([DIR + '/points_demo_latlon_interp-01_labels.csv']);
   check(/These labels are of "interp-01", and the interpreter id here is "interp-02"\. Type interp-01/.test(r.err), 'another interpreter id: "' + r.err + '"');
   await q.click('#iid', { count: 3 }); await q.type('#iid', 'interp-01');

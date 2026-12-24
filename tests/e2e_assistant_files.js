@@ -59,7 +59,7 @@ const HELP = () => {
   check([3, 4, 6].every((i) => r.res[i].err && /has not given this name/.test(r.res[i].text)), 'a name that was not given, a path, or a file that is there but does not fit, opens nothing');
   check(r.res[5].j && !!r.res[5].j.error_on_the_page && !(await E(p, 'PV.smpState.map')), 'a file that is no map: the message of the page comes back: "' + (r.res[5].j || {}).error_on_the_page + '"' + (r.res[5].j && r.res[5].j.error_on_the_page ? '' : r.res[5].text.slice(0, 700)));
   r = await turn(p, m, [openF('map.file', 'new_map.tif'), openF('map.file', 'old_map.tif')], [false]);
-  check(r.res[0].j.page.data.map.name === 'new_map.tif' && r.res[0].j.page.data.classes.length === 8 && r.cards.length === 1 && r.cards[0].title === 'Open the map "old_map.tif"?' && r.cards[0].text === 'It takes the place of "new_map.tif".' && await E(p, 'PV.smpState.map.name') === 'new_map.tif', 'the first map opens without a card and is read to the end; the next one asks: "' + r.cards[0].title + ' ' + r.cards[0].text + '"');
+  check(r.res[0].j.page.data.map.name === 'new_map.tif' && r.res[0].j.page.data.classes.length === 8 && r.cards.length === 1 && r.cards[0].title === 'Open the map "old_map.tif" and replace the map that is open?' && r.cards[0].text === 'It takes the place of "new_map.tif".' && await E(p, 'PV.smpState.map.name') === 'new_map.tif', 'the first map opens without a card and is read to the end; the next one asks: "' + r.cards[0].title + ' ' + r.cards[0].text + '"');
   check(!m.raw.some((x) => x.includes('SECRETCONTENT')), 'no content of a file was sent');
 
   /* ---------- 3. pictures ---------- */
