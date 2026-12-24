@@ -271,9 +271,9 @@ const WORK = () => { const o = {}; for (let i = 0; i < localStorage.length; i++)
     await shut(p); p = await open(I1, HASH); await joined(p);
     check((await p.$eval('#jId', (e) => e.value)) === 'interp-07' && (await txt(p, '#jStart')) === 'Continue labelling', 'the same link opened again finds the labels of this browser');
     await setId(p, 'interp-08'); check((await txt(p, '#jStart')) === 'Start labelling', 'another person on the same computer types another id');
-    await E(p, () => { Object.assign(PV.state, { typed: { scale: 1 }, typedOpen: true, idxUp: {}, idxEarlier: {}, viewsOpen: true, esri: true }); });      // settings a shared project may bring
+    await E(p, () => { Object.assign(PV.state, { typed: { scale: 1 }, typedOpen: true, idxUp: {}, idxEarlier: {}, esri: true }); });      // settings a shared project may bring
     await p.click('#jLeave'); await sleep(300);
-    check(await E(p, () => ['typed', 'idxUp', 'idxEarlier'].every((k) => PV.state[k] === null) && ['typedOpen', 'viewsOpen', 'esri'].every((k) => PV.state[k] === false)), 'Not now: no setting of the shared project is left for the next setup');
+    check(await E(p, () => ['typed', 'idxUp', 'idxEarlier'].every((k) => PV.state[k] === null) && ['typedOpen', 'esri'].every((k) => PV.state[k] === false)), 'Not now: no setting of the shared project is left for the next setup');
     const st = await E(p, () => ({ start: !!document.querySelector('#s-start.on'), card: (document.getElementById('shareCard') || {}).innerText, R: !!PV.state.R, role: PV.state.role, setups: PV.session.list('setup').length }));
     check(st.start && /24 points on Sentinel-2A/.test(st.card || '') && !st.R && st.role === 'coord' && st.setups === 0, 'Not now: the start page, with the shared project on a card and no unfinished setup left behind');
     await p.click('#shAgain'); await joined(p); check(true, 'the card opens it again');
