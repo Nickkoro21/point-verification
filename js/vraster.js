@@ -5,11 +5,31 @@
    needs no network, and a checksum of the pixels shows that every interpreter saw the same image.
      nearest   output pixel takes the source pixel its centre falls in (20 m to 10 m: an exact 2 x 2 copy)
      bilinear  weighted mean of the four source pixels around the centre; NoData if any of them is NoData
-     average   for a band finer than the grid (10 m bands on a 20 m grid): mean of the valid source pixels */
+     average   for a band finer than the grid (10 m bands on a 20 m grid): mean of the valid source pixels
+
+   An image of several tiles (a mosaic, rule "pv-mosaic-1"). The source block lists the tiles in the order in which they
+   fill a pixel (js/stac.js: the tile that covers most of the area, the other tiles of its day, then tiles of other dates,
+   the nearest date first). The tiles are taken one after the other:
+     1. the first band of the block decides: a pixel of the grid that no earlier tile has, and where this band of this
+        tile has a value, belongs to this tile;
+     2. every other band of that pixel is read from the same tile, also where it is NoData there. A pixel is one
+        acquisition: bands of two dates are never mixed in it;
+     3. the water mask of the pixel is the one of its tile.
+   A tile on the grid of the image is read as a single scene is (nearest, bilinear or average, as the block says). A tile
+   in another coordinate system (the next UTM zone) is put on the grid by nearest neighbour, with an exact transform of
+   every pixel centre. Nothing here depends on the order in which the network answers, so the same block gives the same
+   pixels and the same checksum for everyone. R.mosaic keeps which tile every pixel came from. */
 (function () {
   'use strict';
   const PV = (window.PV = window.PV || {});
-  const BUDGET = 160e6, MIN_PX = 32, OVR_STOP = 256, PARALLEL = 4;
+  /* How much the bands of an image may take in memory, at full size (the overviews add a third). 160 MB everywhere; 400 MB
+     where the browser reports 8 GB of memory or more (navigator.deviceMemory: Chrome and Edge, which never report more
+     than 8). While an image is read, one band more is in memory for a moment (reading goes band by band when they are
+     large), so the larger budget stays near 0.6 GB at its peak. A block of a project is loaded up to the larger budget on
+     any computer: the browser refuses the memory itself where there is none, and the page says so. */
+  const BUDGET = 160e6, BUDGET_8GB = 400e6, MIN_PX = 32, OVR_STOP = 256, PARALLEL = 4, READ_AT_ONCE = 96e6;
+  const budget = () => (PV.vraster && PV.vraster._budget) || ((typeof navigator !== 'undefined' && navigator.deviceMemory >= 8) ? BUDGET_8GB : BUDGET);
+  const MOSAIC_RULE = 'pv-mosaic-1', NONE = 255, MAX_TILES = 16;
   const fail = (m, c) => PV.stac.fail(m, c);
   const stop = (signal) => { if (signal && signal.aborted) throw new DOMException('Stopped', 'AbortError'); };
 
@@ -72,13 +92,17 @@
     /* the water mask read with it (js/water.js): classes pack to about a tenth; one byte per pixel in memory */
     const wm = src.water && PV.water && PV.water.wanted(sel.map((b) => b.name)) ? src.water : null;
     if (wm) { const t = src.tile || 512; dl += (Math.ceil(W * p / wm.px / t) + 1) * (Math.ceil(H * p / wm.px / t) + 1) * t * t * wm.bytes * 0.1; }
-    const side = Math.sqrt(BUDGET / (sel.length * bytes)) * p;
-    return { W, H, crs, pixel: p, mem, mask: wm ? W * H : 0, dl, nb: sel.length, fits: mem <= BUDGET, small: Math.min(W, H) < MIN_PX,
-      limitText: crs.units === 'degree' ? '' : PV.stac.kmText(side / 1000) + ' × ' + PV.stac.kmText(side / 1000) + ' km', pixelText: fmtPx(p, crs) };
+    const nt = it.tiles ? it.tiles.length : 1;
+    if (nt > 1) dl *= 1 + 0.1 * (nt - 1);                       // tiles overlap, and each is read for a box around its part
+    return { W, H, crs, pixel: p, mem, mask: wm ? W * H : 0, dl, nb: sel.length, tiles: nt, fits: mem <= budget(), small: Math.min(W, H) < MIN_PX, roomy: mem > BUDGET,
+      limitText: crs.units === 'degree' ? '' : km2Fit(sel.length, bytes, p), pixelText: fmtPx(p, crs) };
   }
+  /* the ground that fits with so many bands at a pixel size: an area, because the limit is a number of pixels */
+  const km2Fit = (nb, bytes, p) => { const v = budget() / (nb * bytes) * p * p / 1e6; return PV.stac.km2Text(v >= 100 ? Math.floor(v / 10) * 10 : v); };
+  const mbText = (b) => (b >= 1e6 ? Math.max(1, Math.round(b / 1e6)).toLocaleString('en') + ' MB' : 'less than 1 MB');
   /* the message when the area does not fit: area size, what fits, what to do */
   function tooBigText(e, area) {
-    return 'Your area is ' + PV.stac.sizeText(area) + '. With ' + plural(e.nb, 'band') + ' at ' + e.pixelText + ' the page can hold about ' + (e.limitText || 'a smaller area') + '. Draw a smaller area or choose fewer bands.';
+    return 'Your area is ' + PV.stac.sizeText(area) + ', ' + PV.stac.km2Text(PV.stac.km2Of(area)) + '. With ' + plural(e.nb, 'band') + ' at ' + e.pixelText + ' the page can hold about ' + (e.limitText || 'a smaller area') + '. Draw a smaller area, choose fewer bands or a larger pixel size.';
   }
   const tooSmallText = 'Your area is smaller than ' + MIN_PX + ' pixels across. Draw a larger area.';
 
@@ -89,6 +113,7 @@
     opened.clear();
     const f = it.f, code = PV.stac.epsgOf(f, sel[0].asset), crs = code ? PV.stac.crsFor(code) : null;
     if (!crs) throw fail('This image uses a coordinate system the page does not know' + (code ? ' (EPSG:' + code + ')' : '') + '. Pick another image.', 'crs');
+    const tiles = it.tiles && it.tiles.length > 1 ? it.tiles : null, nt = tiles ? tiles.length : 1;   // an image of several tiles (js/stac.js, mosaics)
     /* scale, offset and NoData of each band with their source: the product metadata of the scene, else the STAC item (js/stac.js) */
     const vals = await PV.stac.bandValues(src, f, sel, { signal: o.signal });
     stop(o.signal);
@@ -100,7 +125,7 @@
     let done = 0;
     const heads = await pool(bands, async (b) => {
       const h = await openBand(b.href, b.name, src.signing, o.signal);
-      done++; if (o.onProgress) o.onProgress('Opening band ' + done + ' of ' + bands.length, done / bands.length * 0.25);
+      done++; if (o.onProgress) o.onProgress(tiles ? 'Opening the files of tile 1 of ' + nt : 'Opening band ' + done + ' of ' + bands.length, done / (bands.length * nt) * 0.25);
       return h;
     });
     stop(o.signal);
@@ -109,28 +134,76 @@
     let ci = 0; heads.forEach((h, i) => { if (Math.abs(h.res[0]) > Math.abs(heads[ci].res[0])) ci = i; });
     const hc = heads[ci], rc = Math.abs(hc.res[0]), ox = hc.origin[0], oy = hc.origin[1];
     const p = o.pixel || Math.min.apply(null, heads.map((h) => Math.abs(h.res[0])));
+    /* the other tiles: the same bands of each, their values stored the same way, their files opened */
+    const more = [], ext = [[ox, oy - rc * hc.h, ox + rc * hc.w, oy]];
+    if (tiles) for (let k = 1; k < nt; k++) {
+      const t = tiles[k], tf = t.f, tcode = PV.stac.epsgOf(tf, sel[0].asset), tcrs = tcode ? PV.stac.crsFor(tcode) : null;
+      if (!tcrs) throw fail('A tile of this image uses a coordinate system the page does not know' + (tcode ? ' (EPSG:' + tcode + ')' : '') + '. Pick another image.', 'crs');
+      const tv = await PV.stac.bandValues(src, tf, sel, { signal: o.signal });
+      stop(o.signal);
+      const hrefs = sel.map((b) => cleanHref(tf.assets[b.asset].href));
+      const th = await pool(hrefs, async (h, i) => {
+        const hd = await openBand(h, bands[i].name, src.signing, o.signal);
+        done++; if (o.onProgress) o.onProgress('Opening the files of tile ' + (k + 1) + ' of ' + nt, done / (bands.length * nt) * 0.25);
+        return hd;
+      });
+      stop(o.signal);
+      bands.forEach((b, i) => {
+        const v = tv.bands[i], probe = { scale: v.scale != null ? v.scale : null, offset: v.offset != null ? v.offset : null, index: b.index };
+        headerScale(probe, th[i]);
+        /* one scale and offset for a band of the image: a tile that stores its values another way cannot be part of it */
+        if (!sameNum(probe.scale, b.scale) || !sameNum(probe.offset, b.offset) || Math.abs(Math.abs(th[i].res[0]) - b.native_pixel) > 1e-6 * b.native_pixel)
+          throw fail('The tiles of this image do not store their values in the same way (' + t.date + ' and ' + it.date + ' come from two versions of the processing), so they cannot be put together. Pick another image.', 'values');
+      });
+      ext.push(extentIn(crs, tcrs, th[ci]));
+      const wt = PV.water && PV.water.entry(src, tf, bands.map((b) => b.name));
+      more.push(Object.assign({ item: tf.id, datetime: t.datetime || null, platform: t.platform || src.short, cloud_cover: t.cloud, crs: 'EPSG:' + tcrs.code, hrefs },
+        it.parts && it.parts[k] && it.parts[k].fill ? { other_date: true } : {}, wt && wt.href ? { water: wt.href } : {}));
+    }
     let [ax0, ay0, ax1, ay1] = areaIn(crs, area);
-    ax0 = Math.max(ax0, ox); ax1 = Math.min(ax1, ox + rc * hc.w); ay1 = Math.min(ay1, oy); ay0 = Math.max(ay0, oy - rc * hc.h);   // inside the file
+    /* inside the files: of the one scene, or of all the tiles together */
+    ax0 = Math.max(ax0, Math.min.apply(null, ext.map((e) => e[0]))); ax1 = Math.min(ax1, Math.max.apply(null, ext.map((e) => e[2])));
+    ay1 = Math.min(ay1, Math.max.apply(null, ext.map((e) => e[3]))); ay0 = Math.max(ay0, Math.min.apply(null, ext.map((e) => e[1])));
     if (!(ax1 > ax0 && ay1 > ay0)) throw fail('No image covers all of your area. Draw a smaller area, or show the images that cover part of it.', 'outside');
     const x0 = ox + Math.floor((ax0 - ox) / rc + 1e-9) * rc, x1 = ox + Math.ceil((ax1 - ox) / rc - 1e-9) * rc;
     const yt = oy - Math.floor((oy - ay1) / rc + 1e-9) * rc, yb = oy - Math.ceil((oy - ay0) / rc - 1e-9) * rc;
     const W = Math.round((x1 - x0) / p), H = Math.round((yt - yb) / p);
     const bytes = Math.max.apply(null, heads.map((h) => (h.img.fileDirectory.BitsPerSample || [16])[0] / 8));
-    const e = { nb: bands.length, pixelText: fmtPx(p, crs), limitText: crs.units === 'degree' ? '' : PV.stac.kmText(Math.sqrt(BUDGET / (bands.length * bytes)) * p / 1000) + ' × ' + PV.stac.kmText(Math.sqrt(BUDGET / (bands.length * bytes)) * p / 1000) + ' km' };
-    if (W * H * bands.length * bytes > BUDGET) throw fail(tooBigText(e, area), 'big');
+    const e = { nb: bands.length, pixelText: fmtPx(p, crs), limitText: crs.units === 'degree' ? '' : km2Fit(bands.length, bytes, p) };
+    if (W * H * bands.length * bytes > budget()) throw fail(tooBigText(e, area), 'big');
     if (Math.min(W, H) < MIN_PX) throw fail(tooSmallText, 'small');
     const mixed = bands.some((b) => b.native_pixel > p * (1 + 1e-9)), finer = bands.some((b) => b.native_pixel < p * (1 - 1e-9));
-    const p0 = f.properties || {}, wm = PV.water && PV.water.entry(src, f, bands.map((b) => b.name));
+    const p0 = f.properties || {};
+    let wm = PV.water && PV.water.entry(src, f, bands.map((b) => b.name));
+    if (wm && wm.href && more.some((t) => !t.water)) wm = PV.water.gone(wm);   // a tile without the quality file: no mask for anyone, rather than a mask for a part
+    const first = tiles ? Object.assign({ item: f.id, datetime: it.datetime || null, platform: it.platform || src.short, cloud_cover: tiles[0].cloud, crs: 'EPSG:' + crs.code, hrefs: bands.map((b) => b.href) }, wm && wm.href ? { water: wm.href } : {}) : null;
     return Object.assign({
       kind: 'stac', api: src.api, provider: src.provider, collection: src.collection, title: src.title, item: f.id,
-      datetime: it.datetime || null, platform: it.platform || src.short, cloud_cover: it.cloud, signing: src.signing,
+      datetime: it.datetime || null, platform: it.platform || src.short, cloud_cover: tiles ? tiles[0].cloud : it.cloud, signing: src.signing,
       grid: { crs: 'EPSG:' + crs.code, origin: [x0, yt], pixel: p, width: W, height: H },
       pixel_is_point: 'as-gdal',                 // PixelIsPoint files placed as GDAL places them; a block without it (0.3.0) keeps their tie point
       area_lonlat: area.map((v) => +v.toFixed(6)),
       resampling: mixed ? (o.resampling === 'bilinear' ? 'bilinear' : 'nearest') : 'none', downsampling: finer ? 'average' : 'none',
-      bands, licence: src.licence, credit: src.credit((it.datetime || p0.datetime || '').slice(0, 4)),
+      bands, licence: src.licence, credit: creditOf(src, [it.datetime || p0.datetime || ''].concat(more.map((t) => t.datetime || ''))),
       values: vals.info                          // where the scale and offset of the bands were read (also the mark of a block of 0.5.0 or later)
-    }, wm ? { water_mask: wm } : {}, vals.info.processing_baseline ? { processing_baseline: vals.info.processing_baseline } : {});   // water_mask: js/water.js; its checksum comes with the pixels
+    }, tiles ? { mosaic: { rule: MOSAIC_RULE, decided_by: bands[0].name, tiles: [first].concat(more) } } : {},   // the tiles in the order in which they fill a pixel; their pixel counts come with the pixels
+      wm ? { water_mask: wm } : {}, vals.info.processing_baseline ? { processing_baseline: vals.info.processing_baseline } : {});   // water_mask: js/water.js; its checksum comes with the pixels
+  }
+  const sameNum = (a, b) => (a == null || b == null ? a == null && b == null : Math.abs(a - b) <= 1e-12 * Math.max(1, Math.abs(a), Math.abs(b)));
+  /* the credit line of the source for the years of its tiles ("... data 2024, 2025") */
+  const creditOf = (src, dts) => src.credit(Array.from(new Set(dts.map((d) => String(d).slice(0, 4)).filter(Boolean))).sort().join(', '));
+  /* the box of a band file in the system of the grid (crs): its own box, or the box of its outline when the file is in
+     another system (tcrs) */
+  function extentIn(crs, tcrs, h) {
+    const r = Math.abs(h.res[0]), ry = Math.abs(h.res[1]), b = [h.origin[0], h.origin[1] - ry * h.h, h.origin[0] + r * h.w, h.origin[1]];
+    if (PV.crs.same(crs, tcrs)) return b;
+    const tr = PV.crs.transformer(tcrs, crs), n = 32;
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (let i = 0; i <= n; i++) for (const [u, v] of [[i / n, 0], [i / n, 1], [0, i / n], [1, i / n]]) {
+      const [x, y] = tr(b[0] + u * (b[2] - b[0]), b[1] + v * (b[3] - b[1]));
+      if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+    }
+    return [x0, y0, x1, y1];
   }
   /* a band whose scale nobody stated so far: SCALE and OFFSET in the GDAL metadata of its file, when it has them */
   function headerScale(b, h) {
@@ -142,12 +215,15 @@
   }
 
   /* run fn on every element, at most PARALLEL at a time, keeping the order of the results */
-  async function pool(list, fn) {
+  async function pool(list, fn, lanes) {
     const out = new Array(list.length); let next = 0;
     const lane = async () => { while (next < list.length) { const i = next++; out[i] = await fn(list[i], i); } };
-    await Promise.all(Array.from({ length: Math.min(PARALLEL, list.length) }, lane));
+    await Promise.all(Array.from({ length: Math.min(lanes || PARALLEL, list.length) }, lane));
     return out;
   }
+  /* how many bands are read at the same time: four small ones, one large one. While a band is read its window is in
+     memory twice (as stored, and on the grid); px: pixels of the window on the grid */
+  const lanesFor = (px, bytes) => Math.max(1, Math.min(PARALLEL, Math.floor(READ_AT_ONCE / Math.max(1, 2 * px * (bytes || 2)))));
 
   /* ---------------- resampling onto the grid (pixel centres aligned) ---------------- */
   function resampleBand(src, sw, sh, win, map, W, H, mode, nd, outNd, Ctor) {
@@ -247,7 +323,7 @@
   }
   const nameOf = (blk) => {
     const s = PV.stac.sourceOf(blk), nb = blk.bands.length + (blk.elevation ? blk.elevation.bands.length : 0);
-    return (blk.platform || (s && s.short) || 'Image') + (blk.datetime && (!s || s.dates) ? ' ' + blk.datetime.slice(0, 10) : '') + ' (' + plural(nb, 'band') + ')';
+    return (blk.platform || (s && s.short) || 'Image') + (blk.datetime && (!s || s.dates) ? ' ' + blk.datetime.slice(0, 10) : '') + (blk.mosaic ? ', ' + plural(blk.mosaic.tiles.length, 'tile') : '') + ' (' + plural(nb, 'band') + ')';
   };
 
   /* Build the raster from a source block (a new plan, or the block of a project file). o: {signal, onProgress} */
@@ -256,11 +332,12 @@
     const g = blk.grid, code = +String(g.crs).replace(/^EPSG:/i, ''), crs = PV.stac.crsFor(code, 'from the catalogue');
     if (!crs) throw fail('This image uses a coordinate system the page does not know (' + g.crs + ').', 'crs');
     const W = g.width, H = g.height, p = g.pixel, x0 = g.origin[0], yt = g.origin[1];
-    if (W * H * blk.bands.length * 4 > BUDGET * 2.5) throw fail('Not enough memory for this area. Draw a smaller area or choose fewer bands.', 'memory');
+    if (!(W > 0 && H > 0) || W * H * blk.bands.length * 4 > BUDGET_8GB * 2.5) throw fail('Not enough memory for this area. Draw a smaller area or choose fewer bands.', 'memory');
     const outNd = blk.bands.map((b) => b.nodata).find((v) => v != null);
     let done = 0;
-    let arrays;
-    try {
+    let arrays, mos = null;
+    if (blk.mosaic) { mos = await mosaicArrays(blk, crs, outNd, o); arrays = mos.arrays; blk = mos.blk; }
+    else try {
       arrays = await pool(blk.bands, async (b) => {
         const kk = [b.href, b.index || 0, b.nodata, JSON.stringify(g), blk.resampling, blk.downsampling, blk.pixel_is_point || ''].join('|');
         if (kept.has(kk)) { done++; return kept.get(kk); }
@@ -295,7 +372,7 @@
         kept.set(kk, res);
         done++; if (o.onProgress) o.onProgress('Reading band ' + done + ' of ' + blk.bands.length, 0.25 + 0.65 * done / blk.bands.length);
         return res;
-      });
+      }, lanesFor(W * H, 2));
     } catch (e) {
       if (e && e.name === 'AbortError') { opened.clear(); kept.clear(); throw e; }
       if (e instanceof RangeError) throw fail('Not enough memory for this area. Draw a smaller area or choose fewer bands.', 'memory');
@@ -304,19 +381,206 @@
     /* elevation added to the image (js/elevation.js): its bands are read again from the files of the block, on this grid */
     const el = blk.elevation ? await PV.elevation.read(blk.elevation, { crs, W, H, origin: [x0, yt], res: [p, -p], px: p }, o) : null;
     let wet = null;
-    if (blk.water_mask && PV.water) { if (o.onProgress) o.onProgress('Reading the water mask', 0.9); wet = await waterOf(blk, o); stop(o.signal); blk = Object.assign({}, blk, { water_mask: wet.entry }); }
+    if (blk.water_mask && PV.water) { if (o.onProgress) o.onProgress('Reading the water mask', 0.9); wet = await waterOf(blk, o, mos); stop(o.signal); blk = Object.assign({}, blk, { water_mask: wet.entry }); }
     const R = await assemble(blk, arrays, outNd, el, crs, o);
     if (wet && wet.got) PV.water.attach(R, wet.got.data, Object.assign(PV.water.infoOf(blk, wet.entry, 'image'), { sha256: wet.got.sha256, water_pixels: wet.got.water_pixels }), blk.bands.length);
+    if (mos) R.mosaic = mosaicOf(R.source, mos.idx, W);      // which tile every pixel came from
     return R;
   }
-  /* the water mask of a scene (js/water.js) on the grid of its block, nearest neighbour: {entry, got} */
-  const waterOf = (blk, o) => PV.water.fetchMask(blk.water_mask, async (signal) => {
+
+  /* ---------------- an image of several tiles ---------------- */
+  /* the tile of every pixel, for the labelling screen: at(col, row) gives the entry of the tile in the source block */
+  const mosaicOf = (src, idx, W) => ({ idx, W, tiles: src.mosaic.tiles, at: (col, row) => src.mosaic.tiles[idx[Math.floor(row) * W + Math.floor(col)]] || null });
+  /* the part of the grid a band file can give: [i0, j0, i1, j1) in pixels of the grid, or null */
+  function rectOf(G, h) {
+    const e = extentIn(G.crs, G.tcrs, h), p = G.p;
+    const i0 = Math.max(0, Math.floor((e[0] - G.x0) / p + 1e-9)), i1 = Math.min(G.W, Math.ceil((e[2] - G.x0) / p - 1e-9));
+    const j0 = Math.max(0, Math.floor((G.yt - e[3]) / p + 1e-9)), j1 = Math.min(G.H, Math.ceil((G.yt - e[1]) / p - 1e-9));
+    return i1 > i0 && j1 > j0 ? [i0, j0, i1, j1] : null;
+  }
+  /* One band of one tile on a part of the grid (rect). G: the grid and the tile ({W, H, p, x0, yt, crs, tcrs, same,
+     maps}); h: the opened file; b: the band entry; how: {resampling, pixel_is_point}. Gives the values of the rect, row
+     by row, NoData where the file has none, or null when the file holds nothing of it */
+  async function readOnGrid(G, h, b, how, rect, signal) {
+    const [i0, j0, i1, j1] = rect, w = i1 - i0, hh = j1 - j0, p = G.p, r = Math.abs(h.res[0]), ry = Math.abs(h.res[1]);
+    const nd = b.nodata != null ? b.nodata : h.nodata, ho = how.pixel_is_point === 'as-gdal' ? h.origin : h.tie;
+    const X0 = G.x0 + i0 * p, YT = G.yt - j0 * p;
+    const read = async (win) => {
+      try { return (await h.img.readRasters({ window: win, samples: [b.index || 0], interleave: false, fillValue: nd != null ? nd : 0, signal }))[0]; }
+      catch (e) {
+        if ((e && e.name === 'AbortError') || (signal && signal.aborted)) throw new DOMException('Stopped', 'AbortError');
+        if (e instanceof RangeError) throw e;
+        throw navigator.onLine === false ? fail('You are offline. Finding imagery needs the internet.', 'band') : unread(b.name, h.net);
+      }
+    };
+    if (G.same) {
+      let mode, map, win;
+      if (r < p * (1 - 1e-9)) {                     // finer than the grid: mean of k x k
+        const k = Math.round(p / r), a0 = Math.round((X0 - ho[0]) / r), b0 = Math.round((ho[1] - YT) / ry);
+        mode = 'average'; map = { k, a0, b0 }; win = [a0, b0, a0 + w * k, b0 + hh * k];
+      } else {
+        mode = r > p * (1 + 1e-9) ? (how.resampling === 'bilinear' ? 'bilinear' : 'nearest') : 'nearest';
+        map = { u0: (X0 + 0.5 * p - ho[0]) / r - 0.5, du: p / r, v0: (ho[1] - (YT - 0.5 * p)) / ry - 0.5, dv: p / ry };
+        win = [Math.floor(map.u0) - 1, Math.floor(map.v0) - 1, Math.ceil(map.u0 + (w - 1) * map.du) + 2, Math.ceil(map.v0 + (hh - 1) * map.dv) + 2];
+      }
+      const d = await read(win);
+      stop(signal);
+      return resampleBand(d, win[2] - win[0], win[3] - win[1], win, map, w, hh, mode, nd, G.outNd != null ? G.outNd : nd, d.constructor);
+    }
+    /* another system: every pixel takes the source pixel its centre falls in. The place of every centre is worked out once
+       for the files of one pixel size and one rect, and kept while the tile is read */
+    const key = [r, ry, ho[0], ho[1], rect.join()].join('|');
+    let m = G.maps.get(key);
+    if (!m) {
+      const tr = PV.crs.transformer(G.crs, G.tcrs), col = (x) => Math.floor((x - ho[0]) / r), row = (y) => Math.floor((ho[1] - y) / ry);
+      /* the window of the file: the outline of the rect in the file, which bounds everything inside it */
+      let c0 = Infinity, c1 = -Infinity, r0 = Infinity, r1 = -Infinity;
+      const edge = (i, j) => { const q = tr(X0 + (i + 0.5) * p, YT - (j + 0.5) * p), c = col(q[0]), rr = row(q[1]); if (c < c0) c0 = c; if (c > c1) c1 = c; if (rr < r0) r0 = rr; if (rr > r1) r1 = rr; };
+      for (let i = 0; i < w; i++) { edge(i, 0); edge(i, hh - 1); }
+      for (let j = 0; j < hh; j++) { edge(0, j); edge(w - 1, j); }
+      c0 = Math.max(0, c0 - 1); r0 = Math.max(0, r0 - 1); c1 = Math.min(h.w - 1, c1 + 1); r1 = Math.min(h.h - 1, r1 + 1);
+      if (!(c1 >= c0 && r1 >= r0)) { G.maps.set(key, { none: true }); return null; }
+      const ww = c1 - c0 + 1, at = new Int32Array(w * hh);
+      for (let j = 0; j < hh; j++) {
+        const y = YT - (j + 0.5) * p, o = j * w;
+        for (let i = 0; i < w; i++) {
+          const q = tr(X0 + (i + 0.5) * p, y), c = col(q[0]), rr = row(q[1]);
+          at[o + i] = c < c0 || c > c1 || rr < r0 || rr > r1 ? -1 : (rr - r0) * ww + (c - c0);
+        }
+        if (j % 128 === 127) { await new Promise((ok) => setTimeout(ok, 0)); stop(signal); }
+      }
+      m = { at, win: [c0, r0, c1 + 1, r1 + 1] };
+      if (G.maps.size >= 2) G.maps.clear();                  // at most two pixel sizes are kept (10 m and 20 m)
+      G.maps.set(key, m);
+    }
+    if (m.none) return null;
+    G.at = m.at;                                               // below 0: outside the file (mosaicArrays)
+    const d = await read(m.win);
+    stop(signal);
+    const out = new d.constructor(w * hh), isInt = !(out instanceof Float32Array || out instanceof Float64Array), put = G.outNd != null ? G.outNd : nd != null ? nd : (isInt ? 0 : NaN), at = m.at;
+    for (let i = 0, n = w * hh; i < n; i++) { const k = at[i]; if (k < 0) { out[i] = put; continue; } const v = d[k]; out[i] = v !== v || (nd != null && v === nd) ? put : v; }
+    return out;
+  }
+  /* The bands of a block of several tiles, and which tile every pixel came from (the rule at the top of this file).
+     Gives {arrays, idx, boxes, blk}: blk is the block with the number of pixels each tile gave */
+  async function mosaicArrays(blk, crs, outNd, o) {
+    const g = blk.grid, W = g.width, H = g.height, p = g.pixel, nb = blk.bands.length, M = blk.mosaic, tiles = M && M.tiles;
+    if (!M || M.rule !== MOSAIC_RULE || !Array.isArray(tiles) || !tiles.length || tiles.length > MAX_TILES || !tiles.every((t) => t && Array.isArray(t.hrefs) && t.hrefs.length === nb && t.hrefs.every((u) => /^https:\/\//.test(u))))
+      throw fail('The image of this project is put together in a way this version of the page does not know. Load the page again to get the newest version.', 'newer');
+    const prog = o.onProgress || (() => {});
+    let idx;
+    const arrays = new Array(nb).fill(null), counts = tiles.map(() => 0), boxes = tiles.map(() => null);
+    try {
+      idx = new Uint8Array(W * H).fill(NONE);
+      let left = W * H, steps = 0;
+      const total = tiles.length * nb, tick = (k) => { steps++; prog('Reading tile ' + (k + 1) + ' of ' + tiles.length + ', band ' + (((steps - 1) % nb) + 1) + ' of ' + nb, 0.25 + 0.65 * steps / total); };
+      const band = (i, d) => { if (!arrays[i]) { const a = new d.constructor(W * H), isInt = !(a instanceof Float32Array || a instanceof Float64Array), put = outNd != null ? outNd : (isInt ? 0 : NaN); if (put !== 0) a.fill(put); arrays[i] = a; } return arrays[i]; };
+      for (let k = 0; k < tiles.length; k++) {
+        const T = tiles[k];
+        if (!left) { steps += nb; continue; }                  // every pixel has its tile: the rest is not read
+        stop(o.signal);
+        const tcrs = PV.stac.crsFor(+String(T.crs || g.crs).replace(/^EPSG:/i, ''), 'from the catalogue');
+        if (!tcrs) throw fail('A tile of this image uses a coordinate system the page does not know (' + T.crs + ').', 'crs');
+        const G = { W, H, p, x0: g.origin[0], yt: g.origin[1], crs, tcrs, same: PV.crs.same(crs, tcrs), outNd, maps: new Map() };
+        const open = async (i) => {
+          const b = blk.bands[i], h = await openBand(T.hrefs[i], b.name, blk.signing, o.signal);
+          stop(o.signal);
+          if (b.native_pixel && Math.abs(Math.abs(h.res[0]) - b.native_pixel) > 1e-6 * b.native_pixel) throw fail('The image differs from the one the project was set up with (the provider changed the file). Ask the coordinator.', 'changed');
+          return h;
+        };
+        /* 1. the first band decides which pixels are of this tile */
+        const h0 = await open(0), rect = rectOf(G, h0);
+        if (!rect) { steps += nb; continue; }
+        const d0 = await readOnGrid(G, h0, blk.bands[0], blk, rect, o.signal);
+        tick(k);
+        if (!d0) { steps += nb - 1; continue; }
+        const a0 = band(0, d0), nd0 = outNd != null ? outNd : blk.bands[0].nodata != null ? blk.bands[0].nodata : h0.nodata, rw = rect[2] - rect[0], at0 = G.same ? null : G.at;
+        let n = 0, bi0 = W, bj0 = H, bi1 = -1, bj1 = -1;
+        for (let j = rect[1]; j < rect[3]; j++) {
+          const o1 = j * W, o2 = (j - rect[1]) * rw - rect[0];
+          for (let i = rect[0]; i < rect[2]; i++) {
+            if (idx[o1 + i] !== NONE) continue;
+            const v = d0[o2 + i];
+            if (v !== v || (nd0 != null && v === nd0) || (at0 && at0[o2 + i] < 0)) continue;
+            idx[o1 + i] = k; a0[o1 + i] = v; n++;
+            if (i < bi0) bi0 = i; if (i > bi1) bi1 = i; if (j < bj0) bj0 = j; if (j > bj1) bj1 = j;
+          }
+        }
+        if (!n) { steps += nb - 1; continue; }
+        counts[k] = n; left -= n;
+        const box = (boxes[k] = [bi0, bj0, bi1 + 1, bj1 + 1]), bw = box[2] - box[0];
+        /* 2. its other bands, for the box around those pixels */
+        await pool(blk.bands.slice(1), async (b, q) => {
+          const i = q + 1, h = await open(i), d = await readOnGrid(G, h, b, blk, box, o.signal);
+          if (d) {
+            const a = band(i, d);
+            for (let j = box[1]; j < box[3]; j++) { const o1 = j * W, o2 = (j - box[1]) * bw - box[0]; for (let c = box[0]; c < box[2]; c++) if (idx[o1 + c] === k) a[o1 + c] = d[o2 + c]; }
+          }
+          tick(k);
+        }, lanesFor(bw * (box[3] - box[1]), a0.BYTES_PER_ELEMENT));
+        G.maps.clear();
+        await new Promise((ok) => setTimeout(ok, 0));
+      }
+      if (left === W * H) throw fail('No image covers all of your area. Draw a smaller area, or show the images that cover part of it.', 'outside');
+      for (let i = 0; i < nb; i++) if (!arrays[i]) arrays[i] = new arrays[0].constructor(W * H).fill(outNd != null ? outNd : 0);   // a band no tile could give
+    } catch (e) {
+      opened.clear();
+      if (e && e.name === 'AbortError') throw e;
+      if (e instanceof RangeError) throw fail('Not enough memory for this area. Draw a smaller area or choose fewer bands.', 'memory');
+      throw e;
+    }
+    const total = W * H, used = counts.reduce((a, c) => a + c, 0);
+    return { arrays, idx, boxes, counts, blk: Object.assign({}, blk, { mosaic: Object.assign({}, M, { tiles: tiles.map((t, k) => Object.assign({}, t, { pixels: counts[k] })), pixels: total, no_tile: total - used }) }) };
+  }
+  /* what the checks, the card of a project and the labelling screen say about the tiles of an image */
+  const dayText = (d) => { const t = new Date(String(d).slice(0, 10) + 'T00:00:00Z'); return isNaN(t) ? String(d).slice(0, 10) : t.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }); };
+  const dayOf = (t) => String((t && t.datetime) || '').slice(0, 10);
+  /* the dates of an image other than its own, each with the share of the pixels that came from it (null before the pixels are read) */
+  function otherDates(src) {
+    const M = src && src.mosaic; if (!M) return [];
+    const main = dayOf(M.tiles[0]), by = new Map();
+    for (const t of M.tiles) { const d = dayOf(t); if (!d || d === main) continue; const e = by.get(d) || { date: d, pixels: 0, known: true }; if (t.pixels == null) e.known = false; else e.pixels += t.pixels; by.set(d, e); }
+    return Array.from(by.values()).map((e) => ({ date: e.date, share: e.known && M.pixels ? e.pixels / M.pixels : null })).filter((e) => e.share === null || e.share > 0);
+  }
+  /* the tiles of an image in words, each with its date: for the record, the report and the checks */
+  const tilesText = (src) => (src && src.mosaic ? src.mosaic.tiles.filter((t) => t.pixels == null || t.pixels > 0).map((t) => t.item + ' (' + dayText(t.datetime) + ')').join(', ') : '');
+  /* The line of the labelling screen for a point (column and row of the image): empty unless the point lies on a tile of
+     another date than the image. A GeoTIFF copy holds the pixels and not the tile of each: it says so once, in words */
+  function pointNote(R, col, row) {
+    const src = R && (R.source || R.copyOf), M = src && src.mosaic; if (!M) return '';
+    const main = dayOf(M.tiles[0]), others = otherDates(src);
+    if (!others.length) return '';
+    if (!R.mosaic) return 'Parts of this image are of ' + others.map((e) => dayText(e.date)).join(' and ') + ', the rest of ' + dayText(main) + '. This copy of the image does not keep which part a point is on.';
+    const t = R.mosaic.at(col, row), d = dayOf(t);
+    return d && d !== main ? 'The image at this point is of ' + dayText(d) + '. The rest of the image is of ' + dayText(main) + '.' : '';
+  }
+
+  /* the water mask of a scene (js/water.js) on the grid of its block, nearest neighbour: {entry, got}. mos: the tiles of
+     an image of several (mosaicArrays); without it such an image has no mask to read (a GeoTIFF copy) */
+  const waterOf = (blk, o, mos) => (blk.mosaic ? waterOfTiles(blk, o, mos) : PV.water.fetchMask(blk.water_mask, async (signal) => {
     const e = blk.water_mask, g = blk.grid, W = g.width, H = g.height, p = g.pixel, h = await openBand(e.href, 'water mask', blk.signing, signal), r = Math.abs(h.res[0]), ry = Math.abs(h.res[1]);
     const map = { u0: (g.origin[0] + 0.5 * p - h.origin[0]) / r - 0.5, du: p / r, v0: (h.origin[1] - (g.origin[1] - 0.5 * p)) / ry - 0.5, dv: p / ry };
     const win = [Math.floor(map.u0) - 1, Math.floor(map.v0) - 1, Math.ceil(map.u0 + (W - 1) * map.du) + 2, Math.ceil(map.v0 + (H - 1) * map.dv) + 2];
     const d = await h.img.readRasters({ window: win, samples: [0], interleave: false, fillValue: 0, signal });
     return { data: resampleBand(PV.water.bitsOf(d[0], e), win[2] - win[0], win[3] - win[1], win, map, W, H, 'nearest', null, 0, Uint8Array), w: W, h: H };
-  }, o && o.signal);
+  }, o && o.signal));
+  /* the mask follows the tiles: every pixel takes the quality file of the tile it came from */
+  const waterOfTiles = (blk, o, mos) => PV.water.fetchMask(blk.water_mask, async (signal) => {
+    if (!mos || !mos.idx) return null;
+    const e = blk.water_mask, g = blk.grid, W = g.width, H = g.height, crs = PV.stac.crsFor(+String(g.crs).replace(/^EPSG:/i, ''), 'from the catalogue'), tiles = blk.mosaic.tiles, data = new Uint8Array(W * H), idx = mos.idx;
+    for (let k = 0; k < tiles.length; k++) {
+      const T = tiles[k], box = mos.boxes[k]; if (!box) continue;
+      if (!T.water) return null;
+      const tcrs = PV.stac.crsFor(+String(T.crs || g.crs).replace(/^EPSG:/i, ''), 'from the catalogue');
+      const G = { W, H, p: g.pixel, x0: g.origin[0], yt: g.origin[1], crs, tcrs, same: PV.crs.same(crs, tcrs), outNd: null, maps: new Map() };
+      const h = await openBand(T.water, 'water mask', blk.signing, signal);
+      const d = await readOnGrid(G, h, { name: 'water mask', index: 0, nodata: null }, { resampling: 'nearest', pixel_is_point: 'as-gdal' }, box, signal);
+      if (!d) continue;
+      const bits = PV.water.bitsOf(d, e), bw = box[2] - box[0];
+      for (let j = box[1]; j < box[3]; j++) { const o1 = j * W, o2 = (j - box[1]) * bw - box[0]; for (let i = box[0]; i < box[2]; i++) if (idx[o1 + i] === k) data[o1 + i] = bits[o2 + i]; }
+    }
+    return { data, w: W, h: H };
+  }, o && o.signal, 60000 + 30000 * blk.mosaic.tiles.length);
   /* the raster in memory from the pixels of its bands. el: the elevation bands to join to them ({arrays, sha}), or null */
   async function assemble(blk, arrays, outNd, el, crs, o) {
     const g = blk.grid, W = g.width, H = g.height, p = g.pixel, x0 = g.origin[0], yt = g.origin[1];
@@ -378,8 +642,10 @@
     const R2 = await assemble(blk, arrays, nd != null ? nd : undefined, got, crs, o || {});
     if (when) R2.source.loaded_utc = when;                  // the moment the image was read
     if (R.water && R.water.full) PV.water.attach(R2, R.water.full, R.water.masks[0], n);   // the same water mask (js/water.js)
+    if (R.mosaic) R2.mosaic = R.mosaic;                    // and the same tiles
     return R2;
   }
 
-  PV.vraster = { withElevation, estimate, plan, build, waterOf, tooBigText, tooSmallText, BUDGET, MIN_PX, _resampleBand: resampleBand, _memImg: memImg, _opened: opened, fmtPx, headerScale };
+  PV.vraster = { withElevation, estimate, plan, build, waterOf, tooBigText, tooSmallText, BUDGET, BUDGET_8GB, budget, km2Fit, mbText, MIN_PX, MOSAIC_RULE, otherDates, tilesText, pointNote, dayText,
+    _resampleBand: resampleBand, _memImg: memImg, _opened: opened, fmtPx, headerScale };
 })();

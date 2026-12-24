@@ -5,7 +5,8 @@
      Sentinel-2 L2A                  scene classification SCL, class 6, 20 m
      Landsat Collection 2 Level-2    QA_PIXEL, bit 7, 30 m
    The mask is one bit per pixel on the grid of the image (nearest neighbour). It is not a band: the band list, the
-   pixels, their checksum and the fingerprint of the image are the same with it and without it.
+   pixels, their checksum and the fingerprint of the image are the same with it and without it. In an image of several
+   tiles the mask follows the tiles: every pixel takes the quality file of the tile it came from (js/vraster.js).
 
    Two interpreters of one project must see the same pixels black, so the project decides, not the network of the day:
    the project file holds the checksum of every mask in use (index_values.water), and settle() compares it with the mask
@@ -47,10 +48,11 @@
   const ruleText = (e) => (/^scl$/i.test(e.asset) ? 'SCL' : /^qa_pixel$/i.test(e.asset) ? 'QA_PIXEL' : e.asset) + (e.bit != null ? ' bit ' + e.bit : ' class ' + e.class);
   const infoOf = (blk, e, of) => Object.assign({ of, provider: blk.provider, collection: blk.collection, item: blk.item, asset: e.asset }, e.bit != null ? { bit: e.bit } : { class: e.class }, { sha256: e.sha256, water_pixels: e.water_pixels, pixels: e.pixels });
   /* read a mask with fn(signal), which gives {data (0/1), w, h}, for an entry that waits for it: a new one (no checksum yet)
-     or one of a project (its checksum is expected). Never an error: the image loads without it. Returns {entry, got} */
-  async function fetchMask(e, fn, signal) {
+     or one of a project (its checksum is expected). Never an error: the image loads without it. Returns {entry, got}.
+     ms: how long to wait for it (an image of several tiles reads one quality file per tile) */
+  async function fetchMask(e, fn, signal, ms) {
     if (!e || e.sha256 === null) return { entry: e, got: null };
-    const lim = PV.stac.limited(signal, WAIT_MS);
+    const lim = PV.stac.limited(signal, ms || WAIT_MS);
     let got = null;
     /* a read that does not answer is given up too, also where the library does not watch the signal */
     try { got = await Promise.race([fn(lim.signal), new Promise((_, no) => lim.signal.addEventListener('abort', () => no(new Error('no answer')), { once: true }))]); }

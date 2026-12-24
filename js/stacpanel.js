@@ -2,6 +2,8 @@
    One calm panel with three stages, one at a time: where, when and what; pick one image; bands and fetch. The image is
    read once into memory (js/vraster.js) and handed to the Raster step like an opened GeoTIFF. A project file keeps
    the source of the image, so an interpreter loads exactly the same pixels with one button (top()).
+   Where no single tile of the satellite covers the area, the list offers images made of several tiles: of the same day,
+   and where a day leaves a part uncovered, that part from the nearest date, said on the card (js/stac.js, mosaics).
    Hooks used by js/app.js: top(S) and entry(S) return HTML for the Raster step, wire(ctx) connects it after every
    render ({S, open(R), rerender}), checks(S) gives the lines of the checks ledger. */
 (function () {
@@ -18,6 +20,47 @@
     busy: false, prog: null, abort: null, msg: '', msgOk: false, drawing: false, mv: null, layers: {}, ctx: null, load: { busy: false, prog: null, msg: '' }
   };
   PV.stacState = U;   // for tests and the console
+
+  /* ---------------- the panel after a reload ----------------
+     The choices of the panel (source, dates, clouds, the way the area is given, the box drawn, the view of its map, the
+     bands ticked) are kept for this tab (sessionStorage), so a reload of the page loses nothing that was set up. After
+     a reload or Back the panel is open again if it was open, at its first stage: the list of a search is not kept, and
+     Find images asks the catalogue again. A new visit starts with the panel closed and the choices as they were.
+     With no file open the page goes back to the Raster step by itself (js/app.js, boot). With points or an image open
+     the start page shows the unfinished setup, as it always did (a click is needed before the browser reads files
+     again), and the panel is open when that setup goes on. */
+  const KEEP = 'pv1:panel:stac';
+  const navType = () => { try { const n = performance.getEntriesByType('navigation')[0]; return n ? n.type : ''; } catch (e) { return ''; } };
+  const okBox = (b) => Array.isArray(b) && b.length === 4 && b.every(Number.isFinite) && b[2] > b[0] && b[3] > b[1] && Math.abs(b[1]) <= 90 && Math.abs(b[3]) <= 90;
+  const okDate = (d) => /^\d{4}-\d{2}-\d{2}$/.test(d || '');
+  function keep() {
+    if (!U.ctx) return;
+    try {
+      const v = U.mv ? U.mv.map.getCenter() : null, panel = $('stacPanel');
+      sessionStorage.setItem(KEEP, JSON.stringify({ v: 1, open: !!(U.open && panel && panel.offsetParent !== null), files: !!(U.ctx.S.R || U.ctx.S.P), src: U.src, areaMode: U.areaMode, box: U.box, from: U.from, to: U.to, maxCloud: U.maxCloud, sort: U.sort,
+        sel: U.sel ? Array.from(U.sel) : null, selFor: U.selFor || null, pixel: U.pixel, resampling: U.resampling,
+        view: v && U.mv.el.isConnected ? { lat: +v.lat.toFixed(6), lng: +v.lng.toFixed(6), z: U.mv.map.getZoom() } : U.view || null }));
+    } catch (e) { /* storage blocked or full: the panel works as before, a reload starts it empty */ }
+  }
+  (function restore() {
+    let k = null;
+    try { k = JSON.parse(sessionStorage.getItem(KEEP) || 'null'); } catch (e) { k = null; }
+    if (!k || k.v !== 1) return;
+    if (PV.stac.source(k.src)) U.src = k.src;
+    if (['draw', 'points', 'view', 'image'].includes(k.areaMode)) U.areaMode = k.areaMode;
+    if (okBox(k.box)) U.box = k.box;
+    if (okDate(k.from) && okDate(k.to)) { U.from = k.from; U.to = k.to; }
+    if ([10, 20, 30, 50, 100].includes(k.maxCloud)) U.maxCloud = k.maxCloud;
+    if (k.sort === 'cloud' || k.sort === 'new') U.sort = k.sort;
+    if (Array.isArray(k.sel) && k.selFor === U.src && k.sel.every((i) => Number.isInteger(i) && i >= 0 && i < PV.stac.source(U.src).bands.length)) { U.sel = new Set(k.sel); U.selFor = k.selFor; if (Number.isFinite(k.pixel)) U.pixel = k.pixel; }
+    if (k.resampling === 'bilinear') U.resampling = 'bilinear';
+    if (k.view && [k.view.lat, k.view.lng, k.view.z].every(Number.isFinite)) U.view = k.view;
+    U.open = !!k.open && /^(reload|back_forward)$/.test(navType());
+    U.restored = U.open && !k.files;
+  })();
+  window.addEventListener('pagehide', keep);
+  /* was the panel open, with no file open, when the page was loaded again? (js/app.js goes back to the Raster step then) */
+  const reopened = () => !!U.restored;
 
   /* ---------------- helpers ---------------- */
   const src = () => PV.stac.source(U.src);
@@ -58,12 +101,17 @@
     }
     return U.box ? { box: PV.wrapLonBox(U.box) } : { why: 'Draw your area on the map first, or choose Around my points.' };
   }
-  /* rough limits before a scene is chosen: the recommended bands at the finest pixel of the source */
+  /* Rough limits before a scene is chosen. The limit is memory, so on the ground it is an area: rec, what fits with the
+     recommended bands at the finest pixel of the source; least, with the fewest bands the panel offers in one press
+     (true colour) at its coarsest pixel. An area between the two can be searched: the bands step offers what fits. */
   function roughFit(box) {
-    const s = src(), nb = s.bands.filter((b) => b.rec).length, side = Math.sqrt(PV.vraster.BUDGET / (nb * s.bytes)) * s.px / 1000;
-    const [w, h] = PV.stac.sizeKm(box);
-    return { nb, side, fits: w <= side * 1.02 && h <= side * 1.02, small: Math.min(w, h) * 1000 / s.px < PV.vraster.MIN_PX,
-      big: 'Your area is ' + PV.stac.sizeText(box) + '. With ' + nb + (nb === 1 ? ' band' : ' bands') + ' at ' + PV.vraster.fmtPx(s.px) + ' the page can hold about ' + PV.stac.kmText(side) + ' × ' + PV.stac.kmText(side) + ' km. Draw a smaller area or choose fewer bands.' };
+    const s = src(), B = PV.vraster.budget(), nb = s.bands.filter((b) => b.rec).length, few = Math.min(nb, s.bands.filter((b) => b.tc).length || 1), pc = s.px2 || s.px;
+    const km2 = PV.stac.km2Of(box), down = (v) => (v >= 100 ? Math.floor(v / 10) * 10 : v);
+    const rec = down(B / (nb * s.bytes) * s.px * s.px / 1e6), least = down(B / (few * s.bytes) * pc * pc / 1e6), [w, h] = PV.stac.sizeKm(box);
+    const what = PV.stac.sizeText(box) + ', ' + PV.stac.km2Text(km2), bands = (n) => n + (n === 1 ? ' band' : ' bands');
+    return { nb, km2, rec, least, fits: km2 <= rec * 1.02, some: km2 <= least * 1.02, small: Math.min(w, h) * 1000 / s.px < PV.vraster.MIN_PX, what,
+      recText: s.short + ' with ' + bands(nb) + ' at ' + PV.vraster.fmtPx(s.px) + ' fits up to about ' + PV.stac.km2Text(rec),
+      big: 'Your area is ' + what + '. With ' + bands(few) + ' at ' + PV.vraster.fmtPx(pc) + ', the least this panel offers, the page can hold about ' + PV.stac.km2Text(least) + '. Draw a smaller area.' };
   }
   function setMsg(m, ok) { U.msg = m || ''; U.msgOk = !!ok; const el = $('stacMsg'); if (el) { el.className = msgClass(); el.textContent = U.msg; } }
   const msgClass = () => (U.msg ? (U.msgOk ? 'note' : 'note fail') : 'hidden');
@@ -78,7 +126,7 @@
     const L = U.load, d = blk.datetime ? fmtDate(blk.datetime.slice(0, 10)) : '';
     const size = PV.stac.sizeText(blk.area_lonlat);
     return '<div class="stacload" id="stacLoad"><div class="stacload-t"><b>This project uses a satellite image</b><span class="muted">' +
-      esc([blk.platform, d, blk.bands.length + (blk.bands.length === 1 ? ' band' : ' bands'), blk.elevation && PV.elevation ? 'elevation (' + PV.elevation.short(blk.elevation) + ')' : '', size].filter(Boolean).join(', ') + ', from ' + blk.provider + '.') + '</span></div>' +
+      esc([blk.platform, d, blk.mosaic ? blk.mosaic.tiles.length + ' tiles' + PV.vraster.otherDates(blk).map((e) => ', part of it of ' + fmtDate(e.date)).join('') : '', blk.bands.length + (blk.bands.length === 1 ? ' band' : ' bands'), blk.elevation && PV.elevation ? 'elevation (' + PV.elevation.short(blk.elevation) + ')' : '', size].filter(Boolean).join(', ') + ', from ' + blk.provider + '.') + '</span></div>' +
       (L.busy ? '' : '<button class="btn' + (S.R && S.role === 'coord' ? '' : ' pri') + '" id="stacLoadGo">Load it</button>') + '</div>' +
       (L.busy ? progHtml('stacL', L.prog) : '') + (L.msg ? '<div class="note fail" id="stacLoadMsg">' + esc(L.msg) + '</div>' : '') +
       (L.busy ? '' : '<p class="muted stacload-or">Or open a GeoTIFF copy of it below, if the coordinator gave you one.</p>');
@@ -120,7 +168,17 @@
     const s = src(), a = area();
     return [s.short, s.dates ? rangeText(U.from, U.to) : '', s.clouds ? (U.maxCloud >= 100 ? 'any clouds' : 'clouds ≤ ' + U.maxCloud + ' %') : '', a.box ? PV.stac.sizeText(U.res ? U.res.area : a.box) : ''].filter(Boolean).join(' · ');
   }
-  const itemLine = (it) => [fmtDate(it.date), it.platform, it.cloud != null ? 'clouds ' + Math.round(it.cloud) + ' %' : ''].filter(Boolean).join(' · ');
+  /* the clouds of an image: of its one scene, or from the least to the most cloudy of its tiles */
+  const cloudText = (it) => (it.cloud == null ? '' : it.tiles && Math.round(it.cloudMin) !== Math.round(it.cloudMax) ? 'clouds ' + Math.round(it.cloudMin) + ' to ' + Math.round(it.cloudMax) + ' %' : 'clouds ' + Math.round(it.cloud) + ' %');
+  /* the tiles of an image of several, in a few words; '' for a single scene. Each other date is named with its share */
+  const fillText = (it, f) => Math.max(1, Math.round(100 * f.share)) + ' % of your area from ' + (f.date === it.date ? f.platform + ' of the same day' : fmtDate(f.date));
+  function tilesLine(it) {
+    if (!it.tiles) return '';
+    const day = it.parts.filter((q) => !q.fill).length;
+    return (day === 1 ? '1 tile of this day' : day + ' tiles of this day') + it.fills.map((f) => ', ' + fillText(it, f)).join('');
+  }
+  const otherDay = (it) => !!(it.tiles && it.fills.some((f) => f.date !== it.date));
+  const itemLine = (it) => [fmtDate(it.date), it.platform, cloudText(it), tilesLine(it)].filter(Boolean).join(' · ');
   function stage1() {
     const S = U.ctx.S, pts = pointsLL(S), s = src();
     if (U.areaMode === 'points' && !pts.list) U.areaMode = 'draw';
@@ -143,7 +201,9 @@
     const a = area();
     if (!a.box) return U.areaMode === 'draw' ? 'Press Draw area, then drag on the map. Zoom to your place first.' : a.why;
     const f = roughFit(a.box);
-    return 'Your area: ' + PV.stac.sizeText(a.box) + '. Up to about ' + PV.stac.kmText(f.side) + ' × ' + PV.stac.kmText(f.side) + ' km with ' + src().short + '.';
+    if (f.fits) return 'Your area: ' + f.what + '. ' + f.recText + '.';
+    if (f.some) return 'Your area: ' + f.what + '. ' + f.recText + ': with fewer bands or larger pixels your area fits. The page offers what fits after you pick an image.';
+    return f.big.replace(/^Your area is /, 'Your area: ');
   }
   /* how many of the points open in step 3 a scene holds (its footprint in longitude and latitude); null without points */
   const ptsMemo = new WeakMap();
@@ -151,13 +211,13 @@
     const p = pointsLL(U.ctx.S); if (!p.list) return null;
     const key = p.list.length + '|' + p.list[0].lon + '|' + p.list[0].lat, m = ptsMemo.get(it);
     if (m && m.key === key) return m.v;
-    const v = { n: p.list.filter((q) => PV.stac.inGeom(it.f.geometry, q.lon, q.lat)).length, of: p.list.length };
+    const v = { n: p.list.filter((q) => PV.stac.inItem(it, q.lon, q.lat)).length, of: p.list.length };
     ptsMemo.set(it, { key, v });
     return v;
   }
   /* scenes that cover all of the area first, then those that hold every point, then the rest; each group in the order
      chosen (#41): "Fewest clouds" never puts a scene that misses part of the area above one that covers it */
-  function rank(it) { if (it.cover >= 0.99) return 0; const q = pointsIn(it); return q && q.n === q.of ? 1 : 2; }
+  function rank(it) { if (it.cover >= 0.99) return otherDay(it) ? 1 : 0; const q = pointsIn(it); return q && q.n === q.of ? 2 : 3; }
   function sorted(list) {
     const l = list.slice();
     const order = U.sort === 'cloud' ? (a, b) => (a.cloud == null ? 999 : a.cloud) - (b.cloud == null ? 999 : b.cloud) || b.datetime.localeCompare(a.datetime) : (a, b) => b.datetime.localeCompare(a.datetime);
@@ -177,10 +237,12 @@
     if (shown.length) {
       h += '<div class="row stac-lh"><b>' + shown.length + (shown.length === 1 ? ' image. Pick it.' : ' images. Pick one.') + '</b>' +
         '<label class="muted stac-sort">Sort <select class="inp" id="stacSort"><option value="new"' + (U.sort === 'new' ? ' selected' : '') + '>Newest</option><option value="cloud"' + (U.sort === 'cloud' ? ' selected' : '') + '>Fewest clouds</option></select></label></div>' +
+        (full.length && full.every(otherDay) ? '<div class="note" id="stacFillNote">No single day covers all of your area. These images fill the rest from the nearest date, and say how much.</div>' : '') +
         '<div class="stac-list" role="list">' + shown.map((it) => {
-          const k = R.items.indexOf(it), cov = coverText(it);
+          const k = R.items.indexOf(it), cov = coverText(it), tl = tilesLine(it);
           return '<button type="button" class="scard" role="listitem" data-k="' + k + '" title="' + esc(it.id) + '">' + (it.thumb ? '<img loading="lazy" alt="" src="' + esc(it.thumb) + '">' : '<span class="sc-ph" aria-hidden="true"></span>') +
-            '<span class="sc-t"><b>' + esc(fmtDate(it.date)) + '</b><span>' + [it.cloud != null ? 'clouds ' + Math.round(it.cloud) + ' %' : '', cov].filter(Boolean).join(' · ') + '</span><span class="muted">' + esc(it.platform) + '</span></span></button>';
+            '<span class="sc-t"><b>' + esc(fmtDate(it.date)) + '</b><span>' + [cloudText(it), cov].filter(Boolean).join(' · ') + '</span><span class="muted">' + esc(it.platform) + '</span>' +
+            (tl ? '<span class="sc-tiles"' + (it.fills.length ? ' style="color:var(--warn)"' : '') + '>' + esc(tl) + '</span>' : '') + '</span></button>';
         }).join('') + '</div>';
     }
     const extra = [];
@@ -209,7 +271,8 @@
         '<label class="tog"><input type="radio" name="stacRs" value="bilinear"' + (U.resampling === 'bilinear' ? ' checked' : '') + '> Smooth (bilinear)</label></div>' +
         '<div class="muted">Nearest shows each coarser pixel as it is, with no new values. Bilinear blends the four nearest pixels. Finer bands on a coarser pixel size take the mean.</div></div></details>';
     }
-    h += '<div class="muted" id="stacEst">' + esc(estText()) + '</div>' + msgBox();
+    if (otherDay(it)) h += '<div class="note warn" id="stacOther">' + esc('Part of this image is of another date: ' + it.fills.filter((x) => x.date !== it.date).map((x) => fillText(it, x)).join(', ') + '. The labelling screen says so at every point there, and the project file and the record name every tile with its date.') + '</div>';
+    h += '<div class="muted" id="stacEst">' + esc(estText()) + '</div>' + msgBox() + '<div id="stacFit"></div>';
     h += U.busy ? progHtml('stacU', U.prog) : '<div class="foot">' + (cmpOn() ? '<button class="btn pri" id="stacAdd">Add these bands to my image</button><button class="btn" id="stacUse">Use this image</button>' : '<button class="btn pri" id="stacUse">Use this image</button>') + '</div>';
     return h;
   }
@@ -223,7 +286,32 @@
     const e = estimateNow(); if (!e) return '';
     if (!e.fits || e.small) return '';
     const mb = (b) => (b >= 1e6 ? Math.max(1, Math.round(b / 1e6)) + ' MB' : 'less than 1 MB');
-    return 'About ' + mb(e.dl) + ' to download, ' + mb((e.mem + e.mask) * 1.33) + ' in memory. ' + e.W + ' × ' + e.H + ' pixels at ' + e.pixelText + '.';
+    return 'About ' + mb(e.dl) + ' to download, ' + mb((e.mem + e.mask) * 1.33) + ' in memory. ' + e.W + ' × ' + e.H + ' pixels at ' + e.pixelText + (e.tiles > 1 ? ', from ' + e.tiles + ' tiles' : '') + '.' +
+      (e.roomy ? ' An image of this size needs a computer with 8 GB of memory or more, also for every interpreter who loads it.' : '');
+  }
+  /* What fits when the choice does not: each a button that sets the bands and the pixel size, with its size in memory.
+     Tried in this order: the bands ticked at a larger pixel, the recommended bands at a larger pixel, true colour with
+     near infrared, true colour, each at the finest pixel first. Only choices that fit are shown */
+  function fitChoices() {
+    const s = src(), it = U.item, f = it.f, all = s.bands.map((b, i) => i), px = Array.from(new Set(s.bands.map((b) => PV.stac.nativePixel(f, b) || s.px))).sort((a, b) => a - b);
+    const sets = [['the bands ticked', all.filter((i) => U.sel.has(i))], ['the recommended bands', all.filter((i) => s.bands[i].rec)],
+      ['true colour and near infrared', all.filter((i) => s.bands[i].tc || s.bands[i].name === 'NIR')], ['true colour', all.filter((i) => s.bands[i].tc)]];
+    const out = [], seen = new Set(), now = Array.from(U.sel).sort((a, b) => a - b).join() + '@' + (U.pixel || px[0]);
+    for (const p of px) for (const [name, idx] of sets) {
+      if (!idx.length) continue;
+      const key = idx.join() + '@' + p; if (seen.has(key) || key === now) continue; seen.add(key);
+      const e = PV.vraster.estimate(s, it, idx.map((i) => s.bands[i]), U.res.area, p === px[0] ? null : p);
+      if (!e || !e.fits || e.small) continue;
+      out.push({ idx, pixel: p === px[0] ? null : p, text: (name === 'the bands ticked' || name === 'the recommended bands' ? idx.length + (idx.length === 1 ? ' band' : ' bands') : name[0].toUpperCase() + name.slice(1)) + ' at ' + e.pixelText + ', ' + PV.vraster.mbText((e.mem + e.mask) * 1.33) });
+      if (out.length >= 4) return out;
+    }
+    return out;
+  }
+  function fitHtml() {
+    const c = fitChoices();
+    U.fitList = c;
+    return c.length ? '<div class="note" id="stacFitBox"><b>What fits</b><div class="row">' + c.map((x, k) => '<button type="button" class="btn sm" data-fit="' + k + '">' + esc(x.text) + '</button>').join('') + '</div></div>'
+      : '<div class="note fail" id="stacFitBox">Nothing of this source fits an area of this size. Go back and draw a smaller area.</div>';
   }
   function checkEstimate() {
     if (cmpOn()) {                                                  // the limits of adding the bands; "Use this image" checks its own when pressed
@@ -234,14 +322,18 @@
       const el = $('stacEst'); if (el) el.textContent = estText();
       return;
     }
-    const e = estimateNow(), use = $('stacUse');
-    let m = '';
+    const e = estimateNow(), use = $('stacUse'), fit = $('stacFit');
+    let m = '', big = false;
     if (!U.sel.size) m = '';
-    else if (e && !e.fits) m = PV.vraster.tooBigText(e, U.res.area);
+    else if (e && !e.fits) { big = true; m = 'Your area is ' + PV.stac.sizeText(U.res.area) + ': ' + e.nb + (e.nb === 1 ? ' band' : ' bands') + ' at ' + e.pixelText + ' need ' + PV.vraster.mbText(e.mem) + ' of memory, and the page holds up to ' + PV.vraster.mbText(PV.vraster.budget()) + ' on this computer.'; }
     else if (e && e.small) m = PV.vraster.tooSmallText;
     if (!U.busy) setMsg(m);
     if (use) use.disabled = !U.sel.size || !!m;
     const el = $('stacEst'); if (el) el.textContent = estText();
+    if (fit) {
+      fit.innerHTML = big && !U.busy ? fitHtml() : '';
+      fit.querySelectorAll('[data-fit]').forEach((b) => (b.onclick = () => { const c = U.fitList[+b.dataset.fit]; U.sel = new Set(c.idx); U.pixel = c.pixel; U.optsOpen = U.optsOpen || !!c.pixel; U.msg = ''; paint(); }));
+    }
   }
 
   function paint() {
@@ -250,6 +342,7 @@
     host.innerHTML = '<div class="stac-h"><div><b>Find imagery</b><div class="muted">Free satellite images from public catalogues. Only your area is downloaded.</div></div><button type="button" class="btn sm" id="stacClose">Close</button></div>' +
       body + '<div class="muted stac-priv">Searching sends your area and dates to the catalogue (Element 84 or Microsoft). Your points file is not sent.</div>';
     wirePanel();
+    keep();
   }
 
   /* ---------------- the map of the panel (the same map and background as step 4) ---------------- */
@@ -261,7 +354,7 @@
     if (!U.mv) {
       try { U.mv = PV.mapview.create(); first = true; } catch (e) { host.innerHTML = '<div class="note">The map is not available here. Use Around my points.</div>'; return; }
       const map = U.mv.map;
-      map.on('moveend', () => { if (U.areaMode === 'view' && $('stacAreaTxt')) $('stacAreaTxt').textContent = areaText(); });
+      map.on('moveend', () => { if (U.areaMode === 'view' && $('stacAreaTxt')) $('stacAreaTxt').textContent = areaText(); keep(); });
       map.on('mousedown', (e) => { if (!U.drawing) return; U.dStart = e.latlng; L.DomEvent.preventDefault(e.originalEvent); });
       map.on('mousemove', (e) => { if (!U.drawing || !U.dStart) return; drawBox([U.dStart, e.latlng]); });
       map.on('mouseup', (e) => {
@@ -280,12 +373,19 @@
     const p = pointsLL(S);
     U.mv.setPoints(p.list || [], p.list ? 'stac' + p.list.length : 'none');
     showArea();
+    /* The map goes to an area the page works out itself (around the points, around the image) when that way is chosen
+       and when the area changes, also when the map was opened before on the whole world. A box the user drew, or the
+       view the user chose, stays where the user left it. */
+    const a = U.stage === 1 ? area() : { box: U.res && U.res.area };
+    const key = (U.areaMode === 'points' || U.areaMode === 'image') && a.box ? U.areaMode + '|' + a.box.map((v) => v.toFixed(5)).join() : '';
+    const fit = (b) => U.mv.map.fitBounds([[b[1], b[0]], [b[3], b[2]]], { padding: [20, 20], animate: false });
     if (first) {
-      const a = area();
-      if (a.box) U.mv.map.fitBounds([[a.box[1], a.box[0]], [a.box[3], a.box[2]]], { padding: [20, 20], animate: false });
+      if (U.view && !key) U.mv.map.setView([U.view.lat, U.view.lng], U.view.z, { animate: false });   // the view of before the reload
+      else if (a.box) fit(a.box);
       else if (p.list) U.mv.fitPoints();
       else if (S.R && S.rasterCrs && !S.rasterCrs.missingDef) { try { U.mv.map.fitBounds(L.latLngBounds(PV.mapview.footprint(S.R, S.rasterCrs)), { animate: false }); } catch (e) { /* stays on the world */ } }
-    }
+    } else if (key && key !== U.fitKey) fit(a.box);
+    U.fitKey = key;
   }
   function drawBox(ll) {
     const L = window.L, map = U.mv.map;
@@ -298,7 +398,7 @@
     if (U.areaMode === 'view' && U.stage === 1) drawBox(null);
     else drawBox(a.box ? [[a.box[1], a.box[0]], [a.box[3], a.box[2]]] : null);
     if (U.layers.foot) { U.mv.map.removeLayer(U.layers.foot); U.layers.foot = null; }
-    if (U.hover && U.stage === 2) U.layers.foot = L.geoJSON(U.hover.f.geometry, { style: { color: '#192a3d', weight: 1.5, dashArray: '6 4', fill: false }, interactive: false }).addTo(U.mv.map);
+    if (U.hover && U.stage === 2) U.layers.foot = L.geoJSON({ type: 'GeometryCollection', geometries: (U.hover.tiles || [U.hover]).map((t) => t.f.geometry).filter(Boolean) }, { style: { color: '#192a3d', weight: 1.5, dashArray: '6 4', fill: false }, interactive: false }).addTo(U.mv.map);
   }
   function startDrawing() {
     if (!U.mv) return;
@@ -319,7 +419,7 @@
     if (s.dates && U.to < U.from) { setMsg('The end date is before the start date.'); return; }
     if (!append) {
       const f = roughFit(a.box);
-      if (!f.fits) { setMsg(f.big); return; }
+      if (!f.some && U.areaMode !== 'image') { setMsg(f.big); return; }   // an area that fits with fewer bands or larger pixels is searched: the bands step offers what fits
       if (f.small && U.areaMode !== 'image') { setMsg(PV.vraster.tooSmallText); return; }   // bands added to an image take its pixels: a small image is fine
     }
     U.busy = true; setMsg('');
@@ -327,8 +427,12 @@
     try {
       const o = { from: U.from, to: U.to, maxCloud: s.clouds ? U.maxCloud : null };
       const r = append ? await PV.stac.more(s, U.res, a.box, o) : await PV.stac.search(s, a.box, o);
-      const items = PV.stac.dedupe((append ? U.res.items : []).concat(r.items));
-      U.res = { items, nextLink: r.nextLink, body: r.body, area: a.box, src: s.id };
+      /* every scene found so far; the list is made from them again, since a tile of a day can come with the next page.
+         While more pages wait, the scenes of the oldest day are held back: its other tiles may not have come yet */
+      const raw = (append ? U.res.raw || U.res.items : []).concat(r.items).filter((it, i, l) => l.findIndex((x) => x.id === it.id) === i);
+      const last = raw.reduce((d, it) => (it.date < d ? it.date : d), '9999'), whole = r.nextLink && raw.some((it) => it.date !== last) ? raw.filter((it) => it.date !== last) : raw;
+      const items = cmpOn() ? PV.stac.dedupe(whole) : PV.stac.mosaics(whole, a.box);   // bands added to an image of one's own come from one scene (js/composite.js)
+      U.res = { raw, items, nextLink: r.nextLink, body: r.body, area: a.box, src: s.id };
       if (!append) { U.partial = false; U.hover = null; }
       U.busy = false;
       const full = items.filter((it) => it.cover >= 0.99).length, part = items.filter((it) => it.cover < 0.99 && it.cover > 0).length;
@@ -369,8 +473,11 @@
       if (stopped) PV.vraster._opened.clear();
       paint();
       setMsg(stopped ? 'Stopped. Nothing was kept.' : (e && e.userMsg && e.userMsg + PV.stac.insteadOf(s, e)) || (e instanceof RangeError ? 'Not enough memory for this area. Draw a smaller area or choose fewer bands.' : 'The image could not be read: ' + ((e && e.message) || e)));
+      checkFit();
     }
   }
+  /* after a message of use(): the choices that fit stay under it when the choice is too large */
+  function checkFit() { const e = estimateNow(), fit = $('stacFit'); if (fit && e && !e.fits && !cmpOn()) { fit.innerHTML = fitHtml(); fit.querySelectorAll('[data-fit]').forEach((b) => (b.onclick = () => { const c = U.fitList[+b.dataset.fit]; U.sel = new Set(c.idx); U.pixel = c.pixel; U.msg = ''; paint(); })); } }
   /* an interpreter (or a continued project): build the image of the project file again */
   async function loadProject() {
     const S = U.ctx.S, blk = projSource(S); if (!blk || U.load.busy) return;
@@ -433,7 +540,7 @@
       checkEstimate();
     }
   }
-  function close() { if (U.busy) return; stopDrawing(); U.open = false; U.ctx.rerender(); }
+  function close() { if (U.busy) return; stopDrawing(); U.open = false; U.ctx.rerender(); keep(); }
 
   /* after every render of the Raster step */
   function wire(ctx) {
@@ -445,6 +552,7 @@
       if (U.open && U.stage === 1 && U.areaMode === 'draw' && !U.box && PV.composite && PV.composite.canAdd(ctx.S)) U.areaMode = 'image';   // an image is open: around it
       else if (U.open && U.stage === 1 && U.areaMode === 'draw' && !U.box && pointsLL(ctx.S).list) U.areaMode = 'points';   // points are open: around them
       ctx.rerender(); if (U.open) { const p = $('stacPanel'); if (p) p.scrollIntoView({ block: 'nearest' }); }
+      keep();
     };
     if ($('stacPanel')) paint();
     const g = $('stacLoadGo'); if (g) g.onclick = loadProject;
@@ -465,6 +573,16 @@
       out.push({ st: 'pass', t: R.nb + (R.nb === 1 ? ' band' : ' bands') + ' at ' + px,
         d: [coarse.length ? 'Bands of ' + PV.vraster.fmtPx(coarse[0].native_pixel, R.crs) + (s.resampling === 'bilinear' ? ' are smoothed (bilinear).' : ' keep their pixels (nearest).') : '', fine.length ? 'Finer bands take the mean of their pixels.' : ''].filter(Boolean).join(' ') });
     }
+    /* an image of several tiles: each with its date and its share of the pixels; a warning where dates differ */
+    const ms = R && R.source && R.source.mosaic ? R.source : null;
+    if (ms) {
+      const M = ms.mosaic, used = M.tiles.filter((t) => t.pixels == null || t.pixels > 0), share = (t) => (t.pixels != null && M.pixels ? ' (' + (100 * t.pixels / M.pixels < 1 ? 'under 1' : Math.round(100 * t.pixels / M.pixels)) + ' % of the pixels)' : '');
+      const others = PV.vraster.otherDates(ms), zones = new Set(used.map((t) => t.crs)).size > 1;
+      out.push({ st: 'pass', t: 'Image made of ' + used.length + (used.length === 1 ? ' tile' : ' tiles'), d: used.map((t) => t.item + ', ' + fmtDate(String(t.datetime).slice(0, 10)) + share(t)).join('; ') + '. Where tiles overlap, the first in this list gives the pixel.' +
+        (zones ? ' Tiles of another UTM zone are put on the grid of the first by nearest neighbour.' : '') + (M.no_tile ? ' ' + (100 * M.no_tile / M.pixels < 1 ? 'Under 1' : Math.round(100 * M.no_tile / M.pixels)) + ' % of the area has no pixels in any tile (NoData).' : '') });
+      if (others.length) out.push({ st: 'warn', t: 'Part of the image is of another date', d: others.map((e) => (e.share == null ? 'A part' : (100 * e.share < 1 ? 'Under 1' : Math.round(100 * e.share)) + ' % of the pixels') + ' of ' + fmtDate(e.date)).join(', ') + ', the rest of ' + fmtDate(String(ms.datetime).slice(0, 10)) + '. ' +
+        (R.mosaic ? 'The labelling screen shows the date at every point there.' : 'This copy of the image does not keep which part a point is on.') });
+    }
     if (PV.elevation) PV.elevation.checks(S).forEach((c) => out.push(c));
     if (R && !R.virtual && R.copyOf) out.push({ st: 'pass', t: 'Copy of the project image', d: 'This GeoTIFF has the same pixels as the satellite image of the project.' });
     if (R && pr && pr.content_sha256 && R.fingerprint === pr.fingerprint && R.contentSha && R.contentSha !== pr.content_sha256)
@@ -480,7 +598,8 @@
   function results(max) {
     const R = U.open && U.stage === 2 && U.res; if (!R) return null;
     const l = sorted(R.items.filter((it) => it.cover >= 0.99 || (U.partial && it.cover > 0)));
-    return l.slice(0, max).map((it) => ({ control: 'image.pick.' + R.items.indexOf(it), date: it.date, clouds_percent: it.cloud == null ? undefined : Math.round(it.cloud), sensor: it.platform, area_covered_percent: Math.round(100 * it.cover) }));
+    return l.slice(0, max).map((it) => Object.assign({ control: 'image.pick.' + R.items.indexOf(it), date: it.date, clouds_percent: it.cloud == null ? undefined : Math.round(it.cloud), sensor: it.platform, area_covered_percent: Math.round(100 * it.cover) },
+      it.tiles ? { tiles: it.tiles.length } : {}, it.tiles && it.fills.length ? { filled_from: it.fills.map((f) => ({ date: f.date, sensor: f.platform, area_percent: Math.max(1, Math.round(100 * f.share)) })) } : {}));
   }
-  PV.stacpanel = { results, top, entry, wire, checks, checkCopy, isOpen, load: loadProject, _U: U, _paint: paint };   // load: the image of a project or saved setup, read again from its record
+  PV.stacpanel = { results, top, entry, wire, checks, checkCopy, isOpen, reopened, load: loadProject, _U: U, _paint: paint };   // load: the image of a project or saved setup, read again from its record
 })();

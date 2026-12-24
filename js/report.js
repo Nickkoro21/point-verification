@@ -394,7 +394,8 @@
     const d = s.datetime ? new Date(s.datetime).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }) : '';
     const px = (v) => (String((s.grid && s.grid.crs) || '') === 'EPSG:4326' ? +(v * 3600).toPrecision(3) + '″' : +(+v).toPrecision(6) + ' m');
     const coarse = (s.bands || []).filter((b) => b.native_pixel > s.grid.pixel * (1 + 1e-9));
-    return [s.title || s.collection, 'item ' + s.item, d, s.provider].filter(Boolean).join(', ') + '; ' + (s.bands || []).length + ' bands at ' + px(s.grid.pixel) +
+    const tiles = s.mosaic && PV.vraster && PV.vraster.tilesText ? PV.vraster.tilesText(s) : '';   // an image of several tiles: each with its date (js/vraster.js)
+    return [s.title || s.collection, tiles ? 'tiles ' + tiles : 'item ' + s.item, tiles ? '' : d, s.provider].filter(Boolean).join(', ') + '; ' + (s.bands || []).length + ' bands at ' + px(s.grid.pixel) +
       (coarse.length ? ', ' + px(coarse[0].native_pixel) + ' bands by ' + (s.resampling === 'bilinear' ? 'bilinear' : 'nearest') : '') + (el ? '; with elevation from ' + el.title + (el.version ? ' v' + el.version : '') + (el.experimental ? ' (experimental)' : '') + ', ' + el.model + ', ' + el.native_pixel_m + ' m by ' + el.resampling + ', bands ' + (el.bands || []).map((b) => b.name).join(', ') : '') + (r.content_sha256 ? '; pixel checksum ' + String(r.content_sha256).slice(0, 12) : '');
   }
   /* views an interpreter changed at a point, and the reference imagery next to the image (js/columns.js, js/refimagery.js) */
