@@ -7,7 +7,7 @@
                address after the "#", which a browser never sends to a server: #share=<format>.<packed>.<checksum>
      file      <points>_share.json, the same content as one small file: when the points make the link too long, or for an
                image of the coordinator in a browser that cannot write a folder
-     folder    for_interpreters, with images, project, labels and README.txt (js/workfolder.js), for an image of the
+     folder    for_interpreters, with images, project, labels, their guides and START_HERE.md (js/workfolder.js), for an image of the
                coordinator: the project file, the points, and the image itself only when the coordinator asks for a copy;
                otherwise its name and checksum, and the interpreter puts it there
 
@@ -373,10 +373,11 @@
   const listOf = async (d) => { const out = []; if (d) for await (const [n, h] of d.entries()) { if (h.kind === 'file' && !/\.crswap$/i.test(n)) out.push([n, h]); if (out.length >= 500) break; } return out; };
   function readme(o, st, copied) {
     const im = o.image;
-    return ['What to do', '1. Open ' + site() + ' in Edge or Chrome.', '2. On the card "Label points for a project", press "open a shared folder" and choose this folder.',
-      '3. Type your interpreter id (a pseudonym, not a name) and press Start labelling.', '4. At the end press Finish and export: your labels are saved in "labels". Send the two files back.', '',
-      copied ? 'The image ' + im.name + ' is in "images".' : 'The image is NOT in this folder. Put it in "images" first: ' + im.name + (im.size ? ', ' + num(im.size) + ' bytes' : '') + '.',
-      'SHA-256 of ' + st.of + ': ' + st.sha256, 'The page checks that it is the right image.', ''];
+    const code = (t) => '`' + t + '`';
+    return ['1. Open ' + site() + ' in Edge or Chrome.', '2. On the card "Label points for a project", press **open a shared folder** and choose this folder.',
+      '3. Type your interpreter id (a pseudonym, not a name) and press **Start labelling**.', '4. At the end press **Finish and export**, then **Download all (2 files)**: your labels are saved in `labels`. Send the two files back.', '',
+      copied ? 'The image ' + code(im.name) + ' is in `images`.' : '**The image is NOT in this folder.** Put it in `images` first: ' + code(im.name) + (im.size ? ', ' + num(im.size) + ' bytes' : '') + '.',
+      '', 'SHA-256 of ' + st.of + ': ' + code(st.sha256), '', 'The page checks that it is the right image.', ''];
   }
   /* A new folder each time the project differs; the same project is found again and nothing is written. The project file
      is written last, so a folder whose copy was stopped never opens as a project. No file that is there is changed. */
@@ -673,7 +674,7 @@
   }
 
   /* a shared folder: a handle (Edge, Chrome) or the list of files of a folder input (Firefox, Safari), read the same way */
-  const NOPROJECT = 'This folder holds no shared project. Choose the folder the coordinator sent: README.txt, images and project are in it.';
+  const NOPROJECT = 'This folder holds no shared project. Choose the folder the coordinator sent: the folders images and project are in it.';
   async function scan(d) {
     const out = { name: d.name, dir: d, project: await listOf(await dirAt(d, 'project')), images: await listOf(await dirAt(d, 'images')), root: await listOf(d), subs: [] };
     for await (const [n, h] of d.entries()) if (h.kind === 'directory' && out.subs.length < 50) out.subs.push([n, h]);

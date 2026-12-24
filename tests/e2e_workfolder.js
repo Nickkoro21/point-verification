@@ -1,10 +1,10 @@
 // Point Verification: the work folder (js/workfolder.js). AGPL-3.0-or-later
 // Usage: node tests/e2e_workfolder.js            all parts (needs puppeteer-core and Edge or Chrome)
-//        PV_WF_PARTS=1,3 node tests/e2e_workfolder.js    only some of the parts 1 to 7, while working on one
+//        PV_WF_PARTS=1,3 node tests/e2e_workfolder.js    only some of the parts 1 to 8, while working on one
 // No network is used: every request that is not a local file is refused.
 //   1  without a work folder nothing changes: results go to the downloads, no file is offered; a browser without the
 //      folder window says so in one quiet line and works as before
-//   2  the folder is made: the window is asked once, the subfolders of the task and README.txt, the structure shown
+//   2  the folder is made: the window is asked once, the subfolders of the task and their guides, the structure shown
 //      once; a folder with other things in it, or made for the other task, is asked about first and nothing in it
 //      changes; a folder for labelling only has no folder that names the map class, and no file that names it is ever
 //      written there; the page remembers the folder after a reload, on every page
@@ -23,6 +23,11 @@
 //   6  compare.html: map, labels and records offered from their subfolders, the report saved in "report"
 //   7  the rules of the interface at 1366 x 768 and 1920 x 1080 (one blue button, no sideways scroll, no long dash),
 //      and nothing of the test in the user's own downloads folder
+//   8  the guides (README and CHECKLIST, as Markdown and as PDF): the PDFs have the words of the Markdown (needs pdfjs-dist 3),
+//      the script js/workfolder_pack.js and the two zips hold the same files, the steps and buttons they name are those of
+//      the pages, nothing in the guides of an interpreter names what is kept from one; a folder of 0.6.0, chosen again or
+//      remembered, gets the guides and keeps every file; a page that cannot load them still makes the folder; the zips
+//      are saved from the panel and from a browser without the folder window
 // WHAT THIS DOES NOT PROVE. A headless browser cannot show the window that asks for a folder, so the test answers with
 // a folder of the browser's private file system (real handles, real writes, but not a folder of the user), and that
 // file system never asks for permission, so the question of a new visit is played by the test (part 5: the handles
@@ -37,11 +42,18 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
+const vm = require('vm');
+const zlib = require('zlib');
+const { spawnSync } = require('child_process');
 
 const ROOT = path.resolve(__dirname, '..').replace(/\\/g, '/'), DEMO = ROOT + '/demo', DIR = ROOT + '/tests/_shots/workfolder', DL = DIR + '/dl';
 const EDGE = process.env.PV_BROWSER || 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
 const PARTS = process.env.PV_WF_PARTS ? process.env.PV_WF_PARTS.split(',') : null, RUN = (k) => !PARTS || PARTS.indexOf(String(k)) >= 0;
 const USER_DL = path.join(os.homedir(), 'Downloads');
+const COORD = ['map', 'images', 'project', 'sample', 'labels', 'report'], INTERP = ['images', 'project', 'labels'];
+const ROOTS = ['README.md', 'README.pdf', 'CHECKLIST.md', 'CHECKLIST.pdf'], GUIDES = (dirs) => ROOTS.concat(...dirs.map((d) => [d + '/README.md', d + '/README.pdf']));
+const NOGUIDE = (l) => l.filter((f) => !/(^|\/)(README|CHECKLIST)(_\d+)?\.(md|pdf)$/.test(f));      // the files of a folder without its guides
+const SRC = (role, f) => fs.readFileSync(ROOT + '/workfolder/' + (role === 'interp' ? 'interpreter' : 'coordinator') + '/' + f);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0, oks = 0;
 const check = (ok, msg) => { if (ok) oks++; else failures++; console.log((ok ? '   ok  ' : ' FAIL  ') + msg); return ok; };
@@ -113,6 +125,7 @@ const AUDIT = () => {
   const armDl = () => bs.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: DL.replace(/\//g, '\\') });
   await armDl();
   const errs = [], net = [];
+  let blockPack = false;                                      // part 8: js/workfolder_pack.js cannot be loaded
   async function open(file, o) {
     const p = await browser.newPage();
     p.on('pageerror', (e) => errs.push(file + ' pageerror: ' + e.message));
@@ -121,7 +134,7 @@ const AUDIT = () => {
     if (o && o.noPicker) await p.evaluateOnNewDocument(() => { window.__noPicker = true; });
     await p.evaluateOnNewDocument(HELP);
     await p.setRequestInterception(true);
-    p.on('request', (r) => { if (/^(file|data|blob|about):/.test(r.url())) r.continue(); else { net.push(r.url()); r.abort('blockedbyclient'); } });
+    p.on('request', (r) => { if (blockPack && /workfolder_pack\.js$/.test(r.url())) r.abort('failed'); else if (/^(file|data|blob|about):/.test(r.url())) r.continue(); else { net.push(r.url()); r.abort('blockedbyclient'); } });
     await p.goto('file:///' + ROOT + '/' + file, { timeout: 120000 });
     await p.evaluate(() => { localStorage.setItem('pv1:basemap', 'none'); });
     await p.evaluate(() => (PV.workfolder ? PV.workfolder.ready() : null));
@@ -178,8 +191,8 @@ const AUDIT = () => {
     /* a browser without the folder window (Firefox, Safari) */
     p = await open('index.html', { noPicker: true });
     const n = await E(p, () => ({ can: PV.workfolder.can(), chip: !!document.getElementById('wfChip'), card: document.getElementById('wfStart').innerText.trim(), under: document.getElementById('wfStart').previousElementSibling.className, buttons: document.querySelectorAll('#wfStart button, #wfStart input').length }));
-    check(!n.can && !n.chip && n.buttons === 0 && n.under === 'paths' && n.card === 'Work folder: this browser cannot give a page a folder to read and save in, so files are opened one by one and results go to your downloads. Edge and Chrome can.',
-      'without the folder window: one quiet line under the four paths says why, no button: "' + n.card + '"');
+    check(!n.can && !n.chip && n.buttons === 0 && n.under === 'paths' && /^Work folder: this browser cannot give a page a folder to read and save in, so files are opened one by one and results go to your downloads\. Edge and Chrome can\.\s+Here you can work with a ready folder: a zip with the subfolders, a checklist and a guide for each, for the whole assessment or labelling only\.$/.test(n.card),
+      'without the folder window: two quiet lines under the four paths say why and offer the ready folder, no button: "' + n.card.replace(/\s+/g, ' ') + '"');
     await E(p, () => PV.save(null, [{ name: 'wf_test_nopicker.csv', text: 'a\n' }]));
     for (let i = 0; i < 100 && !lsDl().includes('wf_test_nopicker.csv'); i++) await sleep(100);
     check(lsDl().includes('wf_test_nopicker.csv') && (await toast(p)) === 'Saved: wf_test_nopicker.csv', 'and results go to the downloads');
@@ -193,7 +206,7 @@ const AUDIT = () => {
   }
 
   /* ======================= 2. the folder is made ======================= */
-  let README_COORD = '';
+  let MADE = '';
   if (RUN(2) || RUN(3) || RUN(4) || RUN(5) || RUN(6) || RUN(7)) {
     console.log('--- 2. the folder is made');
     let p = await open('index.html');
@@ -201,7 +214,7 @@ const AUDIT = () => {
     await E(p, () => { window.__pickName = ''; });
     await p.click('#wfStart [data-wf-setup]'); await sleep(150);
     const ch = await E(p, () => ({ text: document.getElementById('wfStart').innerText.replace(/\s+/g, ' ').trim(), radios: [...document.querySelectorAll('#wfStart input[name=wfRole]')].map((r) => r.value + (r.checked ? '*' : '')), pri: document.querySelectorAll('#wfStart .btn.pri').length }));
-    check(same(ch.radios, ['coord*', 'interp']) && ch.pri === 0 && /^Work folder ?i One folder for an assessment: the page makes its subfolders, finds your files there and saves every result in its place\. The whole assessment: sample, labelling, comparison \(6 folders\) Labelling only, as an interpreter \(3 folders\) Choose or make the folder Cancel The browser asks once/.test(ch.text), 'the card asks which task the folder is for: "' + ch.text.slice(0, 150) + '…"');
+    check(same(ch.radios, ['coord*', 'interp']) && ch.pri === 0 && /^Work folder ?i One folder for an assessment: the page makes its subfolders, finds your files there and saves every result in its place\. The whole assessment: sample, labelling, comparison \(6 folders\) Labelling only, as an interpreter \(3 folders\) Choose or make the folder Cancel The browser asks once to let the page read and save there\. Or take the empty folder as a zip and unzip it where you want it: the whole assessment or labelling only\.$/.test(ch.text), 'the card asks which task the folder is for: "' + ch.text.slice(0, 150) + '…"');
     await shot(p, '2_start_choose_1366');
     await p.click('#wfStart [data-wf-pick]'); await sleep(400);
     check((await E(p, 'window.__picks.length')) === 1 && !(await state(p)).active && (await E(p, 'window.__ls("")')).filter((n) => /^wf_/.test(n)).length === 0, 'a closed folder window changes nothing');
@@ -211,7 +224,7 @@ const AUDIT = () => {
     await E(p, () => { window.__pickName = 'wf_other'; });
     await p.click('#wfStart [data-wf-pick]'); await W(p, '!!document.querySelector("#wfStart [data-wf-yes]")'); await sleep(200);
     const ask = await E(p, () => document.getElementById('wfStart').innerText.replace(/\s+/g, ' ').trim());
-    check(/^Work folder wf_other already holds 1 item\. The page would add 6 folders and README\.txt to it and change nothing that is there\. Make them here Choose another folder Cancel$/.test(ask) && same(await E(p, 'window.__ls("wf_other")'), ['thesis.docx']) && !(await state(p)).active,
+    check(/^Work folder wf_other already holds 1 item\. The page would add 6 folders and their guides \(README, CHECKLIST\) to it and change nothing that is there\. Make them here Choose another folder Cancel$/.test(ask) && same(await E(p, 'window.__ls("wf_other")'), ['thesis.docx']) && !(await state(p)).active,
       'a folder that holds other things is asked about first, and nothing is made yet: "' + ask + '"');
     await shot(p, '2_start_ask_1366');
     await p.click('#wfStart [data-wf-back]'); await sleep(200);
@@ -220,15 +233,13 @@ const AUDIT = () => {
     await chooseHere(p, 'wf_coord', 'coord');
     await W(p, 'PV.workfolder.state() === "on" && /^Work folder ready/.test(document.getElementById("toast").textContent)');
     const made = await E(p, 'window.__ls("wf_coord")');
-    README_COORD = await E(p, 'window.__text("wf_coord/README.txt")');
-    check(same(made, ['README.txt', 'images/', 'labels/', 'map/', 'project/', 'report/', 'sample/']), 'the folder of a whole assessment: ' + made.join(' '));
-    check(/^Point Verification work folder\r\n/.test(README_COORD) && ['map', 'images', 'project', 'sample', 'labels', 'report'].every((k) => new RegExp('\\r\\n  ' + k + ' +(you|the page|you and the page): ').test(README_COORD)) &&
-      /Give an interpreter only the files of "project", and the image from "images"\.\r\nNever give "map", "sample" or "report": they name the map class of the points\./.test(README_COORD) && /never changes or removes a file/.test(README_COORD) && !DASH.test(README_COORD),
-      'README.txt says what goes where and what an interpreter may get (' + README_COORD.length + ' characters)');
+    MADE = await E(p, 'window.__tree("wf_coord")');
+    check(same(made, ROOTS.concat(COORD.map((d) => d + '/'))) && same(Object.keys(MADE), GUIDES(COORD)), 'the folder of a whole assessment: ' + made.join(' ') + ', and a README in every subfolder');
+    check(GUIDES(COORD).every((f) => MADE[f] === sha(SRC('coord', f))), 'the guides are the files of the repository, byte for byte (' + GUIDES(COORD).length + ' files); what they say is checked in part 8');
     const card = await E(p, () => ({ text: document.getElementById('wfStart').innerText.replace(/\s+/g, ' ').trim(), open: document.querySelector('#wfStart [data-wf-tree]').getAttribute('aria-expanded'), rows: [...document.querySelectorAll('#wfStart .wftree th')].map((t) => t.textContent), chip: document.getElementById('wfChip').innerText, toast: document.getElementById('toast').textContent }));
-    check(card.open === 'true' && same(card.rows, ['map', 'images', 'project', 'sample', 'labels', 'report', 'README.txt']) && card.chip === 'Work folder: wf_coord' && card.toast === 'Work folder ready: wf_coord. Results are saved there from now on.',
-      'the structure is shown once, in seven short rows, and the header names the folder: "' + card.toast + '"');
-    check(/^Work folder: wf_coord the whole assessment ?i What goes where Change the folder Stop using it map You put the classified map/.test(card.text) && /What goes where, and what an interpreter may get\.$/.test(card.text), 'the card: "' + card.text.slice(0, 100) + '…"');
+    check(card.open === 'true' && same(card.rows, COORD.concat('README', 'CHECKLIST')) && card.chip === 'Work folder: wf_coord' && card.toast === 'Work folder ready: wf_coord. Results are saved there from now on.',
+      'the structure is shown once, in eight short rows, and the header names the folder: "' + card.toast + '"');
+    check(/^Work folder: wf_coord the whole assessment ?i What goes where Change the folder Stop using it map You put the classified map/.test(card.text) && /README Guide How to work with the folder\. Each folder has its own README with the details\. CHECKLIST Guide What to do in every step, and the files it needs\. Both guides are there as Markdown and as PDF\.$/.test(card.text), 'the card: "' + card.text.slice(0, 100) + '…"');
     /* the small "i" beside the title says the rest, in the words of js/help.js */
     await p.click('#wfStart .ibtn'); await sleep(200);
     const ip = await E(p, () => { const e = document.querySelector('.ipop:not([hidden])'); return e ? e.innerText.replace(/\s+/g, ' ').trim() : ''; });
@@ -238,20 +249,19 @@ const AUDIT = () => {
     check(au.pri.length <= 1 && au.wide <= 0 && !au.dash, 'the start page keeps its rules with the structure open (sideways ' + au.wide + ' px)');
     await shot(p, '2_start_made_1366');
     await p.setViewport({ width: 1920, height: 1080 }); await sleep(300); await shot(p, '2_start_made_1920'); await p.setViewport({ width: 1366, height: 768 });
-    /* the same folder chosen again: no question, and README.txt is not written again */
-    const r1 = await E(p, 'window.__sha("wf_coord/README.txt")');
+    /* the same folder chosen again: no question, and nothing is written again */
     await chooseHere(p, 'wf_coord', 'coord'); await sleep(300);
-    check((await E(p, 'window.__sha("wf_coord/README.txt")')) === r1 && same(await E(p, 'window.__ls("wf_coord")'), made) && !(await p.$('#wfStart [data-wf-yes]')), 'a work folder chosen again is taken as it is, without a question');
+    check(JSON.stringify(await E(p, 'window.__tree("wf_coord")')) === JSON.stringify(MADE) && same(await E(p, 'window.__ls("wf_coord")'), made) && !(await p.$('#wfStart [data-wf-yes]')), 'a work folder chosen again is taken as it is, without a question');
     /* "Make them here" in the folder with other things: its file stays byte for byte */
     await chooseHere(p, 'wf_other', 'coord');
     await p.click('#wfStart [data-wf-yes]'); await W(p, 'PV.workfolder.name() === "wf_other"');
-    check((await E(p, 'window.__sha("wf_other/thesis.docx")')) === otherSha && (await E(p, 'window.__ls("wf_other")')).length === 8, 'Make them here adds the folders beside what was there, which stays byte for byte');
+    check((await E(p, 'window.__sha("wf_other/thesis.docx")')) === otherSha && (await E(p, 'window.__ls("wf_other")')).length === 11, 'Make them here adds the folders beside what was there, which stays byte for byte');
     /* labelling only */
     await chooseHere(p, 'wf_interp', 'interp'); await W(p, 'PV.workfolder.name() === "wf_interp"');
-    const mi = await E(p, 'window.__ls("wf_interp")'), ri = await E(p, 'window.__text("wf_interp/README.txt")');
-    check(same(mi, ['README.txt', 'images/', 'labels/', 'project/']) && !/\r\n  (map|sample|report) /.test(ri) && /holds nothing that names the map class of a point/.test(ri) && !DASH.test(ri), 'a folder for labelling only: ' + mi.join(' ') + ', and its README.txt names no folder of the coordinator');
+    const mi = await E(p, 'window.__ls("wf_interp")'), ri = await E(p, 'window.__tree("wf_interp")');
+    check(same(mi, ROOTS.concat(INTERP.map((d) => d + '/'))) && same(Object.keys(ri), GUIDES(INTERP)) && GUIDES(INTERP).every((f) => ri[f] === sha(SRC('interp', f))), 'a folder for labelling only: ' + mi.join(' ') + ', with the guides of an interpreter, byte for byte');
     const ci = await E(p, () => [...document.querySelectorAll('#wfStart .wftree th')].map((t) => t.textContent));
-    check(same(ci, ['images', 'project', 'labels', 'README.txt']) && (await state(p)).role === 'interp', 'the card of an interpreter shows three folders');
+    check(same(ci, INTERP.concat('README', 'CHECKLIST')) && (await state(p)).role === 'interp', 'the card of an interpreter shows three folders');
     await shot(p, '2_start_interp_1366');
     /* a folder made for the other task is asked about first. A whole assessment is no folder for an interpreter */
     const cBefore = await E(p, 'window.__tree("wf_coord")'), iBefore = await E(p, 'window.__tree("wf_interp")');
@@ -261,17 +271,19 @@ const AUDIT = () => {
     await shot(p, '2_start_notblind_1366');
     await p.click('#wfStart [data-wf-yes]'); await W(p, 'PV.workfolder.name() === "wf_coord"');
     check((await state(p)).role === 'coord' && JSON.stringify(await E(p, 'window.__tree("wf_coord")')) === JSON.stringify(cBefore), 'Use it for the whole assessment takes it as what it is, and nothing in it changes');
-    /* an interpreter's folder that becomes the folder of the whole assessment keeps its README.txt; the new text stands beside it */
+    /* an interpreter's folder that becomes the folder of the whole assessment keeps its guides; the new ones stand beside them */
     await chooseHere(p, 'wf_interp', 'coord');
     const m2 = await E(p, () => document.getElementById('wfStart').innerText.replace(/\s+/g, ' ').trim());
-    check(m2 === 'Work folder wf_interp was made for labelling only. The page would add the folders map, sample and report to it and change nothing that is there. Add them Choose another folder Cancel', 'a folder for labelling only is asked about before it becomes one of a whole assessment: "' + m2 + '"');
+    check(m2 === 'Work folder wf_interp was made for labelling only. The page would add the folders map, sample and report and their guides to it and change nothing that is there. Add them Choose another folder Cancel', 'a folder for labelling only is asked about before it becomes one of a whole assessment: "' + m2 + '"');
     await p.click('#wfStart [data-wf-back]'); await sleep(200);
     check(JSON.stringify(await E(p, 'window.__tree("wf_interp")')) === JSON.stringify(iBefore) && same(await E(p, 'window.__ls("wf_interp")'), mi), 'Cancel leaves it as it was');
-    await E(p, () => window.__put('wf_grow/README.txt', btoa('notes of another program')));
+    await E(p, () => window.__put('wf_grow/README.md', btoa('notes of another program')));
     await chooseHere(p, 'wf_grow', 'interp'); await p.click('#wfStart [data-wf-yes]'); await W(p, 'PV.workfolder.name() === "wf_grow"');
     await chooseHere(p, 'wf_grow', 'coord'); await p.click('#wfStart [data-wf-yes]'); await W(p, 'PV.workfolder.name() === "wf_grow" && PV.workfolder.role() === "coord"');
-    const g = await E(p, async () => ({ l: await window.__ls('wf_grow'), a: await window.__text('wf_grow/README.txt'), b: await window.__text('wf_grow/README_2.txt'), c: await window.__text('wf_grow/README_3.txt') }));
-    check(same(g.l, ['README.txt', 'README_2.txt', 'README_3.txt', 'images/', 'labels/', 'map/', 'project/', 'report/', 'sample/']) && g.a === 'notes of another program' && /labelling of one project/.test(g.b) && /one accuracy assessment/.test(g.c), 'a README.txt that is there is never replaced: the text takes the next free name (README_2.txt, README_3.txt)');
+    const g = await E(p, async () => { const t = (n) => window.__text('wf_grow/' + n), h = (n) => window.__sha('wf_grow/' + n); return { l: await window.__ls('wf_grow'), a: await t('README.md'), b: await h('README_2.md'), bp: await h('README_2.pdf'), c: await h('README_3.md'), cp: await h('README_3.pdf'), k: await h('CHECKLIST.md'), k2: await h('CHECKLIST_2.md'), i: await h('images/README.md'), i2: await h('images/README_2.md') }; });
+    check(same(g.l, ['README.md', 'README_2.md', 'README_2.pdf', 'README_3.md', 'README_3.pdf', 'CHECKLIST.md', 'CHECKLIST.pdf', 'CHECKLIST_2.md', 'CHECKLIST_2.pdf'].concat(COORD.map((d) => d + '/'))) && g.a === 'notes of another program' && g.b === sha(SRC('interp', 'README.md')) && g.bp === sha(SRC('interp', 'README.pdf')) &&
+      g.c === sha(SRC('coord', 'README.md')) && g.cp === sha(SRC('coord', 'README.pdf')) && g.k === sha(SRC('interp', 'CHECKLIST.md')) && g.k2 === sha(SRC('coord', 'CHECKLIST.md')) && g.i === sha(SRC('interp', 'images/README.md')) && g.i2 === sha(SRC('coord', 'images/README.md')),
+      'a README.md that is there is never replaced: the guide takes the next free number, the same for its Markdown and its PDF (README_2, README_3)');
     /* nothing that names the map class is written into an interpreter's folder, whatever page is open */
     await chooseHere(p, 'wf_interp', 'interp'); await W(p, 'PV.workfolder.name() === "wf_interp"');
     const nb = await E(p, async () => {
@@ -380,7 +392,7 @@ const AUDIT = () => {
     await sleep(300); await p.click('#djson'); await W(p, 'window.__toasts.length === 3');
     check((await toast(p)) === 'Already in your work folder: sample/sampling_2.json' && Object.keys(await E(p, 'window.__tree("wf_coord")')).length === Object.keys(tree2).length, 'a single file of that set is found there: "' + (await toast(p)) + '"');
     /* blind: nothing in "project" names the map class of a point */
-    const proj = await E(p, async () => { const out = {}; for (const n of await window.__ls('wf_coord/project')) out[n] = await window.__text('wf_coord/project/' + n); return out; });
+    const proj = await E(p, async () => { const out = {}; for (const n of (await window.__ls('wf_coord/project')).filter((f) => !/^README/.test(f))) out[n] = await window.__text('wf_coord/project/' + n); return out; });
     const head = (t) => t.split(/\r?\n/)[0];
     const leaks = Object.keys(proj).filter((n) => /stratum/i.test(proj[n]) || o1.strata.some((s) => proj[n].includes(s)) || head(proj[n]) !== 'point_id,x,y,crs,backup,group,order');
     const full = await E(p, 'window.__text("wf_coord/sample/sample.csv")');
@@ -460,7 +472,7 @@ const AUDIT = () => {
     await E(p, 'document.querySelector("#s-label .rail [data-go=done]").click()'); await sleep(300);
     await p.click('#dlall'); await W(p, '/labels/.test(document.getElementById("toast").textContent) && /^Saved/.test(document.getElementById("toast").textContent)');
     const tl = await toast(p), L1 = await E(p, 'window.__tree("wf_coord/labels")'), stemL = 'points_demo_wgs84_interp-01';
-    check(tl === 'Saved 2 files in your work folder (labels).' && same(Object.keys(L1), [stemL + '_labels.csv', stemL + '_record.json']), 'the labels and the record of an interpreter go to "labels": "' + tl + '"');
+    check(tl === 'Saved 2 files in your work folder (labels).' && same(NOGUIDE(Object.keys(L1)), [stemL + '_labels.csv', stemL + '_record.json']), 'the labels and the record of an interpreter go to "labels": "' + tl + '"');
     await shot(p, '4_export_1366');
     await p.click('#s-done [data-go="label"]'); await W(p, LABELLING); await label(p, '2');
     await E(p, 'document.querySelector("#s-label .rail [data-go=done]").click()'); await sleep(300);
@@ -536,7 +548,7 @@ const AUDIT = () => {
     await E(p, 'document.querySelector("#s-label .rail [data-go=done]").click()'); await sleep(300);
     await p.click('#dlall'); await W(p, '/^Saved 2 files in your work folder/.test(document.getElementById("toast").textContent)');
     const gv = Object.keys(await E(p, 'window.__tree("wf_given")'));
-    check(same(gv, ['README.txt', 'images/landsat9_c2l2_lesvos_demo.tif', 'project/points_demo_wgs84.geojson', 'project/points_demo_wgs84_project.json', 'labels/points_demo_wgs84_interp-02_labels.csv', 'labels/points_demo_wgs84_interp-02_record.json']) && same(await E(p, 'window.__ls("wf_given")'), ['README.txt', 'images/', 'labels/', 'project/']),
+    check(same(NOGUIDE(gv), ['images/landsat9_c2l2_lesvos_demo.tif', 'project/points_demo_wgs84.geojson', 'project/points_demo_wgs84_project.json', 'labels/points_demo_wgs84_interp-02_labels.csv', 'labels/points_demo_wgs84_interp-02_record.json']) && same(await E(p, 'window.__ls("wf_given")'), ROOTS.concat(INTERP.map((d) => d + '/'))),
       'and finds the two files to send back in "labels"; the folder has no map, sample or report');
     await E(p, () => { window.__pickName = 'wf_coord'; return PV.workfolder.choose('coord'); }); await W(p, 'PV.workfolder.name() === "wf_coord"');
     await shut(p);
@@ -637,7 +649,7 @@ const AUDIT = () => {
     const names = await E(p, 'Object.values(PV._cmp.reportFiles()).map((f) => f.name)');
     await p.click('#rall'); await W(p, '/work folder/.test(document.getElementById("toast").textContent)');
     const tr = await toast(p), rep = await E(p, 'window.__ls("wf_cmp/report")');
-    check(same(rep, ['accuracy_report.html', 'disagreements.csv', 'tables.csv'].map((n) => (/_DRAFT/.test(names[0]) ? n.replace('.', '_draft.') : n))) && names.length === 3 && new RegExp('^Saved 3 (draft )?files in your work folder \\(report\\)\\.$').test(tr), 'Download all of the report writes its ' + names.length + ' files into "report" under short names (' + rep.join(', ') + '): "' + tr + '"');
+    check(same(NOGUIDE(rep), ['accuracy_report.html', 'disagreements.csv', 'tables.csv'].map((n) => (/_DRAFT/.test(names[0]) ? n.replace('.', '_draft.') : n))) && names.length === 3 && new RegExp('^Saved 3 (draft )?files in your work folder \\(report\\)\\.$').test(tr), 'Download all of the report writes its ' + names.length + ' files into "report" under short names (' + rep.join(', ') + '): "' + tr + '"');
     /* Resolve disagreements: the image is offered, the decided labels and the decisions go to "labels" */
     await E(p, (a) => window.__put('wf_cmp/images/landsat9_c2l2_lesvos_demo.tif', a), b64(DEMO + '/landsat9_c2l2_lesvos_demo.tif'));
     await step(p, 1); await sleep(300); await p.click('[data-resolve]'); await W(p, 'document.querySelector("#s-resolve.on") && document.querySelectorAll(".rscard").length > 0');
@@ -645,7 +657,7 @@ const AUDIT = () => {
     check((await offers(p, 'rsFiles')).text === 'In your work folder (images): landsat9_c2l2_lesvos_demo.tif', 'Resolve disagreements offers the image of "images"');
     await shot(p, '6_resolve_offer_1366');
     await p.type('#rsAdj', 'Adj-01'); await sleep(150); await p.click('#rsDlA'); await W(p, '/\\(labels\\)/.test(document.getElementById("toast").textContent)');
-    const dl6 = (await E(p, 'window.__ls("wf_cmp/labels")')).filter((n) => !L.includes(n));
+    const dl6 = (await E(p, 'window.__ls("wf_cmp/labels")')).filter((n) => !L.includes(n) && !/^README/.test(n));
     check(same(dl6, ['decided-Adj-01_decisions.json', 'decided-Adj-01_labels.csv']), 'and saves the decided labels and the decisions in "labels" under short names: ' + dl6.join(', '));
     await p.click('#rsBack'); await sleep(300); await step(p, 1); await waitOffer(p, 'lfile', 'decided-Adj-01_labels.csv');
     const l6 = await offers(p, 'lfile');
@@ -690,10 +702,98 @@ const AUDIT = () => {
     check(!texts.some((t) => DASH.test(t)) && !/\r/.test(texts[0] + texts[1]), 'no long dash in the new files, and line feeds only');
   }
 
+  /* ======================= 8. the guides, the script that carries them and the two zips ======================= */
+  if (RUN(8)) {
+    console.log('--- 8. the guides (README and CHECKLIST), as Markdown and as PDF');
+    const ALLG = [['coord', COORD], ['interp', INTERP]].map(([r, d]) => [r, GUIDES(d)]), MD = [].concat(...ALLG.map(([r, l]) => l.filter((f) => /\.md$/.test(f)).map((f) => [r, f, SRC(r, f).toString('utf8').replace(/\r\n/g, '\n')])));
+    const built = spawnSync(process.execPath, [ROOT + '/tools/make_workfolder.js', '--check'], { encoding: 'utf8' });
+    check(built.status === 0, 'tools/make_workfolder.js --check: ' + (built.stdout + built.stderr).trim().replace(/\s+/g, ' ').slice(0, 300));
+    /* the PDFs, read with another library: the words of the Markdown, no more and no less */
+    let pdfjs = null; try { pdfjs = require('pdfjs-dist/legacy/build/pdf.js'); } catch (e) { console.log('  skip   the words of the PDFs: pdfjs-dist 3 is not installed'); }
+    if (pdfjs) {
+      const off = [], long = [];
+      const words = (t) => t.replace(/\s+/g, ' ').trim().split(' ').filter(Boolean).sort().join(' ');
+      const plain = (t) => t.split('\n').filter((l) => !/^\|[-|]+\|$/.test(l)).map((l) => l.replace(/^#+ /, '').replace(/^- (\[ \] )?/, '').replace(/^\d+\. /, '').replace(/\|/g, ' ')).join('\n').replace(/\*\*|`/g, '');
+      for (const [r, f, t] of MD) {
+        const d = await pdfjs.getDocument({ data: new Uint8Array(SRC(r, f.replace(/md$/, 'pdf'))), verbosity: 0 }).promise, title = /^# (.+)$/m.exec(t)[1]; let s = '';
+        for (let i = 1; i <= d.numPages; i++) {
+          const p = await d.getPage(i), v = p.view;
+          if (Math.abs(v[2] - 595) > 1.5 || Math.abs(v[3] - 842) > 1.5) off.push(r + '/' + f + ' is not A4');
+          s += (await p.getTextContent()).items.map((x) => x.str + (x.hasEOL ? ' ' : '')).join('').replace(title + 'Page ' + i + ' of ' + d.numPages, ' ').replace(title + ' Page ' + i + ' of ' + d.numPages, ' ') + ' ';
+        }
+        s = s.replace(/^\s*Point Verification/, ' ').replace(/(^| )[\u2022\u25cf] ?/g, ' ').replace(/(^| )[1-9]\. (?=(In|Save) )/g, ' ');      // the head of the page and the marks of the lists
+        const a = words(s), b = words(plain(t)); if (a !== b) { const A = a.split(' '), B = b.split(' '); off.push(r + '/' + f + ': only in the PDF "' + A.filter((w) => !B.includes(w)).slice(0, 6).join(' ') + '", only in the Markdown "' + B.filter((w) => !A.includes(w)).slice(0, 6).join(' ') + '", ' + A.length + ' and ' + B.length + ' words'); }
+        if (d.numPages > (/^(README|CHECKLIST)/.test(f) ? 2 : 1)) long.push(r + '/' + f + ': ' + d.numPages);
+      }
+      check(!off.length, 'every PDF has the words of its Markdown, on A4 (' + MD.length + ' guides)' + (off.length ? ': ' + off.slice(0, 4).join(' | ') : ''));
+      check(!long.length, 'the guides are short: two pages at most in the folder itself, one page in a subfolder' + (long.length ? ': ' + long.join(', ') : ''));
+    }
+    /* the script and the zips hold the files of the repository */
+    const box = { window: {} }; vm.runInNewContext(fs.readFileSync(ROOT + '/js/workfolder_pack.js', 'utf8'), box);
+    const K = box.window.PV.workfolderPack;
+    check(ALLG.every(([r, l]) => same(Object.keys(K[r]).flatMap((t) => [t + '.md', t + '.pdf']), l) && Object.keys(K[r]).every((t) => K[r][t].md === MD.find((m) => m[0] === r && m[1] === t + '.md')[2] && Buffer.from(K[r][t].pdf, 'base64').equals(SRC(r, t + '.pdf')))), 'js/workfolder_pack.js holds the same files, for both tasks');
+    const unzip = (b) => { const out = {}, e = b.lastIndexOf(Buffer.from('PK\x05\x06')); let at = b.readUInt32LE(e + 16); for (let i = 0; i < b.readUInt16LE(e + 10); i++) { const n = b.readUInt16LE(at + 28), name = b.toString('utf8', at + 46, at + 46 + n), h = b.readUInt32LE(at + 42), from = h + 30 + b.readUInt16LE(h + 26) + b.readUInt16LE(h + 28), size = b.readUInt32LE(at + 20), data = b.subarray(from, from + size); out[name] = b.readUInt16LE(at + 10) === 8 ? zlib.inflateRawSync(data) : data; at += 46 + n + b.readUInt16LE(at + 30) + b.readUInt16LE(at + 32); } return out; };
+    const ZIPS = { coord: 'point_verification_work_folder.zip', interp: 'point_verification_labelling_folder.zip' }, Z = {};
+    for (const [r, l] of ALLG) { Z[r] = unzip(fs.readFileSync(ROOT + '/workfolder/' + ZIPS[r])); check(same(Object.keys(Z[r]), l) && l.every((f) => Buffer.from(/md$/.test(f) ? SRC(r, f).toString('utf8').replace(/\r\n/g, '\n') : SRC(r, f)).equals(Z[r][f])), ZIPS[r] + ' holds the subfolders and the same files (' + l.length + ')'); }
+    /* the words: plain, blind for an interpreter, and the names the pages use */
+    check(!MD.some((m) => DASH.test(m[2]) || /\r/.test(m[2])), 'no long dash in the guides');
+    const told = MD.filter((m) => m[0] === 'interp' && /\b(classified|maps?|samples?|sampling|strat\w*|reports?|disagree\w*|accuracy)\b/i.test(m[2]));
+    check(!told.length, 'the guides of an interpreter say nothing about a map, a sample or a report' + (told.length ? ': ' + told.map((m) => m[1] + ' "' + /\b(classified|maps?|samples?|sampling|strat\w*|reports?|disagree\w*|accuracy)\b/i.exec(m[2])[0] + '"').join(', ') : ''));
+    const code = fs.readdirSync(ROOT + '/js').filter((f) => /\.js$/.test(f) && f !== 'workfolder_pack.js').map((f) => 'js/' + f).concat('index.html', 'sample.html', 'compare.html').map((f) => fs.readFileSync(ROOT + '/' + f, 'utf8')).join('\n');
+    const named = new Set(); MD.forEach((m) => { for (const q of m[2].matchAll(/(?:press|choose|then|with|the) \*\*([^*]+)\*\*/gi)) named.add(q[1]); });
+    const unknown = Array.from(named).filter((n) => !code.includes(n));
+    check(named.size >= 20 && !unknown.length, 'the ' + named.size + ' buttons the guides name are on the pages' + (unknown.length ? ', but not: ' + unknown.join(', ') : ''));
+    const CL = MD.find((m) => m[0] === 'coord' && m[1] === 'CHECKLIST.md')[2], stepsIn = (h) => Array.from(CL.split('\n## ').find((s) => s.startsWith(h)).matchAll(/\*\*(\d)\. ([^*]+?)\.?\*\*/g)).map((q) => q[2]);
+    for (const [f, h] of [['sample.html', 'A.'], ['index.html', 'B.'], ['compare.html', 'D.']]) {
+      const p = await open(f); if (f === 'index.html') { await p.click('#pathCoord'); await W(p, 'document.querySelector("#s-setup.on")'); }
+      const on = await E(p, () => [...document.querySelectorAll('#stepList button')].map((b) => b.innerText)), l = stepsIn(h);
+      check(l.length === 6 && on.length === 6 && l.every((n, i) => on[i].includes(n)), 'the checklist has the six steps of ' + f + ', by their names: ' + l.join(', ')); await shut(p);
+    }
+    /* a folder of 0.6.0, chosen again: taken without a question, its README.txt and its files stay, the guides are added */
+    let p = await open('index.html');
+    const OLD = 'Point Verification work folder\r\nMade by Point Verification 0.6.0 on 2026-12-23.\r\n\r\nOne folder for one accuracy assessment.\r\n';
+    const old = (n) => E(p, async (n2, t) => { for (const d of ['map', 'images', 'project', 'sample', 'labels', 'report']) await window.__dirAt(n2 + '/' + d, true); await window.__put(n2 + '/README.txt', btoa(t)); await window.__put(n2 + '/sample/sample.csv', btoa('mine')); }, n, OLD);
+    await old('wf_old'); await chooseHere(p, 'wf_old', 'coord'); await W(p, 'PV.workfolder.name() === "wf_old"');
+    let t = await E(p, 'window.__tree("wf_old")');
+    check(!(await p.$('#wfStart [data-wf-yes]')) && t['README.txt'] === sha(OLD) && t['sample/sample.csv'] === sha('mine') && same(Object.keys(t), GUIDES(COORD).concat('README.txt', 'sample/sample.csv')) && GUIDES(COORD).every((f) => t[f] === sha(SRC('coord', f))), 'a folder made by 0.6.0 and chosen again gets the guides; its README.txt and its files stay as they are');
+    check(JSON.stringify(await E(p, async () => [(await PV.workfolder.list('sample')).map((x) => x.name), await PV.workfolder.list('project')])) === '[["sample.csv"],[]]', 'the guides are never listed as files of the user');
+    await chooseHere(p, 'wf_old', 'interp'); check(/is the folder of a whole assessment/.test(await E(p, 'document.getElementById("wfStart").innerText')), 'and it is still not taken for labelling only'); await p.click('#wfStart [data-wf-back]');
+    /* a guide the user wrote in is left alone, also without its PDF */
+    await E(p, async () => { const d = await window.__dirAt('wf_old'), f = await window.__text('wf_old/CHECKLIST.md'); await d.removeEntry('CHECKLIST.pdf'); await window.__put('wf_old/CHECKLIST.md', btoa(f.replace('- [ ]', '- [x]'))); });
+    const mine = await E(p, 'window.__tree("wf_old")'); await chooseHere(p, 'wf_old', 'coord'); await sleep(300);
+    check(JSON.stringify(await E(p, 'window.__tree("wf_old")')) === JSON.stringify(mine), 'a checklist the user ticked is theirs: chosen again, nothing is written over it or beside it');
+    /* the same folder, only remembered: the guides come by themselves once, and not again after the user removed one */
+    const REC = (g) => new Promise((res) => { const o = indexedDB.open('pv1-wf', 1); o.onsuccess = () => { const d = o.result, s = d.transaction('kv', 'readwrite').objectStore('kv'), q = s.get('folder'); q.onsuccess = () => { const r = q.result; if (g === 'drop') { delete r.guides; s.put(r, 'folder').onsuccess = () => { d.close(); res(null); }; } else { d.close(); res(r.guides); } }; }; });
+    await old('wf_old2'); await E(p, () => window.__dirAt('wf_old2').then((d) => { window.__pickName = 'wf_old2'; return d; }).then(() => PV.workfolder.choose('coord')));
+    await E(p, async () => { const d = await window.__dirAt('wf_old2'); for (const n of ['README.md', 'README.pdf', 'CHECKLIST.md', 'CHECKLIST.pdf']) await d.removeEntry(n); for (const k of ['map', 'images', 'project', 'sample', 'labels', 'report']) { const s = await d.getDirectoryHandle(k); await s.removeEntry('README.md'); await s.removeEntry('README.pdf'); } });
+    await E(p, REC, 'drop'); check(same(Object.keys(await E(p, 'window.__tree("wf_old2")')), ['README.txt', 'sample/sample.csv']), 'the folder as 0.6.0 left it');
+    await p.reload({ timeout: 120000 }); await E(p, () => PV.workfolder.ready()); await W(p, '/^Guides added/.test(document.getElementById("toast").textContent)', 30000);
+    t = await E(p, 'window.__tree("wf_old2")');
+    check(same(Object.keys(t), GUIDES(COORD).concat('README.txt', 'sample/sample.csv')) && t['README.txt'] === sha(OLD) && (await E(p, REC)) === 1, 'a remembered folder of 0.6.0 gets the guides on the next visit: "' + (await toast(p)) + '"');
+    await E(p, () => window.__dirAt('wf_old2').then((d) => d.removeEntry('README.pdf')));
+    await p.reload({ timeout: 120000 }); await E(p, () => PV.workfolder.ready()); await sleep(2500);
+    check(!(await E(p, 'window.__ls("wf_old2")')).includes('README.pdf') && !(await toast(p)), 'once: a guide the user removes afterwards does not come back by itself');
+    /* the script cannot be loaded (the connection is gone since the page was opened): the folder is made all the same */
+    blockPack = true; await p.reload({ timeout: 120000 }); await E(p, () => PV.workfolder.ready());
+    await chooseHere(p, 'wf_offline', 'interp'); await W(p, 'PV.workfolder.name() === "wf_offline"');
+    check(same(await E(p, 'window.__ls("wf_offline")'), INTERP.map((d) => d + '/')) && /could not be loaded and are added on a later visit\.$/.test(await toast(p)) && (await E(p, REC)) === 0, 'without the script the folder is made and used, and the page says what is missing: "' + (await toast(p)) + '"');
+    blockPack = false; await p.reload({ timeout: 120000 }); await E(p, () => PV.workfolder.ready()); await W(p, '/^Guides added/.test(document.getElementById("toast").textContent)', 30000);
+    check(same(Object.keys(await E(p, 'window.__tree("wf_offline")')), GUIDES(INTERP)), 'and they are added on the next visit');
+    /* the ready folder: the zip, unpacked and chosen, is a work folder at once */
+    await E(p, async (f) => { for (const k of Object.keys(f)) await window.__put('wf_zip/' + k, f[k]); }, Object.fromEntries(Object.entries(Z.coord).map(([k, v]) => [k, v.toString('base64')])));
+    const z0 = await E(p, 'window.__tree("wf_zip")'); await chooseHere(p, 'wf_zip', 'coord'); await W(p, 'PV.workfolder.name() === "wf_zip"');
+    check(!(await p.$('#wfStart [data-wf-yes]')) && JSON.stringify(await E(p, 'window.__tree("wf_zip")')) === JSON.stringify(z0), 'the zip, unpacked and chosen with the button, is taken as a work folder without a question, and nothing is written in it');
+    await p.click('#wfStart [data-wf-change]'); await sleep(200); await shot(p, '8_choose_zip_1366');
+    const got = async (n) => { for (let i = 0; i < 100 && !lsDl().includes(n); i++) await sleep(100); await sleep(300); return lsDl().includes(n) && fs.readFileSync(DL + '/' + n).equals(fs.readFileSync(ROOT + '/workfolder/' + n)); };
+    await p.click('#wfStart [data-wf-zip=coord]'); check(await got(ZIPS.coord), 'the panel gives the folder of a whole assessment as a zip, byte for byte'); await shut(p);
+    p = await open('index.html', { noPicker: true }); await p.click('#wfStart [data-wf-zip=interp]');
+    check(await got(ZIPS.interp) && (await E(p, 'document.querySelector("#s-start.on") !== null')), 'a browser without the folder window gives the folder for labelling, and the page stays where it was'); await shot(p, '8_nopicker_1366'); await shut(p);
+  }
+
   await browser.close();
   const after = userDl();
   check(before.n === after.n && (before.newest && before.newest.f) === (after.newest && after.newest.f), 'the downloads folder of the user is as it was (' + after.n + ' files, the newest one from ' + (after.newest ? new Date(after.newest.t).toISOString().slice(0, 16) : 'never') + ')');
-  check(lsDl().every((f) => /^(wf_test_|q_interp-1[013])/.test(f)), 'the test folder of the downloads holds only what parts 1, 2 and 5 sent there on purpose: ' + (lsDl().join(', ') || 'nothing'));
+  check(lsDl().every((f) => /^(wf_test_|q_interp-1[013]|point_verification_(work|labelling)_folder\.zip$)/.test(f)), 'the test folder of the downloads holds only what parts 1, 2, 5 and 8 sent there on purpose: ' + (lsDl().join(', ') || 'nothing'));
   check(errs.length === 0, 'no page error' + (errs.length ? ': ' + errs.slice(0, 4).join(' | ') : ''));
   check(net.length === 0, 'no request left the computer' + (net.length ? ': ' + net.slice(0, 3).join(', ') : ''));
   console.log('\n' + (failures ? 'FAILED: ' + failures + ' of ' + (oks + failures) + ' checks' : 'ALL PASSED: ' + oks + ' checks'));
