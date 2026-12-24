@@ -214,7 +214,7 @@ const show = (x) => (Number.isNaN(x) ? 'NaN' : +x.toFixed(4));
     await step(p, 0);
     await p.click('#stacOpen'); await W(p, '!!document.getElementById("stacPanel")'); await sleep(200);
     const st1 = await E(p, '({mode: PV.stacState.areaMode, radio: !!document.querySelector("input[name=stacArea][value=image]:checked"), txt: document.getElementById("stacAreaTxt").textContent})');
-    check(st1.mode === 'image' && st1.radio && /^Your area: 0\.\d+ × 0\.\d+ km\./.test(st1.txt), 'with an image open the area is "Around my image": ' + st1.txt);
+    check(st1.mode === 'image' && st1.radio && /^Your area: 0\.\d+ × 0\.\d+ km, 0\.\d+ km²\./.test(st1.txt), 'with an image open the area is "Around my image": ' + st1.txt);
     await E(p, () => { const U = PV.stacState; U.from = '2025-07-01'; U.to = '2025-10-15'; PV.stacpanel._paint(); });
     await p.click('#stacFind'); await W(p, '!PV.stacState.busy'); await sleep(150);
     await p.click('.scard'); await sleep(200);

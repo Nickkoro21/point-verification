@@ -16,6 +16,36 @@
     c: { busy: false, prog: null, abort: null, msg: '', ok: false, ctx: null } };
   PV.lcState = U;   // for tests and the console
 
+  /* ---- the panel after a reload ----
+     The choices of the panel (map, way of giving the area, the box drawn, the view of its map) are kept for this tab
+     (sessionStorage), so a reload of the page loses nothing that was set up. After a reload or Back the panel is open
+     again if it was open. A new visit of the page (a link, a typed address) is a new piece of work: the panel is closed
+     and nothing is chosen, as on a first visit, so the box of an earlier map is never in the way of the next one. An area
+     file is a file of the computer and is not kept: it has to be chosen again. */
+  const KEEP = 'pv1:panel:lc';
+  const navType = () => { try { const n = performance.getEntriesByType('navigation')[0]; return n ? n.type : ''; } catch (e) { return ''; } };
+  const okBox = (b) => Array.isArray(b) && b.length === 4 && b.every(Number.isFinite) && b[2] > b[0] && b[3] > b[1] && Math.abs(b[1]) <= 90 && Math.abs(b[3]) <= 90;
+  function keep() {
+    if (!U.ctx) return;                                        // compare.html has no such panel
+    try {
+      const v = U.mv ? U.mv.map.getCenter() : null, panel = $('lcPanel');
+      sessionStorage.setItem(KEEP, JSON.stringify({ v: 1, open: !!(U.open && panel && panel.offsetParent !== null), src: U.src, areaMode: U.areaMode === 'file' ? 'draw' : U.areaMode, box: U.box,
+        view: v && U.mv.el.isConnected ? { lat: +v.lat.toFixed(6), lng: +v.lng.toFixed(6), z: U.mv.map.getZoom() } : U.view || null }));
+    } catch (e) { /* storage blocked or full: the panel works as before, a reload starts it empty */ }
+  }
+  (function restore() {
+    let k = null;
+    try { k = JSON.parse(sessionStorage.getItem(KEEP) || 'null'); } catch (e) { k = null; }
+    if (!k || k.v !== 1 || !/^(reload|back_forward)$/.test(navType())) return;
+    if (PV.landcover && PV.landcover.source(k.src)) U.src = k.src;
+    if (['draw', 'view', 'aoi'].includes(k.areaMode)) U.areaMode = k.areaMode;
+    if (okBox(k.box)) U.box = k.box;
+    if (k.view && [k.view.lat, k.view.lng, k.view.z].every(Number.isFinite)) U.view = k.view;
+    U.open = !!k.open;
+    U.restored = U.open;
+  })();
+  window.addEventListener('pagehide', keep);
+
   const src = () => LC().source(U.src) || LC().SOURCES[0];
   function setMsg(m) { U.msg = m || ''; const el = $('lcMsg'); if (el) { el.className = U.msg ? 'note fail' : 'hidden'; el.textContent = U.msg; } }
   const msgBox = () => '<div id="lcMsg" class="' + (U.msg ? 'note fail' : 'hidden') + '" role="status">' + esc(U.msg) + '</div>';
@@ -43,7 +73,7 @@
   function areaText() {
     if (U.drawing) return 'Drag on the map to draw your area. Esc stops.';
     const a = area();
-    if (!a.box) return U.areaMode === 'draw' ? 'Press Draw area, then drag on the map. Zoom to your place first.' : a.why;
+    if (!a.box) return U.areaMode === 'draw' ? 'Press Draw area, then drag on the map. Zoom to your place first. ' + LC().limitText(src(), U.mv ? U.mv.map.getCenter().lat : 0) : a.why;
     return LC().areaText(src(), a.box);
   }
   /* the line under the map file input: the entry, the panel when open, and "Save a copy as GeoTIFF" for a ready map */
@@ -75,6 +105,7 @@
     host.innerHTML = '<div class="stac-h"><div><b>Ready land cover map</b><div class="muted">Free global land cover maps. Only your area is downloaded.</div></div><button type="button" class="btn sm" id="lcClose">Close</button></div>' +
       body() + '<div class="muted stac-priv">Getting the map sends your area to Microsoft Planetary Computer. Your files are not sent.</div>';
     wirePanel();
+    keep();
   }
   /* ---- the map of the panel ---- */
   function mountMap() {
@@ -85,7 +116,7 @@
     if (!U.mv) {
       try { U.mv = PV.mapview.create(); first = true; } catch (e) { host.innerHTML = '<div class="note">The map is not available here. Open an area file instead.</div>'; return; }
       const map = U.mv.map;
-      map.on('moveend', () => { if (U.areaMode === 'view' && $('lcAreaTxt')) $('lcAreaTxt').textContent = areaText(); });
+      map.on('moveend', () => { if ((U.areaMode === 'view' || !area().box) && $('lcAreaTxt')) $('lcAreaTxt').textContent = areaText(); keep(); });
       map.on('mousedown', (e) => { if (!U.drawing) return; U.dStart = e.latlng; L.DomEvent.preventDefault(e.originalEvent); });
       map.on('mousemove', (e) => { if (!U.drawing || !U.dStart) return; drawBox([U.dStart, e.latlng]); });
       map.on('mouseup', (e) => {
@@ -102,12 +133,20 @@
     host.appendChild(U.mv.el);
     U.mv.attached();
     showArea();
-    const S = U.ctx && U.ctx.S;
+    const S = U.ctx && U.ctx.S, a = area();
+    /* the map goes to an area that the page knows itself (a file, the area of interest), when it is chosen and when it
+       changes; a box the user drew, or the view the user chose, stays where the user left it */
+    const key = (U.areaMode === 'file' || U.areaMode === 'aoi') && a.box ? U.areaMode + '|' + a.box.map((v) => v.toFixed(5)).join() : '';
+    const fit = (b) => U.mv.map.fitBounds([[b[1], b[0]], [b[3], b[2]]], { padding: [20, 20], animate: false });
     if (first) {
-      const a = area();
-      if (a.box) U.mv.map.fitBounds([[a.box[1], a.box[0]], [a.box[3], a.box[2]]], { padding: [20, 20], animate: false });
+      if (U.view) U.mv.map.setView([U.view.lat, U.view.lng], U.view.z, { animate: false });   // the view of before the reload
+      else if (a.box) fit(a.box);
       else if (S && S.map && S.mapCrs && !S.mapCrs.missingDef && S.map.kind === 'raster') { try { U.mv.map.fitBounds(L.latLngBounds(PV.mapview.footprint(S.map.R, S.mapCrs)), { animate: false }); } catch (e) { /* stays on the world */ } }
+      if (U.view && key) U.fitKey = key;
+      if ($('lcAreaTxt')) $('lcAreaTxt').textContent = areaText();
     }
+    if (key && key !== U.fitKey && !(first && U.view)) fit(a.box);
+    U.fitKey = key;
   }
   function drawBox(ll) {
     const L = window.L, map = U.mv.map;
@@ -174,13 +213,13 @@
     on('lcUCancel', 'onclick', () => { if (U.abort) U.abort.abort(); });
     mountMap();
   }
-  function close() { if (U.busy) return; stopDrawing(); U.open = false; if (U.ctx) U.ctx.rerender(); }
+  function close() { if (U.busy) return; stopDrawing(); U.open = false; if (U.ctx) U.ctx.rerender(); keep(); }
   /* after every render of step 1 */
   function wire(ctx) {
     U.ctx = ctx;
     if (PV.tiffwrite) PV.tiffwrite.current = () => (ctx.S.map && ctx.S.map.source ? ctx.S.map.R : null);   // the map "Save a copy as GeoTIFF" saves
     const b = $('lcOpen');
-    if (b) b.onclick = () => { U.open = !U.open; if (!U.open) stopDrawing(); ctx.rerender(); if (U.open) { const p = $('lcPanel'); if (p) p.scrollIntoView({ block: 'nearest' }); } };
+    if (b) b.onclick = () => { U.open = !U.open; if (!U.open) stopDrawing(); ctx.rerender(); if (U.open) { const p = $('lcPanel'); if (p) p.scrollIntoView({ block: 'nearest' }); } keep(); };
     if ($('lcPanel')) paint();
   }
   /* the panel is open: its own button is the one primary button of the step */

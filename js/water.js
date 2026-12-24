@@ -5,7 +5,8 @@
      Sentinel-2 L2A                  scene classification SCL, class 6, 20 m
      Landsat Collection 2 Level-2    QA_PIXEL, bit 7, 30 m
    The mask is one bit per pixel on the grid of the image (nearest neighbour). It is not a band: the band list, the
-   pixels, their checksum and the fingerprint of the image are the same with it and without it.
+   pixels, their checksum and the fingerprint of the image are the same with it and without it. In an image of several
+   tiles the mask follows the tiles: every pixel takes the quality file of the tile it came from (js/vraster.js).
 
    Two interpreters of one project must see the same pixels black, so the project decides, not the network of the day:
    the project file holds the checksum of every mask in use (index_values.water), and settle() compares it with the mask
@@ -47,10 +48,11 @@
   const ruleText = (e) => (/^scl$/i.test(e.asset) ? 'SCL' : /^qa_pixel$/i.test(e.asset) ? 'QA_PIXEL' : e.asset) + (e.bit != null ? ' bit ' + e.bit : ' class ' + e.class);
   const infoOf = (blk, e, of) => Object.assign({ of, provider: blk.provider, collection: blk.collection, item: blk.item, asset: e.asset }, e.bit != null ? { bit: e.bit } : { class: e.class }, { sha256: e.sha256, water_pixels: e.water_pixels, pixels: e.pixels });
   /* read a mask with fn(signal), which gives {data (0/1), w, h}, for an entry that waits for it: a new one (no checksum yet)
-     or one of a project (its checksum is expected). Never an error: the image loads without it. Returns {entry, got} */
-  async function fetchMask(e, fn, signal) {
+     or one of a project (its checksum is expected). Never an error: the image loads without it. Returns {entry, got}.
+     ms: how long to wait for it (an image of several tiles reads one quality file per tile) */
+  async function fetchMask(e, fn, signal, ms) {
     if (!e || e.sha256 === null) return { entry: e, got: null };
-    const lim = PV.stac.limited(signal, WAIT_MS);
+    const lim = PV.stac.limited(signal, ms || WAIT_MS);
     let got = null;
     /* a read that does not answer is given up too, also where the library does not watch the signal */
     try { got = await Promise.race([fn(lim.signal), new Promise((_, no) => lim.signal.addEventListener('abort', () => no(new Error('no answer')), { once: true }))]); }
@@ -96,30 +98,47 @@
   }
 
   /* ---------------- the mask inside a GeoTIFF copy (js/tiffwrite.js) ----------------
-     One private tag of the first directory: a line of JSON, then the bits of the mask row by row, deflated. */
+     One private tag of the first directory: a line of JSON, then the bits of the mask row by row, deflated. The copy of
+     an image of several tiles (js/vraster.js) holds, after the mask or without one, the number of the tile of every
+     pixel (one byte each, deflated), so the labelling screen can say the date at a point with the copy too. */
   const pipe = async (u, s) => new Uint8Array(await new Response(new Blob([u]).stream().pipeThrough(s)).arrayBuffer());
+  const tileSha = async (a, w, h) => PV.sha256(new TextEncoder().encode('pv-tiles-1|' + w + 'x' + h + '|' + (await PV.sha256(a))));
   async function encode(R) {
-    const w = R.water, i = w && w.masks[0]; if (!w || !w.full || !i) return null;
-    const bits = new Uint8Array(Math.ceil(w.full.length / 8));
-    for (let k = 0; k < w.full.length; k++) if (w.full[k]) bits[k >> 3] |= 128 >> (k & 7);
-    const z = typeof CompressionStream === 'function', body = z ? await pipe(bits, new CompressionStream('deflate')) : bits;
-    const head = new TextEncoder().encode(JSON.stringify({ pv_water: 1, width: R.W, height: R.H, bands: w.of.filter((x) => x >= 0).length, enc: z ? 'deflate' : 'raw', mask: i }) + '\n');
-    const out = new Uint8Array(head.length + body.length); out.set(head); out.set(body, head.length);
+    const w = R.water, i = w && w.full && w.masks[0], idx = R.mosaic && R.mosaic.idx; if (!i && !idx) return null;
+    const z = typeof CompressionStream === 'function', pack = async (u) => (z ? pipe(u, new CompressionStream('deflate')) : u);
+    let body = new Uint8Array(0), tiles = null;
+    if (i) {
+      const bits = new Uint8Array(Math.ceil(w.full.length / 8));
+      for (let k = 0; k < w.full.length; k++) if (w.full[k]) bits[k >> 3] |= 128 >> (k & 7);
+      body = await pack(bits);
+    }
+    if (idx) tiles = await pack(idx);
+    const head = new TextEncoder().encode(JSON.stringify(Object.assign({ pv_water: 1, width: R.W, height: R.H, bands: i ? w.of.filter((x) => x >= 0).length : 0, enc: z ? 'deflate' : 'raw', mask: i || null },
+      tiles ? { mask_bytes: body.length, tiles: { sha256: await tileSha(idx, R.W, R.H) } } : {})) + '\n');
+    const out = new Uint8Array(head.length + body.length + (tiles ? tiles.length : 0)); out.set(head); out.set(body, head.length); if (tiles) out.set(tiles, head.length + body.length);
     return out;
   }
-  /* {m, info, bands} of the first directory of a file, or null: no such tag, or one that does not hold what it says */
+  /* {m, info, bands, tiles} of the first directory of a file, or null: no such tag, or one that does not hold what it
+     says. m: the mask (null when the copy has none); tiles: the tile of every pixel (null for an image of one scene) */
   async function decode(img) {
     const t = img && img.fileDirectory && img.fileDirectory[NAME]; if (!t || !t.length) return null;
     try {
-      const u = Uint8Array.from(t), nl = u.indexOf(10), h = JSON.parse(new TextDecoder().decode(u.subarray(0, nl))), body = u.slice(nl + 1), W = img.getWidth(), H = img.getHeight();
-      if (h.pv_water !== 1 || h.width !== W || h.height !== H || !h.mask) return null;
-      const bits = h.enc === 'deflate' ? await pipe(body, new DecompressionStream('deflate')) : body, m = new Uint8Array(W * H);
-      for (let k = 0; k < m.length; k++) m[k] = (bits[k >> 3] >> (7 - (k & 7))) & 1;
-      return (await shaOf(m, W, H)) === h.mask.sha256 ? { m, info: h.mask, bands: h.bands } : null;
+      const u = Uint8Array.from(t), nl = u.indexOf(10), h = JSON.parse(new TextDecoder().decode(u.subarray(0, nl))), all = u.slice(nl + 1), W = img.getWidth(), H = img.getHeight();
+      if (h.pv_water !== 1 || h.width !== W || h.height !== H || (!h.mask && !h.tiles)) return null;
+      const cut = h.tiles ? h.mask_bytes || 0 : all.length, unpack = async (b) => (h.enc === 'deflate' ? pipe(b, new DecompressionStream('deflate')) : b);
+      let m = null, tiles = null;
+      if (h.mask) {
+        const bits = await unpack(all.subarray(0, cut)); m = new Uint8Array(W * H);
+        for (let k = 0; k < m.length; k++) m[k] = (bits[k >> 3] >> (7 - (k & 7))) & 1;
+        if ((await shaOf(m, W, H)) !== h.mask.sha256) return null;
+      }
+      if (h.tiles) { tiles = await unpack(all.subarray(cut)); if (tiles.length !== W * H || (await tileSha(tiles, W, H)) !== h.tiles.sha256) return null; }
+      return { m, info: h.mask || null, bands: h.bands, tiles };
     } catch (e) { return null; }
   }
-  /* a file just opened (js/raster.js) */
-  async function fromFile(R) { const d = await decode(R.img); if (d) attach(R, d.m, d.info, d.bands); return R; }
+  /* a file just opened (js/raster.js). R.tileMap: the tile of every pixel, for a copy of an image of several tiles; it
+     becomes R.mosaic once the file is known to be the image of the project (js/stacpanel.js, checkCopy) */
+  async function fromFile(R) { const d = await decode(R.img); if (d && d.m) attach(R, d.m, d.info, d.bands); if (d && d.tiles) R.tileMap = d.tiles; return R; }
 
   /* ---------------- the project decides ---------------- */
   const expected = (pr) => { const m = pr && pr.index_values && pr.index_values.water && pr.index_values.water.masks; return Array.isArray(m) ? m.filter((x) => x && x.sha256) : []; };

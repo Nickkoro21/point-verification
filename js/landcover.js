@@ -17,7 +17,11 @@
   const PV = (window.PV = window.PV || {});
 
   const PC = 'https://planetarycomputer.microsoft.com/api/stac/v1', PC_NAME = 'Microsoft Planetary Computer';
-  const MAX_PX = 40e6, MIN_PX = 100, PARALLEL = 4, ND = 0;
+  /* MAX_PX: the largest window, held in memory once as one byte per pixel (64 MB), plus the class grid of sample.html of
+     the same size. A ready map is always counted whole, also above the size where a file of the user is counted on an
+     overview (PV.mapclass.AREA_MAX_PIXELS): R.exactMax says so to js/mapclass.js. It was 40 million pixels until 0.6.0,
+     which the whole of Lesvos (67 x 46 km, 46 million pixels of ESA WorldCover) did not fit. */
+  const MAX_PX = 64e6, MIN_PX = 100, PARALLEL = 4, ND = 0, OVR_STOP = 1024;
   const WC = [[10, 'Tree cover', '#006400'], [20, 'Shrubland', '#ffbb22'], [30, 'Grassland', '#ffff4c'], [40, 'Cropland', '#f096ff'], [50, 'Built-up', '#fa0000'],
     [60, 'Bare / sparse vegetation', '#b4b4b4'], [70, 'Snow and ice', '#f0f0f0'], [80, 'Permanent water bodies', '#0064c8'], [90, 'Herbaceous wetland', '#0096a0'],
     [95, 'Mangroves', '#00cf75'], [100, 'Moss and lichen', '#fae6a0']];
@@ -60,12 +64,21 @@
     if (!src.deg) return [w * 1000 / src.px, h * 1000 / src.px];
     return [Math.abs(a[2] - a[0]) / src.px, Math.abs(a[3] - a[1]) / src.px];
   }
-  /* the side of the largest square the page can hold there, in km */
-  function sideKm(src, a) {
-    const mid = ((a[1] + a[3]) / 2) * Math.PI / 180;
-    const pm = src.deg ? Math.sqrt(src.px * 111320 * Math.cos(mid) * src.px * 110574) : src.px;
-    return Math.sqrt(MAX_PX) * pm / 1000;
+  /* The limit is a number of pixels, so on the ground it is an area, not a side: a long rectangle fits where a square of
+     the same width does not. km2Max: the area the page can hold at a latitude, in square km (a grid in degrees has
+     smaller pixels away from the equator) */
+  function km2Max(src, lat) {
+    const mid = Math.min(80, Math.abs(lat)) * Math.PI / 180;
+    return MAX_PX * (src.deg ? src.px * 111320 * Math.cos(mid) * src.px * 110574 : src.px * src.px) / 1e6;
   }
+  const km2Of = (a) => { const [w, h] = sizeKm(a); return w * h; };
+  const num = (v) => Math.round(v).toLocaleString('en');
+  /* an area in words: whole square km; the limit rounded down to tens, so the page never promises more than fits */
+  const km2Text = (v) => (v >= 100 ? num(v) : v >= 10 ? String(+v.toFixed(1)) : String(+v.toFixed(2))) + ' km²';
+  const limitKm2 = (src, lat) => { const v = km2Max(src, lat); return num(v >= 1000 ? Math.floor(v / 10) * 10 : Math.floor(v)) + ' km²'; };
+  const midLat = (a) => (a[1] + a[3]) / 2;
+  /* what fits, said before an area is drawn (lat: the latitude the map of the panel shows) */
+  const limitText = (src, lat) => 'This map fits up to about ' + limitKm2(src, lat) + (src.deg ? ' at this latitude.' : '.');
   /* null when the area fits, else the message that says what to do. a: a box already moved onto -180..180
      (PV.wrapLonBox); how: 'draw', 'view' (this map view), 'file' (an area file) or 'aoi' (the area of interest of step 2), for the
      action the message names */
@@ -76,14 +89,15 @@
     if (PV.crossesAntimeridian(a)) return 'Draw an area that does not cross the 180° meridian.';
     const [nx, ny] = pixelsOf(src, a);
     if (nx * ny > MAX_PX) {
-      const close = nx * ny <= MAX_PX * 1.21, k = (v) => (close ? v.toFixed(1) : kmText(v)), [w, h] = sizeKm(a), s = sideKm(src, a);   // within about 10 % of the limit: one decimal, so the two sizes never read the same
-      return 'Your area is ' + k(w) + ' × ' + k(h) + ' km. The page can hold about ' + k(s) + ' × ' + k(s) + ' km of this map here. ' + SMALLER[how];
+      /* the two areas come from the same count of pixels, so that an area a little over the limit never reads as under it */
+      const lim = km2Max(src, midLat(a)), mine = lim * (nx * ny) / MAX_PX, close = nx * ny <= MAX_PX * 1.1;
+      return 'Your area is ' + sizeText(a) + ', ' + (close ? num(Math.ceil(mine)) + ' km²' : km2Text(mine)) + '. The page can hold about ' + (close ? num(Math.floor(lim)) + ' km²' : limitKm2(src, midLat(a))) + ' of this map here. ' + SMALLER[how];
     }
     if (Math.min(nx, ny) < MIN_PX) { const m = kmText(MIN_PX * (src.deg ? 10 : src.px) / 1000); return 'Your area is ' + sizeText(a) + '. ' + LARGER[how] + ' of at least ' + m + ' × ' + m + ' km: a sample needs room.'; }
     return null;
   }
   const howOf = (from) => (/^file:/.test(from || '') ? 'file' : from === 'view' ? 'view' : from === 'aoi' ? 'aoi' : 'draw');
-  const areaText = (src, a) => 'Your area: ' + sizeText(a) + '. Up to about ' + kmText(sideKm(src, a)) + ' × ' + kmText(sideKm(src, a)) + ' km here.';
+  const areaText = (src, a) => 'Your area: ' + sizeText(a) + ', ' + km2Text(km2Of(a)) + '. This map fits up to about ' + limitKm2(src, midLat(a)) + ' here.';
 
   /* ---------------- search ---------------- */
   /* the tiles of one map that touch the area: [{id, href, code, bbox, f}] */
@@ -303,6 +317,20 @@
       }
     };
   }
+  /* a smaller level of a map of class codes: every pixel takes the class at its centre (nearest), never a mix */
+  function thin(a, w, h, f) {
+    const w2 = Math.ceil(w / f), h2 = Math.ceil(h / f), o = new Uint8Array(w2 * h2);
+    for (let y = 0; y < h2; y++) { const row = Math.min(h - 1, Math.floor((y + 0.5) * f)) * w; for (let x = 0; x < w2; x++) o[y * w2 + x] = a[row + Math.min(w - 1, Math.floor((x + 0.5) * f))]; }
+    return { a: o, w: w2, h: h2 };
+  }
+  /* Levels for the pictures of a map larger than a file may be without overviews (the preview on the map, the figure of
+     the report). The class areas and the sample never use them: they read every pixel (R.exactMax). */
+  function levels(data, W, H) {
+    const cap = (PV.mapclass && PV.mapclass.AREA_MAX_PIXELS) || 40e6, out = [];
+    if (W * H <= cap) return out;
+    for (let f = 2; Math.max(W, H) / (f / 2) > OVR_STOP; f *= 2) { const l = thin(data, W, H, f); out.push({ img: memImg(l.a, l.w, l.h), factor: W / l.w }); }
+    return out;
+  }
   async function contentSha(a) {
     const one = await PV.sha256(new Uint8Array(a.buffer, a.byteOffset, a.byteLength));
     return PV.sha256(new TextEncoder().encode('pv-content-1|' + one));
@@ -361,7 +389,7 @@
     for (const c of blk.classes || []) { const v = +c.code; if (v >= 0 && v < 256) pal[v] = hex(c.colour); }
     const R = {
       name: (blk.title || 'Land cover') + ', ' + sizeText(blk.area_lonlat) + ' around ' + la + ', ' + lo, size: null, isFile: false, virtual: true, landcover: true, tiff: null,
-      img: memImg(data, W, H), ovr: [], W, H, nb: 1, names: [blk.title || 'Land cover'], nodata: ND, dtype: 'UInt8', isFloat: false, tiled: false, tileW: 256, tileH: 256,
+      img: memImg(data, W, H), ovr: levels(data, W, H), exactMax: W * H, W, H, nb: 1, names: [blk.title || 'Land cover'], nodata: ND, dtype: 'UInt8', isFloat: false, tiled: false, tileW: 256, tileH: 256,
       compression: 'held in memory', origin: [T.x0, T.y0], res: [T.px, -T.py], rotated: false, px: T.px, py: T.py, crs, bbox: [T.x0, T.y0 - H * T.py, T.x0 + W * T.px, T.y0], blob: null,
       source: Object.assign({}, blk, { loaded_utc: new Date().toISOString() }), contentSha: sha, bytes: data.byteLength, palette: pal, resampled: how.includes('nearest')
     };
@@ -384,6 +412,6 @@
   const creditLine = (blk) => (blk ? blk.credit + '. ' + blk.licence + (blk.doi ? ', doi:' + blk.doi : '') : '');
   const summary = (blk) => [blk.title, sizeText(blk.area_lonlat), blk.items.length + (blk.items.length === 1 ? ' tile' : ' tiles') + ' from ' + blk.provider].join(', ');
 
-  PV.landcover = { SOURCES, source, sourceOf, search, plan, build, asMap, recordSource, creditLine, summary, areaProblem, areaText, sizeText, sizeKm, kmText, classesOf, contentSha,
+  PV.landcover = { SOURCES, source, sourceOf, search, plan, build, asMap, recordSource, creditLine, summary, areaProblem, areaText, limitText, km2Max, sizeText, sizeKm, kmText, classesOf, contentSha,
     MAX_PX, MIN_PX, PC, _paint: paint, _memImg: memImg, _heads: heads };
 })();

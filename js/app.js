@@ -357,7 +357,7 @@
         todo: interp ? (S.project && S.project.raster.source && !S.project.raster.composite ? 'Press Load it. The image of this project comes from the internet.' : 'Open the image the coordinator sent with the project file.') : '',
         needs: interp ? '' : ['georeferencing on a north-up grid (rotated or sheared grids are not supported)', 'a coordinate system; if the file has none you can set it here (EPSG code, WKT or PROJ text)', 'bands the app can show: red, green and blue, or one thermal, nDSM or DEM band'],
         tryWith: interp ? '' : [{ file: 'sentinel2_l2a_lesvos_demo.tif', note: '7 bands, 10 m' }, { file: 'landsat9_c2l2_lesvos_demo.tif', note: '7 bands, 30 m' }],
-        limits: interp ? '' : ['Large files should be tiled inside (a Cloud-Optimised GeoTIFF is). Stripped files work but get slow above about 300 MB.', 'The preview on the map of step 4 needs overviews inside the file, unless the image is small (about 2 million pixels); a tiled, uncompressed file without them gets a coarse preview. For a file without them, "Build overviews" here saves a copy that has them; for a file too large for that, see "Prepare your files" on the start page.', 'A URL works only if the server allows range requests and CORS.', 'A satellite image found here is one scene, read once into the page: an area up to about 28 × 28 km with 10 Sentinel-2 bands, larger with fewer bands or Landsat.','Band names in the file let the app suggest the band roles in step 2.'] },
+        limits: interp ? '' : ['Large files should be tiled inside (a Cloud-Optimised GeoTIFF is). Stripped files work but get slow above about 300 MB.', 'The preview on the map of step 4 needs overviews inside the file, unless the image is small (about 2 million pixels); a tiled, uncompressed file without them gets a coarse preview. For a file without them, "Build overviews" here saves a copy that has them; for a file too large for that, see "Prepare your files" on the start page.', 'A URL works only if the server allows range requests and CORS.', 'A satellite image found here is read once into the page. Where one tile of the satellite does not cover your area, tiles of the same day are put together, and a part no tile of that day covers comes from the nearest date, which the list says. With the 10 Sentinel-2 bands at 10 m about 800 km² fit, or 2,000 km² on a computer with 8 GB of memory or more; fewer bands, 20 m pixels or Landsat fit more, and the panel offers what fits.','Band names in the file let the app suggest the band roles in step 2.'] },
       { status: 'check',
         purpose: interp ? 'What each band is. This comes from the project file and is locked.' : 'What each band is, so the app can offer the right views.',
         todo: interp ? 'Nothing to change. Look at it if you want to know which band feeds which view.' : ['The roles are suggested from the band names in the file. Correct any that is wrong.', 'Each role can be used once. Give "Other" to bands you only want as values, "Ignore" to bands you do not want at all.'],
@@ -1468,6 +1468,8 @@
     const sc = PV.views.bandScales(S.R), atPoint = (b) => PV.views.shownValue(S.R, b, vals[b]);
     const tip = (b) => (sc[b] && !isND(vals[b]) ? ' title="Stored ' + esc(PV.fmt(vals[b])) + ', scale ' + sc[b].scale + (sc[b].offset ? ', offset ' + sc[b].offset : '') + '"' : '');
     $('vals').innerHTML = '<span class="muted">At the point</span>' + shown.map(([r, b]) => '<span' + tip(b) + '>' + esc(PV.views.bandLabel(S.R, r, b)) + ' <b>' + (isND(vals[b]) ? 'NoData' : PV.fmt(atPoint(b))) + '</b></span>').join('');
+    const tileNote = PV.vraster && PV.vraster.pointNote ? PV.vraster.pointNote(S.R, q.col, q.row) : '';   // a point on a tile of another date (an image of several tiles, js/vraster.js)
+    if (tileNote) $('vals').innerHTML += '<span class="note warn" id="tileNote">' + esc(tileNote) + '</span>';
     /* the value of each view: a single band as in the line above; an index is the number its image is drawn from: from
        reflectance where the scale and offset of its bands are known (the tooltip names them), else from the values in the
        file, which the heading says in two words when they are packed whole numbers */
@@ -1494,7 +1496,8 @@
   }
   /* ---------------- the reference column (js/refimagery.js): never waited for, and never in the way of a label ---------------- */
   function refLab() {
-    const d = PV.refImagery.day(PV.refImagery.imageDate(S.R));
+    const q = S.byId.get(S.order[S.I]), t = S.R.mosaic && q ? S.R.mosaic.at(q.col, q.row) : null;   // the tile of this point, in an image of several tiles (js/vraster.js)
+    const d = PV.refImagery.day(t && t.datetime ? String(t.datetime).slice(0, 10) : PV.refImagery.imageDate(S.R));
     return '<div class="mlab ref"><b>' + PV.refImagery.NAME + '<span class="vbtn">' + (PV.help ? PV.help.btn('views.esri') : '') + PV.columns.cross(S, PV.columns.ESRI) + '</span></b><span class="num" id="refDate"></span>' + (d ? '<span class="muted num">Your image: ' + esc(d) + '</span>' : '') + '<span class="muted">' + PV.refImagery.POWERED + '</span></div>';
   }
   async function drawRef(j, m, tok) {
@@ -2214,6 +2217,7 @@
        is kept in this browser, but a reload closes the files) */
     window.addEventListener('beforeunload', (e) => { if (leaveWhy()) { e.preventDefault(); e.returnValue = ''; } });
     if (location.hash === '#setup') $('pathCoord').click();  // the link of sample.html, which opens the setup itself
+    else if (PV.stacpanel && PV.stacpanel.reopened && PV.stacpanel.reopened()) $('pathCoord').click();   // "Find imagery" was open, with no file open, when the page was loaded again (js/stacpanel.js)
     if (PV.layout) PV.layout.mount('label');                // the three columns of the setup (js/layout.js)
     if (PV.share) PV.share.boot({ S, go, applyProject, newSetup, openRaster, openPoints, runCheck, checks, blocking, labelSet, projectObject, readIndex, leaveWhy, urlKept, rerender });   // a link with a shared project (js/share.js)
     renderStart();

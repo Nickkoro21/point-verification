@@ -394,7 +394,8 @@
     const d = s.datetime ? new Date(s.datetime).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }) : '';
     const px = (v) => (String((s.grid && s.grid.crs) || '') === 'EPSG:4326' ? +(v * 3600).toPrecision(3) + '″' : +(+v).toPrecision(6) + ' m');
     const coarse = (s.bands || []).filter((b) => b.native_pixel > s.grid.pixel * (1 + 1e-9));
-    return [s.title || s.collection, 'item ' + s.item, d, s.provider].filter(Boolean).join(', ') + '; ' + (s.bands || []).length + ' bands at ' + px(s.grid.pixel) +
+    const tiles = s.mosaic && PV.vraster && PV.vraster.tilesText ? PV.vraster.tilesText(s) : '';   // an image of several tiles: each with its date (js/vraster.js)
+    return [s.title || s.collection, tiles ? 'tiles ' + tiles : 'item ' + s.item, tiles ? '' : d, s.provider].filter(Boolean).join(', ') + '; ' + (s.bands || []).length + ' bands at ' + px(s.grid.pixel) +
       (coarse.length ? ', ' + px(coarse[0].native_pixel) + ' bands by ' + (s.resampling === 'bilinear' ? 'bilinear' : 'nearest') : '') + (el ? '; with elevation from ' + el.title + (el.version ? ' v' + el.version : '') + (el.experimental ? ' (experimental)' : '') + ', ' + el.model + ', ' + el.native_pixel_m + ' m by ' + el.resampling + ', bands ' + (el.bands || []).map((b) => b.name).join(', ') : '') + (r.content_sha256 ? '; pixel checksum ' + String(r.content_sha256).slice(0, 12) : '');
   }
   /* views an interpreter changed at a point, and the reference imagery next to the image (js/columns.js, js/refimagery.js) */
@@ -1000,7 +1001,7 @@
       '<tr><td>Label that means "could not decide"</td><td>' + UNCLEAR + ' (left out)</td></tr>' +
       '<tr><td>Points a map class needs for a confidence interval</td><td class="num">' + A.MIN_STRATUM_N + '</td></tr>' +
       '<tr><td>Confused pairs shown in the summary</td><td class="num">' + TOP_CONFUSED + '</td></tr>' +
-      '<tr><td>Largest raster counted at full resolution</td><td class="num">' + (PV.mapclass.AREA_MAX_PIXELS / 1e6) + ' million pixels; above that an overview is counted</td></tr>' +
+      '<tr><td>Largest raster counted at full resolution</td><td class="num">' + (PV.mapclass.AREA_MAX_PIXELS / 1e6) + ' million pixels; above that an overview is counted' + (M.map.sourceCredit ? '. A ready land cover map, as the one of this report, is counted on every pixel whatever its size' : '') + '</td></tr>' +
       '<tr><td>Pixel area on a grid in degrees</td><td class="num">exact area on the WGS 84 ellipsoid</td></tr>' +
       (M.figure ? '<tr><td>Interpreter panels in the map figure</td><td class="num">one per interpreter; the map behind them is faded to ' + Math.round(100 * FIG.fade) + ' %</td></tr>' +
         '<tr><td>Picture of the map in the figure</td><td class="num">' + (M.figure.px ? M.figure.px[0] + ' × ' + M.figure.px[1] + ' px, ' : '') + esc(M.figure.source || 'not drawn') + '</td></tr>' : '') +

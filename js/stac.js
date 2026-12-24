@@ -15,7 +15,8 @@
   const COPERNICUS = 'Copernicus Sentinel data, free and open (Copernicus Sentinel Data Terms)';
 
   /* rec: ticked by default; tc: part of true colour. Names are the ones PV.views.suggestRole knows, so the Bands step
-     fills itself in. index: band of a multi-band file (0 = first). */
+     fills itself in. index: band of a multi-band file (0 = first). px: the finest pixel of a source, px2: its coarsest
+     where the bands differ (the pixel sizes the panel offers). */
   const S2_ES = [
     { name: 'Blue', asset: 'blue', rec: true, tc: true }, { name: 'Green', asset: 'green', rec: true, tc: true },
     { name: 'Red', asset: 'red', rec: true, tc: true }, { name: 'RedEdge1', asset: 'rededge1', rec: true },
@@ -27,14 +28,14 @@
   const S2_PC = S2_ES.map((b, i) => Object.assign({}, b, { asset: ['B02', 'B03', 'B04', 'B05', 'B06', 'B07', 'B08', 'B8A', 'B11', 'B12'][i] }));
   const SOURCES = [
     { id: 's2', label: 'Sentinel-2, 10 m', short: 'Sentinel-2', api: ES, provider: ES_NAME, collection: 'sentinel-2-c1-l2a', title: 'Sentinel-2 L2A Collection 1',
-      clouds: true, dates: true, signing: null, tile: 1024, px: 10, bytes: 2, bands: S2_ES, water: { asset: 'scl', class: 6, px: 20, bytes: 1 }, licence: COPERNICUS, credit: (y) => 'Contains modified Copernicus Sentinel data ' + y },
+      clouds: true, dates: true, signing: null, tile: 1024, px: 10, px2: 20, bytes: 2, bands: S2_ES, water: { asset: 'scl', class: 6, px: 20, bytes: 1 }, licence: COPERNICUS, credit: (y) => 'Contains modified Copernicus Sentinel data ' + y },
     { id: 'landsat', label: 'Landsat 8 and 9, 30 m', short: 'Landsat', api: PC, provider: PC_NAME, collection: 'landsat-c2-l2', title: 'Landsat Collection 2 Level-2',
       query: { platform: { in: ['landsat-8', 'landsat-9'] } }, clouds: true, dates: true, signing: 'planetary-computer', tile: 256, px: 30, bytes: 2, water: { asset: 'qa_pixel', bit: 7, px: 30, bytes: 2 },
       bands: [{ name: 'Blue', asset: 'blue', rec: true, tc: true }, { name: 'Green', asset: 'green', rec: true, tc: true }, { name: 'Red', asset: 'red', rec: true, tc: true },
         { name: 'NIR', asset: 'nir08', rec: true }, { name: 'SWIR1', asset: 'swir16', rec: true }, { name: 'SWIR2', asset: 'swir22', rec: true }, { name: 'Thermal', asset: 'lwir11' }],
       licence: 'Landsat data, public domain (U.S. Geological Survey)', credit: () => 'Landsat data courtesy of the U.S. Geological Survey' },
     { id: 's2pc', more: true, label: 'Sentinel-2, 10 m, from Planetary Computer', short: 'Sentinel-2', api: PC, provider: PC_NAME, collection: 'sentinel-2-l2a', title: 'Sentinel-2 L2A',
-      clouds: true, dates: true, signing: 'planetary-computer', tile: 512, px: 10, bytes: 2, bands: S2_PC, water: { asset: 'SCL', class: 6, px: 20, bytes: 1 }, values: 's2-product', licence: COPERNICUS, credit: (y) => 'Contains modified Copernicus Sentinel data ' + y },
+      clouds: true, dates: true, signing: 'planetary-computer', tile: 512, px: 10, px2: 20, bytes: 2, bands: S2_PC, water: { asset: 'SCL', class: 6, px: 20, bytes: 1 }, values: 's2-product', licence: COPERNICUS, credit: (y) => 'Contains modified Copernicus Sentinel data ' + y },
     { id: 'naip', more: true, label: 'Aerial photos, USA only (NAIP)', short: 'NAIP', api: PC, provider: PC_NAME, collection: 'naip', title: 'NAIP aerial imagery',
       clouds: false, dates: false, signing: 'planetary-computer', tile: 512, px: 0.6, bytes: 1, values: 'brightness',   // no reflectance: nothing to look for (js/app.js, indexChecks)
       bands: [{ name: 'Red', asset: 'image', index: 0, rec: true, tc: true }, { name: 'Green', asset: 'image', index: 1, rec: true, tc: true },
@@ -165,6 +166,77 @@
     return hit / (n * n);
   }
 
+  /* ---------------- images made of several tiles ----------------
+     A satellite cuts its strip into tiles, and an area on the edge of one needs its neighbour too. From the scenes of a
+     search this makes the list of the panel: one entry per day and satellite.
+       one tile covers the area          that tile, as before
+       several tiles of the day do       an image of those tiles ("tiles of the same day")
+       the day leaves a part uncovered   that part from the nearest date of the search, when the day itself covers at
+                                         least half of the area; the entry says which share comes from which date.
+                                         The day alone stays in the list too, as an image that covers part of the area
+       still not all of the area         an image that covers part of it
+     Coverage is counted on the 40 x 40 points of coverage(). A tile joins only when it adds at least 0.5 % of the area,
+     so a tile that repeats what is there already (the same ground in two UTM zones) is not read.
+     The order of the tiles is the order in which they fill a pixel (js/vraster.js): the tile that covers most first, then
+     the other tiles of the day (those in its coordinate system first, then by cover, then by name), then the tiles of
+     other dates, the nearest date first. */
+  const FULL = 0.99, MIN_ADD = 8, MAX_TILES = 8, OWN_MIN = 0.5;
+  function maskOf(geom, area) {
+    const n = 40, [w, s, e, nn] = area, m = new Uint8Array(n * n);
+    if (geom) for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) if (inGeom(geom, w + ((i + 0.5) / n) * (e - w), s + ((j + 0.5) / n) * (nn - s))) m[j * n + i] = 1;
+    return m;
+  }
+  function mosaics(items, area) {
+    if (!area) return dedupe(items);
+    const mask = (it) => it._m || (it._m = maskOf(it.f.geometry, area)), N = 1600;
+    const count = (m) => { let n = 0; for (let i = 0; i < N; i++) n += m[i]; return n; };
+    const adds = (m, t) => { let n = 0; for (let i = 0; i < N; i++) if (t[i] && !m[i]) n++; return n; };
+    const join = (m, t) => { for (let i = 0; i < N; i++) if (t[i]) m[i] = 1; };
+    const byId = (a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+    const byCover = (a, b) => (Math.abs((b.cover || 0) - (a.cover || 0)) > 1e-9 ? (b.cover || 0) - (a.cover || 0) : 0) || (a.cloud || 0) - (b.cloud || 0) || byId(a, b);
+    const key = (it) => it.date + '|' + it.platform, groups = new Map();
+    for (const it of items) { if (!groups.has(key(it))) groups.set(key(it), []); groups.get(key(it)).push(it); }
+    const out = [];
+    for (const g of groups.values()) {
+      const day = g.slice().sort(byCover), first = day[0];
+      if ((first.cover || 0) >= FULL) { out.push(first); continue; }
+      const m = mask(first).slice(), parts = [{ it: first, share: count(m) / N, fill: false }];
+      for (const t of day.slice(1)) {
+        if (parts.length >= MAX_TILES) break;
+        const n = adds(m, mask(t)); if (n >= MIN_ADD) { parts.push({ it: t, share: n / N, fill: false }); join(m, mask(t)); }
+      }
+      const own = count(m) / N;
+      if (own < FULL && own >= OWN_MIN) {
+        const t0 = Date.parse(first.datetime), far = (x) => Math.abs(Date.parse(x.datetime) - t0);
+        const near = items.filter((x) => key(x) !== key(first)).sort((a, b) => far(a) - far(b) || a.datetime.localeCompare(b.datetime) || byId(a, b));
+        for (const t of near) {
+          if (count(m) / N >= FULL || parts.length >= MAX_TILES) break;
+          const n = adds(m, mask(t)); if (n >= MIN_ADD) { parts.push({ it: t, share: n / N, fill: true }); join(m, mask(t)); }
+        }
+      }
+      /* an image from its parts, in the order in which the tiles fill a pixel */
+      const code = (it) => epsgOf(it.f), c0 = code(first);
+      const make = (list, cover) => {
+        if (list.length === 1) return first;
+        const dayTiles = list.filter((q) => !q.fill).slice(1).sort((a, b) => (code(a.it) === c0 ? 0 : 1) - (code(b.it) === c0 ? 0 : 1) || byCover(a.it, b.it));
+        const order = [list[0]].concat(dayTiles, list.filter((q) => q.fill)), other = new Map();
+        for (const q of order) if (q.fill) { const kk = key(q.it), e = other.get(kk) || { date: q.it.date, platform: q.it.platform, share: 0 }; e.share += q.share; other.set(kk, e); }
+        const clouds = order.map((q) => q.it.cloud).filter((c) => c != null), wsum = order.reduce((a, q) => a + q.share, 0) || 1;
+        return {
+          id: order.map((q) => q.it.id).join(' + '), f: first.f, date: first.date, datetime: first.datetime, platform: first.platform, thumb: first.thumb, cover,
+          cloud: clouds.length ? order.reduce((a, q) => a + (q.it.cloud || 0) * q.share, 0) / wsum : null, cloudMin: clouds.length ? Math.min.apply(null, clouds) : null, cloudMax: clouds.length ? Math.max.apply(null, clouds) : null,
+          tiles: order.map((q) => q.it), parts: order, own, fills: Array.from(other.values())
+        };
+      };
+      out.push(make(parts, count(m) / N));
+      /* the day alone stays in the list beside the image filled from another date: it may hold every point */
+      if (parts.some((q) => q.fill)) out.push(make(parts.filter((q) => !q.fill), own));
+    }
+    return out;
+  }
+  /* is a place inside an image of the list (any of its tiles)? */
+  const inItem = (it, x, y) => (it.tiles ? it.tiles.some((t) => inGeom(t.f.geometry, x, y)) : inGeom(it.f.geometry, x, y));
+
   /* ---------------- areas ---------------- */
   /* width and height of a longitude/latitude box in km (good enough for limits and messages) */
   function sizeKm(a) {
@@ -173,6 +245,9 @@
   }
   const kmText = (k) => (k >= 10 ? Math.round(k) : k >= 1 ? +k.toFixed(1) : +k.toFixed(2)) + '';
   const sizeText = (a) => { const [w, h] = sizeKm(a); return kmText(w) + ' × ' + kmText(h) + ' km'; };
+  /* an area in square km, in words: a limit that is a number of pixels is an area on the ground, not a side */
+  const km2Text = (v) => (v >= 100 ? Math.round(v).toLocaleString('en') : v >= 10 ? String(+v.toFixed(1)) : String(+v.toFixed(2))) + ' km²';
+  const km2Of = (a) => { const [w, h] = sizeKm(a); return w * h; };
 
   /* ---------------- coordinate system of an item ---------------- */
   function epsgOf(f, asset) {
@@ -369,7 +444,7 @@
     return t ? t[1] : c.replace(/[^a-z0-9]/g, '').slice(0, 8);
   }
 
-  PV.stac = { SOURCES, source, sourceOf, insteadOf, search, more, dedupe, coverage, inGeom, sizeKm, sizeText, kmText, epsgOf, crsFor, nativePixel, bytesOf, rasterBand, sign, blobKey, sensorTag,
+  PV.stac = { SOURCES, source, sourceOf, insteadOf, search, more, dedupe, mosaics, inItem, FULL, coverage, inGeom, sizeKm, sizeText, kmText, km2Text, km2Of, epsgOf, crsFor, nativePixel, bytesOf, rasterBand, sign, blobKey, sensorTag,
     bandValues, completeValues, limited, parseS2Product, s2Baseline,
     searchBody, fail, _tokens: tokens, ES, PC, PC_SAS };
 })();

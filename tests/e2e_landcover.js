@@ -78,6 +78,15 @@ function wcFile(k, changed) {
   if (changed && k === 'S') d[100 * w + 600] = d[100 * w + 600] === 10 ? 20 : 10;     // gc 600, gr 1300: "the provider changed the file"
   return tiff8({ w, h, data: d, x0: T.x0, y0: T.y0, px: PXD, epsg: 4326, nodata: 0 });
 }
+/* A large WorldCover-like tile (0.7.0): 9,600 x 5,000 pixels from 10.0 E, 45.0 N, on the same global grid: blocks of
+   400 x 250 pixels of one class. For a ready map above 40 million pixels, which is counted whole all the same */
+const BIG = { x0: 10.0, y0: 45.0, w: 9600, h: 5000 };
+const bigClass = (c, r) => WC6[(Math.floor(c / 400) + 3 * Math.floor(r / 250)) % 6];
+function bigFile() {
+  const d = new Uint8Array(BIG.w * BIG.h);
+  for (let r = 0; r < BIG.h; r++) for (let c = 0; c < BIG.w; c += 400) d.fill(bigClass(c, r), r * BIG.w + c, r * BIG.w + Math.min(BIG.w, c + 400));
+  return tiff8({ w: BIG.w, h: BIG.h, data: d, x0: BIG.x0, y0: BIG.y0, px: PXD, epsg: 4326, nodata: 0 });
+}
 /* Esri land cover-like: tile 35 (UTM 35N, from x 238380, about 24.0 E) and tile 34 (UTM 34N, up to about 24.01 E) */
 const IO8 = [1, 2, 4, 5, 7, 8, 11, 10];
 const IO_T = { 35: { x0: 238380, y0: 4272000, w: 1000, h: 1200 }, 34: { x0: 757000, y0: 4272000, w: 550, h: 1200 } };
@@ -102,6 +111,9 @@ const wcItem = (k, year) => {
       'raster:bands': [{ nodata: 0, data_type: 'uint8', spatial_resolution: 10 }],
       'classification:classes': Object.keys(WC_DESC).map((c) => ({ value: +c, description: WC_DESC[c], 'color-hint': c === '50' ? 'FA0001' : { 10: '006400', 20: 'FFBB22', 30: 'FFFF4C', 40: 'F096FF', 60: 'B4B4B4', 70: 'F0F0F0', 80: '0064C8', 90: '0096A0', 95: '00CF75', 100: 'FAE6A0' }[c] })) } }, links: [] };
 };
+const bigItem = () => { const it = JSON.parse(JSON.stringify(wcItem('N', 2021))); it.id = 'ESA_WorldCover_10m_2021_v200_MOCKBIG'; it.bbox = [BIG.x0, BIG.y0 - BIG.h * PXD, BIG.x0 + BIG.w * PXD, BIG.y0];
+  it.geometry = { type: 'Polygon', coordinates: [[[it.bbox[0], it.bbox[1]], [it.bbox[2], it.bbox[1]], [it.bbox[2], it.bbox[3]], [it.bbox[0], it.bbox[3]], [it.bbox[0], it.bbox[1]]]] };
+  it.assets.map.href = BLOB + 'esa-worldcover/v200/2021/map/' + it.id + '_Map.tif'; it.assets.map['proj:shape'] = [BIG.h, BIG.w]; it.assets.map['proj:transform'] = [PXD, 0, BIG.x0, 0, -PXD, BIG.y0]; return it; };
 const IO_SUM = { 0: 'No Data', 1: 'Water', 2: 'Trees', 4: 'Flooded vegetation', 5: 'Crops', 7: 'Built area', 8: 'Bare ground', 9: 'Snow/ice', 10: 'Clouds', 11: 'Rangeland' };
 const ioItem = (z, year) => {
   const T = IO_T[z];
@@ -118,6 +130,7 @@ function fileFor(url) {
   let key = null, make = null;
   const w = /esa-worldcover\/v200\/2021\/map\/ESA_WorldCover_10m_2021_v200_MOCK([NS])_Map\.tif$/.exec(u);
   if (w) { key = 'wc' + w[1] + (mock.changed ? 'x' : ''); make = () => wcFile(w[1], mock.changed); }
+  if (/ESA_WorldCover_10m_2021_v200_MOCKBIG_Map\.tif$/.test(u)) { key = 'wcBIG'; make = bigFile; }
   const i = /io-lulc\/io-annual-lulc-v02\/(3[45])S_20230101-20240101\.tif$/.exec(u);
   if (i) { key = 'io' + i[1]; make = () => ioFile(+i[1]); }
   if (!key) return null;
@@ -137,7 +150,7 @@ async function handle(req) {
     const body = JSON.parse(req.postData() || '{}'), coll = (body.collections || [])[0];
     mock.lastSearch = body;
     if (mock.search === 'empty') return json({ type: 'FeatureCollection', features: [], links: [] });
-    const feats = coll === 'esa-worldcover' ? [wcItem('N', 2021), wcItem('S', 2021), wcItem('N', 2020), wcItem('S', 2020)] : coll === 'io-lulc-annual-v02' ? [ioItem(35, 2022), ioItem(34, 2023), ioItem(35, 2023)] : [];
+    const feats = coll === 'esa-worldcover' && mock.search === 'big' ? [bigItem()] : coll === 'esa-worldcover' ? [wcItem('N', 2021), wcItem('S', 2021), wcItem('N', 2020), wcItem('S', 2020)] : coll === 'io-lulc-annual-v02' ? [ioItem(35, 2022), ioItem(34, 2023), ioItem(35, 2023)] : [];
     return json({ type: 'FeatureCollection', features: feats, links: [] });
   }
   if (url.startsWith('https://planetarycomputer.microsoft.com/api/sas/v1/token/')) { mock.tokens++; return json({ token: 'st=mock&se=later&sig=t' + mock.tokens, 'msft:expiry': new Date(Date.now() + 45 * 60000).toISOString() }); }
@@ -268,14 +281,14 @@ function expectIo(tg) {
     const mb = await (await p.$('#lcMap .pvmap-map')).boundingBox();
     await p.mouse.move(mb.x + mb.width / 2 - 110, mb.y + mb.height / 2 - 75); await p.mouse.down(); await p.mouse.move(mb.x + mb.width / 2, mb.y + mb.height / 2, { steps: 5 }); await p.mouse.move(mb.x + mb.width / 2 + 110, mb.y + mb.height / 2 + 75, { steps: 5 }); await p.mouse.up(); await sleep(250);
     const drawn = await E(p, '({box: PV.lcState.box, txt: document.getElementById("lcAreaTxt").textContent, again: (document.getElementById("lcDraw") || {}).textContent, drag: PV.lcState.mv.map.dragging.enabled()})');
-    check(!!drawn.box && drawn.box[1] < 38.975 && drawn.box[3] > 39 && drawn.box[0] < 26.3417 && /^Your area: [\d.]+ × [\d.]+ km\. Up to about 52 × 52 km here\.$/.test(drawn.txt) && drawn.again === 'Draw again' && drawn.drag, 'a box drawn with the mouse across 39° N: "' + drawn.txt + '"');
+    check(!!drawn.box && drawn.box[1] < 38.975 && drawn.box[3] > 39 && drawn.box[0] < 26.3417 && /^Your area: [\d.]+ × [\d.]+ km, [\d.]+ km²\. This map fits up to about 4,2\d0 km² here\.$/.test(drawn.txt) && drawn.again === 'Draw again' && drawn.drag, 'a box drawn with the mouse across 39° N: "' + drawn.txt + '"');
     check(mock.log.length === 0, 'nothing is asked of the catalogue before Get the map (' + mock.log.length + ' requests)');
     await shot(p, 'mock_panel');
     /* limits and errors */
     await p.click('input[name=lcArea][value=view]'); await sleep(150);
     await E(p, 'PV.lcState.mv.map.setView([39.0, 26.37], 8, {animate:false})'); await sleep(200);
     await p.click('#lcGet'); await sleep(200);
-    check(/^Your area is \d+ × \d+ km\. The page can hold about 5\d × 5\d km of this map here\. Zoom in, or draw a smaller area\.$/.test(await msg(p)), 'This map view too large: "' + (await msg(p)) + '"');
+    check(/^Your area is \d+ × \d+ km, [\d,]+ km²\. The page can hold about 4,2\d0 km² of this map here\. Zoom in, or draw a smaller area\.$/.test(await msg(p)), 'This map view too large, told as an area (0.7.0): "' + (await msg(p)) + '"');
     await setBox(p, [26.36, 39.0, 26.362, 39.001]); await p.click('#lcGet'); await sleep(200);
     check((await msg(p)) === 'Your area is 0.17 × 0.11 km. Draw an area of at least 1 × 1 km: a sample needs room.', 'area too small: "' + (await msg(p)) + '"');
     check(mock.log.length === 0, 'the limits are checked before anything is asked (' + mock.log.length + ' requests)');
@@ -305,10 +318,19 @@ function expectIo(tg) {
       check(vw > 1 && vw < 30, 'This map view on the copy of the world east of 180° (Lesvos at longitude 386): "' + vt + '"');
       await E(q, () => { const U = PV.lcState; U.areaMode = 'file'; U.file = { name: 'big.geojson' }; U.fileBox = [25.5, 38.5, 26.6, 39.3]; PV.lcpanel._paint(); });
       await q.click('#lcGet'); await sleep(200);
-      check(/^Your area is \d+ × \d+ km\. The page can hold about 5\d × 5\d km of this map here\. Use a smaller area file, or draw an area\.$/.test(await msg(q)), 'an area file that is too large: "' + (await msg(q)) + '"');
-      const dLon = 52.4 / (111.32 * Math.cos(39 * Math.PI / 180)), dLat = 52.4 / 110.57;
+      check(/^Your area is \d+ × \d+ km, [\d,]+ km²\. The page can hold about 4,2\d0 km² of this map here\. Use a smaller area file, or draw an area\.$/.test(await msg(q)), 'an area file that is too large: "' + (await msg(q)) + '"');
+      /* just over the limit (64 million pixels since 0.7.0): the two areas are whole square km and never read the same */
+      const dLon = 65.6 / (111.32 * Math.cos(39.1 * Math.PI / 180)), dLat = 65.6 / 110.57;
       await setBox(q, [26.0, 38.8, 26.0 + dLon, 38.8 + dLat]); await q.click('#lcGet'); await sleep(200);
-      check(/^Your area is \d+\.\d × \d+\.\d km\. The page can hold about \d+\.\d × \d+\.\d km of this map here\. Draw a smaller area\.$/.test(await msg(q)), 'an area just over the limit, told with one decimal: "' + (await msg(q)) + '"');
+      const over = /^Your area is 66 × 66 km, ([\d,]+) km²\. The page can hold about ([\d,]+) km² of this map here\. Draw a smaller area\.$/.exec(await msg(q));
+      check(!!over && +over[1].replace(/,/g, '') > +over[2].replace(/,/g, '') && +over[1].replace(/,/g, '') < 1.03 * +over[2].replace(/,/g, ''), 'an area just over the limit: "' + (await msg(q)) + '"');
+      /* a rectangle that is not a square: 100 x 40 km fits where 66 x 66 km does not, and the panel says the limit as an area */
+      await setBox(q, [25.6, 38.9, 25.6 + 100 / (111.32 * Math.cos(39.08 * Math.PI / 180)), 38.9 + 40 / 110.57]);
+      const long = await E(q, '({ txt: document.getElementById("lcAreaTxt").textContent, bad: PV.landcover.areaProblem(PV.landcover.source("wc2021"), PV.lcState.box, "draw") })');
+      check(/^Your area: 100 × 40 km, [34],\d{3} km²\. This map fits up to about 4,2\d0 km² here\.$/.test(long.txt) && long.bad === null, 'a long rectangle of the same area as the limit allows passes, and the text is true for it: "' + long.txt + '"');
+      /* the whole of Lesvos as it was drawn in the test of 23 December (67 x 46 km, 46 million pixels): it fits now */
+      const lesvos = await E(q, '(() => { const b = [25.83, 38.96, 26.62, 39.39], s = PV.landcover.source("wc2021"); return { bad: PV.landcover.areaProblem(s, b, "draw"), px: Math.round((b[2] - b[0]) * 12000) * Math.round((b[3] - b[1]) * 12000), txt: PV.landcover.areaText(s, b), esri: PV.landcover.areaText(PV.landcover.source("io2023"), b) }; })()');
+      check(lesvos.bad === null && lesvos.px > 46e6 && lesvos.px < 64e6 && /^Your area: 68 × 48 km, 3,2\d\d km²\. This map fits up to about 4,2\d0 km² here\.$/.test(lesvos.txt) && /fits up to about 6,400 km² here\.$/.test(lesvos.esri), 'the whole of Lesvos (' + (lesvos.px / 1e6).toFixed(1) + ' million pixels of ESA WorldCover) fits: "' + lesvos.txt + '"');
       check(mock.log.length === n0, 'none of these asked anything (' + (mock.log.length - n0) + ' requests)');
       mock.failOnce = 1;
       await setBox(q, [drawn.box[0] + 360, drawn.box[1], drawn.box[2] + 360, drawn.box[3]]); await getMap(q);
@@ -502,6 +524,12 @@ function expectIo(tg) {
       'report: the pixel checksum in the row of the classified map, and the credit of the source (not the generic WorldCover line)');
     const stem6 = await E(C1, 'PV.cmpState.model.meta.stem');
     check(stem6.startsWith(M1.stem + '_') && /^[A-Za-z0-9._-]+$/.test(stem6) && /^esa-worldcover-2021_\d+\.\d{2}N_\d+\.\d{2}E_\d{4}-\d{2}-\d{2}$/.test(stem6), 'report file names use the stem of sample.html, with no spaces or commas (D-03): ' + stem6 + '_ACCURACY_REPORT.html');
+    /* (0.7.0) a ready map is counted on every pixel whatever its size: the page and the report do not say that it is
+       counted on an overview above 40 million pixels */
+    check(/Largest raster counted at full resolution<\/td><td class="num">40 million pixels; above that an overview is counted\. A ready land cover map, as the one of this report, is counted on every pixel whatever its size<\/td>/.test(rep), 'report, rules used: the rule of 40 million pixels is said with what holds for a ready map');
+    await step(C1, 4); await C1.click('#acomp'); await sleep(300);
+    const how6 = await E(C1, '(document.getElementById("areasBtn") || { parentElement: { innerText: "" } }).parentElement.innerText.replace(/\\s+/g, " ").trim()');
+    check(/Counts the pixels of each class\. A ready land cover map is counted on every pixel, whatever its size\.$/.test(how6) && !/overview/.test(how6), 'compare.html, "Measure on the map" with a ready map: "' + how6 + '"');
     await C1.close();
     mock.changed = true;
     const C2 = await openPage('compare.html', true);
@@ -544,6 +572,73 @@ function expectIo(tg) {
     const ip = await E(I1, '({ n: PV.state.built && PV.state.built.pts.length, crs: PV.state.pointsCrs && PV.state.pointsCrs.code, ok: PV.state.crsConfirmed })');
     check(ip.ok && ip.crs === '4326' && ip.n === full.length, 'index.html step 3: the interpreters file opens in EPSG:4326 without a question (' + ip.n + ' points)');
     await I1.close();
+
+    /* 8. (0.7.0) a ready map above 40 million pixels: up to 64 million are read, and every pixel is counted. The whole of
+       Lesvos needs 46 million pixels of ESA WorldCover, which the page refused before */
+    {
+      const q = await openPage('sample.html', true);
+      await openPanel(q);
+      mock.search = 'big'; mock.log = [];
+      const box = [10.0 + 60 * PXD, 45.0 - 4900 * PXD, 10.0 + 9540 * PXD, 45.0 - 40 * PXD];      // 9,480 x 4,860 pixels of the tile
+      await setBox(q, box);
+      const t8 = Date.now(); await getMap(q, 600000);
+      const B = await E(q, async () => {
+        const S = PV.smpState, M = S.map; if (!M) return { msg: (document.getElementById('lcMsg') || {}).textContent };
+        const t0 = Date.now(); while (S.areaState !== 'done' && S.areaState !== 'toolarge' && S.areaState !== 'error' && Date.now() - t0 < 120000) await new Promise((r) => setTimeout(r, 200));
+        const R = M.R, g = S.grid;
+        return { W: R.W, H: R.H, sha: M.contentSha, exact: R.exactMax, ovr: R.ovr.map((o) => o.img.getWidth() + 'x' + o.img.getHeight()), state: S.areaState, level: g && g.level, gw: g && g.w, gh: g && g.h, origin: R.origin,
+          pixels: S.areas ? S.areas.pixels : null, approx: S.areas ? S.areas.approximate : null, note: !!document.getElementById('ovrNote'), bytes: R.bytes };
+      });
+      const exp8 = (() => {
+        if (!B.W) return null;
+        const c0 = Math.round((B.origin[0] - BIG.x0) / PXD), r0 = Math.round((BIG.y0 - B.origin[1]) / PXD), d = new Uint8Array(B.W * B.H), n = {};
+        for (let r = 0; r < B.H; r++) for (let c = 0; c < B.W; c++) { const v = bigClass(c0 + c, r0 + r); d[r * B.W + c] = v; n[v] = (n[v] || 0) + 1; }
+        return { sha: contentSha(d), n };
+      })();
+      check(!!B.W && B.W * B.H > 40e6 && B.W * B.H <= 64e6, 'a ready map of ' + (B.W ? (B.W * B.H / 1e6).toFixed(1) + ' million pixels (' + B.W + ' × ' + B.H + ') is read in ' + ((Date.now() - t8) / 1000).toFixed(0) + ' s' : 'no map: ' + B.msg));
+      if (B.W) {
+        check(B.sha === exp8.sha, 'every pixel of it is the one of the formula (pixel checksum ' + String(B.sha).slice(0, 12) + ')');
+        check(B.state === 'done' && B.level === 'full resolution' && B.gw === B.W && B.gh === B.H && B.approx === false && !B.note, 'the classes are counted on every pixel, not on an overview, and nothing asks for overviews: ' + B.state + ', ' + B.level);
+        check(!!B.pixels && Object.keys(exp8.n).every((k) => B.pixels[k] === exp8.n[k]) && Object.keys(B.pixels).length === 6, 'the pixel count of each of the 6 classes is exact: ' + JSON.stringify(B.pixels));
+        check(B.exact === B.W * B.H && B.ovr.length >= 2 && +B.ovr[B.ovr.length - 1].split('x')[0] <= 1024, 'smaller levels are kept for the pictures only (' + B.ovr.join(', ') + '); a map under 40 million pixels has none, as before');
+      }
+      await q.close();
+      mock.search = 'normal';
+    }
+
+    /* 9. (0.7.0) a reload of the page keeps the panel: open again, with the map chosen, the area drawn and the view */
+    {
+      const q = await openPage('sample.html', true);
+      await openPanel(q); mock.log = [];
+      await setBox(q, drawn.box, 'io2022'); await E(q, 'PV.lcState.mv.map.setView([38.99, 26.345], 12, {animate:false})'); await sleep(250);
+      const st = () => E(q, () => { const U = PV.lcState, pn = document.getElementById('lcPanel'); return { panel: !!pn && pn.offsetParent !== null, src: (document.getElementById('lcSrc') || {}).value, box: U.box, mode: U.areaMode, txt: (document.getElementById('lcAreaTxt') || {}).textContent, rect: !!(U.layers && U.layers.box), c: U.mv ? U.mv.map.getCenter() : null, z: U.mv ? U.mv.map.getZoom() : null }; });
+      const b0 = await st();
+      await q.reload(); await W(q, 'document.readyState === "complete"'); await sleep(700);
+      const b1 = await st();
+      check(b1.panel && b1.src === 'io2022' && JSON.stringify(b1.box) === JSON.stringify(b0.box) && b1.mode === 'draw' && b1.rect && b1.txt === b0.txt && /^Your area: /.test(b1.txt), 'after a reload the panel "Ready land cover map" is open again with its map and the area that was drawn: "' + b1.txt + '"');
+      check(!!b1.c && Math.abs(b1.c.lat - b0.c.lat) < 1e-3 && Math.abs(b1.c.lng - b0.c.lng) < 1e-3 && b1.z === b0.z && mock.log.length === 0, 'its map shows the same place, and the reload asked nothing of the catalogue');
+      await shot(q, 'mock_after_reload');
+      await q.click('#lcClose'); await sleep(200);
+      await q.reload(); await W(q, 'document.readyState === "complete"'); await sleep(500);
+      const closed = await E(q, '!document.getElementById("lcPanel")');
+      await openPanel(q);
+      const b2 = await st();
+      check(closed && b2.src === 'io2022' && JSON.stringify(b2.box) === JSON.stringify(b0.box), 'a panel that was closed stays closed after a reload, and opens with the choices as they were');
+      /* a new visit of the page in the same tab (a link, not a reload) is a new piece of work: the box of the last map is not there */
+      await q.goto('file:///' + ROOT + '/index.html'); await sleep(300);
+      await q.goto('file:///' + ROOT + '/sample.html'); await sleep(500);
+      const nv = await E(q, '({ nav: performance.getEntriesByType("navigation")[0].type, stored: !!sessionStorage.getItem("pv1:panel:lc"), panel: !!document.getElementById("lcPanel"), box: PV.lcState.box, src: PV.lcState.src, mode: PV.lcState.areaMode })');
+      check(nv.nav === 'navigate' && nv.stored && !nv.panel && nv.box === null && nv.src === 'wc2021' && nv.mode === 'draw', 'a new visit of the page in the same tab starts with the panel closed and nothing chosen: ' + JSON.stringify(nv));
+      await q.close();
+      const fresh = await openPage('sample.html', true);
+      check(await E(fresh, '!document.getElementById("lcPanel") && PV.lcState.box === null && PV.lcState.src === "wc2021"'), 'another tab starts with the panel closed and empty');
+      /* before an area is drawn the panel says what fits, at the latitude its map shows */
+      await openPanel(fresh);
+      await E(fresh, 'PV.lcState.mv.map.setView([39.2, 26.2], 9, {animate:false})'); await sleep(250);
+      const hint = await E(fresh, 'document.getElementById("lcAreaTxt").textContent');
+      check(/^Press Draw area, then drag on the map\. Zoom to your place first\. This map fits up to about 4,2\d0 km² at this latitude\.$/.test(hint), 'the limit is said before an area is drawn: "' + hint + '"');
+      await fresh.close();
+    }
   }
 
   /* ======================= LIVE ======================= */

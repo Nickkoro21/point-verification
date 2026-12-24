@@ -193,6 +193,7 @@ async function handle(req) {
   async function coordinator(url, mocked, pts) {
     const p = await openPage(url, mocked);
     if (mocked) await p.reload();                          // the basemap choice "none" is read at start
+    await p.evaluate(() => { PV.vraster._budget = 160e6; });   // the memory for an image as on a computer that does not report 8 GB (0.7.0), so the sizes read the same everywhere
     await p.click('#pathCoord');
     if (pts) { await step(p, 2); await (await p.$('#pfile')).uploadFile(pts); await W(p, 'PV.state.built && PV.state.crsConfirmed'); await step(p, 0); }
     return p;
@@ -237,7 +238,7 @@ async function handle(req) {
     const mb = await (await p.$('#stacMap .pvmap-map')).boundingBox();
     await p.mouse.move(mb.x + 200, mb.y + 80); await p.mouse.down(); await p.mouse.move(mb.x + 300, mb.y + 140, { steps: 5 }); await p.mouse.move(mb.x + 420, mb.y + 220, { steps: 5 }); await p.mouse.up(); await sleep(250);
     const drawn = await E(p, '({box: PV.stacState.box, txt: document.getElementById("stacAreaTxt").textContent, again: (document.getElementById("stacDraw")||{}).textContent, drag: PV.stacState.mv.map.dragging.enabled()})');
-    check(!!drawn.box && /Your area: [\d.]+ × [\d.]+ km\. Up to about 28 × 28 km with Sentinel-2\./.test(drawn.txt), 'a box drawn with the mouse: "' + drawn.txt + '"');
+    check(!!drawn.box && /^Your area: [\d.]+ × [\d.]+ km, [\d.]+ km²\. Sentinel-2 with 10 bands at 10 m fits up to about 800 km²\.$/.test(drawn.txt), 'a box drawn with the mouse, its size and what fits as areas (0.7.0): "' + drawn.txt + '"');
     check(drawn.again === 'Draw again' && drawn.drag, 'after drawing the map pans again and the button says Draw again');
     check(mock.log.filter((l) => !/OPTIONS/.test(l)).length === 0, 'no request to a catalogue before Find images (' + mock.log.length + ')');
     /* dates the wrong way round */
@@ -249,7 +250,7 @@ async function handle(req) {
     await p.click('input[name=stacArea][value=view]'); await sleep(150);
     await E(p, 'PV.stacState.mv.map.setView([39.1, 26.5], 8, {animate:false})'); await sleep(200);
     await p.click('#stacFind'); await sleep(200);
-    check(/^Your area is [\d.]+ × [\d.]+ km\. With 10 bands at 10 m the page can hold about 28 × 28 km\. Draw a smaller area or choose fewer bands\.$/.test(await msg(p)), 'area too large: "' + (await msg(p)) + '"');
+    check(/^Your area is [\d.]+ × [\d.]+ km, [\d,]+ km²\. With 3 bands at 20 m, the least this panel offers, the page can hold about 10,660 km²\. Draw a smaller area\.$/.test(await msg(p)), 'an area that nothing fits (0.7.0: an area that fits with fewer bands or larger pixels is searched): "' + (await msg(p)) + '"');
     /* Esc closes the panel */
     await p.focus('#stacSrc'); await p.keyboard.press('Escape'); await sleep(200);
     check(await E(p, '!document.getElementById("stacPanel")'), 'Esc closes the panel');
@@ -280,20 +281,21 @@ async function handle(req) {
     /* 4. the normal search: clouds checked again, one scene per day, part cover behind a link */
     mock.search = 'normal'; mock.log = []; await find(p);
     const st2 = await E(p, '({stage: PV.stacState.stage, head: (document.querySelector(".stac-lh b")||{}).textContent, cards: [...document.querySelectorAll(".scard")].map((c) => c.title + " | " + c.innerText.replace(/\\s+/g, " ")), part: (document.getElementById("stacPart")||{}).textContent, sum: document.querySelector(".stac-sum span").textContent})');
-    check(st2.stage === 2 && st2.head === '1 image. Pick it.' && st2.cards.length === 1 && /S2A_T35SMD_20251010/.test(st2.cards[0]) && /10 Oct 2025 clouds 5 % · covers all of your area Sentinel-2A/.test(st2.cards[0]), 'one card (the cloudy scene is dropped in the browser, the same day on another tile is dropped): ' + JSON.stringify(st2.cards));
+    check(st2.stage === 2 && st2.head === '2 images. Pick one.' && st2.cards.length === 2 && /^S2A_T35SMD_20251010T090719_L2A \|/.test(st2.cards[0]) && /10 Oct 2025 clouds 5 % · covers all of your area Sentinel-2A$/.test(st2.cards[0]), 'the scene that covers the area comes first (the cloudy scene is dropped in the browser, the same day on another tile adds nothing): ' + JSON.stringify(st2.cards[0]));
+    check(/^S2B_T35SMD_20251005T090719_L2A \+ S2A_T35SMD_20251010T090719_L2A \| 5 Oct 2025 clouds 1 to 5 % · covers all of your area Sentinel-2B 1 tile of this day, \d+ % of your area from 10 Oct 2025$/.test(st2.cards[1] || ''), '0.7.0: the day that covers part of the area is offered with the rest from the nearest date, after it: ' + JSON.stringify(st2.cards[1]));
     check(st2.part === 'Show 1 image that covers part of your area', 'partial scenes behind a link: "' + st2.part + '"');
     check(/^Sentinel-2 · 1 Jul to 15 Oct 2025 · clouds ≤ 20 % · 1[0-2](\.\d)? × 1[0-2](\.\d)? km$/.test(st2.sum), 'the search folds into one line with Change: "' + st2.sum + '"');
     const body = await E(p, 'JSON.stringify(PV.stacState.res.body)');
     check(/"query":\{"eo:cloud_cover":\{"lte":20\}\}/.test(body) && /"datetime":"2025-07-01T00:00:00Z\/2025-10-15T23:59:59Z"/.test(body) && !/filter/.test(body), 'the search uses the Query extension (not CQL2) and the dates: ' + body.slice(0, 160));
     await p.click('#stacPart'); await sleep(150);
-    check((await E(p, 'document.querySelectorAll(".scard").length')) === 2, 'Show ... part of your area adds the partial scene');
+    check((await E(p, 'document.querySelectorAll(".scard").length')) === 3, 'Show ... part of your area adds the partial scene, alone');
     /* 0.4.6 (#41): "Fewest clouds" keeps the scene that covers all of the area above the partial one (1 % clouds), and the
        partial card says how many of the points it holds */
     await p.select('#stacSort', 'cloud'); await sleep(150);
     const srt = await E(p, () => [...document.querySelectorAll('.scard')].map((c) => c.title + ' | ' + c.innerText.replace(/\s+/g, ' ')));
     const ptsN = await E(p, 'PV.state.built.pts.length');
-    check(srt.length === 2 && /^S2A_T35SMD_20251010/.test(srt[0]) && /^S2B_T35SMD_20251005/.test(srt[1]) && /clouds 1 % · covers \d+ % of your area, (\d+ of|all) \d+ points/.test(srt[1]) && !/points/.test(srt[0]),
-      'Fewest clouds: the scene that covers all of the area first, the partial one (fewer clouds) after it with its points: ' + JSON.stringify(srt.map((x) => x.split(' | ')[1])) + ' (' + ptsN + ' points open)');
+    check(srt.length === 3 && /^S2A_T35SMD_20251010T090719_L2A \|/.test(srt[0]) && /^S2B_T35SMD_20251005T090719_L2A \|/.test(srt[2]) && /clouds 1 % · covers \d+ % of your area, (\d+ of|all) \d+ points/.test(srt[2]) && !/points/.test(srt[0]),
+      'Fewest clouds: the scene that covers all of the area first, the partial one (fewer clouds) last with its points: ' + JSON.stringify(srt.map((x) => x.split(' | ')[1])) + ' (' + ptsN + ' points open)');
     await p.select('#stacSort', 'new'); await sleep(150);
     await shot(p, 'mock_stage2');
     await p.click('.scard[title^="S2A_T35SMD"]'); await sleep(200);
