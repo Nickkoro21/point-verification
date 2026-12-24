@@ -32,7 +32,7 @@ const C = T.counter(), check = C.check, DIR = T.dir('assistant_actions');
   let p = await open('sample.html'); await T.connect(p);
   let r = await turn(p, m, [use('press', { id: 'map.ready' }), set({ 'map.ready.source': 'ESA WorldCover 2020' }), use('press', { id: 'map.ready.draw' }), use('press', { id: 'map.ready.close' })]);
   check(r.res[0].j.page.controls.some((c) => c.id === 'map.ready.get') && r.res[1].j.results[0].to === 'ESA WorldCover 2020, 10 m' && !r.cards.length, 'a button is pressed without a card and the page comes back; a list takes the start of a choice');
-  check(/for the user alone/.test(r.res[2].text) && !(await E(p, '!!document.querySelector(".leaflet-draw-guide")')) && r.res[3].j.page.controls.every((c) => c.id !== 'map.ready.get'), 'a control that is for the user alone is not pressed, it is marked');
+  check(/for the user alone/.test(r.res[2].text) && !(await E(p, '!!document.querySelector(".leaflet-draw-guide")')) && r.res[3].j.page.controls_gone.includes('map.ready.get'), 'a control that is for the user alone is not pressed, it is marked');
   await file(p, '#mfile', 'worldcover_2021_v200_lesvos_demo.tif'); await W(p, 'PV.smpState.areaState === "done"');
   r = await turn(p, m, [use('go_to', { place: 'sample/4' })]);
   const d0 = await D(p), n0 = await p.$eval('#ntot', (e) => e.value);

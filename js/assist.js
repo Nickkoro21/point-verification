@@ -14,7 +14,7 @@
    PV.assist.state(kind)    the result of read_page "now"; null when the place belongs to the other conversation
    PV.assist.checkRows(kind)  every line of the Checks column that this conversation may see
    PV.assist.says()         what the page says outside the Checks column: errors, warnings, notes and status lines (project conversation)
-   PV.assist.changes(old, now)  of two states of one place, only what is different in the new one
+   PV.assist.changes(old, now)  of two states of one page, only what is different in the new one
    PV.assist.words(element)     the words on a control, with a comma between parts that the page shows apart
    PV.assist.explain(topic, kind)   the text of a step, a screen or an info button
    PV.assist.goTo(place, kind)      { error } | { text } | { leave: url } | { ask, go }: moves in the page, or says what to ask
@@ -67,7 +67,7 @@
   }
   /* every text inside a value cleaned and cut; descriptions may be longer. Empty fields go */
   function tidy(v, key) {
-    if (typeof v === 'string') return clean(v, /^(description|detail|command|note)$/.test(key) ? MAX_LONG : MAX_TEXT);
+    if (typeof v === 'string') return clean(v, /^(description|detail|command|note|text)$/.test(key) ? MAX_LONG : MAX_TEXT);
     if (Array.isArray(v)) return v.map((x) => tidy(x, key));
     if (v && typeof v === 'object') { const o = {}; for (const k of Object.keys(v)) if (v[k] !== undefined) o[clean(k, 60)] = tidy(v[k], k); return o; }
     return typeof v === 'number' && !Number.isFinite(v) ? null : v;
@@ -206,17 +206,21 @@
     const W = PV.workfolder; if (!W || !W.state) return undefined;
     const st = W.state(); return st === 'on' ? 'chosen' : st === 'locked' ? 'chosen, not connected in this visit' : W.can && W.can() && !flags.folderAsked ? 'none yet: propose it once (propose_work_folder)' : undefined;
   }
-  /* two states of the same place as objects: only what is new or different. Of the controls those that changed, and the ids of
-     those that went away; of the data the parts that changed */
+  /* two states of the same page as objects: only what is new or different, because the assistant has the first one in its
+     conversation already and every repeat is paid again. The data is the same on every step of a page: of it the parts that
+     changed. On the same step also of the controls those that changed, and the ids of those that went away; another step has its
+     own. A state of another page is given whole */
   function changes(a, b) {
-    const J = JSON.stringify, o = { place: b.place, only_what_changed: true };
+    if (!a || a.page !== b.page || !a.data || !b.data) return b;
+    const J = JSON.stringify, o = { place: b.place, only_what_changed: true }, step = a.place === b.place;
     for (const k of Object.keys(b)) {
-      if (k === 'place' || J(a[k]) === J(b[k])) continue;
-      if (k === 'controls') { const was = new Map((a.controls || []).map((c) => [c.id, J(c)])), l = b.controls.filter((c) => was.get(c.id) !== J(c)); if (l.length) o.controls = l; }
+      if (k === 'place' || J(a[k]) === J(b[k]) || (k === 'steps' && !step)) continue;
+      if (k === 'controls' && step) { const was = new Map((a.controls || []).map((c) => [c.id, J(c)])), l = b.controls.filter((c) => was.get(c.id) !== J(c)); if (l.length) o.controls = l; }
       else if (k === 'data' && a.data) { o.data = {}; for (const q of Object.keys(b.data)) if (J(a.data[q]) !== J(b.data[q])) o.data[q] = b.data[q]; }
       else o[k] = b[k];
     }
-    const gone = (a.controls || []).filter((c) => !(b.controls || []).some((x) => x.id === c.id)).map((c) => c.id); if (gone.length) o.controls_gone = gone;
+    if (o.data && !Object.keys(o.data).length) delete o.data;
+    const gone = !step ? [] : (a.controls || []).filter((c) => !(b.controls || []).some((x) => x.id === c.id)).map((c) => c.id); if (gone.length) o.controls_gone = gone;
     const less = Object.keys(a).concat(Object.keys(a.data || {}).map((q) => 'data.' + q)).filter((q) => (q.startsWith('data.') ? !((b.data || {}).hasOwnProperty(q.slice(5))) : !(q in b))); if (less.length) o.no_longer_there = less;
     return o;
   }

@@ -20,13 +20,16 @@ const near = (a, b) => Math.abs(a - b) < 1e-9;
   const u1 = { in: 1200, out: 150, cr: 3000, cw: 800 };
   m.plan.push(Object.assign({ blocks: [text('Hello.')] }, u1)); await T.ask(p, 'Hello');
   const b = m.bodies[0];
-  check(b.model === 'claude-sonnet-5-6' && b.stream === true && b.max_tokens === 4000 && b.output_config.effort === 'low' && b.cache_control.type === 'ephemeral' && b.tool_choice.type === 'auto' && !['temperature', 'top_p', 'top_k', 'thinking', 'fallbacks'].some((k) => k in b), 'the request: Sonnet 5.6, low effort, streamed, at most 4000 tokens, cached, without fields the models refuse');
-  check(b.tools.map((t) => t.name).join() === 'read_page,explain,go_to,set_fields,press,find_files,open_file,set_class_list,read_image' && b.tools.every((t) => t.strict === true && t.eager_input_streaming === true && t.input_schema.additionalProperties === false && t.input_schema.required.join() === Object.keys(t.input_schema.properties).join()), 'nine tools with strict schemas: ' + b.tools.map((t) => t.name).join(', '));
+  check(b.model === 'claude-sonnet-5-6' && b.stream === true && b.max_tokens === 4000 && b.output_config.effort === 'low' && b.cache_control.type === 'ephemeral' && b.cache_control.ttl === '1h' && b.system.length === 1 && b.system[0].cache_control.ttl === '1h' && b.tool_choice.type === 'auto' && !['temperature', 'top_p', 'top_k', 'thinking', 'fallbacks'].some((k) => k in b), 'the request: Sonnet 5.6, low effort, streamed, at most 4000 tokens, kept by the API for an hour (with a mark after the fixed text), without fields the models refuse');
+  check(b.tools.map((t) => t.name).join() === 'read_page,explain,go_to,set_fields,press,find_files,open_file,set_class_list,wait_for_user,show_on_map,propose_work_folder,read_image' && b.tools.every((t) => t.strict === true && t.eager_input_streaming === true && t.input_schema.additionalProperties === false && t.input_schema.required.join() === Object.keys(t.input_schema.properties).join()), 'twelve tools with strict schemas: ' + b.tools.map((t) => t.name).join(', '));
   check(near(await spent(), usd(PRICES['claude-sonnet-5-6'], u1)), 'cost of the answer: ' + (await spent()).toFixed(7) + ' US dollars, as the price list says');
   check(/^\$0\.006 of \$1\.00 · Sonnet 5\.6$/.test(await E(p, 'document.getElementById("acCost").innerText')), 'the line under the question box: "' + (await E(p, 'document.getElementById("acCost").innerText')) + '"');
   const calc = await E(p, () => ['claude-haiku-5-5', 'claude-sonnet-5-6', 'claude-opus-5-6'].map((id) => [PV.ai.worstCost(id, 100000, 1000), PV.ai.worstCost(id, 100001, 1000), PV.ai.usageOf({ input_tokens: 60000, cache_read_input_tokens: 40001, output_tokens: 100 }, id).usd]));
   const WR = (r) => Math.max(r[0], r[3]), worst = (r, n) => (n * WR(r) + 1000 * r[1]) / 1e6, bill = (r) => (60000 * r[0] + 40001 * r[2] + 100 * r[1]) / 1e6;
   check(Object.values(PRICES).every((r, i) => near(calc[i][0], worst(r, 100000)) && near(calc[i][1], worst(i ? r : LONG, 100001)) && Math.abs(calc[i][2] - bill(i ? r : LONG)) < 1e-6), 'above 100 000 tokens Haiku 5.5 costs five times as much, in the bill and in the estimate; the other two do not change');
+
+  const u2 = { in: 10, out: 100, cr: 4000, cw: 2000, cw1: 2000 }, s1 = await spent(); m.plan.push(Object.assign({ blocks: [text('Hour.')] }, u2)); await T.ask(p, 'Kept for an hour');
+  check(near(await spent() - s1, (10 * 2 + 100 * 10 + 4000 * 0.1 + 2000 * 4) / 1e6) && near(await E(p, 'PV.ai.worstCost("claude-sonnet-5-6", 1000, 10, true)'), (1000 * 4 + 10 * 10) / 1e6), 'what is kept for an hour costs twice the price of input, in the bill and in the estimate: ' + (await spent() - s1).toFixed(6));
 
   /* ---------- 2. models and settings ---------- */
   await p.click('#acChange'); await sleep(100);
@@ -87,6 +90,14 @@ const near = (a, b) => Math.abs(a - b) < 1e-9;
   n = m.bodies.length; m.always = () => ({ blocks: [use('read_page', { part: 'now' })] }); await T.ask(p, 'Turn in circles'); m.always = null;
   check(m.bodies.length === n + 12 && /Stopped after 12 steps/.test(await logText()), 'a question ends after 12 steps');
   n = m.bodies.length; await T.ask(p, 'my key is sk-ant-abcdefgh12345678'); check(m.bodies.length === n && /looks like an API key/.test(await E(p, 'document.getElementById("acHint").innerText')), 'a question with a key in it is not sent');
+
+  /* ---------- 6b. a long pause, another model: what the API does not keep any more is not paid again in full ---------- */
+  { const z = await m.attach(await browser.newPage()); await z.goto(T.url('sample.html')); await T.connect(z); const chat = (js) => E(z, 'PV.aiChat._test.chats.project.' + js), folds = () => /earlier_messages/.test(JSON.stringify(last().messages));
+    m.plan.push({ blocks: [text('One.')], in: 12000 }, { blocks: [text('Two.')], in: 12000 }); await T.ask(z, 'First'); const at = await chat('at'); check(Date.now() - at < 20000 && at > 0, 'the time of the last request is known'); await T.ask(z, 'Second'); check(last().messages.length === 5 && !folds(), 'soon after, the conversation is only added to');
+    await E(z, 'PV.aiChat._test.chats.project.at = Date.now() - 50 * 60000'); m.plan.push({ blocks: [text('Three.')], in: 12000 }); await T.ask(z, 'After 50 minutes'); check(!folds(), 'after 50 minutes too: the API still has it');
+    await E(z, 'PV.aiChat._test.chats.project.at = Date.now() - 61 * 60000'); m.plan.push({ blocks: [text('Four.')], in: 12000 }); await T.ask(z, 'After an hour'); check(folds() && last().messages.length === 3 && /Second/.test(JSON.stringify(last().messages)) && /To keep the cost low/.test(await T.log(z)), 'after more than an hour it goes on in its short form, and a line says so');
+    m.plan.push({ blocks: [text('Five.')], in: 12000 }); await T.ask(z, 'Next'); check(last().messages.length === 5, 'and from there it is added to again'); await E(z, 'PV.ai.setAssist({ model: "claude-opus-5-6" })'); m.plan.push({ blocks: [text('Six.')], in: 900 }); await T.ask(z, 'Another model'); check(last().model === 'claude-opus-5-6' && last().messages.length === 3, 'another model has nothing of it: the short form too');
+    await E(z, 'PV.ai.setAssist({ model: "claude-haiku-5-5" })'); m.plan.push({ blocks: [text('Seven.')] }); await T.ask(z, 'Small'); check(last().messages.length === 5, 'a small conversation is sent as it is'); await z.close(); await E(p, '1'); }
 
   /* ---------- 7. a key without Haiku; the trace ---------- */
   const tr = (await E(p, 'PV.ai.traceText("chat")')).trim().split('\n').map((x) => JSON.parse(x));

@@ -3,7 +3,8 @@
 // cost nothing and keep every body that was sent. Any other address that is not a file is written to mock.other and refused.
 //   const T = require('./assistant_mock.js'); const m = T.mock(); await m.attach(page);
 //   m.plan.push({ blocks: [T.use('read_page', { part: 'now' })] }, { blocks: [T.text('Done.')] });
-// One plan is one answer: { blocks, stop, in, cr, cw, out, status, error, headers, cut, hold }.
+// One plan is one answer: { blocks, stop, in, cr, cw, cw1, out, status, error, headers, cut, hold }.
+//   in, cr, cw, cw1, out: tokens of input, read from the cache, written to it (cw), of these kept for an hour (cw1), and output
 //   status: an answer with this HTTP status in place of the stream; error: its body
 //   cut:    the stream ends after this many events (a lost connection)
 //   hold:   a promise; the answer waits for it
@@ -20,7 +21,7 @@ const text = (t) => ({ type: 'text', text: t }), think = () => ({ type: 'thinkin
 
 /* the events of one streamed answer, and the blocks as the page must send them back */
 function sse(plan, n, model) {
-  const ev = [{ type: 'message_start', message: { id: 'msg_' + n, type: 'message', role: 'assistant', model, content: [], stop_reason: null, usage: { input_tokens: plan.in == null ? 900 : plan.in, output_tokens: 1, cache_read_input_tokens: plan.cr || 0, cache_creation_input_tokens: plan.cw || 0 } } }], blocks = [];
+  const ev = [{ type: 'message_start', message: { id: 'msg_' + n, type: 'message', role: 'assistant', model, content: [], stop_reason: null, usage: { input_tokens: plan.in == null ? 900 : plan.in, output_tokens: 1, cache_read_input_tokens: plan.cr || 0, cache_creation_input_tokens: plan.cw || 0, ...(plan.cw1 ? { cache_creation: { ephemeral_5m_input_tokens: plan.cw - plan.cw1, ephemeral_1h_input_tokens: plan.cw1 } } : {}) } } }], blocks = [];
   const add = (index, start, deltas) => { ev.push({ type: 'content_block_start', index, content_block: start }); deltas.forEach((delta) => ev.push({ type: 'content_block_delta', index, delta })); ev.push({ type: 'content_block_stop', index }); };
   (plan.blocks || []).forEach((b, i) => {
     if (b.type === 'thinking') { const signature = 'sig-' + n + '-' + i; add(i, { type: 'thinking', thinking: '', signature: '' }, [{ type: 'signature_delta', signature }]); blocks.push({ type: 'thinking', thinking: '', signature }); return; }

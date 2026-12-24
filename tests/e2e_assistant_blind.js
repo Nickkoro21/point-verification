@@ -147,7 +147,7 @@ const CLASSES = ['Alpha', 'Beta', 'Gamma'], SEED = 7304177, NOTE = 'ZZNOTE_other
   n = m.bodies.length; const k1 = (await at(p)).split(' ')[1]; await everything(p, OWN);
   check(m.bodies.slice(n).every((b) => isBlind(b) === (k1 === 'blind')), 'after Back the conversation follows the place (' + k1 + ')');
   await p.reload(); await sleep(500);
-  check(await at(p) === 'start project' && /place":"start"/.test(JSON.stringify(await E(p, 'PV.assist.state("project")'))) && Object.keys(await E(p, 'PV.assist.state("project")')).join() === 'page,place,note,controls', 'after a reload: the start page, of which only the place is told, not the saved sessions');
+  check(await at(p) === 'start project' && /place":"start"/.test(JSON.stringify(await E(p, 'PV.assist.state("project")'))) && Object.keys(await E(p, 'PV.assist.state("project")')).join() === 'page,place,note,controls,work_folder' && /^none yet/.test(await E(p, 'PV.assist.state("project").work_folder')), 'after a reload: the start page, of which only the place is told, not the saved sessions');
 
   /* ---------- 6. the interpreter: project file, then the setup and the labelling ---------- */
   await p.click('#pathCoord'); await sleep(200); await file(p, '#rfile', 'image.tif'); await W(p, 'PV.state.R');
@@ -232,6 +232,11 @@ const CLASSES = ['Alpha', 'Beta', 'Gamma'], SEED = 7304177, NOTE = 'ZZNOTE_other
   const hb = [...new Set(B.flatMap(([, x]) => hits(x, SECRET().concat(POINT))))], hp = [...new Set(P.flatMap(([, x]) => hits(x, POINT.concat([NOTE]))))];
   check(B.length > 20 && !hb.length, 'all ' + B.length + ' requests of the labelling conversation: none of ' + (SECRET().length + POINT.length) + ' secrets' + (hb.length ? ' FOUND ' + hb.slice(0, 5) : ''));
   check(P.length > 8 && !hp.length, 'all ' + P.length + ' requests of the project conversation: no point id, no coordinate, no note' + (hp.length ? ' FOUND ' + hp.slice(0, 5) : ''));
+  /* the trace of what the user did (js/assist_trace.js): in the labelling conversation only fixed words, ids of controls it may see and its places */
+  const lines = (L) => L.flatMap(([b]) => b.messages.flatMap((x) => x.content).filter((x) => x.type === 'tool_result' && typeof x.content === 'string' && /"user_did"/.test(x.content)).flatMap((x) => JSON.parse(x.content).user_did || [])), tb = [...new Set(lines(B))], tp = [...new Set(lines(P))];
+  const own = new Set(TB.filter((e) => e.see !== 'project').map((e) => e.id)), okLine = (t) => { const w = /^(?:pressed|set|chose \S+(?: files?)? for) ([\w.]+) "[^"]*"(?:, which the browser saw as empty)?(?: \(\d+ times\))?$/.exec(t); return w ? own.has(w[1]) : /^(opened (label\/\w+|compare\/disagreements)|(opened|went back or forward to|loaded) the page "[^"]+"( again \(files and areas that were open are closed\); now)?,? at [\w/]+|(changed the zoom of an image level|changed the view of a column to [\w ().-]+|went back to the views and zoom of the project)( \(\d+ times\))?)$/.test(t); };
+  check(tb.length > 2 && tb.every(okLine), 'the trace in the labelling conversation holds fixed words only: ' + tb.join(' | ').slice(0, 300) + (tb.every(okLine) ? '' : ' NOT SO: ' + tb.filter((t) => !okLine(t)).join(' | ')));
+  check(tp.some((t) => /chose a file for map\.file/.test(t)) && !hits(tp.join('\n'), POINT.concat([NOTE, F.full, F.interp])).length, 'and in the project conversation no name of a file, no point: ' + tp.length + ' lines');
   const texts = (k) => [...new Set((k ? B : P).map(([b]) => JSON.stringify([b.system, b.tools])))];
   check(texts(true).length === 1 && texts(false).length === 1 && texts(true)[0] !== texts(false)[0], 'each conversation has one system text and one tool list, never those of the other');
   const bad = m.bodies.flatMap((b) => T.pairs(b.messages)); check(!bad.length, 'in every body each call has exactly one result' + (bad.length ? ': ' + bad[0] : ''));

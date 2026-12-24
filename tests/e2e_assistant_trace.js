@@ -52,6 +52,8 @@ const MAP = 'worldcover_2021_v200_lesvos_demo.tif', J = JSON.stringify;
     check(/set class\.name\.0/.test(t) && !/SECRETNAME/.test(t), 'a text that was typed is named without the text');
     check(!(await did(p)).length && !/user_did/.test(J(sentWith(last()) || {})), 'what was told is not told again');
     r = await turn(p, m, [use('set_fields', { changes: [{ id: 'design.n', value: '88' }] }), use('go_to', { place: 'sample/5' })]); d = await did(p); check(!d.length, 'what the assistant did itself is not in it: ' + J(d));
+    await step(p, 3); await did(p); const other = await E(p, '[...document.querySelectorAll(\'input[name="dtype"]\')].find((e) => !e.checked).value'); r = await turn(p, m, [use('set_fields', { changes: [{ id: 'design.type', value: other }] })]); d = await did(p); check(await E(p, 'PV.smpState.design.type') === other && !d.length, 'nor a choice between buttons that it made: ' + J(d));
+    const un = await p.$$('#acLog [data-acundo]'); await un[un.length - 1].click(); await sleep(600); d = await did(p); check(await E(p, 'PV.smpState.design.type') !== other && !d.some((y) => /design\.type/.test(y)), 'nor "Undo": ' + J(d)); await step(p, 4); await did(p);
     for (let i = 0; i < 3; i++) { await p.click('#cpx').catch(() => {}); await sleep(150); } d = await did(p); check(d.length === 1 && /pressed limit\.distance\.pixels .*\(3 times\)/.test(d[0]), 'a repeat is one line with a count: ' + J(d));
     await E(p, 'document.querySelector("#stepList [data-step=\\"5\\"]").click()'); await sleep(200); await E(p, 'document.getElementById("newseed").click()'); await sleep(200); d = await did(p); check(!d.some((y) => /pressed/.test(y)), 'a click made by a script is not the user: ' + J(d));
     await step(p, 0); await file(p, '#mfile', DEMO + '/points_demo_utm.csv'); await sleep(900); d = (await did(p)).join(' | '); const s0 = sentWith(last());
@@ -66,7 +68,10 @@ const MAP = 'worldcover_2021_v200_lesvos_demo.tif', J = JSON.stringify;
     /* what it costs */
     p = await open('sample.html'); await file(p, '#mfile', MAP); await W(p, 'PV.smpState.areaState === "done"'); await T.connect(p); await did(p, 'Hello'); await step(p, 3); const full = J(await E(p, 'PV.assist.state("project")')).length; await say(p);
     await fill(p, '#ntot', '99'); x = await say(p);
-    check(x.only_what_changed && x.place === 'sample/4' && x.data.design.points === 99 && !x.data.map && J(x).length < full * 0.6, 'on a step that the assistant has seen only what changed goes along: ' + J(x).length + ' characters, the whole page has ' + full); await p.close();
+    check(x.only_what_changed && x.place === 'sample/4' && x.data.design.points === 99 && !x.data.map && J(x).length < full * 0.6, 'on a step that the assistant has seen only what changed goes along: ' + J(x).length + ' characters, the whole page has ' + full);
+    r = await turn(p, m, [use('go_to', { place: 'sample/5' }), use('go_to', { place: 'sample/4' })]); x = r.res.map((y) => y.j); check(x.every((y) => y.only_what_changed && !y.steps && !(y.data || {}).classes && y.controls.length) && x[1].controls.some((c) => c.id === 'design.n' && c.value === '99'), 'another step of the same page: its controls whole, of the data only what changed: ' + r.res.map((y) => y.text.length).join(' and ') + ' characters');
+    m.plan.push({ blocks: [use('go_to', { place: 'label/3' })] }, { blocks: [text('Here we are.')] }); await T.ask(p, 'Go to the points', false); await W(p, 'document.querySelector("#acLog [data-acok]")'); await Promise.all([p.waitForNavigation(), T.yes(p)]); await W(p, 'window.PV && PV.aiChat && !PV.aiChat.busy() && !PV.aiChat.pending() && /Here we are/.test(document.getElementById("acLog").innerText)', 20000);
+    x = JSON.parse(content(last())).page; check(x.place === 'label/3' && x.steps && x.data && !x.only_what_changed, 'another page is told whole'); d = await did(p); check(!d.length, 'a page that the assistant opened is not a page that the user opened: ' + J(d)); await p.close();
   });
 
   await part('2. what the panels say', async () => {

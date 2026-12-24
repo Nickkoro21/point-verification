@@ -65,10 +65,15 @@
     const el = f.els[0];
     if (!/^(SELECT)$/.test(el.tagName) && !/^(radio|checkbox|number|date|color)$/.test(el.type) && !el.classList.contains('num')) return '';
     const v = String(A.valueOf(f) == null ? '' : A.valueOf(f)); if (el.classList.contains('num') && !/^-?[\d.,]*$/.test(v)) return '';
-    const on = el.type === 'radio' && f.els.find((x) => x.checked), l = on && on.closest('label'); return A.clean((l && A.words(l, 60)) || v, 60) || 'empty';
+    const on = el.type === 'radio' && f.els.find((x) => x.checked), l = on && on.closest('label'); return A.clean((l && A.words(l.querySelector('b') || l, 60)) || v, 60) || 'empty';
   }
 
   /* ---------------- what the user does ---------------- */
+  /* a tick box or a choice that a script presses sends a change like one of the user. So the last key or press of the user must
+     have been on the page, not in the panel ("Undo"), and while the assistant works a moment ago */
+  const hand = { t: 0, page: false }, touched = (e) => { if (e.isTrusted) { hand.t = Date.now(); hand.page = !!(main() && main().contains(e.target)); } };
+  window.addEventListener('pointerdown', touched, true); window.addEventListener('keydown', touched, true);
+  const byUser = () => hand.page && (!quiet || Date.now() - hand.t < 1500);
   window.addEventListener('click', (e) => {
     if (!e.isTrusted || !active() || !main()) return;
     const el = e.target.closest && e.target.closest('button, a, label, summary, [role="button"]'); if (!el || !main().contains(el)) { later(); return; }
@@ -84,7 +89,7 @@
     const v = list ? n[2](el) : ''; add('blind', { do: 'shown', id: n[0], t: n[1] + (v ? ' to ' + v : '') });
   }
   window.addEventListener('change', (e) => {
-    const el = e.target; if (!e.isTrusted || !active() || !main() || !main().contains(el) || el.type === 'file') return;
+    const el = e.target; if (!e.isTrusted || !byUser() || !active() || !main() || !main().contains(el) || el.type === 'file') return;
     const k = A.kind(), f = entryAt(el, k); later();
     if (!f && k === 'blind') { blindNamed(el, true); return; }
     if (!f || f.entry.kind !== 'field') return;

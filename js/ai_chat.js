@@ -27,7 +27,7 @@
   const PICTURE = 1600;                                      // tokens of one picture of at most 1000 x 1000 px, rounded up
   const CHARS = 2;                                           // characters per token, for text not counted yet: low on purpose, Greek needs about this many
   const TTL = { type: 'ephemeral', ttl: '1h' }, WARM = 55 * 60000;      // the API counts the hour from the start of a request
-  let foldAt = 40000, coldAt = 9000;                         // tokens: a longer conversation goes on without its older messages; coldAt: when nothing of it is kept by the API any more
+  let foldAt = 30000, coldAt = 9000;                         // tokens: a longer conversation goes on without its older messages; coldAt: when nothing of it is kept by the API any more
   const LAST = 6, LAST_CHARS = 1500, MID_CHARS = 600;        // the exchanges that a shortened conversation keeps, as plain text; MID_CHARS: all but the last two
   const OLD_CHARS = 400, OLD_ALL = 5000;                     // of the older ones only what the user wrote: of each message, and of all together
   const OLD_NOTE = 'This conversation was shortened. The answers before the last ' + LAST + ' exchanges were cut; of what came before only the messages of the user are here. When the user asks about something that is not here, say so: do not say that it was never said.';
@@ -85,6 +85,12 @@
   }
   const nap = (ms) => new Promise((r) => setTimeout(r, ms));
   function pageText(c) { const s = A.state(c.kind); return s ? JSON.stringify(s) : null; }
+  /* the state of the page for a result: whole the first time, then what changed since the assistant last saw this page. The
+     labelling conversation gets it whole: it is short */
+  function slim(c, now) {
+    const was = c.kind === 'project' && c.lastState ? JSON.parse(c.lastState) : null; c.lastState = JSON.stringify(now);
+    return was ? A.changes(was, now) : now;
+  }
   /* what the user did since the assistant last heard of it, put in front of a state of the page (an object) */
   function withDid(c, o) { const did = TR() ? TR().news(c.kind) : []; if (TR()) TR().mark(c.kind); return did && did.length ? Object.assign({ user_did: did }, o) : o; }
   /* this conversation's side of an action (js/assist_act.js). A quiet line tells the user when the page needs a while */
@@ -96,7 +102,7 @@
   function acting(name) {
     return (c, i) => side(c, async (io) => {
       const r = await PV.assistAct[name](c.kind, i, io);
-      try { const p = r.text && JSON.parse(r.text); if (p && p.page) c.lastState = JSON.stringify(p.page); } catch (e) { /* a plain text */ }
+      try { const p = r.text && JSON.parse(r.text); if (p && p.page) { p.page = slim(c, p.page); r.text = JSON.stringify(p); } } catch (e) { /* a plain text */ }
       return r;
     });
   }
@@ -117,7 +123,7 @@
       if (r.ask && !(await card(c, { title: r.ask, text: r.text, ok: 'Start', done: 'Started.', no: 'Not started.', onOk: r.go }))) return { text: 'The user chose not to.' };
       const late = await side(c, (io) => PV.assistAct.settle(io)), t = pageText(c); if (t == null) return { moved: true, did };      // the page draws its step, and may read or compute something for it
       const note = [r.text, late ? PV.assistAct.LATER : ''].filter(Boolean).join(' ');
-      c.lastState = t; return { text: note ? JSON.stringify({ note, page: JSON.parse(t) }) : t, did };
+      const s = slim(c, JSON.parse(t)); return { text: JSON.stringify(note ? { note, page: s } : s), did };
     }
   };
   async function runTool(c, u, bad) {
@@ -192,7 +198,7 @@
        with its result. Of a page that it has seen, only what changed */
     const t = pageText(c); if (t == null) return q;
     const now = JSON.parse(t), was = c.lastState && !c.earlier ? JSON.parse(c.lastState) : null, same = !!was && t === c.lastState;
-    const o = withDid(c, was && was.place === now.place ? (same ? { place: now.place, page: 'as before' } : A.changes(was, now)) : now);
+    const o = withDid(c, same ? { place: now.place, page: 'as before' } : was && c.kind === 'project' ? A.changes(was, now) : now);
     if (!same || c.earlier || o.user_did) {
       const id = 'toolu_app_' + Math.random().toString(36).slice(2, 12) + (++seq), did = o.user_did; if (c.earlier) delete o.user_did;
       c.messages.push({ role: 'assistant', content: [{ type: 'tool_use', id, name: 'read_page', input: { part: 'now' } }] },
@@ -322,7 +328,7 @@
     c.pending = null;
     let text = RELOADED, bad = true;
     if (A.kind() === 'project') {
-      const r = A.goTo(p.place, 'project'), s = A.state('project');
+      if (TR()) TR().hush(true); const r = A.goTo(p.place, 'project'), s = A.state('project'); if (TR()) TR().hush(false);      // the assistant opened it, not the user
       if (s) { bad = !!r.error; text = JSON.stringify({ note: (r.error ? r.error + ' ' : '') + 'This is a new page load: files that were open on this page before are closed. Saved work can be continued on the page.', page: s }); c.lastState = JSON.stringify(s); }
     }
     c.messages.push({ role: 'user', content: p.done.concat([result(p.id, text, bad)], p.rest.map((id) => result(id, RELOADED, true))) });
