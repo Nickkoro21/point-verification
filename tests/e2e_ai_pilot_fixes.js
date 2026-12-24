@@ -184,7 +184,7 @@ async function attachMock(page) {
   const b1 = CH.bodies[n0], b2 = CH.bodies[n0 + 1], lineOf = await E(p, '({ a: document.getElementById("acCost").innerText, r: document.querySelector(".aiset span").innerText })');
   check(/^\$0\.\d+ of \$1\.00/.test(lineOf.a) && /Cap \$0\.50 per run/.test(lineOf.r), 'the conversation has a limit of its own ("' + lineOf.a + '"), beside the cap of an AI run ("' + lineOf.r + '")');
   const st0 = JSON.parse(b1.messages[2].content[0].content), st2 = JSON.parse(b2.messages[b2.messages.length - 1].content[0].content);
-  check(st0.place === 'label/6' && st2.place === 'label/5' && st2.data.classes.length > 1, 'a question carries the state of the page of that moment (' + st0.place + ', then ' + st2.place + ')');
+  check(st0.place === 'label/6' && st2.place === 'label/5' && st0.data.classes.length > 1 && st2.only_what_changed && !(st2.data || {}).classes && st2.controls.some((c) => /^class\.name\./.test(c.id)), 'a question carries the state of the page of that moment (' + st0.place + ', then ' + st2.place + ')');
   check(/You do not know the cost of this conversation: it stands under the question box\./.test(b1.system[0].text) && !/spent|cap_/.test(JSON.stringify(st0)), 'the assistant does not get the money, and its instructions say where it stands');
   check(JSON.stringify(b1.system) === JSON.stringify(b2.system), 'the instructions stay the same between questions (the prompt cache holds)');
   await p.screenshot({ path: DIR + '/7_assistant.png' });
