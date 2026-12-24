@@ -6,7 +6,8 @@
 //         the nearest date, a tile in the next UTM zone (exact transform with proj4), holes of one band and of all bands,
 //         the water mask that follows the tiles, Landsat with signed addresses. Then the list of the panel, the sizes and
 //         the choices that fit a whole island, the project file and the interpreter, Share, the record, the date at a
-//         point on the labelling screen, the panel after a reload, and the map that goes to the points.
+//         point on the labelling screen, the panel after a reload and on a new visit, the map that goes to the points, a
+//         tile that fails (the tiles read before it are kept), and an image of one scene read in strips.
 //   live  the real Earth Search, sparingly: a box of about 17 x 4 km in the west of Lesvos, which neither of the
 //         Sentinel-2 tiles 35SMD and 35SLD covers alone, three bands.
 // PV_PARTS=1,4 runs only these parts of the mock.
@@ -428,13 +429,35 @@ fs.writeFileSync(PTS, 'point_id,x,y,crs\n' + [['p-main', 460005, 4334005], ['p-o
       const room = await E(q2, '(document.getElementById("stacLoadMsg") || {}).textContent');
       check(/^This image needs about 8 MB of memory, more than this computer has for it \(the page uses up to 3 MB here\)\. It needs a computer with 8 GB of memory or more\. A GeoTIFF copy of the image opens on any computer: ask the coordinator for one, and open it below\.$/.test(room || '') && !mock.log.some((l) => /\.tif$/.test(l)), 'an image larger than the computer has room for is not read, and the page says what to do: "' + room + '"');
       await q2.close();
-      /* a tile that cannot be read: said plainly, nothing kept */
+      /* a tile that cannot be read: said plainly; the tiles read whole before it are kept, so a new try reads the rest only */
       await p.close();
       p = await openPage(null, true); await p.reload();
       await (await p.$('#projFile')).uploadFile(DIR + '/project_day.json'); await W(p, 'document.getElementById("s-setup").classList.contains("on")');
-      mock.failTile = 'W'; await p.click('#stacLoadGo'); await W(p, 'PV.state.R || document.getElementById("stacLoadMsg")'); mock.failTile = '';
-      const lm = await E(p, '(document.getElementById("stacLoadMsg") || {}).textContent');
-      check(/^The image of this project could not be loaded: Band \w+ could not be read\. Try again; the bands already read are kept\. Check your connection, or ask the coordinator for a GeoTIFF copy\.$/.test(lm || '') && !(await E(p, '!!PV.state.R')), 'a tile that cannot be read: "' + lm + '"');
+      const bandsOf = (k) => mock.log.filter((l) => new RegExp('/' + k + '/[a-z0-9]+\\.tif$').test(l) && !/scl\.tif$/.test(l)).length;
+      mock.failTile = 'W'; mock.log = []; await p.click('#stacLoadGo'); await W(p, 'PV.state.R || document.getElementById("stacLoadMsg")'); mock.failTile = '';
+      const lm = await E(p, '(document.getElementById("stacLoadMsg") || {}).textContent'), e1 = bandsOf('E');
+      check(/^The image of this project could not be loaded: Band \w+ could not be read\. Try again; the tiles already read are kept\. Check your connection, or ask the coordinator for a GeoTIFF copy\.$/.test(lm || '') && !(await E(p, '!!PV.state.R')) && e1 >= 10, 'the second tile cannot be read: "' + lm + '"');
+      mock.log = []; await p.click('#stacLoadGo'); await W(p, 'PV.state.R || document.getElementById("stacLoadMsg")');
+      const im3 = await image(p), e2 = bandsOf('E'), w2 = bandsOf('W');
+      check(!!im3 && e2 === 0 && w2 >= 10, 'the new try reads the tile that failed and nothing of the tile read before (requests for band files of the first tile: ' + e1 + ' in the failed try, ' + e2 + ' in the new one; of the second tile ' + w2 + ')');
+      check(!!im3 && im3.sha === im.sha && im3.idx === im.idx && im3.mosaic.tiles.map((t) => t.pixels).join() === im.mosaic.tiles.map((t) => t.pixels).join() && !!im3.water && im3.water.sha === im.water.sha, 'and the image is the same as when everything is read in one go: pixels, tile of every pixel, water mask');
+      /* the first tile fails: nothing is read yet, and the sentence promises nothing */
+      await p.close();
+      p = await openPage(null, true); await p.reload();
+      await (await p.$('#projFile')).uploadFile(DIR + '/project_day.json'); await W(p, 'document.getElementById("s-setup").classList.contains("on")');
+      mock.failTile = 'E'; await p.click('#stacLoadGo'); await W(p, 'PV.state.R || document.getElementById("stacLoadMsg")'); mock.failTile = '';
+      const lm0 = await E(p, '(document.getElementById("stacLoadMsg") || {}).textContent');
+      check(/^The image of this project could not be loaded: Band \w+ could not be read\. Try again\. Check your connection, or ask the coordinator for a GeoTIFF copy\.$/.test(lm0 || ''), 'the first tile cannot be read: nothing is kept and nothing is promised: "' + lm0 + '"');
+      /* in the panel: the files are opened before anything is read, so a tile that fails there promises nothing either; the
+         second try reads everything and gives the image of the rule */
+      await p.close();
+      p = await coordinator(true, null);
+      await openPanel(p); await setBox(p); mock.search = 'day'; await find(p); await pick(p, /^S2A_T35SMD_20251010/);
+      mock.failTile = 'W'; await useImage(p); mock.failTile = '';
+      const pm = await msg(p);
+      await useImage(p);
+      const im4 = await image(p);
+      check(/^Band \w+ could not be read\. Try again\.$/.test(pm) && !!im4 && im4.sha === im.sha, 'in the panel a tile that cannot be opened: "' + pm + '", and the second try gives the same image');
       await p.close();
       mock.search = 'normal';
     }
@@ -455,6 +478,27 @@ fs.writeFileSync(PTS, 'point_id,x,y,crs\n' + [['p-main', 460005, 4334005], ['p-o
       check(im.mosaic.tiles[1].other_date === true && im.mosaic.tiles[1].datetime.slice(0, 10) === '2025-10-10' && im.mosaic.tiles[0].other_date === undefined && im.credit === 'Contains modified Copernicus Sentinel data 2025', 'the source block marks the tile of the other date');
       const ck = await ledger(p), share = Math.round(100 * ex.counts[1] / (im.W * im.H));
       check(ck.some((l) => new RegExp('^warn: Part of the image is of another date ' + share + ' % of the pixels of 10 Oct 2025, the rest of 8 Oct 2025\\. The labelling screen shows the date at every point there\\.').test(l)), 'the checks warn, with the share counted on the pixels (' + share + ' %): ' + (ck.find((l) => /another date/.test(l)) || 'none'));
+      /* elevation added to an image of several tiles (js/elevation.js reads the heights; here they are given by the test, so
+         only what this file does with them is looked at): the tiles, the date at a point and the water mask stay, the
+         checksum of the image alone is kept, and the block builds the same again, as a project file would */
+      const elv = await E(p, async () => {
+        const R = PV.state.R, n = R.W * R.H, read = PV.elevation.read, s = PV.elevation.source('cop30'), b64 = (u) => { let t = ''; for (let i = 0; i < u.length; i += 32768) t += String.fromCharCode.apply(null, u.subarray(i, i + 32768)); return btoa(t); };
+        const at = (X, x, y) => PV.vraster.pointNote(X, Math.floor((x - X.origin[0]) / X.px), Math.floor((X.origin[1] - y) / X.px));
+        PV.elevation.read = async () => { const a = new Float32Array(n); for (let i = 0; i < n; i++) a[i] = 100 + (i % 500) / 4; return { arrays: [a], sha: 'ab'.repeat(32) }; };
+        try {
+          const el = { kind: 'elevation', id: s.id, title: s.title, collection: s.collection, provider: s.provider, model: s.model, native_pixel_m: s.px, resampling: 'bilinear', bands: s.bands.map((b) => ({ name: b.name, role: b.role })), credit: s.credit, licence: s.licence };
+          const R2 = await PV.vraster.withElevation(R, el, {});
+          const R3 = await PV.vraster.build(JSON.parse(JSON.stringify(R2.source)));
+          const R4 = await PV.vraster.withElevation(R2, null, {});
+          const sum = (X) => ({ name: X.name, nb: X.nb, dtype: X.dtype, sha: X.contentSha, image: X.source.elevation ? X.source.elevation.image_sha256 : null, idx: X.mosaic ? b64(X.mosaic.idx) : null, tiles: X.source.mosaic ? X.source.mosaic.tiles.map((t) => t.item + ' ' + t.pixels).join() : null, water: X.water ? X.water.masks[0].sha256 : null, other: at(X, 457205, 4334005), main: at(X, 460005, 4334005) });
+          return { r: sum(R), r2: sum(R2), r3: sum(R3), r4: sum(R4) };
+        } catch (e) { return { err: String((e && e.userMsg) || (e && e.stack) || e).slice(0, 400) }; } finally { PV.elevation.read = read; }
+      });
+      const OTHER3 = 'The image at this point is of 10 Oct 2025. The rest of the image is of 8 Oct 2025.';
+      check(!elv.err && elv.r2.name === 'Sentinel-2B 2025-10-08, 2 tiles (5 bands)' && elv.r2.nb === 5 && elv.r2.dtype === 'Float32' && elv.r2.image === im.sha && elv.r2.idx === im.idx && elv.r2.tiles === elv.r.tiles && elv.r2.water === elv.r.water && elv.r2.other === OTHER3 && elv.r2.main === '',
+        'elevation added to an image of several tiles: the tiles, the date at a point and the water mask stay, and the checksum of the image alone is kept (' + (elv.err || elv.r2.name) + ')');
+      check(!elv.err && elv.r3.sha === elv.r2.sha && elv.r3.image === im.sha && elv.r3.idx === im.idx && elv.r3.tiles === elv.r.tiles && elv.r3.water === elv.r.water && elv.r3.other === OTHER3, 'built again from its source block, as a project file loads it: the same pixels, tiles and water mask');
+      check(!elv.err && elv.r4.sha === im.sha && elv.r4.nb === 4 && elv.r4.idx === im.idx && elv.r4.other === OTHER3 && (await image(p)).sha === im.sha, 'elevation removed again: the image of before, with its tiles');
       await step(p, 3); await W(p, 'PV.state.check.state === "done"');
       await step(p, 4); await (await p.$('#cfile')).uploadFile(CLS); await sleep(200);
       await step(p, 5); await p.type('#iid', 'coord-01'); await W(p, 'PV.state.stretchState === "done"');
@@ -480,6 +524,7 @@ fs.writeFileSync(PTS, 'point_id,x,y,crs\n' + [['p-main', 460005, 4334005], ['p-o
       /* GeoTIFF copies of the image, for the interpreter below: as the page writes it, and as a version before 0.7.0 would have (without the tile of every pixel) */
       const b64 = (keep) => E(p, async (k) => { const R = PV.state.R, m = R.mosaic; if (!k) R.mosaic = null; const o = await PV.tiffwrite.write(R, {}); R.mosaic = m; const u = new Uint8Array(await o.blob.arrayBuffer()); let t = ''; for (let i = 0; i < u.length; i += 0x8000) t += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(t); }, keep);
       fs.writeFileSync(DIR + '/copy_fill.tif', Buffer.from(await b64(true), 'base64')); fs.writeFileSync(DIR + '/copy_fill_plain.tif', Buffer.from(await b64(false), 'base64'));
+      check(fs.readFileSync(DIR + '/copy_fill.tif').includes('<Item name="TILES">S2B_T35SMD_20251008T091031_L2A (8 Oct 2025), S2A_T35SLD_20251010T090719_L2A (10 Oct 2025)</Item>'), 'the metadata of the copy that other software reads (GDAL, QGIS) names every tile with its date');
       const rec = JSON.parse(await E(p, 'PV._test.recordJson()')), rt = rec.project.raster.source.mosaic.tiles;
       check(rt.length === 2 && rt[0].datetime.slice(0, 10) === '2025-10-08' && rt[1].datetime.slice(0, 10) === '2025-10-10' && rt[1].other_date === true && rt[0].pixels === ex.counts[0] && rt[1].pixels === ex.counts[1], 'the record names both tiles with their dates and their pixels: ' + rt.map((t) => t.item.slice(0, 19) + ' ' + t.pixels).join(', '));
       await p.close();
@@ -528,7 +573,21 @@ fs.writeFileSync(PTS, 'point_id,x,y,crs\n' + [['p-main', 460005, 4334005], ['p-o
       await shot(p, '4_zones');
       /* values stored another way: refused with the reason */
       await openPanel(p); await setBox(p); mock.search = 'values'; await find(p); await pick(p, /^S2A_T35SMD/); await useImage(p);
-      check(/^The tiles of this image do not store their values in the same way \(2025-10-10 and 2025-10-10 come from two versions of the processing\), so they cannot be put together\. Pick another image\.$/.test(await msg(p)), 'tiles with another offset are not put together: "' + (await msg(p)) + '"');
+      check((await msg(p)) === 'The tiles of this image do not store their values in the same way (two tiles of 10 Oct 2025 come from two versions of the processing), so they cannot be put together. Pick another image.', 'tiles with another offset are not put together, and the date reads as on the rest of the page: "' + (await msg(p)) + '"');
+      /* the wording of the refusal alone, with the files of the mock: tiles of two days, and a band with another pixel size */
+      const refuse = await E(p, async () => {
+        const U = PV.stacState, s = PV.stac.source('s2'), it = U.res.items.find((x) => x.tiles), out = {};
+        const two = Object.assign({}, it, { tiles: it.tiles.map((t, k) => (k ? Object.assign({}, t, { date: '2025-10-08' }) : t)) });
+        try { await PV.vraster.plan(s, two, s.bands.filter((b) => b.rec), U.res.area, {}); out.days = 'no refusal'; } catch (e) { out.days = (e && e.userMsg) || String(e); }
+        /* the Red edge 1 band of the second tile answered by a 10 m file */
+        const f2 = JSON.parse(JSON.stringify(it.tiles[1].f)); f2.assets.rededge1.href = f2.assets.blue.href;
+        for (const a of Object.keys(f2.assets)) { const rb = f2.assets[a]['raster:bands']; if (rb && rb[0].offset != null) rb[0].offset = -0.1; }   // its values stored as the first tile stores them
+        const px = Object.assign({}, it, { tiles: [it.tiles[0], Object.assign({}, it.tiles[1], { f: f2 })] });
+        try { await PV.vraster.plan(s, px, s.bands.filter((b) => b.rec), U.res.area, {}); out.px = 'no refusal'; } catch (e) { out.px = (e && e.userMsg) || String(e); }
+        return out;
+      });
+      check(refuse.days === 'The tiles of this image do not store their values in the same way (the tiles of 8 Oct 2025 and of 10 Oct 2025 come from two versions of the processing), so they cannot be put together. Pick another image.', 'tiles of two days: both dates are named: "' + refuse.days + '"');
+      check(refuse.px === 'The tiles of this image do not have the same pixel size in band RedEdge1, so they cannot be put together. Pick another image.', 'a band with another pixel size in one tile is refused for that reason, not for the versions of the processing: "' + refuse.px + '"');
       /* a tile without the quality file: the image opens, without a water mask for anyone */
       await p.click('#stacBack1'); await sleep(150); mock.search = 'noscl'; await find(p); await pick(p, /^S2A_T35SMD/); await ticks(p, ['Blue', 'Green', 'Red', 'NIR']); await useImage(p);
       const im3 = await image(p);
@@ -595,7 +654,11 @@ fs.writeFileSync(PTS, 'point_id,x,y,crs\n' + [['p-main', 460005, 4334005], ['p-o
         check(cs.length === 1 && /2 tiles of this day/.test(cs[0].text) && /covers all of your area/.test(cs[0].text), 'the search is not refused any more, and the whole island is one image of two tiles: "' + (cs[0] || {}).text + '"');
         await p.click('.scard'); await sleep(250);
         const st = await E(p, () => ({ msg: document.getElementById('stacMsg').textContent, use: document.getElementById('stacUse').disabled, fit: [...document.querySelectorAll('#stacFit [data-fit]')].map((b) => b.textContent), est: document.getElementById('stacEst').textContent }));
-        check(new RegExp('^Your area is 73 × 54 km: 10 bands at 10 m need [\\d,]+ MB of memory, and the page holds up to ' + (budget / 1e6) + ' MB on this computer\\.$').test(st.msg) && st.use, 'ten bands at 10 m: the page says what they need and what it holds, and Use this image waits: "' + st.msg + '"');
+        const mbOf = (t) => +(String(t || '').replace(/,/g, '').match(/(\d+) MB/g) || []).map((x) => parseInt(x, 10)).pop();
+        const need = +((/need about ([\d,]+) MB/.exec(st.msg) || [])[1] || '').replace(/,/g, ''), hold = +((/holds up to about ([\d,]+) MB/.exec(st.msg) || [])[1] || '').replace(/,/g, '');
+        check(/^Your area is 73 × 54 km: 10 bands at 10 m need about [\d,]+ MB of memory, and the page holds up to about [\d,]+ MB on this computer\.$/.test(st.msg) && st.use && need > hold && hold > budget / 1e6, 'ten bands at 10 m: the page says what they need and what it holds, and Use this image waits: "' + st.msg + '"');
+        /* one measure on screen: what the image takes with its overviews and its water mask. No choice offered as fitting is larger than the limit just said */
+        check(st.fit.length >= 1 && st.fit.every((x) => mbOf(x) <= hold), 'every choice offered as fitting is under the limit the line above it says (' + hold + ' MB): ' + st.fit.map(mbOf).join(', ') + ' MB');
         if (budget === 160e6) check(st.fit.length >= 1 && st.fit.every((x) => /at 20 m, \d+ MB$/.test(x)) && /^True colour and near infrared at 20 m, \d+ MB$/.test(st.fit[0]) && st.fit.some((x) => /^True colour at 20 m/.test(x)), 'what fits in 160 MB, each with its size: ' + JSON.stringify(st.fit));
         else check(st.fit.length >= 3 && st.fit.some((x) => /^10 bands at 20 m, \d+ MB$/.test(x)) && /^True colour and near infrared at 10 m, \d+ MB$/.test(st.fit[0]) && st.fit.some((x) => /^True colour at 10 m, \d+ MB$/.test(x)), 'what fits in 400 MB, each with its size: ' + JSON.stringify(st.fit));
         /* every choice offered fits, with the size it names */
@@ -605,6 +668,8 @@ fs.writeFileSync(PTS, 'point_id,x,y,crs\n' + [['p-main', 460005, 4334005], ['p-o
         await E(p, () => [...document.querySelectorAll('#stacFit [data-fit]')].find((b) => /at 20 m/.test(b.textContent)).click()); await sleep(250);
         const after = await E(p, () => ({ msg: document.getElementById('stacMsg').textContent, use: document.getElementById('stacUse').disabled, est: document.getElementById('stacEst').textContent, fit: document.querySelectorAll('#stacFit [data-fit]').length, px: (document.getElementById('stacPx') || {}).value, n: [...document.querySelectorAll('[data-b]')].filter((c) => c.checked).length }));
         check(after.msg === '' && !after.use && after.fit === 0 && /^About [\d,]+ MB to download, [\d,]+ MB in memory\. [\d,]+ × [\d,]+ pixels at 20 m, from 2 tiles\./.test(after.est) && after.px === '20', 'one press sets the bands and the pixel size, and the sizes are shown before the download: "' + after.est + '"');
+        const pressed = st.fit.find((x) => /at 20 m/.test(x));
+        check(mbOf(pressed) === +((/, ([\d,]+) MB in memory/.exec(after.est) || [])[1] || '').replace(/,/g, '') && (await E(p, '!!(document.getElementById("stacOpts") || {}).open')), 'the size line says the size the button said (' + mbOf(pressed) + ' MB), and the pixel size chosen is on screen under More options');
         check(budget === 160e6 ? !/8 GB/.test(after.est) : /An image of this size needs a computer with 8 GB of memory or more, also for every interpreter who loads it\.$/.test(after.est), budget === 160e6 ? 'no line about memory for an image of the usual size' : 'an image above the usual size says that every interpreter needs 8 GB too');
         check(mock.log.filter((l) => /\.tif$/.test(l)).length === 0, 'nothing of an image is read before Use this image');
         await p.close();
@@ -619,6 +684,18 @@ fs.writeFileSync(PTS, 'point_id,x,y,crs\n' + [['p-main', 460005, 4334005], ['p-o
         for (const m of [undefined, 2, 4, 8, 16, 32]) { Object.defineProperty(navigator, 'deviceMemory', { value: m, configurable: true }); out[String(m)] = PV.vraster.budget() / 1e6 + '/' + PV.vraster.loadLimit() / 1e6; }
         delete navigator.deviceMemory; if (d) Object.defineProperty(Navigator.prototype, 'deviceMemory', d); PV.vraster._budget = keep; return out; });
       check(bud.undefined === '160/400' && bud['2'] === '160/160' && bud['4'] === '160/160' && bud['8'] === '400/400' && bud['16'] === '900/900' && bud['32'] === '900/900', 'the memory for a new image, and for the image of a project, by what the browser reports of the computer (MB): ' + JSON.stringify(bud));
+      /* an interpreter in a browser that does not report the memory (Firefox, Safari), with a project image made on a large
+         computer: the sentence says that the browser is silent, not that the computer is too small. Nothing is read */
+      mock.log = [];
+      const silent = await E(p, async () => {
+        const keep = PV.vraster._budget; PV.vraster._budget = 0; const d = Object.getOwnPropertyDescriptor(Navigator.prototype, 'deviceMemory'), s = PV.stac.source('s2'), out = {};
+        const blk = { kind: 'stac', api: s.api, collection: s.collection, grid: { crs: 'EPSG:32635', origin: [399960, 4400040], pixel: 10, width: 7390, height: 5502 }, bands: Array.from({ length: 10 }, (_, i) => ({ name: 'b' + i, href: 'https://e84-mock.s3.us-west-2.amazonaws.com/none/b' + i + '.tif' })) };
+        for (const m of [undefined, 8]) { Object.defineProperty(navigator, 'deviceMemory', { value: m, configurable: true }); try { await PV.vraster.build(blk); out[String(m)] = 'read'; } catch (e) { out[String(m)] = (e && e.code) + ': ' + ((e && e.userMsg) || e); } out['where' + m] = PV.vraster.where(); }
+        delete navigator.deviceMemory; if (d) Object.defineProperty(Navigator.prototype, 'deviceMemory', d); PV.vraster._budget = keep; return out;
+      });
+      check(silent.undefined === 'room: This image needs about 1,082 MB of memory, and this browser does not tell the page how much memory the computer has, so the page loads images up to 532 MB here. On a computer with 16 GB of memory or more, Chrome or Edge loads it.' && silent.whereundefined === 'in this browser' && mock.log.length === 0,
+        'a browser that does not report the memory: "' + silent.undefined + '"');
+      check(silent['8'] === 'room: This image needs about 1,082 MB of memory, more than this computer has for it (the page uses up to 532 MB here). It needs a computer with 16 GB of memory or more.' && silent.where8 === 'on this computer', 'a browser that reports 8 GB says it of the computer: "' + silent['8'] + '"');
       await p.close();
       mock.search = 'normal';
     }
@@ -671,6 +748,33 @@ fs.writeFileSync(PTS, 'point_id,x,y,crs\n' + [['p-main', 460005, 4334005], ['p-o
       await p.click('#pathCoord'); await sleep(200); await openPanel(p);
       const again = await E(p, '({ src: document.getElementById("stacSrc").value, box: PV.stacState.box })');
       check(closed.start && !closed.panel && again.src === 's2pc' && JSON.stringify(again.box) === JSON.stringify(before.box), 'a panel that was closed stays closed after a reload (the start page as before), and opens with the choices as they were');
+      /* a pixel size chosen for a large area (a press on a choice of "What fits"): after a reload it is still the choice,
+         and it is on screen (More options open), never a hidden setting */
+      await p.select('#stacSrc', 's2'); await sleep(150); await setBox(p); mock.search = 'day'; await find(p); await pick(p, /^S2A_T35SMD_20251010/);
+      await E(p, () => { const U = PV.stacState; U.pixel = 20; U.optsOpen = false; PV.stacpanel._paint(); }); await sleep(150);
+      await p.reload(); await W(p, 'document.readyState === "complete"'); await sleep(700);
+      await E(p, () => { PV.vraster._budget = 160e6; });
+      await find(p); await pick(p, /^S2A_T35SMD_20251010/);
+      const px1 = await E(p, () => ({ nav: performance.getEntriesByType('navigation')[0].type, px: (document.getElementById('stacPx') || {}).value, open: !!(document.getElementById('stacOpts') || {}).open, est: document.getElementById('stacEst').textContent }));
+      check(px1.nav === 'reload' && px1.px === '20' && px1.open && /pixels at 20 m, from 2 tiles\.$/.test(px1.est), 'after a reload the pixel size chosen before is kept and shown (More options open): "' + px1.est + '"');
+      /* a new visit of the page in the same tab (a link, not a reload) is a new piece of work: nothing of the last one is
+         chosen. With points open the panel starts around them, and an image is planned at its finest pixel */
+      await p.goto('file:///' + ROOT + '/sample.html'); await sleep(300);
+      await p.goto('file:///' + ROOT + '/index.html'); await sleep(500);
+      const nv = await E(p, () => { const U = PV.stacState; return { nav: performance.getEntriesByType('navigation')[0].type, stored: !!sessionStorage.getItem('pv1:panel:stac'), panel: !!document.getElementById('stacPanel'), box: U.box, src: U.src, pixel: U.pixel, sel: U.sel, mode: U.areaMode, cloud: U.maxCloud }; });
+      check(nv.nav === 'navigate' && nv.stored && !nv.panel && nv.box === null && nv.src === 's2' && nv.pixel === null && nv.sel === null && nv.mode === 'draw' && nv.cloud === 20, 'a new visit of the page in the same tab starts with the panel closed and nothing chosen: ' + JSON.stringify(nv));
+      await E(p, () => { PV.vraster._budget = 160e6; });
+      await p.click('#pathCoord'); await step(p, 2); await (await p.$('#pfile')).uploadFile(PTS); await W(p, 'PV.state.built && PV.state.crsConfirmed'); await step(p, 0);
+      await openPanel(p);
+      const nv2 = await E(p, () => { const U = PV.stacState; return { mode: U.areaMode, ticked: document.querySelector('input[name=stacArea][value=points]').checked, box: U.box, z: U.mv.map.getZoom(), txt: document.getElementById('stacAreaTxt').textContent }; });
+      check(nv2.mode === 'points' && nv2.ticked && nv2.box === null && nv2.z >= 10 && /^Your area: /.test(nv2.txt), 'with points open the panel of the new visit starts on "Around my points", at the points, with no box of the visit before: ' + JSON.stringify(nv2));
+      await E(p, () => { const U = PV.stacState; U.from = '2025-07-01'; U.to = '2025-10-15'; PV.stacpanel._paint(); }); await find(p);
+      if (await p.$('#stacPart')) { await p.click('#stacPart'); await sleep(200); }   // the area around the points, with its margin, is a little larger than the files of the test
+      const cv = await cards(p);
+      await pick(p, /^S2A_T35SMD_20251010/);
+      const px2 = await E(p, () => ({ px: (document.getElementById('stacPx') || {}).value, open: !!(document.getElementById('stacOpts') || {}).open, est: document.getElementById('stacEst').textContent }));
+      check(cv.length === 1 && /covers \d+ % of your area, all 6 points Sentinel-2A 2 tiles of this day$/.test(cv[0].text) && px2.px === '10' && !px2.open && /pixels at 10 m, from 2 tiles\.$/.test(px2.est), 'the search runs around the points (every point inside) and the image is planned at 10 m again: "' + (cv[0] || {}).text + '" / "' + px2.est + '"');
+      mock.search = 'normal';
       await p.close();
       /* a new tab starts empty */
       p = await coordinator(true, null);
@@ -702,6 +806,51 @@ fs.writeFileSync(PTS, 'point_id,x,y,crs\n' + [['p-main', 460005, 4334005], ['p-o
       await (await p.$('#pfile')).uploadFile(PTS); await W(p, 'PV.state.built && !PV.state.resume', 30000).catch(() => {}); await sleep(400);
       const cont = await E(p, () => { const U = PV.stacState, pn = document.getElementById('stacPanel'); return { step: PV.state.step, panel: !!pn && pn.offsetParent !== null, mode: U.areaMode, z: U.mv && U.mv.map.getZoom(), txt: (document.getElementById('stacAreaTxt') || {}).textContent }; });
       check(cont.step === 0 && cont.panel && cont.mode === 'points' && cont.z >= 10 && /^Your area: /.test(cont.txt || ''), 'when that setup goes on and its points are back, the Raster step shows the panel open again, around the points: "' + cont.txt + '"');
+      await p.close();
+    }
+
+    if (part(8)) {
+      console.log('--- 8. an image of one scene is read in strips too: the same pixels, never a whole band at once');
+      p = await coordinator(true, null);
+      await openPanel(p); await setBox(p); mock.search = 'normal'; await find(p);
+      const one = await E(p, async () => {
+        const U = PV.stacState, s = PV.stac.source('s2'), it = U.res.items.find((x) => /^S2C_T35SMD_20251005/.test(x.id)), out = [];
+        const sets = [['10 bands at 10 m, the 20 m bands by nearest', s.bands.filter((b) => b.rec), null, 'nearest'], ['4 bands at 20 m, the 10 m bands by their mean', s.bands.filter((b) => ['Blue', 'Red', 'RedEdge1', 'NIR'].includes(b.name)), 20, 'nearest'], ['10 bands at 10 m, the 20 m bands smoothed', s.bands.filter((b) => b.rec), null, 'bilinear']];
+        for (const [label, sel, pixel, rs] of sets) {
+          const blk = await PV.vraster.plan(s, it, sel, U.res.area, { pixel, resampling: rs }), runs = [];
+          for (const sz of [0, 45000, 1]) {
+            PV.vraster._strip = sz; PV.vraster._reads = [];
+            const R = await PV.vraster.build(JSON.parse(JSON.stringify(blk)));
+            runs.push({ sz, sha: R.contentSha, water: R.water ? R.water.masks[0].sha256 : '', n: PV.vraster._reads.length, max: Math.max.apply(null, PV.vraster._reads) });
+          }
+          PV.vraster._strip = 0; PV.vraster._reads = null;
+          out.push({ label, tiles: !!blk.mosaic, grid: blk.grid, rs: blk.resampling, ds: blk.downsampling, nb: sel.length, runs });
+        }
+        return out;
+      });
+      const g8 = one[0].grid, px8 = g8.width * g8.height, ex8 = expected(['C'], SEL10, g8);
+      check(!one[0].tiles && one[0].runs[0].sha === contentSha(ex8.arrays) && one[0].runs[0].water === waterSha(ex8.water, g8.width, g8.height), 'one scene, read in one piece: every pixel of the 10 bands and the water mask as worked out here (' + g8.width + ' × ' + g8.height + ')');
+      for (const c of one) {
+        const r0 = c.runs[0], r1 = c.runs[2];
+        check(c.runs.every((r) => r.sha === r0.sha && r.water === r0.water), c.label + ' (' + c.rs + '/' + c.ds + '): the same pixels and water mask in one piece and in strips of rows');
+        check(r0.n === c.nb && r1.n > 4 * c.nb && (c.rs === 'bilinear' ? r1.n > r0.n + 100 : r1.max * 8 < r0.max), '   read as ' + r0.n + ' windows in one piece (one per band, the largest of ' + r0.max + ' pixels of its file), ' + r1.n + ' in the smallest strips' + (c.rs === 'bilinear' ? ' (the smoothed bands stay in one piece)' : ', the largest of ' + r1.max + ' pixels'));
+      }
+      /* a band kept from a choice that failed does not stay in memory when another choice is read */
+      const keptN = await E(p, async () => {
+        const U = PV.stacState, s = PV.stac.source('s2'), it = U.res.items.find((x) => /^S2C_T35SMD_20251005/.test(x.id));
+        const blk = await PV.vraster.plan(s, it, s.bands.filter((b) => b.rec), U.res.area, {});
+        const bad = JSON.parse(JSON.stringify(blk)); bad.bands[9].href = 'https://e84-mock.s3.us-west-2.amazonaws.com/none/gone.tif';
+        let first = ''; try { await PV.vraster.build(bad); } catch (e) { first = (e && e.userMsg) || String(e); }
+        const k1 = PV.vraster._kept.size;
+        const blk20 = await PV.vraster.plan(s, it, s.bands.filter((b) => b.tc), U.res.area, { pixel: 20 });
+        const bad20 = JSON.parse(JSON.stringify(blk20)); bad20.bands[2].href = bad.bands[9].href;
+        try { await PV.vraster.build(bad20); } catch (e) { /* the third band is gone */ }
+        const k2 = PV.vraster._kept.size;
+        const R = await PV.vraster.build(blk20);
+        return { first, k1, k2, k3: PV.vraster._kept.size, nb: R.nb };
+      });
+      check(/^Band SWIR2 could not be read\. Try again; the bands already read are kept\.$/.test(keptN.first) && keptN.k1 === 9, 'a band that fails in an image of one scene: "' + keptN.first + '" (' + keptN.k1 + ' bands kept for the new try)');
+      check(keptN.k2 === 2 && keptN.k3 === 0 && keptN.nb === 3, 'bands kept for one choice do not stay in memory when another choice is read (' + keptN.k2 + ' kept after a failed try of 3 other bands), and nothing is kept once an image is there');
       await p.close();
     }
   }

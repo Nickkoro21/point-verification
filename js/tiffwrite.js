@@ -108,6 +108,7 @@
       items.push('<Item name="' + name + '"' + (b != null ? ' sample="' + b + '" role="' + role + '"' : '') + '>' + xmlEsc(v) + '</Item>');
     };
     item('PROVIDER', s.provider); item('COLLECTION', s.collection); item('ITEM', s.item || (Array.isArray(s.items) ? s.items.map((x) => x.id).join(', ') : null)); item('DATETIME', s.datetime);
+    if (s.mosaic && PV.vraster && PV.vraster.tilesText) item('TILES', PV.vraster.tilesText(s));   // an image of several tiles: each with its date, for other software too (js/vraster.js)
     if (s.elevation) { item('ELEVATION', s.elevation.title + (s.elevation.version ? ' v' + s.elevation.version : '')); item('ELEVATION_CREDIT', s.elevation.credit); item('ELEVATION_LICENCE', s.elevation.licence); }   // js/elevation.js
     item('CREDIT', s.credit); item('LICENCE', typeof s.licence === 'string' ? s.licence : null);
     item('PV_CONTENT_SHA256', R.contentSha);

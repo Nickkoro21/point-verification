@@ -25,8 +25,8 @@
   /* How much the bands of an image may take in memory, at full size (the overviews add a third, the tile of every pixel
      and the water mask a byte per pixel each). By what the browser reports of the computer (navigator.deviceMemory, in
      Chrome and Edge): 160 MB under 8 GB or where nothing is reported (Firefox, Safari), 400 MB from 8 GB, 900 MB from
-     16 GB. Large bands are read in strips and a few at a time, so little more than the image itself is in memory while
-     it is read.
+     16 GB. Large bands are read in strips and a few at a time (an image of one scene and an image of several tiles
+     alike), so little more than the image itself is in memory while it is read.
      An image of a project is loaded only where the computer has the room for it (loadLimit): a browser that reports its
      memory, up to its own budget; one that reports nothing, up to the budget of 8 GB. */
   const BUDGET = 160e6, BUDGET_8GB = 400e6, BUDGET_16GB = 900e6, MIN_PX = 32, OVR_STOP = 256, PARALLEL = 4, READ_AT_ONCE = 96e6;
@@ -35,6 +35,8 @@
   const loadLimit = () => (PV.vraster && PV.vraster._budget) || (reported() ? budget() : BUDGET_8GB);
   /* the computer an image of so many bytes needs, in words; '' for an image of the usual size */
   const needs = (mem) => (mem > BUDGET_8GB ? '16 GB' : mem > BUDGET ? '8 GB' : '');
+  /* whose limit the budget is, in words: of the computer where the browser reports its memory, else of the browser */
+  const where = () => (reported() ? 'on this computer' : 'in this browser');
   const MOSAIC_RULE = 'pv-mosaic-1', NONE = 255, MAX_TILES = 16;
   const fail = (m, c) => PV.stac.fail(m, c);
   const stop = (signal) => { if (signal && signal.aborted) throw new DOMException('Stopped', 'AbortError'); };
@@ -42,10 +44,15 @@
   /* ---------------- reading one band file ---------------- */
   const opened = new Map();          // unsigned href -> {img, url}; kept for the plan that is being built
   const kept = new Map();            // bands already read onto a grid, kept when another band fails, so a new try reads only the rest
-  /* why a band could not be read; net: its file (js/raster.js, remote), which knows when the network gave no bytes */
-  const unread = (name, net) => (net && net.silent ? fail(PV.raster.NOTHING + ' for band ' + name + '. Try again; the bands already read are kept.', 'empty') : fail('Band ' + name + ' could not be read. Try again; the bands already read are kept.', 'band'));
+  let keptTiles = null;              // the same for an image of several tiles: the tiles read whole before a later one failed (mosaicArrays)
+  /* what is kept goes: after Cancel, when the panel is closed, and when another image is read */
+  const forget = () => { opened.clear(); kept.clear(); keptTiles = null; };
+  /* why a band could not be read; net: its file (js/raster.js, remote), which knows when the network gave no bytes;
+     keeps: what a new try finds already read. The bands, for an image of one scene; for an image of several tiles the
+     tiles read whole ('tiles'), or nothing while none is ('none'): the sentence never promises what is not there */
+  const unread = (name, net, keeps) => { const again = ' Try again' + (keeps === 'none' ? '.' : '; the ' + (keeps === 'tiles' ? 'tiles' : 'bands') + ' already read are kept.'); return net && net.silent ? fail(PV.raster.NOTHING + ' for band ' + name + '.' + again, 'empty') : fail('Band ' + name + ' could not be read.' + again, 'band'); };
   /* open the file of a band: sign it when needed, ask once more with a new token when access is refused */
-  async function openBand(href, name, signing, signal) {
+  async function openBand(href, name, signing, signal, keeps) {
     const key = href;
     if (opened.has(key)) return opened.get(key);
     let url = signing ? await PV.stac.sign(href) : href;
@@ -53,10 +60,10 @@
     if ((st === 403 || st === 409) && signing) { url = await PV.stac.sign(href, url); net = PV.raster.remote(url); st = await net.probe(signal); }
     if (st === 403 || st === 409 || st === 401) throw fail('This image cannot be read right now (access refused). Pick another image.', 'access');
     if (navigator.onLine === false) throw fail('You are offline. Finding imagery needs the internet.', 'offline');
-    if (!st || st >= 400) throw unread(name, net);
+    if (!st || st >= 400) throw unread(name, net, keeps);
     let img;
     try { img = await (await net.open()).getImage(0); }
-    catch (e) { if (e && e.name === 'AbortError') throw e; throw unread(name, net); }
+    catch (e) { if (e && e.name === 'AbortError') throw e; throw unread(name, net, keeps); }
     stop(signal);
     if (img.fileDirectory.Compression === 50000) throw fail('This image uses a compression the page cannot read yet (ZSTD). Pick another image.', 'zstd');
     /* origin: the corner as GDAL places it (a PixelIsPoint file, as Landsat C2 and the Copernicus DEM, half a pixel up
@@ -130,7 +137,7 @@
     });
     let done = 0;
     const heads = await pool(bands, async (b) => {
-      const h = await openBand(b.href, b.name, src.signing, o.signal);
+      const h = await openBand(b.href, b.name, src.signing, o.signal, tiles ? 'none' : '');   // of several tiles nothing is read yet
       done++; if (o.onProgress) o.onProgress(tiles ? 'Opening the files of tile 1 of ' + nt : 'Opening band ' + done + ' of ' + bands.length, done / (bands.length * nt) * 0.25);
       return h;
     });
@@ -149,7 +156,7 @@
       stop(o.signal);
       const hrefs = sel.map((b) => cleanHref(tf.assets[b.asset].href));
       const th = await pool(hrefs, async (h, i) => {
-        const hd = await openBand(h, bands[i].name, src.signing, o.signal);
+        const hd = await openBand(h, bands[i].name, src.signing, o.signal, 'none');
         done++; if (o.onProgress) o.onProgress('Opening the files of tile ' + (k + 1) + ' of ' + nt, done / (bands.length * nt) * 0.25);
         return hd;
       });
@@ -157,9 +164,11 @@
       bands.forEach((b, i) => {
         const v = tv.bands[i], probe = { scale: v.scale != null ? v.scale : null, offset: v.offset != null ? v.offset : null, index: b.index };
         headerScale(probe, th[i]);
-        /* one scale and offset for a band of the image: a tile that stores its values another way cannot be part of it */
-        if (!sameNum(probe.scale, b.scale) || !sameNum(probe.offset, b.offset) || Math.abs(Math.abs(th[i].res[0]) - b.native_pixel) > 1e-6 * b.native_pixel)
-          throw fail('The tiles of this image do not store their values in the same way (' + t.date + ' and ' + it.date + ' come from two versions of the processing), so they cannot be put together. Pick another image.', 'values');
+        /* one pixel size, scale and offset for a band of the image: a tile that stores it another way cannot be part of it */
+        if (Math.abs(Math.abs(th[i].res[0]) - b.native_pixel) > 1e-6 * b.native_pixel)
+          throw fail('The tiles of this image do not have the same pixel size in band ' + b.name + ', so they cannot be put together. Pick another image.', 'values');
+        if (!sameNum(probe.scale, b.scale) || !sameNum(probe.offset, b.offset))
+          throw fail('The tiles of this image do not store their values in the same way (' + (t.date === it.date ? 'two tiles of ' + dayText(it.date) : 'the tiles of ' + dayText(t.date) + ' and of ' + dayText(it.date)) + ' come from two versions of the processing), so they cannot be put together. Pick another image.', 'values');
       });
       ext.push(extentIn(crs, tcrs, th[ci]));
       const wt = PV.water && PV.water.entry(src, tf, bands.map((b) => b.name));
@@ -341,51 +350,19 @@
     if (!crs) throw fail('This image uses a coordinate system the page does not know (' + g.crs + ').', 'crs');
     const W = g.width, H = g.height, p = g.pixel, x0 = g.origin[0], yt = g.origin[1];
     if (!(W > 0 && H > 0)) throw fail('Not enough memory for this area. Draw a smaller area or choose fewer bands.', 'memory');
-    /* an image larger than this computer has room for is not read at all: better a sentence than a tab that stops */
-    const size = W * H * blk.bands.length * (((PV.stac.sourceOf(blk) || {}).bytes) || 2);
-    if (size > loadLimit() * 1.25) throw fail('This image needs about ' + mbText(size * 1.33) + ' of memory, more than this computer has for it (the page uses up to ' + mbText(loadLimit() * 1.33) + ' here). It needs a computer with ' + (needs(size / 1.25) || '8 GB') + ' of memory or more.', 'room');
+    /* an image larger than this computer has room for is not read at all: better a sentence than a tab that stops. The
+       sizes are said as the size line of the panel says them: the bands, their overviews and the water mask. A browser
+       that does not report the memory of the computer says so, and not that the computer is too small */
+    const size = W * H * blk.bands.length * (((PV.stac.sourceOf(blk) || {}).bytes) || 2), mask = blk.water_mask ? W * H : 0, pc = needs(size / 1.25) || '8 GB';
+    if (size > loadLimit() * 1.25) throw fail('This image needs about ' + mbText((size + mask) * 1.33) + ' of memory, ' + (reported() ? 'more than this computer has for it (the page uses up to ' + mbText((loadLimit() + mask) * 1.33) + ' here). It needs a computer with ' + pc + ' of memory or more.'
+      : 'and this browser does not tell the page how much memory the computer has, so the page loads images up to ' + mbText((loadLimit() + mask) * 1.33) + ' here. On a computer with ' + pc + ' of memory or more, Chrome or Edge loads it.'), 'room');
     const outNd = blk.bands.map((b) => b.nodata).find((v) => v != null);
-    let done = 0;
+    if (keptTiles && !(blk.mosaic && keptTiles.key === tilesKey(blk))) keptTiles = null;   // kept for another image: its memory goes first
     let arrays, mos = null;
     if (blk.mosaic) { mos = await mosaicArrays(blk, crs, outNd, o); arrays = mos.arrays; blk = mos.blk; }
-    else try {
-      arrays = await pool(blk.bands, async (b) => {
-        const kk = [b.href, b.index || 0, b.nodata, JSON.stringify(g), blk.resampling, blk.downsampling, blk.pixel_is_point || ''].join('|');
-        if (kept.has(kk)) { done++; return kept.get(kk); }
-        stop(o.signal);
-        const h = await openBand(b.href, b.name, blk.signing, o.signal);
-        stop(o.signal);
-        const r = Math.abs(h.res[0]), ry = Math.abs(h.res[1]);
-        if (b.native_pixel && Math.abs(r - b.native_pixel) > 1e-6 * r) throw fail('The image differs from the one the project was set up with (the provider changed the file). Ask the coordinator.', 'changed');
-        const nd = b.nodata != null ? b.nodata : h.nodata;
-        const ho = blk.pixel_is_point === 'as-gdal' ? h.origin : h.tie;   // the same pixels as when the block was made
-        let mode, map, win;
-        if (r < p * (1 - 1e-9)) {                     // finer than the grid: mean of k x k
-          const k = Math.round(p / r), a0 = Math.round((x0 - ho[0]) / r), b0 = Math.round((ho[1] - yt) / ry);
-          mode = 'average'; map = { k, a0, b0 }; win = [a0, b0, a0 + W * k, b0 + H * k];
-        } else {
-          mode = r > p * (1 + 1e-9) ? (blk.resampling === 'bilinear' ? 'bilinear' : 'nearest') : 'nearest';
-          map = { u0: (x0 + 0.5 * p - ho[0]) / r - 0.5, du: p / r, v0: (ho[1] - (yt - 0.5 * p)) / ry - 0.5, dv: p / ry };
-          const uL = map.u0, uR = map.u0 + (W - 1) * map.du, vT = map.v0, vB = map.v0 + (H - 1) * map.dv;
-          win = [Math.floor(uL) - 1, Math.floor(vT) - 1, Math.ceil(uR) + 2, Math.ceil(vB) + 2];
-        }
-        let d;
-        try { d = await h.img.readRasters({ window: win, samples: [b.index || 0], interleave: false, fillValue: nd != null ? nd : 0, signal: o.signal }); }
-        catch (e) {
-          if ((e && e.name === 'AbortError') || (o.signal && o.signal.aborted)) throw new DOMException('Stopped', 'AbortError');
-          if (e instanceof RangeError) throw e;
-          throw navigator.onLine === false ? fail('You are offline. Finding imagery needs the internet.', 'band') : unread(b.name, h.net);
-        }
-        const a = d[0];
-        stop(o.signal);
-        const Ctor = a.constructor;
-        const res = resampleBand(a, win[2] - win[0], win[3] - win[1], win, map, W, H, mode, nd, outNd != null ? outNd : nd, Ctor);
-        kept.set(kk, res);
-        done++; if (o.onProgress) o.onProgress('Reading band ' + done + ' of ' + blk.bands.length, 0.25 + 0.65 * done / blk.bands.length);
-        return res;
-      }, lanesFor(W * H, 2));
-    } catch (e) {
-      if (e && e.name === 'AbortError') { opened.clear(); kept.clear(); throw e; }
+    else try { arrays = await sceneArrays(blk, crs, outNd, o); }
+    catch (e) {
+      if (e && e.name === 'AbortError') { forget(); throw e; }
       if (e instanceof RangeError) throw fail('Not enough memory for this area. Draw a smaller area or choose fewer bands.', 'memory');
       throw e;
     }
@@ -425,11 +402,12 @@
     const nd = b.nodata != null ? b.nodata : h.nodata, ho = how.pixel_is_point === 'as-gdal' ? h.origin : h.tie;
     const X0 = G.x0 + i0 * p, YT = G.yt - j0 * p;
     const read = async (win) => {
+      if (PV.vraster._reads) PV.vraster._reads.push((win[2] - win[0]) * (win[3] - win[1]));   // the tests look at the size of every window read
       try { return (await h.img.readRasters({ window: win, samples: [b.index || 0], interleave: false, fillValue: nd != null ? nd : 0, signal }))[0]; }
       catch (e) {
         if ((e && e.name === 'AbortError') || (signal && signal.aborted)) throw new DOMException('Stopped', 'AbortError');
         if (e instanceof RangeError) throw e;
-        throw navigator.onLine === false ? fail('You are offline. Finding imagery needs the internet.', 'band') : unread(b.name, h.net);
+        throw navigator.onLine === false ? fail('You are offline. Finding imagery needs the internet.', 'band') : unread(b.name, h.net, G.keeps);
       }
     };
     if (G.same) {
@@ -499,29 +477,70 @@
     for (let j = 1; j <= hh; j++) { const q = j < hh ? Math.floor(row(j) / per) : NaN; if (q !== g) { out.push([i0, j0 + ja, i1, j0 + j]); ja = j; g = q; } }
     return out;
   }
+  /* The bands of a block of one scene on its grid. Each band is read in strips of rows (stripsOf), as the tiles of an
+     image of several are, so a large band is never in memory twice; the pixels are the same as when a band is read in
+     one piece. A band read before is kept when another fails (kept), so a new try reads only the rest */
+  async function sceneArrays(blk, crs, outNd, o) {
+    const g = blk.grid, W = g.width, H = g.height, nb = blk.bands.length, all = [0, 0, W, H];
+    const G = { W, H, p: g.pixel, x0: g.origin[0], yt: g.origin[1], crs, tcrs: crs, same: true, outNd, maps: new Map() };
+    const keyOf = (b) => [b.href, b.index || 0, b.nodata, JSON.stringify(g), blk.resampling, blk.downsampling, blk.pixel_is_point || ''].join('|');
+    const mine = new Set(blk.bands.map(keyOf));
+    for (const k of Array.from(kept.keys())) if (!mine.has(k)) kept.delete(k);   // bands kept for another choice of area, bands or pixel size
+    let done = 0;
+    return pool(blk.bands, async (b) => {
+      const kk = keyOf(b);
+      if (kept.has(kk)) { done++; return kept.get(kk); }
+      stop(o.signal);
+      const h = await openBand(b.href, b.name, blk.signing, o.signal);
+      stop(o.signal);
+      const r = Math.abs(h.res[0]);
+      if (b.native_pixel && Math.abs(r - b.native_pixel) > 1e-6 * r) throw fail('The image differs from the one the project was set up with (the provider changed the file). Ask the coordinator.', 'changed');
+      let a = null;
+      for (const part of stripsOf(G, h, b, blk, all)) {
+        const d = await readOnGrid(G, h, b, blk, part, o.signal);
+        if (part[1] === 0 && part[3] === H) { a = d; break; }               // a band read in one piece is the band
+        if (!a) a = new d.constructor(W * H);
+        a.set(d, part[1] * W);                                              // a strip is whole rows of the grid
+        await new Promise((ok) => setTimeout(ok, 0)); stop(o.signal);
+      }
+      opened.delete(b.href);                                                // the file is done: what the reader keeps of it goes
+      kept.set(kk, a);
+      done++; if (o.onProgress) o.onProgress('Reading band ' + done + ' of ' + nb, 0.25 + 0.65 * done / nb);
+      return a;
+    }, blk.resampling === 'bilinear' ? lanesFor(W * H, 2) : PARALLEL);     // strips are small, so four bands at a time; with bilinear the coarser bands are read in one piece
+  }
+  /* what makes the pixels of an image of several tiles: the tiles read for one such image are kept only for the same */
+  const tilesKey = (blk) => JSON.stringify([blk.grid, blk.resampling, blk.downsampling, blk.pixel_is_point || '', blk.bands.map((b) => [b.index || 0, b.nodata]), blk.mosaic.tiles.map((t) => [t.crs || '', t.hrefs])]);
   /* The bands of a block of several tiles, and which tile every pixel came from (the rule at the top of this file).
-     Gives {arrays, idx, boxes, blk}: blk is the block with the number of pixels each tile gave */
+     Gives {arrays, idx, boxes, blk}: blk is the block with the number of pixels each tile gave.
+     When a tile cannot be read (the network), the tiles read whole before it are kept (keptTiles) and the pixels of the
+     tile that failed are taken back, so a new try of the same image reads that tile and the ones after it only. A tile
+     gives the same pixels whenever it is read, so the image is the same as when everything is read in one go */
   async function mosaicArrays(blk, crs, outNd, o) {
     const g = blk.grid, W = g.width, H = g.height, p = g.pixel, nb = blk.bands.length, M = blk.mosaic, tiles = M && M.tiles;
     if (!M || M.rule !== MOSAIC_RULE || !Array.isArray(tiles) || !tiles.length || tiles.length > MAX_TILES || !tiles.every((t) => t && Array.isArray(t.hrefs) && t.hrefs.length === nb && t.hrefs.every((u) => /^https:\/\//.test(u))))
       throw fail('The image of this project is put together in a way this version of the page does not know. Load the page again to get the newest version.', 'newer');
     const prog = o.onProgress || (() => {});
-    let idx;
-    const arrays = new Array(nb).fill(null), counts = tiles.map(() => 0), boxes = tiles.map(() => null);
+    const key = tilesKey(blk), was = keptTiles && keptTiles.key === key ? keptTiles : null;
+    keptTiles = null;
+    let idx = was ? was.idx : null, cur = was ? was.next : 0;
+    const arrays = was ? was.arrays : new Array(nb).fill(null), counts = was ? was.counts : tiles.map(() => 0), boxes = was ? was.boxes : tiles.map(() => null);
+    const putOf = (a) => (outNd != null ? outNd : a instanceof Float32Array || a instanceof Float64Array ? NaN : 0);
     try {
-      idx = new Uint8Array(W * H).fill(NONE);
-      let left = W * H, steps = 0;
+      if (!idx) idx = new Uint8Array(W * H).fill(NONE);
+      let left = W * H - counts.reduce((a, c) => a + c, 0), steps = cur * nb;
       const total = tiles.length * nb, tick = (k) => { steps++; prog('Reading tile ' + (k + 1) + ' of ' + tiles.length + ', band ' + (((steps - 1) % nb) + 1) + ' of ' + nb, 0.25 + 0.65 * steps / total); };
-      const band = (i, d) => { if (!arrays[i]) { const a = new d.constructor(W * H), isInt = !(a instanceof Float32Array || a instanceof Float64Array), put = outNd != null ? outNd : (isInt ? 0 : NaN); if (put !== 0) a.fill(put); arrays[i] = a; } return arrays[i]; };
-      for (let k = 0; k < tiles.length; k++) {
+      const band = (i, d) => { if (!arrays[i]) { const a = new d.constructor(W * H), put = putOf(a); if (put !== 0) a.fill(put); arrays[i] = a; } return arrays[i]; };
+      for (let k = cur; k < tiles.length; k++) {
         const T = tiles[k];
+        cur = k;
         if (!left) { steps += nb; continue; }                  // every pixel has its tile: the rest is not read
         stop(o.signal);
         const tcrs = PV.stac.crsFor(+String(T.crs || g.crs).replace(/^EPSG:/i, ''), 'from the catalogue');
         if (!tcrs) throw fail('A tile of this image uses a coordinate system the page does not know (' + T.crs + ').', 'crs');
-        const G = { W, H, p, x0: g.origin[0], yt: g.origin[1], crs, tcrs, same: PV.crs.same(crs, tcrs), outNd, maps: new Map() };
+        const G = { W, H, p, x0: g.origin[0], yt: g.origin[1], crs, tcrs, same: PV.crs.same(crs, tcrs), outNd, maps: new Map(), keeps: k > 0 ? 'tiles' : 'none' };
         const open = async (i) => {
-          const b = blk.bands[i], h = await openBand(T.hrefs[i], b.name, blk.signing, o.signal);
+          const b = blk.bands[i], h = await openBand(T.hrefs[i], b.name, blk.signing, o.signal, G.keeps);
           stop(o.signal);
           if (b.native_pixel && Math.abs(Math.abs(h.res[0]) - b.native_pixel) > 1e-6 * b.native_pixel) throw fail('The image differs from the one the project was set up with (the provider changed the file). Ask the coordinator.', 'changed');
           return h;
@@ -575,6 +594,12 @@
       opened.clear();
       if (e && e.name === 'AbortError') throw e;
       if (e instanceof RangeError) throw fail('Not enough memory for this area. Draw a smaller area or choose fewer bands.', 'memory');
+      if (idx && cur > 0 && e && (e.code === 'band' || e.code === 'empty')) {
+        /* the tile that failed is taken back whole: its pixels belong to no tile again and hold NoData */
+        for (let i = 0, n = W * H; i < n; i++) if (idx[i] === cur) { idx[i] = NONE; for (const a of arrays) if (a) a[i] = putOf(a); }
+        counts[cur] = 0; boxes[cur] = null;
+        keptTiles = { key, arrays, idx, counts, boxes, next: cur };
+      }
       throw e;
     }
     const total = W * H, used = counts.reduce((a, c) => a + c, 0);
@@ -657,7 +682,7 @@
     const ovr = [];
     let lv = { bands: arrays, w: W, h: H };
     while (Math.max(lv.w, lv.h) > OVR_STOP) { lv = halve(lv.bands, lv.w, lv.h, outNd); ovr.push({ img: memImg(lv.bands, lv.w, lv.h, outNd), factor: W / lv.w }); }
-    opened.clear(); kept.clear();
+    forget();
     /* a block made before 0.5.0 for a source whose items state no scale: the numbers are read now (js/stac.js) */
     if (PV.stac.completeValues) blk = await PV.stac.completeValues(blk, { signal: o.signal });
     const dtype = DTYPE(arrays[0]), nodata = outNd != null ? outNd : null;
@@ -694,6 +719,6 @@
     return R2;
   }
 
-  PV.vraster = { withElevation, estimate, plan, build, waterOf, tooBigText, tooSmallText, BUDGET, BUDGET_8GB, BUDGET_16GB, budget, loadLimit, needs, km2Fit, mbText, MIN_PX, MOSAIC_RULE, otherDates, tilesText, usedTiles, pointNote, dayText, mosaicFrom,
-    _resampleBand: resampleBand, _memImg: memImg, _opened: opened, fmtPx, headerScale };
+  PV.vraster = { withElevation, estimate, plan, build, forget, where, waterOf, tooBigText, tooSmallText, BUDGET, BUDGET_8GB, BUDGET_16GB, budget, loadLimit, needs, km2Fit, mbText, MIN_PX, MOSAIC_RULE, otherDates, tilesText, usedTiles, pointNote, dayText, mosaicFrom,
+    _resampleBand: resampleBand, _memImg: memImg, _opened: opened, _kept: kept, fmtPx, headerScale };
 })();

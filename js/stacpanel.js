@@ -23,9 +23,11 @@
 
   /* ---------------- the panel after a reload ----------------
      The choices of the panel (source, dates, clouds, the way the area is given, the box drawn, the view of its map, the
-     bands ticked) are kept for this tab (sessionStorage), so a reload of the page loses nothing that was set up. After
-     a reload or Back the panel is open again if it was open, at its first stage: the list of a search is not kept, and
-     Find images asks the catalogue again. A new visit starts with the panel closed and the choices as they were.
+     bands ticked, the pixel size) are kept for this tab (sessionStorage), so a reload of the page loses nothing that
+     was set up. After a reload or Back the panel is open again if it was open, at its first stage: the list of a search
+     is not kept, and Find images asks the catalogue again. A new visit of the page (a link, a typed address) is a new
+     piece of work: the panel is closed and nothing is chosen, as on a first visit, so the box or the pixel size of an
+     earlier project is never in the way of the next one.
      With no file open the page goes back to the Raster step by itself (js/app.js, boot). With points or an image open
      the start page shows the unfinished setup, as it always did (a click is needed before the browser reads files
      again), and the panel is open when that setup goes on. */
@@ -45,7 +47,7 @@
   (function restore() {
     let k = null;
     try { k = JSON.parse(sessionStorage.getItem(KEEP) || 'null'); } catch (e) { k = null; }
-    if (!k || k.v !== 1) return;
+    if (!k || k.v !== 1 || !/^(reload|back_forward)$/.test(navType())) return;
     if (PV.stac.source(k.src)) U.src = k.src;
     if (['draw', 'points', 'view', 'image'].includes(k.areaMode)) U.areaMode = k.areaMode;
     if (okBox(k.box)) U.box = k.box;
@@ -55,7 +57,7 @@
     if (Array.isArray(k.sel) && k.selFor === U.src && k.sel.every((i) => Number.isInteger(i) && i >= 0 && i < PV.stac.source(U.src).bands.length)) { U.sel = new Set(k.sel); U.selFor = k.selFor; if (Number.isFinite(k.pixel)) U.pixel = k.pixel; }
     if (k.resampling === 'bilinear') U.resampling = 'bilinear';
     if (k.view && [k.view.lat, k.view.lng, k.view.z].every(Number.isFinite)) U.view = k.view;
-    U.open = !!k.open && /^(reload|back_forward)$/.test(navType());
+    U.open = !!k.open;
     U.restored = U.open && !k.files;
   })();
   window.addEventListener('pagehide', keep);
@@ -268,7 +270,7 @@
       (s.bands.length > 1 ? '<div class="row stac-quick"><button type="button" class="lnk" id="stacRec">Recommended</button>' + (s.bands.some((b) => b.tc) ? '<span class="muted">·</span><button type="button" class="lnk" id="stacTc">Only true colour</button>' : '') + '</div>' : '') + '</div></div>';
     if (cmpOn()) h += PV.composite.optionsHtml(U);                    // an image is open: how the bands are fitted to it (js/composite.js)
     else if (mixed) {
-      h += '<details class="stac-more" id="stacOpts"' + (U.optsOpen ? ' open' : '') + '><summary>More options <span class="muted">pixel size, how ' + esc(PV.vraster.fmtPx(pxs[pxs.length - 1], crs)) + ' bands are filled in</span></summary><div class="stac-more-b">' +
+      h += '<details class="stac-more" id="stacOpts"' + (U.optsOpen || (U.pixel && U.pixel !== pxs[0]) ? ' open' : '') + '><summary>More options <span class="muted">pixel size, how ' + esc(PV.vraster.fmtPx(pxs[pxs.length - 1], crs)) + ' bands are filled in</span></summary><div class="stac-more-b">' +
         '<div class="row"><label class="muted" for="stacPx">Pixel size</label><select class="inp" id="stacPx">' + pxs.map((px) => '<option value="' + px + '"' + ((U.pixel || pxs[0]) === px ? ' selected' : '') + '>' + esc(PV.vraster.fmtPx(px, crs)) + '</option>').join('') + '</select></div>' +
         '<div class="row"><label class="tog"><input type="radio" name="stacRs" value="nearest"' + (U.resampling !== 'bilinear' ? ' checked' : '') + '> Keep their pixels (nearest)</label>' +
         '<label class="tog"><input type="radio" name="stacRs" value="bilinear"' + (U.resampling === 'bilinear' ? ' checked' : '') + '> Smooth (bilinear)</label></div>' +
@@ -289,9 +291,14 @@
     const e = estimateNow(); if (!e) return '';
     if (!e.fits || e.small) return '';
     const mb = PV.vraster.mbText;
-    return 'About ' + mb(e.dl) + ' to download, ' + mb((e.mem + e.mask) * 1.33) + ' in memory. ' + e.W + ' × ' + e.H + ' pixels at ' + e.pixelText + (e.tiles > 1 ? ', from ' + e.tiles + ' tiles' : '') + '.' +
+    return 'About ' + mb(e.dl) + ' to download, ' + mb(memOf(e)) + ' in memory. ' + e.W + ' × ' + e.H + ' pixels at ' + e.pixelText + (e.tiles > 1 ? ', from ' + e.tiles + ' tiles' : '') + '.' +
       (e.needs ? ' An image of this size needs a computer with ' + e.needs + ' of memory or more, also for every interpreter who loads it.' : '');
   }
+  /* what an image takes in memory, as every line of this step says it: its bands, their overviews (a third more) and the
+     water mask. The limit of the page is on the bands alone (js/vraster.js, budget), so it is said in the same measure:
+     with the overviews, and with the largest mask of the choices on screen */
+  const memOf = (e) => (e.mem + e.mask) * 1.33;
+  const holdOf = (list) => (PV.vraster.budget() + Math.max.apply(null, [0].concat(list.map((e) => e.mask)))) * 1.33;
   /* What fits when the choice does not: each a button that sets the bands and the pixel size, with its size in memory.
      Tried in this order: the bands ticked at a larger pixel, the recommended bands at a larger pixel, true colour with
      near infrared, true colour, each at the finest pixel first. Only choices that fit are shown */
@@ -305,13 +312,13 @@
       const key = idx.join() + '@' + p; if (seen.has(key) || key === now) continue; seen.add(key);
       const e = PV.vraster.estimate(s, it, idx.map((i) => s.bands[i]), U.res.area, p === px[0] ? null : p);
       if (!e || !e.fits || e.small) continue;
-      out.push({ idx, pixel: p === px[0] ? null : p, text: (name === 'the bands ticked' || name === 'the recommended bands' ? idx.length + (idx.length === 1 ? ' band' : ' bands') : name[0].toUpperCase() + name.slice(1)) + ' at ' + e.pixelText + ', ' + PV.vraster.mbText((e.mem + e.mask) * 1.33) });
+      out.push({ idx, pixel: p === px[0] ? null : p, mask: e.mask, text: (name === 'the bands ticked' || name === 'the recommended bands' ? idx.length + (idx.length === 1 ? ' band' : ' bands') : name[0].toUpperCase() + name.slice(1)) + ' at ' + e.pixelText + ', ' + PV.vraster.mbText(memOf(e)) });
       if (out.length >= 4) return out;
     }
     return out;
   }
-  function fitHtml() {
-    const c = fitChoices();
+  function fitHtml(list) {
+    const c = list || fitChoices();
     U.fitList = c;
     return c.length ? '<div class="note" id="stacFitBox"><b>What fits</b><div class="row">' + c.map((x, k) => '<button type="button" class="btn sm" data-fit="' + k + '">' + esc(x.text) + '</button>').join('') + '</div></div>'
       : '<div class="note fail" id="stacFitBox">Nothing of this source fits an area of this size. Go back and draw a smaller area.</div>';
@@ -326,16 +333,16 @@
       return;
     }
     const e = estimateNow(), use = $('stacUse'), fit = $('stacFit');
-    let m = '', big = false;
+    let m = '', big = false, list = null;
     if (!U.sel.size) m = '';
-    else if (e && !e.fits) { big = true; m = 'Your area is ' + PV.stac.sizeText(U.res.area) + ': ' + e.nb + (e.nb === 1 ? ' band' : ' bands') + ' at ' + e.pixelText + ' need ' + PV.vraster.mbText(e.mem) + ' of memory, and the page holds up to ' + PV.vraster.mbText(PV.vraster.budget()) + ' on this computer.'; }
+    else if (e && !e.fits) { big = true; list = fitChoices(); m = 'Your area is ' + PV.stac.sizeText(U.res.area) + ': ' + e.nb + (e.nb === 1 ? ' band' : ' bands') + ' at ' + e.pixelText + ' need about ' + PV.vraster.mbText(memOf(e)) + ' of memory, and the page holds up to about ' + PV.vraster.mbText(holdOf([e].concat(list))) + ' ' + PV.vraster.where() + '.'; }
     else if (e && e.small) m = PV.vraster.tooSmallText;
     if (!U.busy) setMsg(m);
     if (use) use.disabled = !U.sel.size || !!m;
     const el = $('stacEst'); if (el) el.textContent = estText();
     if (fit) {
-      fit.innerHTML = big && !U.busy ? fitHtml() : '';
-      fit.querySelectorAll('[data-fit]').forEach((b) => (b.onclick = () => { const c = U.fitList[+b.dataset.fit]; U.sel = new Set(c.idx); U.pixel = c.pixel; U.optsOpen = U.optsOpen || !!c.pixel; U.msg = ''; paint(); }));
+      fit.innerHTML = big && !U.busy ? fitHtml(list) : '';
+      fit.querySelectorAll('[data-fit]').forEach((b) => (b.onclick = () => { const c = U.fitList[+b.dataset.fit]; U.sel = new Set(c.idx); U.pixel = c.pixel; U.msg = ''; paint(); }));
     }
   }
 
@@ -473,7 +480,7 @@
     } catch (e) {
       U.busy = false; U.abort = null;
       const stopped = e && e.name === 'AbortError';
-      if (stopped) PV.vraster._opened.clear();
+      if (stopped) PV.vraster.forget();                             // "Nothing was kept": also what an earlier try had read
       paint();
       setMsg(stopped ? 'Stopped. Nothing was kept.' : (e && e.userMsg && e.userMsg + PV.stac.insteadOf(s, e)) || (e instanceof RangeError ? 'Not enough memory for this area. Draw a smaller area or choose fewer bands.' : 'The image could not be read: ' + ((e && e.message) || e)));
       checkFit();
@@ -545,7 +552,7 @@
       checkEstimate();
     }
   }
-  function close() { if (U.busy) return; stopDrawing(); U.open = false; U.ctx.rerender(); keep(); }
+  function close() { if (U.busy) return; stopDrawing(); U.open = false; PV.vraster.forget(); U.ctx.rerender(); keep(); }   // what a failed read had kept in memory goes with the panel
 
   /* after every render of the Raster step */
   function wire(ctx) {
