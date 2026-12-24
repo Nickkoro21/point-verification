@@ -63,7 +63,7 @@ body.ai-dragging{cursor:col-resize;user-select:none}
 /* the assistant (js/ai_chat.js) */
 .aid-h .lnk{margin-left:auto;font-size:13px}
 .aid-h [hidden]{display:none}
-.aid-h .lnk:not([hidden])+.aid-x{margin-left:0}
+.aid-h .lnk:not([hidden])+.aid-x,.aid-h .lnk:not([hidden])~.lnk{margin-left:0}
 .aid-c{border-top:1px solid var(--mist);padding:10px 16px 12px}
 .aid-c[hidden],.aid-f[hidden],.aid-b [hidden]{display:none}
 #aiMore:not([hidden])+#aiChat:not([hidden]){border-top:1px solid var(--mist);margin-top:12px;padding-top:12px}

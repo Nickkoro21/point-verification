@@ -130,7 +130,8 @@
       const i = it.input_tokens || 0, o = it.output_tokens || 0, cr = it.cache_read_input_tokens || 0, cw = it.cache_creation_input_tokens || 0;
       const p = rates(m, i + cr + cw);
       t.input += i; t.output += o; t.cache_read += cr; t.cache_write += cw;
-      usd += (i * p.in + o * p.out + cr * p.cr + cw * p.cw) / 1e6;
+      const hour = Math.min(cw, (it.cache_creation && it.cache_creation.ephemeral_1h_input_tokens) || 0);      // kept for an hour (the assistant): twice the price of input, where five minutes cost p.cw
+      usd += (i * p.in + o * p.out + cr * p.cr + (cw - hour) * p.cw + hour * 2 * p.in) / 1e6;
     }
     t.thinking = (u.output_tokens_details && u.output_tokens_details.thinking_tokens) || 0;
     return { tokens: t, usd: Math.round(usd * 1e6) / 1e6 };
@@ -158,7 +159,7 @@
     return { usd: (base + (n * o.out * m.out) / 1e6) * spare, upTo: (base + (n * Math.max(o.out * 3, o.model === 'claude-fable-5-2' ? 800 : 600) * m.out) / 1e6) * spare };
   }
   /* the most a request can cost: every input token written to the cache, and max_tokens of output */
-  const worstCost = (id, inputTokens, maxTokens) => { const m = rates(model(id), inputTokens); return (inputTokens * Math.max(m.in, m.cw) + maxTokens * m.out) / 1e6; };
+  const worstCost = (id, inputTokens, maxTokens, hour) => { const m = rates(model(id), inputTokens); return (inputTokens * (hour ? 2 * m.in : Math.max(m.in, m.cw)) + maxTokens * m.out) / 1e6; };
   const money = (usd) => '$' + (usd >= 100 ? usd.toFixed(0) : usd >= 0.995 || usd === 0 ? usd.toFixed(2) : usd >= 0.01 ? usd.toFixed(2) : usd.toFixed(3));
 
   /* spent in this tab, over every request */

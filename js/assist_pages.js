@@ -18,6 +18,8 @@
        link    () => the address the card must show in full
        reads   (file) => what a file is, and takes  (kind) => what it would replace: for a button whose files are of several kinds
        kept    of a class list that is only changed in part: what is cleared all the same
+       drawn   of a control that starts a drawing on the map: the user is done when the area is drawn, not when it is pressed
+       stop    () => what the page would answer instead of doing it, when that is known before: then nothing is pressed
      The way a class was found may say why it asks (cls.why): what is cleared or replaced.
    A control that is not in a table does not exist for the assistant. NOT_FOR lists the others, with the reason.
 
@@ -45,6 +47,14 @@
   const isDrawn = () => (smp().draw.state === 'done' ? 'The sample that is drawn is cleared.' : ''), isLabelled = () => (Object.keys(lab().labels || {}).length ? 'Points are labelled already.' : '');
   const takes = (get) => () => { const x = get(); return !x ? '' : x.name ? 'It takes the place of "' + x.name + '".' : 'It takes the place of the one that is open.'; };
   const drawn = loses(isDrawn), labelled = loses(isLabelled), filled = (get) => loses(takes(get));
+  /* what goes with the map or the image that is replaced: only what the user made there */
+  const list3 = (l) => (l.length > 1 ? l.slice(0, -1).join(', ') + ' and ' + l[l.length - 1] : l[0]);
+  const mapWork = () => {
+    const S = smp(), D = S.design; if (!S.map) return '';
+    const l = [S.classes.some((c) => c.nameSrc === 'user' || c.nameSrc === 'list') && 'the class names', S.classes.some((c) => !c.include && !c.auto) && 'the classes you left out', (D.nUser != null || D.mUser != null || Object.keys(D.custom || {}).length > 0) && 'the numbers typed in step 4', S.aoi && S.aoi.fromReadyMap && 'the area file that came with it'].filter(Boolean);
+    return l.length ? 'Cleared with it: ' + list3(l) + '.' : '';
+  };
+  const imageWork = () => (lab().R ? 'The band roles, the coordinate system and the stretch are set again for the new image. Points and classes stay.' : '');
   const madeNames = () => (smp().classes.some((c) => c.nameSrc === 'user' || c.nameSrc === 'list') ? 'Names that were typed or came from a list are replaced.' : '');
   const typedNames = (codes) => () => (codes().some((c) => cmp().nameSrc[c] === 'user') ? 'Names that were typed are replaced.' : '');
   const matched = () => (Object.keys(cmp().nameSrc).length || Object.keys(cmp().mapping).length ? 'The names and the matching of the map classes start again.' : '');
@@ -65,9 +75,17 @@
   const drawnBefore = () => { const D = smp().drawn; return !D.open && D.polys.length > 0 && !(smp().aoi && smp().aoi.drawn); };
   /* the points that should find a place, by the estimate of step 5; the grid of a systematic sample has none */
   const fitting = (P) => (!P || P.type === 'systematic' ? Infinity : PV._smp.feasibility(P).reduce((n, f, i) => n + Math.min(P.strat ? P.nh[i] : P.n, f.typical, f.cells != null ? f.cells : Infinity), 0));
+  /* the ready map: no area yet, or one that the page would refuse (the same check as its button, js/landcover.js) */
+  const readyStop = () => {
+    const U = PV.lcState, L = PV.landcover; if (!U || !L) return '';
+    const box = U.areaMode === 'draw' ? U.box : U.areaMode === 'file' ? U.fileBox : null;
+    if (U.areaMode === 'draw' || U.areaMode === 'file') { if (!box) return U.areaMode === 'draw' ? 'No area is drawn yet. The user draws it on the map (map.ready.draw), or the area is "This map view".' : 'No area file is open yet.'; }
+    else return '';
+    return L.areaProblem(L.source(U.src) || L.SOURCES[0], PV.wrapLonBox(box), U.areaMode) || '';
+  };
   const words = (id) => () => [document.getElementById(id).textContent.trim()];
   const SAMPLE = [
-    file('map.file', 'sample/1', '#mfile', 'Choose the map', { what: 'Classified map', cls: loses(takes(() => smp().map), isDrawn), value: nameOf(() => smp().map), says: (v) => 'Open the map ' + v }),
+    file('map.file', 'sample/1', '#mfile', 'Choose the map', { what: 'Classified map', cls: loses(takes(() => smp().map), mapWork, isDrawn), value: nameOf(() => smp().map), says: (v) => 'Open the map ' + v }),
     field('map.layer', 'sample/1', '#mlayer', 'Layer', { cls: drawn, when: 'the file has several layers', says: set('the layer') }),
     field('map.field', 'sample/1', '#mfield', 'Class field', { cls: drawn, when: 'the map is made of polygons', says: set('the class field') }),
     ...crs('map.crs', 'sample/1', 'm1', 'Coordinate system of the map', isDrawn),
@@ -75,13 +93,14 @@
     field('map.ready.source', 'sample/1', '#lcSrc', 'Map', { when: 'the ready maps are open', says: set('the ready map') }),
     field('map.ready.area', 'sample/1', 'input[name="lcArea"]', 'Area of the ready map', { when: 'the ready maps are open' }),
     file('map.ready.areafile', 'sample/1', '#lcFile', 'Choose a file', { what: 'Area of the ready map', when: 'the ready maps are open and the area is a file', value: () => '' }),
-    press('map.ready.draw', 'sample/1', '#lcDraw', 'Draw area', { cls: 'person', when: 'the ready maps are open and the area is drawn' }),
-    press('map.ready.get', 'sample/1', '#lcGet', 'Get the map', { cls: always(takes(() => smp().map), isDrawn), when: 'the ready maps are open', says: () => 'Download this map for your area' }),
+    press('map.ready.draw', 'sample/1', '#lcDraw', 'Draw area', { cls: 'person', drawn: true, when: 'the ready maps are open and the area is drawn' }),
+    press('map.ready.get', 'sample/1', '#lcGet', 'Get the map', { cls: always(takes(() => smp().map), mapWork, isDrawn), when: 'the ready maps are open', stop: readyStop, says: () => (smp().map ? 'Download this map and replace the map that is open' : 'Download this map for your area') }),
     press('map.ready.close', 'sample/1', '#lcClose', 'Close the ready maps', { when: 'the ready maps are open' }),
     file('area.file', 'sample/2', '#afile', 'Choose the polygons', { what: 'Area of interest', cls: loses(takes(() => smp().aoi), isDrawn), value: nameOf(() => smp().aoi), when: 'no polygons are being drawn', says: (v) => 'Use the area of interest ' + v }),
     press('area.remove', 'sample/2', '#arem', 'Remove the area of interest', { cls: always(isDrawn), when: 'an area of interest is open', says: () => 'Remove the area of interest' }),
     ...crs('area.crs', 'sample/2', 'a1', 'Coordinate system of the area', isDrawn),
     press('area.draw', 'sample/2', '#adOpen', 'Draw them on the map', { cls: loses(() => (drawnBefore() ? told([takes(() => smp().aoi), isDrawn]) : '')), when: 'the map is open', says: () => 'Use the polygons drawn earlier as the area' }),
+    press('area.draw.start', 'sample/2', '#adDraw', 'Draw a polygon', { cls: 'person', drawn: true, when: 'the polygons are being drawn' }),
     field('area.name', 'sample/2', by('data-adname'), 'Name of a polygon', { keys: attrs('data-adname'), when: 'a polygon is drawn', says: set('the name of the polygon') }),
     field('area.note', 'sample/2', by('data-adnote'), 'Note of a polygon', { keys: attrs('data-adnote'), when: 'a polygon is drawn', says: set('the note of the polygon') }),
     press('area.save', 'sample/2', '#adSave', 'Save the polygons', { cls: 'ask', when: 'a polygon is drawn', says: () => 'Save the polygons as a file' }),
@@ -120,20 +139,24 @@
   ];
 
   /* ---------------- Label points ---------------- */
+  /* before labelling starts, for a coordinator who has not saved or shared the project in this page */
+  let kept = false; document.addEventListener('click', (e) => { if (e.target.closest && e.target.closest('#psave, #pshare')) kept = true; }, true);
+  const startNote = () => (lab().role === 'coord' && !kept ? '"Save project file" or "Share" in this step keeps this setup for other interpreters and other computers.' : '');
   const LABEL = [
     file('project.file', 'start', '#projFile', 'Open project file', { what: 'Project file you were given', cls: 'ask', value: () => '', says: (v) => ['Open the project ' + v, 'With a project of somebody else you go on as an interpreter.'] }),
-    file('raster.file', 'label/1', '#rfile', 'Choose file', { what: 'Raster', see: 'both', cls: filled(() => lab().R), value: nameOf(() => lab().R), says: (v) => 'Open the raster ' + v }),
+    file('raster.file', 'label/1', '#rfile', 'Choose file', { what: 'Raster', see: 'both', cls: loses(takes(() => lab().R), imageWork), value: nameOf(() => lab().R), says: (v) => 'Open the raster ' + v }),
     field('raster.url', 'label/1', '#rurl', 'URL of a Cloud-Optimised GeoTIFF', { says: set('the address') }),
-    press('raster.url.open', 'label/1', '#rurlgo', 'Open the address', { cls: always(takes(() => lab().R)), says: () => 'Open this address', link: () => document.getElementById('rurl').value.trim() }),
+    press('raster.url.open', 'label/1', '#rurlgo', 'Open the address', { cls: always(takes(() => lab().R), imageWork), says: () => 'Open this address', link: () => document.getElementById('rurl').value.trim() }),
     ...crs('raster.crs', 'label/1', 'r', 'Coordinate system of the raster'),
     press('image.search', 'label/1', '#stacOpen', 'Find free satellite imagery', { when: 'the setup is made by the coordinator' }),
     ...[['area', 'input[name="stacArea"]', 'Area of the search'], ['source', '#stacSrc', 'Image'], ['from', '#stacFrom', 'From date'], ['to', '#stacTo', 'To date'], ['cloud', '#stacCloud', 'Clouds at most'], ['sort', '#stacSort', 'Sort']]
       .map(([k, el, t]) => field('image.' + k, 'label/1', el, t, { when: 'the image search is open', says: set(t.toLowerCase()) })),
+    press('image.draw', 'label/1', '#stacDraw', 'Draw area', { cls: 'person', drawn: true, when: 'the image search is open and the area is drawn' }),
     press('image.find', 'label/1', '#stacFind', 'Find images', { when: 'the image search is open' }),
     press('image.pick', 'label/1', by('data-k'), 'Image', { keys: () => Array.from(document.querySelectorAll('main .scard[data-k]')).map((e) => e.dataset.k), when: 'images were found' }),
     field('image.band', 'label/1', by('data-b'), 'Band of the image', { keys: attrs('data-b'), when: 'an image is chosen' }),
     field('image.pixel', 'label/1', '#stacPx', 'Pixel size', { when: 'an image is chosen', says: set('the pixel size') }),
-    press('image.use', 'label/1', '#stacUse', 'Use this image', { cls: always(takes(() => lab().R)), when: 'an image is chosen', says: () => 'Download this image for your area and use it' }),
+    press('image.use', 'label/1', '#stacUse', 'Use this image', { cls: always(takes(() => lab().R), imageWork), when: 'an image is chosen', says: () => (lab().R ? 'Download this image and replace the image that is open' : 'Download this image for your area and use it') }),
     press('image.add', 'label/1', '#stacAdd', 'Add these bands to my image', { cls: 'ask', when: 'an image is chosen and a raster of yours is open', says: () => 'Download these bands and add them to your image' }),
     press('image.close', 'label/1', '#stacClose', 'Close the image search', { when: 'the image search is open' }),
     press('elevation.open', 'label/1', '#elvOpen', 'Add elevation to this image', { when: 'an image of Find imagery is open' }),
@@ -180,7 +203,8 @@
     press('session.project', 'label/6', '#psave', 'Save project file', { cls: 'ask', when: 'the setup is made by the coordinator', says: () => 'Save the project file' }),
     press('session.share', 'label/6', '#pshare', 'Share', { when: 'the setup is made by the coordinator' }),
     press('ai.label', 'label/6', '[data-ai-open]', 'Let an AI model label these points', { see: 'both', cls: 'person', point: () => { PV.aiUi.openLab(); return 'The part "Label with AI" is open in this panel. It shows what a run costs and has its own Start button, which the user presses.'; } }),
-    press('session.start', 'label/6', '#startBtn', 'Start labelling', { see: 'both', cls: 'ask', says: () => 'Start labelling' }),
+    press('session.start', 'label/6', '#startBtn', 'Start labelling', { see: 'both', cls: 'ask', says: () => ['Start labelling', startNote()] }),
+    press('done.finish', 'label/export', '#dfin', 'Finish', { see: 'blind', cls: 'person' }),
     ...[['all', 'dlall', 'Download all'], ['csv', 'dlcsv', 'Labels (CSV)'], ['json', 'dljson', 'Project record (JSON)']]
       .map(([k, id, t]) => press('done.' + k, 'label/export', '#' + id, t, { see: 'blind', cls: 'ask', says: saves(id, t, k === 'all' && (() => 'The labels (*_labels.csv) and the project record (*_record.json)')) }))
   ];
@@ -201,7 +225,7 @@
     return (L.length ? 'Open: labels of ' + who(L) + '. ' : '') + (no.length ? 'Missing: ' + no.join('; ') + '. Choose several at once if you like.' : 'All files are here already.');
   }
   const COMPARE = [
-    file('map.file', 'compare/1', '#mfile', 'Choose the map', { what: 'Classified map', cls: filled(() => cmp().map), value: nameOf(() => cmp().map), says: (v) => 'Open the map ' + v }),
+    file('map.file', 'compare/1', '#mfile', 'Choose the map', { what: 'Classified map', cls: loses(takes(() => cmp().map), () => (cmp().map ? matched() : '')), value: nameOf(() => cmp().map), says: (v) => 'Open the map ' + v }),
     field('map.layer', 'compare/1', '#mlayer', 'Layer', { cls: always(matched), when: 'the file has several layers', says: set('the layer') }),
     field('map.field', 'compare/1', '#mfield', 'Class field', { cls: always(matched), when: 'the map is made of polygons', says: set('the class field') }),
     ...crs('map.crs', 'compare/1', 'm1', 'Coordinate system of the map'),
@@ -228,7 +252,7 @@
 
   /* Controls inside <main> that the assistant does not get, and why. A new control belongs either here or in a table. */
   const NOT_FOR = [
-    ['[data-step], #bk, #fw, #fin, #dfin, [data-go], .path, #pathSample, #pathCoord, #pathCompare', 'moving about: go_to does it'],
+    ['[data-step], #bk, #fw, #fin, [data-go], .path, #pathSample, #pathCoord, #pathCompare', 'moving about: go_to does it'],
     ['[data-help], [data-copy], .ibtn, summary, a[href]', 'reading: explain gives the same text'],
     ['.pv-hide, .pv-show, .pv-sep, [data-guide-toggle], [data-guide-skip]', 'how the page looks; skipping a step is the choice of the user'],
     ['[id^="pk-"]', 'the list of common coordinate systems: the field beside it takes the same code'],
@@ -242,10 +266,29 @@
     ['#resume, [data-resume], [data-del], [data-sess-go], [data-sess-del], #sessDelAll, #sessOpen, #sessRetry, #sessStop, #sessGo, #delAll, #rsmOpen, #rsmInterp, [data-yes], [data-no]', 'saved work of this browser: continuing or deleting it is for the person'],
     ['#sharePanel', 'the parts of a shared project: the person chooses what to send'],
     ['[data-pv-ovr], [data-pv-ovrstop], [data-pv-save], [id^="tw"], .tiffsave', 'writing a copy of a large file: it needs the window of the browser'],
-    ['#adDraw, #adClose, [data-adsel], [data-addel], #adDelYes, #adKeep, #adRepl, #adKeepD', 'drawing on the map'],
-    ['#cmpLoadGo, #cmpLCancel, [name="cmpRs"], #stacLoadGo, #stacLCancel, #stacUCancel, #stacDraw, #stacBack1, #stacBack2, #stacPart, #stacMore, #stacRec, #stacTc, #stacOpts, [name="stacRs"], #lcUCancel, #lcCCancel, #lcRecFile, #elvCancel', 'parts of the image and map panels that the table covers with its main controls'],
+    ['#adClose, [data-adsel], [data-addel], #adDelYes, #adKeep, #adRepl, #adKeepD', 'drawing on the map'],
+    ['#cmpLoadGo, #cmpLCancel, [name="cmpRs"], #stacLoadGo, #stacLCancel, #stacUCancel, #stacBack1, #stacBack2, #stacPart, #stacMore, #stacRec, #stacTc, #stacOpts, [name="stacRs"], #lcUCancel, #lcCCancel, #lcRecFile, #elvCancel', 'parts of the image and map panels that the table covers with its main controls'],
     ['#limpx, #autoNote, #splanFrame, iframe', 'small parts of a result on the page']
   ];
+
+  /* Controls of that list that the trace of js/assist_trace.js names all the same, with the words it uses: what the user did
+     there explains the page. Never in the labelling conversation. */
+  const NAMED = [
+    ['#lcUCancel, #lcCCancel, #stacUCancel, #stacLCancel, #cmpLCancel, #elvCancel', 'Cancel (the download)'], ['#stacLoadGo, #cmpLoadGo', 'Load it (the satellite image of the project)'],
+    ['#stacBack1', 'Change (the search)'], ['#stacBack2', 'Change (the image)'], ['#stacPart', 'Show images that cover part of the area'], ['#stacMore', 'Show more images'], ['#stacRec', 'Recommended bands'], ['#stacTc', 'Only true colour'],
+    ['#adClose', 'Close (the drawing)'], ['[data-addel2], #adDelYes', 'Delete a polygon'], ['#adRepl', 'Replace the drawn polygons'], ['#adKeep, #adKeepD', 'Keep the drawn polygons'],
+    ['[data-guide-skip]', 'Skip this step'], ['#rsmOpen, [data-resume], [data-sess-go], #sessOpen, #sessGo', 'Continue saved work'], ['#pathCoord', 'Set up a labelling project']
+  ];
+  /* The same for the labelling screen, in its own conversation: how the images are shown, in fixed words. value: (element) =>
+     a fixed word of the app, for a list. Never a label button, the confidence, the note, or which point is on screen */
+  const viewName = (el) => { const v = PV.views.byKey(el.value); return v ? v.name : ''; };
+  const NAMED_BLIND = [['.zb', 'changed the zoom of an image level'], ['#zreset', 'went back to the views and zoom of the project'], ['.vsel select[data-col]', 'changed the view of a column', viewName]];
+
+  /* ---------------- what the page says outside the Checks column ---------------- */
+  /* the messages of the screen: errors, warnings, notes, and the status lines of the panels, by their place. An area that is
+     too large stands in such a line before anything is pressed (js/assist.js, says) */
+  const SAYS = { all: '.err, .note, [role="alert"]', not: 'aside.checks, .gbox, iframe, #sharePanel, .sconf, .wfoffer, #resume, .leaflet-container',
+    status: '#lcAreaTxt, #stacAreaTxt, #stacEst, #stacPanel .stac-r .stac-v > .muted, #lcUPmsg, #stacUPmsg, #stacLPmsg, #lcCPmsg, #rstat' };
 
   /* ---------------- the data of the project conversation: totals only, never a point ---------------- */
   const r = (x, d) => (Number.isFinite(x) ? +x.toFixed(d == null ? 4 : d) : null);
@@ -317,6 +360,7 @@
     if (place === 'label/points' || place === 'label/export') {
       const done = S.order.filter((id) => S.labels[id]);
       o.points = S.order.length; o.labelled = done.length; o.left = S.order.length - done.length;
+      if (place === 'label/points' && S.cols && S.cols.join() !== S.views.join()) o.views_on_screen = S.cols.map((k) => viewOf(k).name);
       o.unclear = done.filter((id) => S.unclear && S.labels[id].label === 'Unclear').length;
     } else {
       o.raster_open = !!S.R; o.points_open = !!S.P;
@@ -329,9 +373,9 @@
   const BLIND = {
     page: 'text', place: 'text', step: 'text', role: 'text', steps: ['text'], note: 'long',
     lines: [{ state: 'text', title: 'text', detail: 'long' }], lines_not_shown: 'number',
-    data: { classes: [{ name: 'text', description: 'long' }], unclear_offered: 'flag', views: [{ name: 'text', info: 'text' }], zoom_levels: 'number', points: 'number', labelled: 'number', left: 'number', unclear: 'number', raster_open: 'flag', points_open: 'flag', extra_columns: 'number', points_left_to_decide: 'number', images_shown: 'flag' },
+    data: { classes: [{ name: 'text', description: 'long' }], unclear_offered: 'flag', views: [{ name: 'text', info: 'text' }], views_on_screen: ['text'], zoom_levels: 'number', points: 'number', labelled: 'number', left: 'number', unclear: 'number', raster_open: 'flag', points_open: 'flag', extra_columns: 'number', points_left_to_decide: 'number', images_shown: 'flag' },
     controls: [{ id: 'text', label: 'text', type: 'text', filled: 'flag', for_the_user: 'flag' }],
-    results: [{ id: 'text', result: 'text' }], checks_changed: [{ state: 'text', title: 'text' }], files: [{ name: 'text', size: 'text', date: 'text', opens_with: 'text' }]
+    user_did: ['text'], results: [{ id: 'text', result: 'text' }], checks_changed: [{ state: 'text', title: 'text' }], files: [{ name: 'text', size: 'text', date: 'text', opens_with: 'text' }]
   };
   /* The lines of the Checks column that the labelling conversation may be told. t: the whole title must fit; d: the detail is
      a fixed text of the app and may go too; say: this is told in place of a title that holds something of the files. */
@@ -367,11 +411,11 @@
   const PLACES = {
     start: { title: 'Start page', text: 'Four paths: 1 Design a sample (before labelling), 2 Set up a labelling project (for the coordinator), 3 Label points for a project (for an interpreter: open the project file you were given), 4 Compare a map with the labels (after labelling). Below them the work saved in this browser can be continued, and "What you need" lists the files of each path.' },
     'label/points': { title: 'Labelling', text: 'All views of a point are on screen at once: each view at each zoom level. − and + beside a zoom level zoom out and in, for all views of that level; Ctrl and the mouse wheel over an image do the same, and "Reset zoom" goes back. Choose the class with its button or key, then how sure you are (L, M, H), and save with Enter. Esc changes the choice before it is saved. The arrow keys go to the previous and the next point; a saved label can be changed later. Unclear, when it is offered, is only for a point that cannot be judged from the images; a spare point may then take its place. The point is the place at the centre of the image, not the whole image. Labels are kept in this browser; "Finish and export" saves them as files.' },
-    'label/export': { title: 'Export', text: 'Download all saves two files: the labels (*_labels.csv) and the project record (*_record.json). Give both to the coordinator. Export at the end of each sitting. To go on from another computer, open the same project there and load the labels file in the Session step.' },
+    'label/export': { title: 'Export', text: 'Download all saves two files: the labels (*_labels.csv) and the project record (*_record.json). Give both to the coordinator. Export at the end of each sitting. To go on from another computer, open the same project there and load the labels file in the Session step. "Finish" goes to the start page; the labels stay in this browser. Points without a label may stay open. The comparison with the map is another page, "Compare and report", for the coordinator: it takes these two files, and the assistant goes on there with the conversation of the project. Looking at the map before labelling ends breaks the blind check for the points that are still open.' },
     'label/join': { title: 'Join a shared project', text: 'The page lists what the shared project needs. Open the raster and the points it asks for, type an interpreter id (a pseudonym, never a name) and start.' },
     'compare/disagreements': { title: 'Resolve disagreements', text: 'One card for each point where the interpreters gave different labels. The adjudicator types an id first, a pseudonym. The cards show images after two things: "Open the raster", or "Load the project image" when the image came from "Find imagery"; and the settings of the project, from a project record (*_record.json) added in step 2 or from the project file, which "Open the raster" takes too. Then press the class that is right, or leave the point undecided. The labels of the interpreters stand on each card, so this decision is not blind; only the map class is not shown. At the end "Use the decided labels in this comparison" adds them as one more interpreter. An AI second look can label the same points again without seeing any label; the person still decides.' }
   };
 
   const TABLE = { sample: SAMPLE, label: LABEL, compare: COMPARE };
-  PV.assistPages = { BUSY, TABLE, NOT_FOR, BLIND, BLIND_LINES, PLACES, data: { sample: sampleData, label: labelData, compare: compareData }, blindData };
+  PV.assistPages = { BUSY, TABLE, NOT_FOR, NAMED, NAMED_BLIND, SAYS, BLIND, BLIND_LINES, PLACES, data: { sample: sampleData, label: labelData, compare: compareData }, blindData };
 })();

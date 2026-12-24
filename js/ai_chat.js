@@ -5,29 +5,41 @@
    sessionStorage of the tab; nothing is ever copied from one to the other. The key is in neither.
 
    What is sent: the fixed text and tools of the conversation, unchanged from its first question on, then the messages, only
-   ever added at the end. What a page holds goes in tool results only. Answers go back exactly as they came. */
+   ever added at the end. What a page holds goes in tool results only. Answers go back exactly as they came.
+
+   What it costs. The API keeps what was sent and reads it again at a small part of the price, but only for a time: with the
+   usual five minutes a long conversation was paid anew after every longer pause, and people work on the page between two
+   questions. So it is asked to keep it for an hour (TTL), which costs a little more when a text is sent for the first time.
+   After more than that hour, or with another model, all of it would be paid again: then, and when it is long (foldAt), the
+   conversation goes on in a short form (fold). The fixed text and tools have a mark of their own, so a short form and a new
+   conversation find them there.
+
+   Going on by itself. When the assistant asked the user to do one thing (io.expect), c.wait names it, and when the trace of the
+   page (js/assist_trace.js) shows that it happened, one more turn starts, with a line that says so. Only in the project
+   conversation, with the panel open, once for each wait; Stop, "Do not wait" or anything typed ends it. */
 (function () {
   'use strict';
   const PV = (window.PV = window.PV || {});
   const $ = (id) => document.getElementById(id), esc = (s) => PV.esc(s);
   const AI = () => PV.ai, A = PV.assist;
-  const MAX_TOKENS = 4000, MAX_ROUNDS = 12, EFFORT = 'low', V = 4, CARD_MS = 600;
+  const MAX_TOKENS = 4000, MAX_ROUNDS = 12, EFFORT = 'low', V = 5, CARD_MS = 600;
   const SLOT = { project: 'pv1:chat:project', blind: 'pv1:chat:blind' };
   const PICTURE = 1600;                                      // tokens of one picture of at most 1000 x 1000 px, rounded up
   const CHARS = 2;                                           // characters per token, for text not counted yet: low on purpose, Greek needs about this many
-  let foldAt = 60000;                                        // tokens: a longer conversation goes on without its older messages
-  const LAST = 6, LAST_CHARS = 1500;                         // the exchanges that a shortened conversation keeps, as plain text
-  const OLD_CHARS = 400, OLD_ALL = 8000;                     // of the older ones only what the user wrote: of each message, and of all together
+  const TTL = { type: 'ephemeral', ttl: '1h' }, WARM = 55 * 60000;      // the API counts the hour from the start of a request
+  let foldAt = 40000, coldAt = 9000;                         // tokens: a longer conversation goes on without its older messages; coldAt: when nothing of it is kept by the API any more
+  const LAST = 6, LAST_CHARS = 1500, MID_CHARS = 600;        // the exchanges that a shortened conversation keeps, as plain text; MID_CHARS: all but the last two
+  const OLD_CHARS = 400, OLD_ALL = 5000;                     // of the older ones only what the user wrote: of each message, and of all together
   const OLD_NOTE = 'This conversation was shortened. The answers before the last ' + LAST + ' exchanges were cut; of what came before only the messages of the user are here. When the user asks about something that is not here, say so: do not say that it was never said.';
-  const APP_CHARS = 240, APP_ALL = 4000;                     // and in the project conversation the app's own lines of what was set or approved: of each, and of all together
+  const APP_CHARS = 240, APP_ALL = 3000;                     // and in the project conversation the app's own lines of what was set or approved: of each, and of all together
   const APP_NOTE = ' done_in_the_app lists what was set or approved, the newest last. Take numbers from there or from the page; the page may have changed since.';
   const SEPARATE = 'This is a separate conversation. While points are labelled, the assistant does not know the map or the sampling plan.';
   const MOVED = 'The user moved to a place with a conversation of its own. Nothing about that place is known here.';
   const RELOADED = 'The page changed before this ran.';
 
-  const fresh = (kind) => ({ kind, system: null, tools: null, model: '', messages: [], log: [], spent: 0, keep: { allowNames: false, pictures: 0 }, ctx: 0, seen: 0, lastState: '', earlier: null, pending: null, goOn: false });
+  const fresh = (kind) => ({ kind, system: null, tools: null, model: '', messages: [], log: [], spent: 0, keep: { allowNames: false, pictures: 0, folder: false }, wait: null, at: 0, ctx: 0, seen: 0, lastState: '', earlier: null, pending: null, goOn: false });
   const chats = { project: fresh('project'), blind: fresh('blind') };
-  const cur = () => chats[A.kind()];
+  const cur = () => chats[A.kind()], TR = () => PV.assistTrace;
   const files = { project: {}, blind: {} };                  // the names find_files gave, by control; only for as long as the page is open
   let busy = null, abort = null, stopped = false, queued = false, runs = 0, seq = 0, noStore = false, root = null, form = null, redSeen = '';
 
@@ -35,7 +47,7 @@
   function save(c) {
     try {
       const log = c.log.filter((e) => (e.k !== 'card' || e.state !== 'open') && !e.wait).map((e) => ({ k: e.k, t: e.t, set: e.set, lines: e.lines, title: e.title, state: e.state, done: e.done, no: e.no }));
-      sessionStorage.setItem(SLOT[c.kind], JSON.stringify({ v: V, system: c.system, tools: c.tools, model: c.model, messages: c.messages, log, spent: c.spent, keep: c.keep, ctx: c.ctx, seen: c.seen, lastState: c.lastState, earlier: c.earlier, pending: c.pending, goOn: c.goOn }));
+      sessionStorage.setItem(SLOT[c.kind], JSON.stringify({ v: V, system: c.system, tools: c.tools, model: c.model, messages: c.messages, log, spent: c.spent, keep: c.keep, at: c.at, ctx: c.ctx, seen: c.seen, lastState: c.lastState, earlier: c.earlier, pending: c.pending, goOn: c.goOn }));
     } catch (e) {
       try { sessionStorage.removeItem(SLOT[c.kind]); } catch (x) { /* blocked */ }      // an older state would come back with less spent
       if (!noStore) { noStore = true; say(c, { k: 'note', t: 'This browser does not keep the conversation. It ends when you leave this page.' }); }
@@ -45,7 +57,7 @@
     let o = null;
     try { o = JSON.parse(sessionStorage.getItem(SLOT[kind]) || 'null'); } catch (e) { o = null; }
     if (!o || o.v !== V || !Array.isArray(o.messages) || !Array.isArray(o.log)) return;
-    const c = Object.assign(chats[kind], o); delete c.v; c.kind = kind;
+    const c = Object.assign(chats[kind], o); delete c.v; c.kind = kind; if (kind === 'project') A.flags.folderAsked = !!(c.keep && c.keep.folder);
     /* a call that has no result: the page was left while it ran */
     const last = c.messages[c.messages.length - 1], open = last && last.role === 'assistant' ? last.content.filter((b) => b.type === 'tool_use') : [];
     if (open.length && !c.pending) c.messages.push({ role: 'user', content: open.map((u) => result(u.id, RELOADED, true)) });
@@ -65,17 +77,20 @@
       } else if (s.type === 'array') {
         if (!Array.isArray(v)) return name + ' must be a list';
         for (const x of v) { const w = bad(s.items, x, 'an item of ' + name); if (w) return w; }
-      } else if (typeof v !== 'string') return name + ' must be a string';
+      } else if (s.type === 'number') { if (typeof v !== 'number' || !Number.isFinite(v)) return name + ' must be a number'; }
+      else if (typeof v !== 'string') return name + ' must be a string';
       return s.enum && !s.enum.includes(v) ? name + ' must be one of ' + s.enum.join(', ') : '';
     };
     return bad(tool.input_schema, input, 'the input');
   }
   const nap = (ms) => new Promise((r) => setTimeout(r, ms));
   function pageText(c) { const s = A.state(c.kind); return s ? JSON.stringify(s) : null; }
+  /* what the user did since the assistant last heard of it, put in front of a state of the page (an object) */
+  function withDid(c, o) { const did = TR() ? TR().news(c.kind) : []; if (TR()) TR().mark(c.kind); return did && did.length ? Object.assign({ user_did: did }, o) : o; }
   /* this conversation's side of an action (js/assist_act.js). A quiet line tells the user when the page needs a while */
   async function side(c, fn) {
     let w = null;
-    const io = { keep: c.keep, files: files[c.kind], stopped: () => stopped, ask: (o) => card(c, o), wait: () => { if (!w) w = say(c, { k: 'tool', t: 'Waiting for the page…', wait: true }); } };
+    const io = { keep: c.keep, files: files[c.kind], stopped: () => stopped, ask: (o) => card(c, o), expect: (id, name) => { c.wait = { id, name, from: TR() ? TR().seq('project') : 0 }; }, wait: () => { if (!w) w = say(c, { k: 'tool', t: 'Waiting for the page…', wait: true }); } };
     try { return await fn(io); } finally { if (w) unsay(c, w); }
   }
   function acting(name) {
@@ -86,13 +101,13 @@
     });
   }
   const RUN = {
-    set_fields: acting('setFields'), press: acting('press'), find_files: acting('findFiles'), open_file: acting('openFile'), set_class_list: acting('setClassList'), read_image: acting('readImage'),
+    set_fields: acting('setFields'), press: acting('press'), find_files: acting('findFiles'), open_file: acting('openFile'), set_class_list: acting('setClassList'), read_image: acting('readImage'), wait_for_user: acting('waitForUser'), show_on_map: acting('showOnMap'), propose_work_folder: acting('workFolder'),
     /* a page that is at work is read when it is done: a half-made page would be read again and again */
     read_page: async (c, i) => {
       if (PV.assistAct.busy()) await side(c, (io) => PV.assistAct.settle(io));
       if (i.part === 'checks') { const s = A.checks(c.kind); return s ? { text: JSON.stringify(s), did: 'Read the checks' } : { moved: true }; }
       const t = pageText(c); if (t == null) return { moved: true };
-      c.lastState = t; return { text: t, did: 'Looked at the page' };
+      c.lastState = t; return { text: JSON.stringify(withDid(c, JSON.parse(t))), did: 'Looked at the page' };
     },
     explain: (c, i) => { const r = A.explain(i.topic, c.kind); return r.error ? r : { text: r.text, did: 'Read the help text' }; },
     go_to: async (c, i) => {
@@ -111,7 +126,9 @@
     if (!tool || !RUN[u.name]) return { error: 'No tool named ' + A.clean(u.name, 40) + '.' };
     const why = invalid(tool, u.input);
     if (why) return { error: 'Invalid input: ' + why + '.' };
+    if (TR()) TR().hush(true);
     try { return await RUN[u.name](c, u.input); } catch (e) { console.error(e); return { error: c.kind === 'blind' ? 'The tool failed.' : 'The tool failed: ' + A.clean((e && e.message) || e) }; }
+    finally { if (TR()) TR().hush(false); }
   }
 
   /* ---------------- a question and its rounds ---------------- */
@@ -140,15 +157,16 @@
   function fold(c) {
     const ex = [];
     for (const e of c.log) {
-      if (e.k === 'user') ex.push({ user: e.t.slice(0, LAST_CHARS), assistant: '' });
+      if (e.k === 'user' || e.go) ex.push({ user: e.t.slice(0, LAST_CHARS), assistant: '' });
       else if (e.k === 'bot' && ex.length) { const x = ex[ex.length - 1]; x.assistant = (x.assistant + '\n' + e.t).trim().slice(0, LAST_CHARS); }
     }
+    const mid = (t) => (t.length > MID_CHARS ? t.slice(0, MID_CHARS) + '…' : t); ex.slice(-LAST, -2).forEach((x) => { x.user = mid(x.user); x.assistant = mid(x.assistant); });
     let old = ex.slice(0, -LAST).map((x) => (x.user.length > OLD_CHARS ? x.user.slice(0, OLD_CHARS) + '…' : x.user));
     const most = old.length ? Math.floor(OLD_ALL / old.length) : 0;      // too many: all of them shorter, and the short ones whole, before any is left out
     if (old.join('').length > OLD_ALL) old = old.map((t) => (t.length > most ? t.slice(0, Math.max(20, most - 1)) + '…' : t)).slice(-Math.floor(OLD_ALL / 21));
     const did = c.kind === 'project' ? doneLines(c) : [];
     Object.assign(c, { system: null, tools: null, messages: [], ctx: 0, seen: 0, lastState: '', earlier: Object.assign({ note: OLD_NOTE + (did.length ? APP_NOTE : ''), older_messages_of_the_user: old }, did.length ? { done_in_the_app: did } : {}, { last_exchanges: ex.slice(-LAST) }) });
-    say(c, { k: 'note', t: 'This conversation is long: older answers are no longer sent to the assistant, your own messages are.' });
+    say(c, { k: 'note', t: 'To keep the cost low, older answers are no longer sent to the assistant, your own messages are.' });
   }
   async function ask(text) {
     text = String(text || '').trim(); queued = false;
@@ -157,29 +175,59 @@
     if (!AI().connected()) { hint('Connect your Anthropic API key first.'); return; }
     if (/sk-ant-[A-Za-z0-9_-]{8,}/.test(text)) { hint('This looks like an API key. Do not put it in a question.'); return; }
     const c = cur(); hint('');
-    c.goOn = false;
-    if (c.ctx > foldAt) fold(c);
-    if (!c.system) { c.system = A.systemText(c.kind); c.tools = A.tools(c.kind); }
-    const q = { text, start: c.messages.length, state: c.lastState };
-    c.messages.push({ role: 'user', content: [{ type: 'text', text }] });
-    /* the page changed since the assistant last saw it: the app reads it for the assistant, as a call with its result */
-    const t = pageText(c);
-    if (t != null && (t !== c.lastState || c.earlier)) {
-      const id = 'toolu_app_' + Math.random().toString(36).slice(2, 12) + (++seq);
-      c.messages.push({ role: 'assistant', content: [{ type: 'tool_use', id, name: 'read_page', input: { part: 'now' } }] },
-        { role: 'user', content: [result(id, c.earlier ? JSON.stringify({ earlier_messages: c.earlier, page: JSON.parse(t) }) : t)] });
-      c.lastState = t;
-    }
+    c.goOn = false; c.wait = null;
+    const q = question(c, text);
     q.line = say(c, { k: 'user', t: text });
     if ($('acIn')) { $('acIn').value = ''; fit(); }
     await turn(c, q);
   }
+  /* adds a question to the conversation, with what the assistant has not seen yet: the page and what the user did there */
+  function question(c, text) {
+    const cold = c.ctx > coldAt && (Date.now() - (c.at || 0) > WARM || (c.model && c.model !== AI().assistModel()));
+    if (c.ctx > foldAt || cold) fold(c);
+    if (!c.system) { c.system = A.systemText(c.kind); c.tools = A.tools(c.kind); }
+    const q = { text, start: c.messages.length, state: c.lastState, told: TR() ? TR().told(c.kind) : 0 };
+    c.messages.push({ role: 'user', content: [{ type: 'text', text }] });
+    /* the page changed since the assistant last saw it, or the user did something: the app reads it for the assistant, as a call
+       with its result. Of a page that it has seen, only what changed */
+    const t = pageText(c); if (t == null) return q;
+    const now = JSON.parse(t), was = c.lastState && !c.earlier ? JSON.parse(c.lastState) : null, same = !!was && t === c.lastState;
+    const o = withDid(c, was && was.place === now.place ? (same ? { place: now.place, page: 'as before' } : A.changes(was, now)) : now);
+    if (!same || c.earlier || o.user_did) {
+      const id = 'toolu_app_' + Math.random().toString(36).slice(2, 12) + (++seq), did = o.user_did; if (c.earlier) delete o.user_did;
+      c.messages.push({ role: 'assistant', content: [{ type: 'tool_use', id, name: 'read_page', input: { part: 'now' } }] },
+        { role: 'user', content: [result(id, JSON.stringify(c.earlier ? Object.assign({ earlier_messages: c.earlier }, did ? { user_did: did } : {}, { page: o }) : o))] });
+      c.lastState = t;
+    }
+    return q;
+  }
+
+  /* ---------------- going on by itself ---------------- */
+  /* an entry of the trace, and what the assistant waits for */
+  function happened(e) {
+    const c = chats.project, w = c.wait; if (!w || w.hit || e.s <= w.from) return;
+    const T = (PV.assistPages.TABLE[A.page()] || []).find((x) => x.id === w.id || (x.keys && w.id.startsWith(x.id + '.')));
+    if (e.id !== w.id || (T && T.drawn ? e.do !== 'drew' : T && T.kind === 'file' ? e.do !== 'file' : false)) return;
+    w.hit = e; if (!busy) after(c);
+  }
+  async function after(c) {
+    const w = c.wait; if (!w || !w.hit) return;
+    /* the click is still on its way through the page, and may start work there */
+    await nap(150); await PV.assistAct.settle({ stopped: () => c.wait !== w, wait: () => {} }, true);
+    if (c.wait !== w || busy) return;
+    c.wait = null; refresh();
+    if (A.kind() !== 'project' || !AI().connected() || !PV.aiUi || !PV.aiUi.isOpen() || ($('acIn') && $('acIn').value.trim())) return;
+    const t = 'You ' + w.hit.say + '.', q = question(c, '(Written by the app: the user did what you asked for, ' + w.hit.t + '. Go on from here.)');
+    q.auto = true; q.line = say(c, { k: 'note', t, go: true });
+    await turn(c, q);
+  }
+  function noWait() { const c = chats.project; if (c.wait) { c.wait = null; refresh(); } }
   /* the rounds of one question. q: the question, which is taken back when its first round fails; null when a turn goes on
      after a change of page. A round that fails takes only itself back: what earlier rounds did has happened */
   async function turn(c, q) {
     busy = c; stopped = false; abort = new AbortController(); refresh();
     const mine = ++runs, over = () => mine !== runs;                             // the page was left (pagehide): this turn does and stores nothing more
-    const takeBack = () => { if (!q) return; c.messages.length = q.start; c.lastState = q.state; if ($('acIn') && cur() === c && !$('acIn').value) { $('acIn').value = q.text; fit(); } };
+    const takeBack = () => { if (!q) return; c.messages.length = q.start; c.lastState = q.state; if (TR()) TR().mark(c.kind, q.told); if (!q.auto && $('acIn') && cur() === c && !$('acIn').value) { $('acIn').value = q.text; fit(); } };
     const end = (t, first) => { unqueue(); if (first) takeBack(); say(c, { k: 'err', t }); };
     const left = (first) => { unqueue(); if (first) takeBack(); say(c, { k: 'note', t: 'Stopped: you moved to another part of the app.' }); };
     let again = false;
@@ -188,9 +236,9 @@
         const first = round === 0;
         if (A.kind() !== c.kind) return left(first);
         const model = AI().assistModel(), cap = AI().assist.cap;
-        const body = { model, max_tokens: MAX_TOKENS, system: [{ type: 'text', text: c.system }], tools: c.tools, tool_choice: { type: 'auto' }, messages: c.messages, output_config: { effort: EFFORT }, cache_control: { type: 'ephemeral' } };
-        if (c.spent + AI().worstCost(model, nextTokens(c), MAX_TOKENS) > cap) return end('The next answer could pass your limit of ' + AI().money(cap) + '. Raise the limit under Change, or start a new conversation.', first);
-        const bot = say(c, { k: 'bot', t: '' });
+        const body = { model, max_tokens: MAX_TOKENS, system: [{ type: 'text', text: c.system, cache_control: TTL }], tools: c.tools, tool_choice: { type: 'auto' }, messages: c.messages, output_config: { effort: EFFORT }, cache_control: TTL };
+        if (c.spent + AI().worstCost(model, nextTokens(c), MAX_TOKENS, true) > cap) return end('The next answer could pass your limit of ' + AI().money(cap) + '. Raise the limit under Change, or start a new conversation.', first);
+        const bot = say(c, { k: 'bot', t: '' }), t0 = Date.now();
         const r = await AI().stream(body, { signal: abort.signal, onWait: (s, m) => { bot.wait = m + ' Retrying in ' + s + ' s…'; paintEntry(c, bot); } }, (t) => { bot.wait = ''; bot.t += t; paintEntry(c, bot); });
         if (over()) return;
         bot.wait = '';
@@ -212,6 +260,7 @@
         content.forEach((b) => { if (b._bad != null) { bad[b.id] = b._bad; delete b._bad; } });
         if (!bot.t.trim()) unsay(c, bot); else paintEntry(c, bot);
         const keep = (results) => {                                                  // a call and its result are stored together
+          c.at = t0;
           c.messages.push({ role: 'assistant', content }); c.seen = c.messages.length;
           c.ctx = r.tokens.input + r.tokens.cache_read + r.tokens.cache_write + r.tokens.output;
           if (results) c.messages.push({ role: 'user', content: results });
@@ -251,16 +300,17 @@
     } finally {
       if (!over()) {
         busy = null; abort = null;
-        closeCards(c); save(c);
+        closeCards(c); if (stopped) c.wait = null; save(c);
         paint(); refresh();
+        if (c.wait && c.wait.hit) setTimeout(() => after(c), 0);                     // it happened while the assistant was still writing
         if (queued) { unqueue(); if (!stopped && cur() === c && $('acIn') && $('acIn').value.trim()) setTimeout(() => ask($('acIn').value), 0); }
       }
     }
   }
-  function stop() { stopped = true; if (abort) abort.abort(); Object.values(chats).forEach(closeCards); }
+  function stop() { stopped = true; chats.project.wait = null; if (abort) abort.abort(); Object.values(chats).forEach(closeCards); }
   function reset() {
     if (busy) return;
-    const k = A.kind(); chats[k] = fresh(k); files[k] = {};
+    const k = A.kind(); chats[k] = fresh(k); files[k] = {}; if (TR()) TR().clear(k); if (k === 'project') A.flags.folderAsked = false;
     try { sessionStorage.removeItem(SLOT[k]); } catch (e) { /* blocked */ }
     paint(); refresh(); hint('');
   }
@@ -401,13 +451,14 @@
     root = el; form = box; if (!root || !form) return;
     root.innerHTML = '<div id="acLog" class="aclog" aria-live="polite"></div>' +
       '<div id="acFirst"><p class="acintro">Ask the assistant about this page, or let it set things up with you. It asks before it replaces, downloads or saves anything.</p><div class="acsugg" id="acSugg"></div></div>';
-    form.innerHTML = '<div class="acred muted" id="acRed" hidden><span></span> <button class="lnk" type="button" id="acWhy">Explain</button></div>' +
+    form.innerHTML = '<div class="acred muted" id="acWait" hidden><span></span> <button class="lnk" type="button" id="acNoWait">Do not wait</button></div><div class="acred muted" id="acRed" hidden><span></span> <button class="lnk" type="button" id="acWhy">Explain</button></div>' +
       '<div class="note" id="acHint" role="status" hidden></div>' +
       '<div class="acform"><textarea class="inp" id="acIn" rows="2" maxlength="2000" placeholder="Your question" aria-label="Your question to the assistant"></textarea><button class="btn" type="button" id="acSend">Send</button></div>' +
       '<div class="acline muted"><span id="acCost"></span><button class="lnk" type="button" id="acChange" aria-expanded="false" aria-controls="aiMore">Change</button></div>';
     $('acSend').onclick = () => (busy ? stop() : ask($('acIn').value));
     $('acIn').onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (busy) later(); else ask($('acIn').value); } };
-    $('acIn').oninput = () => { unqueue(); fit(); };   // still being written: Enter again
+    $('acNoWait').onclick = noWait;
+    $('acIn').oninput = () => { unqueue(); noWait(); fit(); };   // still being written: Enter again
     window.addEventListener('resize', fit);     // the panel opens, or the window changes
     $('acWhy').onclick = () => { redSeen = red().join('|'); ask('What blocks this step, and how do I fix it?'); };
     paint(); refresh();
@@ -445,9 +496,12 @@
       }
     }
     if ($('acNew')) $('acNew').hidden = first || !!busy;
+    if ($('acCopy')) $('acCopy').hidden = first;
     const m = AI().ASSIST.find((x) => x.id === AI().assistModel()) || AI().ASSIST[0];
     $('acCost').textContent = AI().money(c.spent) + ' of ' + AI().money(AI().assist.cap) + ' · ' + m.name;
-    const R = red(), show = R.length > 0 && !busy && R.join('|') !== redSeen;
+    const w = c.wait && !busy && !c.wait.hit; $('acWait').hidden = !w;
+    if (w) $('acWait').firstElementChild.textContent = 'The assistant goes on when you have done this: ' + c.wait.name + '.';
+    const R = red(), show = R.length > 0 && !w && !busy && R.join('|') !== redSeen;
     $('acRed').hidden = !show;
     if (show) $('acRed').firstElementChild.textContent = R.length === 1 ? '1 thing blocks this step.' : R.length + ' things block this step.';
   }
@@ -457,12 +511,35 @@
     refresh();
   }
 
+  /* the conversation on screen as plain text: questions, answers, what was done and the cards with their outcome */
+  function plainText() {
+    const c = cur(), body = c.log.map((e) => {
+      const more = e.lines ? e.lines.map((l) => '\n  - ' + l).join('') : '';
+      if (e.k === 'user') return 'You: ' + e.t;
+      if (e.k === 'bot') return e.t ? 'Assistant: ' + e.t : '';
+      if (e.k === 'tool') return e.wait ? '' : '[' + e.t + ']' + more;
+      if (e.k === 'card') return '[Card: ' + e.title + (e.text ? ' ' + e.text : '') + ' ' + (e.state === 'open' ? 'Not answered yet.' : e.state === 'ok' ? e.done : e.no) + ']' + more;
+      return '[' + e.t + ']';
+    }).filter(Boolean);
+    const m = AI().ASSIST.find((x) => x.id === (c.model || AI().assistModel()));
+    return ['Point Verification ' + PV.VERSION + ', ' + (c.kind === 'blind' ? 'conversation with the assistant while labelling' : 'conversation with the assistant'), (m ? m.name + ', ' : '') + AI().money(c.spent)].join('\n').concat('\n\n', body.join('\n\n'), '\n').replace(/sk-ant-[A-Za-z0-9_-]+/g, '(a key was here)');
+  }
+  async function copy(btn) {
+    const t = plainText(); let ok = false;
+    try { await navigator.clipboard.writeText(t); ok = true; } catch (e) {      // blocked, or not there: the old way
+      const x = document.createElement('textarea'); x.value = t; x.style.cssText = 'position:fixed;left:-9999px'; document.body.appendChild(x); x.select(); try { ok = document.execCommand('copy'); } catch (er) { ok = false; } x.remove();
+    }
+    if (btn) { btn.textContent = ok ? 'Copied' : 'Not copied'; clearTimeout(btn._t); btn._t = setTimeout(() => { btn.textContent = 'Copy'; }, 2000); btn.focus({ preventScroll: true }); }
+    return ok;
+  }
+
   load('project'); load('blind');
+  if (TR()) TR().on(happened);
   A.onPlace(moved);
   AI().on(goOn);
   if (document.readyState === 'complete') setTimeout(arrive, 0); else window.addEventListener('load', () => setTimeout(arrive, 0));
 
-  PV.aiChat = { mount, refresh: moved, ask, stop, reset, fit, busy: () => !!busy, pending: () => !!chats.project.pending || chats.project.goOn,
-    _test: { get chat() { return cur(); }, chats, invalid, systemText: () => A.systemText(A.kind()), toolList: () => A.tools(A.kind()), setFold: (n) => { foldAt = n; },
+  PV.aiChat = { mount, refresh: moved, ask, stop, reset, fit, copy, plainText, busy: () => !!busy, pending: () => !!chats.project.pending || chats.project.goOn,
+    _test: { get chat() { return cur(); }, chats, invalid, systemText: () => A.systemText(A.kind()), toolList: () => A.tools(A.kind()), setFold: (n, m) => { foldAt = n; if (m != null) coldAt = m; }, WARM,
       explainStep: (i) => A.explain(A.page() + '/' + ((PV._smp || PV._cmp || PV._ai).steps.indexOf(i.step) + 1), A.kind()) } };
 })();
