@@ -22,13 +22,19 @@
 (function () {
   'use strict';
   const PV = (window.PV = window.PV || {});
-  /* How much the bands of an image may take in memory, at full size (the overviews add a third). 160 MB everywhere; 400 MB
-     where the browser reports 8 GB of memory or more (navigator.deviceMemory: Chrome and Edge, which never report more
-     than 8). While an image is read, one band more is in memory for a moment (reading goes band by band when they are
-     large), so the larger budget stays near 0.6 GB at its peak. A block of a project is loaded up to the larger budget on
-     any computer: the browser refuses the memory itself where there is none, and the page says so. */
-  const BUDGET = 160e6, BUDGET_8GB = 400e6, MIN_PX = 32, OVR_STOP = 256, PARALLEL = 4, READ_AT_ONCE = 96e6;
-  const budget = () => (PV.vraster && PV.vraster._budget) || ((typeof navigator !== 'undefined' && navigator.deviceMemory >= 8) ? BUDGET_8GB : BUDGET);
+  /* How much the bands of an image may take in memory, at full size (the overviews add a third, the tile of every pixel
+     and the water mask a byte per pixel each). By what the browser reports of the computer (navigator.deviceMemory, in
+     Chrome and Edge): 160 MB under 8 GB or where nothing is reported (Firefox, Safari), 400 MB from 8 GB, 900 MB from
+     16 GB. Large bands are read in strips and a few at a time, so little more than the image itself is in memory while
+     it is read.
+     An image of a project is loaded only where the computer has the room for it (loadLimit): a browser that reports its
+     memory, up to its own budget; one that reports nothing, up to the budget of 8 GB. */
+  const BUDGET = 160e6, BUDGET_8GB = 400e6, BUDGET_16GB = 900e6, MIN_PX = 32, OVR_STOP = 256, PARALLEL = 4, READ_AT_ONCE = 96e6;
+  const reported = () => (typeof navigator !== 'undefined' && navigator.deviceMemory > 0 ? navigator.deviceMemory : 0);
+  const budget = () => (PV.vraster && PV.vraster._budget) || (reported() >= 16 ? BUDGET_16GB : reported() >= 8 ? BUDGET_8GB : BUDGET);
+  const loadLimit = () => (PV.vraster && PV.vraster._budget) || (reported() ? budget() : BUDGET_8GB);
+  /* the computer an image of so many bytes needs, in words; '' for an image of the usual size */
+  const needs = (mem) => (mem > BUDGET_8GB ? '16 GB' : mem > BUDGET ? '8 GB' : '');
   const MOSAIC_RULE = 'pv-mosaic-1', NONE = 255, MAX_TILES = 16;
   const fail = (m, c) => PV.stac.fail(m, c);
   const stop = (signal) => { if (signal && signal.aborted) throw new DOMException('Stopped', 'AbortError'); };
@@ -87,14 +93,14 @@
     let dl = 0;
     sel.forEach((b, i) => {
       const r = pxs[i], wn = (W * p) / r, hn = (H * p) / r, t = src.tile || 512;
-      dl += (Math.ceil(wn / t) + 1) * (Math.ceil(hn / t) + 1) * t * t * PV.stac.bytesOf(f, b) * 0.5;   // whole tiles, about half size after compression
+      dl += (Math.ceil(wn / t) + 1) * (Math.ceil(hn / t) + 1) * t * t * PV.stac.bytesOf(f, b) * 0.5;   // whole tiles, about half size after compression (measured: 290 MB read for 4 Sentinel-2 bands of 40 million pixels over Lesvos, 293 MB by this estimate)
     });
     /* the water mask read with it (js/water.js): classes pack to about a tenth; one byte per pixel in memory */
     const wm = src.water && PV.water && PV.water.wanted(sel.map((b) => b.name)) ? src.water : null;
     if (wm) { const t = src.tile || 512; dl += (Math.ceil(W * p / wm.px / t) + 1) * (Math.ceil(H * p / wm.px / t) + 1) * t * t * wm.bytes * 0.1; }
     const nt = it.tiles ? it.tiles.length : 1;
     if (nt > 1) dl *= 1 + 0.1 * (nt - 1);                       // tiles overlap, and each is read for a box around its part
-    return { W, H, crs, pixel: p, mem, mask: wm ? W * H : 0, dl, nb: sel.length, tiles: nt, fits: mem <= budget(), small: Math.min(W, H) < MIN_PX, roomy: mem > BUDGET,
+    return { W, H, crs, pixel: p, mem, mask: wm ? W * H : 0, dl, nb: sel.length, tiles: nt, fits: mem <= budget(), small: Math.min(W, H) < MIN_PX, needs: needs(mem),
       limitText: crs.units === 'degree' ? '' : km2Fit(sel.length, bytes, p), pixelText: fmtPx(p, crs) };
   }
   /* the ground that fits with so many bands at a pixel size: an area, because the limit is a number of pixels */
@@ -332,7 +338,10 @@
     const g = blk.grid, code = +String(g.crs).replace(/^EPSG:/i, ''), crs = PV.stac.crsFor(code, 'from the catalogue');
     if (!crs) throw fail('This image uses a coordinate system the page does not know (' + g.crs + ').', 'crs');
     const W = g.width, H = g.height, p = g.pixel, x0 = g.origin[0], yt = g.origin[1];
-    if (!(W > 0 && H > 0) || W * H * blk.bands.length * 4 > BUDGET_8GB * 2.5) throw fail('Not enough memory for this area. Draw a smaller area or choose fewer bands.', 'memory');
+    if (!(W > 0 && H > 0)) throw fail('Not enough memory for this area. Draw a smaller area or choose fewer bands.', 'memory');
+    /* an image larger than this computer has room for is not read at all: better a sentence than a tab that stops */
+    const size = W * H * blk.bands.length * (((PV.stac.sourceOf(blk) || {}).bytes) || 2);
+    if (size > loadLimit() * 1.25) throw fail('This image needs about ' + mbText(size * 1.33) + ' of memory, more than this computer has for it (the page uses up to ' + mbText(loadLimit() * 1.33) + ' here). It needs a computer with ' + (needs(size / 1.25) || '8 GB') + ' of memory or more.', 'room');
     const outNd = blk.bands.map((b) => b.nodata).find((v) => v != null);
     let done = 0;
     let arrays, mos = null;
@@ -429,7 +438,10 @@
       } else {
         mode = r > p * (1 + 1e-9) ? (how.resampling === 'bilinear' ? 'bilinear' : 'nearest') : 'nearest';
         map = { u0: (X0 + 0.5 * p - ho[0]) / r - 0.5, du: p / r, v0: (ho[1] - (YT - 0.5 * p)) / ry - 0.5, dv: p / ry };
-        win = [Math.floor(map.u0) - 1, Math.floor(map.v0) - 1, Math.ceil(map.u0 + (w - 1) * map.du) + 2, Math.ceil(map.v0 + (hh - 1) * map.dv) + 2];
+        /* nearest: only the rows and columns that are taken, so that a strip of the grid reads whole rows of the tiles
+           of the file and none twice; bilinear needs the pixels around */
+        win = mode === 'nearest' ? [Math.floor(map.u0 + 0.5), Math.floor(map.v0 + 0.5), Math.floor(map.u0 + (w - 1) * map.du + 0.5) + 1, Math.floor(map.v0 + (hh - 1) * map.dv + 0.5) + 1]
+          : [Math.floor(map.u0) - 1, Math.floor(map.v0) - 1, Math.ceil(map.u0 + (w - 1) * map.du) + 2, Math.ceil(map.v0 + (hh - 1) * map.dv) + 2];
       }
       const d = await read(win);
       stop(signal);
@@ -469,6 +481,22 @@
     for (let i = 0, n = w * hh; i < n; i++) { const k = at[i]; if (k < 0) { out[i] = put; continue; } const v = d[k]; out[i] = v !== v || (nd != null && v === nd) ? put : v; }
     return out;
   }
+  /* A part of the grid cut into strips of rows, so that a large band is never in memory twice: each strip takes whole
+     rows of the tiles inside the file (about STRIP bytes as stored), and no tile of the file is read for two strips.
+     A band that is smoothed (bilinear) or lies in another system is read in one piece: these are the small ones */
+  const STRIP = 16e6;
+  function stripsOf(G, h, b, how, rect) {
+    const max = (PV.vraster && PV.vraster._strip) || STRIP;      // the tests cut small images into strips too
+    const [i0, j0, i1, j1] = rect, w = i1 - i0, hh = j1 - j0, p = G.p, r = Math.abs(h.res[0]), ry = Math.abs(h.res[1]);
+    if (!G.same || (r > p * (1 + 1e-9) && how.resampling === 'bilinear')) return [rect];
+    const ho = how.pixel_is_point === 'as-gdal' ? h.origin : h.tie, YT = G.yt - j0 * p, th = Math.max(1, h.img.getTileHeight() || 256), bytes = ((h.img.fileDirectory.BitsPerSample || [16])[0] / 8) || 2;
+    const per = Math.max(1, Math.floor(max / (Math.max(1, w * p / r) * bytes * th))) * th;            // rows of the file in one strip
+    const fine = r < p * (1 - 1e-9), k = Math.round(p / r), b0 = Math.round((ho[1] - YT) / ry), v0 = (ho[1] - (YT - 0.5 * p)) / ry - 0.5, dv = p / ry;
+    const row = (j) => (fine ? b0 + j * k : Math.floor(v0 + j * dv + 0.5)), out = [];
+    let ja = 0, g = Math.floor(row(0) / per);
+    for (let j = 1; j <= hh; j++) { const q = j < hh ? Math.floor(row(j) / per) : NaN; if (q !== g) { out.push([i0, j0 + ja, i1, j0 + j]); ja = j; g = q; } }
+    return out;
+  }
   /* The bands of a block of several tiles, and which tile every pixel came from (the rule at the top of this file).
      Gives {arrays, idx, boxes, blk}: blk is the block with the number of pixels each tile gave */
   async function mosaicArrays(blk, crs, outNd, o) {
@@ -499,33 +527,43 @@
         /* 1. the first band decides which pixels are of this tile */
         const h0 = await open(0), rect = rectOf(G, h0);
         if (!rect) { steps += nb; continue; }
-        const d0 = await readOnGrid(G, h0, blk.bands[0], blk, rect, o.signal);
-        tick(k);
-        if (!d0) { steps += nb - 1; continue; }
-        const a0 = band(0, d0), nd0 = outNd != null ? outNd : blk.bands[0].nodata != null ? blk.bands[0].nodata : h0.nodata, rw = rect[2] - rect[0], at0 = G.same ? null : G.at;
-        let n = 0, bi0 = W, bj0 = H, bi1 = -1, bj1 = -1;
-        for (let j = rect[1]; j < rect[3]; j++) {
-          const o1 = j * W, o2 = (j - rect[1]) * rw - rect[0];
-          for (let i = rect[0]; i < rect[2]; i++) {
-            if (idx[o1 + i] !== NONE) continue;
-            const v = d0[o2 + i];
-            if (v !== v || (nd0 != null && v === nd0) || (at0 && at0[o2 + i] < 0)) continue;
-            idx[o1 + i] = k; a0[o1 + i] = v; n++;
-            if (i < bi0) bi0 = i; if (i > bi1) bi1 = i; if (j < bj0) bj0 = j; if (j > bj1) bj1 = j;
+        const nd0 = outNd != null ? outNd : blk.bands[0].nodata != null ? blk.bands[0].nodata : h0.nodata;
+        let n = 0, bi0 = W, bj0 = H, bi1 = -1, bj1 = -1, a0 = arrays[0];
+        for (const part of stripsOf(G, h0, blk.bands[0], blk, rect)) {
+          const d0 = await readOnGrid(G, h0, blk.bands[0], blk, part, o.signal);
+          if (!d0) continue;
+          a0 = band(0, d0);
+          const rw = part[2] - part[0], at0 = G.same ? null : G.at;
+          for (let j = part[1]; j < part[3]; j++) {
+            const o1 = j * W, o2 = (j - part[1]) * rw - part[0];
+            for (let i = part[0]; i < part[2]; i++) {
+              if (idx[o1 + i] !== NONE) continue;
+              const v = d0[o2 + i];
+              if (v !== v || (nd0 != null && v === nd0) || (at0 && at0[o2 + i] < 0)) continue;
+              idx[o1 + i] = k; a0[o1 + i] = v; n++;
+              if (i < bi0) bi0 = i; if (i > bi1) bi1 = i; if (j < bj0) bj0 = j; if (j > bj1) bj1 = j;
+            }
           }
+          await new Promise((ok) => setTimeout(ok, 0)); stop(o.signal);
         }
+        opened.delete(T.hrefs[0]);                             // the file is done: what the reader keeps of it goes
+        tick(k);
         if (!n) { steps += nb - 1; continue; }
         counts[k] = n; left -= n;
-        const box = (boxes[k] = [bi0, bj0, bi1 + 1, bj1 + 1]), bw = box[2] - box[0];
+        const box = (boxes[k] = [bi0, bj0, bi1 + 1, bj1 + 1]);
         /* 2. its other bands, for the box around those pixels */
         await pool(blk.bands.slice(1), async (b, q) => {
-          const i = q + 1, h = await open(i), d = await readOnGrid(G, h, b, blk, box, o.signal);
-          if (d) {
-            const a = band(i, d);
-            for (let j = box[1]; j < box[3]; j++) { const o1 = j * W, o2 = (j - box[1]) * bw - box[0]; for (let c = box[0]; c < box[2]; c++) if (idx[o1 + c] === k) a[o1 + c] = d[o2 + c]; }
+          const i = q + 1, h = await open(i);
+          for (const part of stripsOf(G, h, b, blk, box)) {
+            const d = await readOnGrid(G, h, b, blk, part, o.signal);
+            if (!d) continue;
+            const a = band(i, d), pw = part[2] - part[0];
+            for (let j = part[1]; j < part[3]; j++) { const o1 = j * W, o2 = (j - part[1]) * pw - part[0]; for (let c = part[0]; c < part[2]; c++) if (idx[o1 + c] === k) a[o1 + c] = d[o2 + c]; }
+            await new Promise((ok) => setTimeout(ok, 0)); stop(o.signal);
           }
+          opened.delete(T.hrefs[i]);
           tick(k);
-        }, lanesFor(bw * (box[3] - box[1]), a0.BYTES_PER_ELEMENT));
+        }, G.same && blk.resampling !== 'bilinear' ? PARALLEL : 1);   // strips are small, so four bands at a time; a band read in one piece (another system, bilinear) goes alone
         G.maps.clear();
         await new Promise((ok) => setTimeout(ok, 0));
       }
@@ -654,6 +692,6 @@
     return R2;
   }
 
-  PV.vraster = { withElevation, estimate, plan, build, waterOf, tooBigText, tooSmallText, BUDGET, BUDGET_8GB, budget, km2Fit, mbText, MIN_PX, MOSAIC_RULE, otherDates, tilesText, pointNote, dayText, mosaicFrom,
+  PV.vraster = { withElevation, estimate, plan, build, waterOf, tooBigText, tooSmallText, BUDGET, BUDGET_8GB, BUDGET_16GB, budget, loadLimit, needs, km2Fit, mbText, MIN_PX, MOSAIC_RULE, otherDates, tilesText, pointNote, dayText, mosaicFrom,
     _resampleBand: resampleBand, _memImg: memImg, _opened: opened, fmtPx, headerScale };
 })();

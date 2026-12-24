@@ -7,8 +7,8 @@
 //         the water mask that follows the tiles, Landsat with signed addresses. Then the list of the panel, the sizes and
 //         the choices that fit a whole island, the project file and the interpreter, Share, the record, the date at a
 //         point on the labelling screen, the panel after a reload, and the map that goes to the points.
-//   live  the real Earth Search, sparingly: a box of about 6 x 4 km on the west tip of Lesvos, across the edge of the
-//         Sentinel-2 tiles 35SMD and 35SLD, two bands.
+//   live  the real Earth Search, sparingly: a box of about 17 x 4 km in the west of Lesvos, which neither of the
+//         Sentinel-2 tiles 35SMD and 35SLD covers alone, three bands.
 // PV_PARTS=1,4 runs only these parts of the mock.
 // The browser is launched without --allow-file-access-from-files (see tests/e2e_stac.js).
 const puppeteer = require('puppeteer-core');
@@ -408,8 +408,17 @@ fs.writeFileSync(PTS, 'point_id,x,y,crs\n' + [['p-main', 460005, 4334005], ['p-o
       const im2 = await image(p);
       check(!!im2 && im2.sha === im.sha && im2.fp === im.fp && im2.idx === im.idx && im2.water && im2.water.sha === im.water.sha && !(await ledger(p)).some((l) => /^fail/.test(l) && /image|water/i.test(l)), 'the interpreter gets the same pixels, the same tiles and the same water mask');
       /* the order of the answers of the network changes nothing: the same block built again, the bands of the second tile first */
-      const again = await E(p, async () => { const blk = JSON.parse(JSON.stringify(PV.state.R.source)); const R2 = await PV.vraster.build(blk); return R2.contentSha; });
-      check(again === im.sha, 'built once more in the same page: the same checksum');
+      /* a large image is read in strips of rows: the same block read in strips of 96, 32 and 16 rows gives the same pixels and tiles */
+      const again = await E(p, async () => { const out = []; for (const sz of [0, 130000, 45000, 1]) { PV.vraster._strip = sz; const R2 = await PV.vraster.build(JSON.parse(JSON.stringify(PV.state.R.source))); out.push(R2.contentSha + '|' + R2.source.mosaic.tiles.map((t) => t.pixels).join() + '|' + (R2.water ? R2.water.masks[0].sha256 : '')); } PV.vraster._strip = 0; return out; });
+      check(again.length === 4 && again.every((x) => x === im.sha + '|' + im.mosaic.tiles.map((t) => t.pixels).join() + '|' + im.water.sha), 'built again in one piece and in strips of rows: the same pixels, tiles and water mask every time');
+      /* a computer without the room for the image: one sentence, and nothing is read */
+      const q2 = await openPage(null, true); await q2.reload();
+      await (await q2.$('#projFile')).uploadFile(DIR + '/project_day.json'); await W(q2, 'document.getElementById("s-setup").classList.contains("on")');
+      await E(q2, 'PV.vraster._budget = 2e6'); mock.log = [];
+      await q2.click('#stacLoadGo'); await W(q2, 'PV.state.R || document.getElementById("stacLoadMsg")');
+      const room = await E(q2, '(document.getElementById("stacLoadMsg") || {}).textContent');
+      check(/^This image needs about 8 MB of memory, more than this computer has for it \(the page uses up to 3 MB here\)\. It needs a computer with 8 GB of memory or more\. A GeoTIFF copy of the image opens on any computer: ask the coordinator for one, and open it below\.$/.test(room || '') && !mock.log.some((l) => /\.tif$/.test(l)), 'an image larger than the computer has room for is not read, and the page says what to do: "' + room + '"');
+      await q2.close();
       /* a tile that cannot be read: said plainly, nothing kept */
       await p.close();
       p = await openPage(null, true); await p.reload();
@@ -548,11 +557,18 @@ fs.writeFileSync(PTS, 'point_id,x,y,crs\n' + [['p-main', 460005, 4334005], ['p-o
       IT.L2 = s2item('S2A_T35SLD_20250712T090443_L2A', '2025-07-12', '09:09:50.000', 'sentinel-2a', 0.0, real.features.find((f) => f.id === 'S2A_T35SLD_20250712T090443_L2A').geometry, 'W');
       for (const k of ['L1', 'L2']) for (const [a, px] of BANDS) IT[k].assets[a]['proj:transform'] = [px, 0, k === 'L1' ? 399960 : 300000, 0, -px, 4400040];
       SEARCH.lesvos = ['L1', 'L2'];
-      for (const [budget, name] of [[160e6, 'a computer whose memory the browser does not report, or under 8 GB'], [400e6, 'a computer with 8 GB or more']]) {
+      for (const [budget, name] of [[160e6, 'a computer whose memory the browser does not report, or under 8 GB'], [400e6, 'a computer with 8 GB'], [900e6, 'a computer with 16 GB or more']]) {
         p = await coordinator(true, null, budget);
         await openPanel(p); await setBox(p, LESVOS);
         const t = await E(p, 'document.getElementById("stacAreaTxt").textContent');
         const rec = budget === 160e6 ? '800' : '2,000';
+        if (budget === 900e6) {                                               // all ten bands of the whole island fit
+          check(/^Your area: 73 × 54 km, 3,9\d\d km²\. Sentinel-2 with 10 bands at 10 m fits up to about 4,500 km²\.$/.test(t), name + ': the area fits with all bands: "' + t + '"');
+          mock.search = 'lesvos'; await find(p); await p.click('.scard'); await sleep(250);
+          const s9 = await E(p, () => ({ msg: document.getElementById('stacMsg').textContent, use: document.getElementById('stacUse').disabled, fit: document.querySelectorAll('#stacFit [data-fit]').length, est: document.getElementById('stacEst').textContent }));
+          check(s9.msg === '' && !s9.use && s9.fit === 0 && /^About [\d,]+ MB to download, 1,1\d\d MB in memory\. 7390 × 5502 pixels at 10 m, from 2 tiles\. An image of this size needs a computer with 16 GB of memory or more, also for every interpreter who loads it\.$/.test(s9.est), 'ten bands at 10 m can be used, and the page says what computer they need: "' + s9.est + '"');
+          await p.close(); continue;
+        }
         check(new RegExp('^Your area: 73 × 54 km, 3,9\\d\\d km²\\. Sentinel-2 with 10 bands at 10 m fits up to about ' + rec + ' km²: with fewer bands or larger pixels your area fits\\. The page offers what fits after you pick an image\\.$').test(t), name + ': the panel says before the search that the area needs fewer bands or larger pixels: "' + t + '"');
         mock.search = 'lesvos'; mock.log = []; await find(p);
         const cs = await cards(p);
@@ -580,9 +596,9 @@ fs.writeFileSync(PTS, 'point_id,x,y,crs\n' + [['p-main', 460005, 4334005], ['p-o
       check(/^Your area is 30\d × 276 km, [\d,]+ km²\. With 3 bands at 20 m, the least this panel offers, the page can hold about 10,660 km²\. Draw a smaller area\.$/.test(await msg(p)) && mock.log.length === 0, 'an area that nothing fits is refused before the search, with the reason: "' + (await msg(p)) + '"');
       /* the budget of the page follows the memory the browser reports */
       const bud = await E(p, () => { const keep = PV.vraster._budget; PV.vraster._budget = 0; const d = Object.getOwnPropertyDescriptor(Navigator.prototype, 'deviceMemory'); const out = {};
-        for (const m of [undefined, 2, 4, 8]) { Object.defineProperty(navigator, 'deviceMemory', { value: m, configurable: true }); out[String(m)] = PV.vraster.budget(); }
+        for (const m of [undefined, 2, 4, 8, 16, 32]) { Object.defineProperty(navigator, 'deviceMemory', { value: m, configurable: true }); out[String(m)] = PV.vraster.budget() / 1e6 + '/' + PV.vraster.loadLimit() / 1e6; }
         delete navigator.deviceMemory; if (d) Object.defineProperty(Navigator.prototype, 'deviceMemory', d); PV.vraster._budget = keep; return out; });
-      check(bud.undefined === 160e6 && bud['2'] === 160e6 && bud['4'] === 160e6 && bud['8'] === 400e6, 'the memory for an image: 160 MB, and 400 MB where the browser reports 8 GB or more: ' + JSON.stringify(bud));
+      check(bud.undefined === '160/400' && bud['2'] === '160/160' && bud['4'] === '160/160' && bud['8'] === '400/400' && bud['16'] === '900/900' && bud['32'] === '900/900', 'the memory for a new image, and for the image of a project, by what the browser reports of the computer (MB): ' + JSON.stringify(bud));
       await p.close();
       mock.search = 'normal';
     }
@@ -672,17 +688,17 @@ fs.writeFileSync(PTS, 'point_id,x,y,crs\n' + [['p-main', 460005, 4334005], ['p-o
 
   /* ======================= LIVE ======================= */
   if (MODE === 'live' || MODE === 'all') {
-    console.log('LIVE (Earth Search; about 6 x 4 km on the west tip of Lesvos, across the edge of two Sentinel-2 tiles)');
+    console.log('LIVE (Earth Search; about 17 x 4 km in the west of Lesvos, which no single Sentinel-2 tile covers)');
     const t0 = Date.now();
     const p = await coordinator(false, null);
     await openPanel(p);
-    await E(p, () => { const U = PV.stacState; U.areaMode = 'draw'; U.box = [25.80, 39.19, 25.87, 39.23]; U.from = '2025-07-01'; U.to = '2025-07-31'; U.maxCloud = 20; PV.stacpanel._paint(); });
+    await E(p, () => { const U = PV.stacState; U.areaMode = 'draw'; U.box = [25.80, 39.19, 26.00, 39.23]; U.from = '2025-07-01'; U.to = '2025-07-31'; U.maxCloud = 20; PV.stacpanel._paint(); });
     await find(p);
     const cs = await cards(p), day = cs.find((c) => /2 tiles of this day/.test(c.text) && !c.warn);
     check(cs.length >= 1 && !!day, cs.length + ' images, among them tiles of one day put together: "' + (day ? day.text : (cs[0] || {}).text || await msg(p)) + '"');
     if (day) {
       await E(p, (id) => { [...document.querySelectorAll('.scard')].find((c) => c.title === id).click(); }, day.id); await sleep(250);
-      await ticks(p, ['Red', 'SWIR 1']);
+      await ticks(p, ['Red', 'NIR', 'SWIR 1']);
       const t1 = Date.now(); await useImage(p);
       const R = await E(p, async () => { const R = PV.state.R; if (!R) return null; const d = await R.img.readRasters({ interleave: false }); let nd = 0; for (let i = 0; i < d[0].length; i++) if (d[0][i] === 0) nd++; const M = R.source.mosaic; return { name: R.name, W: R.W, H: R.H, sha: R.contentSha, nd: nd / d[0].length, tiles: M.tiles.map((t) => t.item + ' ' + t.pixels), no: M.no_tile, water: !!R.water, src: R.source }; });
       check(!!R && R.tiles.length === 2 && R.src.mosaic.tiles.every((t) => t.pixels > 0) && R.nd < 0.01 && R.water, 'the image opens in ' + ((Date.now() - t1) / 1000).toFixed(1) + ' s: ' + (R ? R.name + ', ' + R.W + ' × ' + R.H + ', ' + R.tiles.join(', ') + ', NoData ' + (100 * R.nd).toFixed(2) + ' %' : await msg(p)));

@@ -288,9 +288,9 @@
     if (!U.sel.size) return 'Choose at least one band.';
     const e = estimateNow(); if (!e) return '';
     if (!e.fits || e.small) return '';
-    const mb = (b) => (b >= 1e6 ? Math.max(1, Math.round(b / 1e6)) + ' MB' : 'less than 1 MB');
+    const mb = PV.vraster.mbText;
     return 'About ' + mb(e.dl) + ' to download, ' + mb((e.mem + e.mask) * 1.33) + ' in memory. ' + e.W + ' × ' + e.H + ' pixels at ' + e.pixelText + (e.tiles > 1 ? ', from ' + e.tiles + ' tiles' : '') + '.' +
-      (e.roomy ? ' An image of this size needs a computer with 8 GB of memory or more, also for every interpreter who loads it.' : '');
+      (e.needs ? ' An image of this size needs a computer with ' + e.needs + ' of memory or more, also for every interpreter who loads it.' : '');
   }
   /* What fits when the choice does not: each a button that sets the bands and the pixel size, with its size in memory.
      Tried in this order: the bands ticked at a larger pixel, the recommended bands at a larger pixel, true colour with
@@ -495,7 +495,9 @@
       if (R.contentSha === projRaster(S).content_sha256) PV.toast(R.waterBad ? 'The project image is loaded, without the water mask of the project. See the checks.' : 'The project image is loaded.', R.waterBad ? 6000 : 3000);
     } catch (e) {
       const stopped = e && e.name === 'AbortError';
-      U.load = { busy: false, prog: null, msg: stopped ? 'Stopped. Nothing was kept.' : 'The image of this project could not be loaded: ' + String((e && e.userMsg) || (e && e.message) || e).replace(/\.$/, '') + '. Check your connection, or ask the coordinator for a GeoTIFF copy.' };
+      /* no room for it here (js/vraster.js, loadLimit): a GeoTIFF copy is read window by window and needs none */
+      U.load = { busy: false, prog: null, msg: stopped ? 'Stopped. Nothing was kept.' : e && e.code === 'room' ? e.userMsg + ' A GeoTIFF copy of the image opens on any computer: ask the coordinator for one, and open it below.'
+        : 'The image of this project could not be loaded: ' + String((e && e.userMsg) || (e && e.message) || e).replace(/\.$/, '') + '. Check your connection, or ask the coordinator for a GeoTIFF copy.' };
       PV.vraster._opened.clear();
       U.ctx.rerender();
     }
