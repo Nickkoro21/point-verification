@@ -5,6 +5,7 @@
   const PV = (window.PV = window.PV || {});
 
   const AREA_MAX_PIXELS = 40e6;          // count class areas on the first raster level with at most this many pixels
+  const capOf = (R) => Math.max(AREA_MAX_PIXELS, (R && R.exactMax) || 0);   // a ready land cover map is held in memory and counted whole (js/landcover.js)
   const AUTHALIC_RADIUS_M = 6371007.181; // sphere with the surface area of the WGS 84 ellipsoid (pixel areas in degrees up to 0.4.0)
   const WGS84_A = 6378137, WGS84_F = 1 / 298.257223563;   // pixel areas in degrees from 0.4.1: the WGS 84 ellipsoid
   const DEG_AREA_TEXT = 'each row weighted by its exact pixel area on the WGS 84 ellipsoid, because the grid is in degrees';
@@ -79,7 +80,7 @@
   async function rasterAreas(M, crs, onProgress) {
     const R = M.R;
     let src = { img: R.img, factor: 1 };
-    if (R.W * R.H > AREA_MAX_PIXELS) {
+    if (R.W * R.H > capOf(R)) {
       src = null;
       for (const o of R.ovr) if (o.img.getWidth() * o.img.getHeight() <= AREA_MAX_PIXELS) { src = o; break; }
       if (!src) return null;   // too large and no overviews: the areas have to be typed
@@ -337,7 +338,7 @@
      image, or the first overview with at most maxPixels pixels). Returns null when the raster is too large and has no
      overviews. idx[row * w + col] is an index into codes, or NONE on NoData. */
   async function classGrid(M, onProgress, maxPixels) {
-    const R = M.R, cap = maxPixels || AREA_MAX_PIXELS;
+    const R = M.R, cap = maxPixels || capOf(R);
     let src = { img: R.img, factor: 1 };
     if (R.W * R.H > cap) {
       src = null;
