@@ -7,6 +7,7 @@
      date     the layer "Citations" (4) of the same service, asked for the place of the point: SRC_DATE, resolution and
               source of each imagery that lies there, with the zoom levels it is shown at (MinMapLevel, MaxMapLevel).
               Imagery below level 12 (15 m) has no date.
+   Closer than its last tiles the imagery is enlarged, and draw() says so (enlarged: how many times).
    Nothing here can hold the labelling up: without a connection the column says so and the label is saved without it.
    The coordinates of a point go to Esri with these requests, as with the background map of step 4.
    The AI interpreter never gets this column (see "Views of the labelling screen" in the design notes). */
@@ -15,7 +16,7 @@
   const PV = (window.PV = window.PV || {});
   const SVC = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer';
   const NAME = 'Esri World Imagery', POWERED = 'Powered by Esri';
-  const MIN_PX = 2, SAFE_ZOOM = 17, TILE_MS = 20000, META_MS = 15000, KEEP = 60;
+  const MIN_PX = 2, SAFE_ZOOM = 17, TOP_ZOOM = 23, TILE_MS = 20000, META_MS = 15000, KEEP = 60;
   const D2R = Math.PI / 180, EARTH = 40075016.686;
 
   /* the column helps where the pixels of the image are coarse: 2 m or more */
@@ -90,7 +91,8 @@
     return { nw: tr(X(c0), Y(r0)), ne: tr(X(c0 + n), Y(r0)), sw: tr(X(c0), Y(r0 + n)), at: tr(X(q.col), Y(q.row)) };
   }
   /* draw the imagery of a chip on a canvas of side x side pixels. o: {R, tr: raster system to longitude and latitude, q: the
-     point, chip: the chip of js/raster.js, canvas, side}. Gives {ok, z, date, res, source, release}; ok false: no tile came */
+     point, chip: the chip of js/raster.js, canvas, side}. Gives {ok, z, date, res, source, release, enlarged, last}; ok false:
+     no tile came; last: z is the deepest level Esri has there (it says so, or sent its grey tile), not a stop of this page */
   async function draw(o) {
     /* a place without imagery at this depth gets a grey tile with a text from Esri: the next zoom up is drawn instead */
     const grey = PV.mapview && PV.mapview.isPlaceholder;
@@ -99,7 +101,7 @@
     const list = await meta(P.at[0], P.at[1]);
     const a = merc(P.nw), b = merc(P.ne), c = merc(P.sw), across = Math.hypot(b[0] - a[0], b[1] - a[1]);
     const deepest = list && list.length ? Math.max.apply(null, list.map((m) => m.max)) : SAFE_ZOOM;
-    const z = Math.max(0, Math.min(deepest, 19, o.maxZoom != null ? o.maxZoom : 19, Math.ceil(Math.log2(side / (256 * across)) - 0.35)));
+    const want0 = Math.ceil(Math.log2(side / (256 * across)) - 0.35), z = Math.max(0, Math.min(deepest, TOP_ZOOM, o.maxZoom != null ? o.maxZoom : TOP_ZOOM, want0));
     const S = 256 * (1 << z), p = (m) => [m[0] * S, m[1] * S], A = p(a), u = [p(b)[0] - A[0], p(b)[1] - A[1]], v = [p(c)[0] - A[0], p(c)[1] - A[1]], det = u[0] * v[1] - u[1] * v[0];
     if (!(Math.abs(det) > 0)) return { ok: false };
     const xs = [A[0], A[0] + u[0], A[0] + v[0], A[0] + u[0] + v[0]], ys = [A[1], A[1] + u[1], A[1] + v[1], A[1] + u[1] + v[1]];
@@ -118,7 +120,7 @@
     for (const t of got) ctx.drawImage(t.im, t.x * 256 - A[0], t.y * 256 - A[1], 256.4, 256.4);   // a little over the edge, so no line shows between two tiles
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     const m = atZoom(list, z) || {};
-    return { ok: true, z, whole: got.length === want.length, date: m.date || '', res: m.res != null ? m.res : null, source: m.source || '', release: m.release || '', known: !!list };
+    return { ok: true, z, whole: got.length === want.length, date: m.date || '', res: m.res != null ? m.res : null, source: m.source || '', release: m.release || '', known: !!list, last: !!(list && list.length) || o.maxZoom != null, enlarged: want0 > z ? +(side / (S * across)).toFixed(1) : 0 };
   }
   const day = (iso) => { const d = new Date(iso + 'T00:00:00Z'); return iso && !isNaN(d) ? d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }) : ''; };
   /* the date of the project image: of the scene, or of the satellite bands added to it; '' for a file of the user */

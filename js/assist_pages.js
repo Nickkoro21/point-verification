@@ -171,7 +171,6 @@
     field('zoom', 'label/5', by('data-m'), 'Zoom level', { keys: attrs('data-m'), says: set('the zoom level'), when: 'a raster is open' }),
     field('stretch.low', 'label/5', '#slo', 'Stretch from, percent', { says: set('the low end of the stretch'), when: 'a raster is open' }),
     field('stretch.high', 'label/5', '#shi', 'Stretch to, percent', { says: set('the high end of the stretch'), when: 'a raster is open' }),
-    field('views.change', 'label/5', '#vopen', 'Interpreters may change the views', { info: 'views.open', says: tick('Interpreters may change the views'), when: 'a raster is open' }),
     field('views.esri', 'label/5', '#vesri', 'Extra column: Esri World Imagery', { info: 'views.esri', cls: 'ask', when: 'a raster is open', says: (v) => (v === 'on' ? 'Show Esri World Imagery next to your image. The place of each point is then sent to Esri' : 'Leave out Esri World Imagery') }),
     field('session.interp', 'label/6', '#iid', 'Interpreter id (a pseudonym, not a name)', { see: 'both', says: set('the interpreter id') }),
     press('session.reseed', 'label/6', '#reseed', 'New seed', { cls: labelled, when: 'the setup is made by the coordinator' }),
@@ -233,7 +232,7 @@
     ['.pv-hide, .pv-show, .pv-sep, [data-guide-toggle], [data-guide-skip]', 'how the page looks; skipping a step is the choice of the user'],
     ['[id^="pk-"]', 'the list of common coordinate systems: the field beside it takes the same code'],
     ['[data-mv], .leaflet-container, .mapbar, #maphost, .maptools', 'the map view'],
-    ['#lcls, #lconf, #lnote, #lprev, #lnext, #cfy, #cfn, .zb, #zreset, [data-col].vsel, [data-l], [data-c], #s-label select', 'labelling a point: the person alone'],
+    ['#lcls, #lconf, #lnote, #lprev, #lnext, #cfy, #cfn, .zb, .vx, #zreset, [data-col].vsel, [data-l], [data-c], #s-label select', 'labelling a point: the person alone'],
     ['#s-resolve', 'deciding a disagreement: the person alone'],
     ['#s-join', 'joining a shared project: the person follows the page'],
     ['#jKey', 'the key'],
@@ -286,7 +285,7 @@
     return o;
   }
   /* a view: its name in the table of js/views.js and the id of its help text; fixed words of the app only */
-  const viewOf = (k) => { const V = PV.views.byKey(k), id = 'view.' + k; return { name: V ? V.name : 'a view', info: PV.help.TEXTS[id] ? id : undefined }; };
+  const viewOf = (k) => { if (k === PV.columns.ESRI) return { name: PV.refImagery.NAME, info: 'views.esri' }; const V = PV.views.byKey(k), id = 'view.' + k; return { name: V ? V.name : 'a view', info: PV.help.TEXTS[id] ? id : undefined }; };
   const est = (e) => (e && e.est != null ? { percent: pc(e.est), interval_95: e.noCi || e.lo == null ? 'not estimable' : [pc(e.lo), pc(e.hi)] } : 'not estimable');
   function compareData() {
     const S = cmp(), o = { map: mapInfo(S.map, S.mapCrs) };
@@ -313,10 +312,11 @@
     if (place === 'label/join') return o;
     o.classes = S.classes.map((c) => ({ name: c.name, description: c.guide || '' }));
     o.unclear_offered = !!S.unclear;
-    o.views = S.views.map(viewOf).concat(PV.columns.refOn(S) ? [{ name: 'Esri World Imagery', info: 'views.esri' }] : []); o.zoom_levels = S.mags.length;
+    o.views = S.views.map(viewOf).concat(PV.columns.refOn(S) ? [viewOf(PV.columns.ESRI)] : []); o.zoom_levels = S.mags.length;
     if (place === 'label/points' || place === 'label/export') {
       const done = S.order.filter((id) => S.labels[id]);
       o.points = S.order.length; o.labelled = done.length; o.left = S.order.length - done.length;
+      if (place === 'label/points' && S.cols && S.cols.join() !== S.views.join()) o.views_on_screen = S.cols.map((k) => viewOf(k).name);
       o.unclear = done.filter((id) => S.unclear && S.labels[id].label === 'Unclear').length;
     } else {
       o.raster_open = !!S.R; o.points_open = !!S.P;
@@ -329,7 +329,7 @@
   const BLIND = {
     page: 'text', place: 'text', step: 'text', role: 'text', steps: ['text'], note: 'long',
     lines: [{ state: 'text', title: 'text', detail: 'long' }], lines_not_shown: 'number',
-    data: { classes: [{ name: 'text', description: 'long' }], unclear_offered: 'flag', views: [{ name: 'text', info: 'text' }], zoom_levels: 'number', points: 'number', labelled: 'number', left: 'number', unclear: 'number', raster_open: 'flag', points_open: 'flag', extra_columns: 'number', points_left_to_decide: 'number', images_shown: 'flag' },
+    data: { classes: [{ name: 'text', description: 'long' }], unclear_offered: 'flag', views: [{ name: 'text', info: 'text' }], views_on_screen: ['text'], zoom_levels: 'number', points: 'number', labelled: 'number', left: 'number', unclear: 'number', raster_open: 'flag', points_open: 'flag', extra_columns: 'number', points_left_to_decide: 'number', images_shown: 'flag' },
     controls: [{ id: 'text', label: 'text', type: 'text', filled: 'flag', for_the_user: 'flag' }],
     results: [{ id: 'text', result: 'text' }], checks_changed: [{ state: 'text', title: 'text' }], files: [{ name: 'text', size: 'text', date: 'text', opens_with: 'text' }]
   };
@@ -366,7 +366,7 @@
   /* ---------------- the places that have no step guide ---------------- */
   const PLACES = {
     start: { title: 'Start page', text: 'Four paths: 1 Design a sample (before labelling), 2 Set up a labelling project (for the coordinator), 3 Label points for a project (for an interpreter: open the project file you were given), 4 Compare a map with the labels (after labelling). Below them the work saved in this browser can be continued, and "What you need" lists the files of each path.' },
-    'label/points': { title: 'Labelling', text: 'All views of a point are on screen at once: each view at each zoom level. − and + beside a zoom level zoom out and in, for all views of that level; Ctrl and the mouse wheel over an image do the same, and "Reset zoom" goes back. Choose the class with its button or key, then how sure you are (L, M, H), and save with Enter. Esc changes the choice before it is saved. The arrow keys go to the previous and the next point; a saved label can be changed later. Unclear, when it is offered, is only for a point that cannot be judged from the images; a spare point may then take its place. The point is the place at the centre of the image, not the whole image. Labels are kept in this browser; "Finish and export" saves them as files.' },
+    'label/points': { title: 'Labelling', text: 'The chosen views of a point are on screen at once: each view at each zoom level. − and + beside a zoom level zoom out and in, for all views of that level; Ctrl and the mouse wheel over an image do the same, and "Reset zoom" goes back. × beside the name of a view closes its column, + after the last column adds another view the bands allow (or Esri World Imagery, where the project has it), six at most, and "Reset views" brings the views of the project back. The first views are those of the project; the choice stays for the next points. Choose the class with its button or key, then how sure you are (L, M, H), and save with Enter. Esc changes the choice before it is saved. The arrow keys go to the previous and the next point; a saved label can be changed later. Unclear, when it is offered, is only for a point that cannot be judged from the images; a spare point may then take its place. The point is the place at the centre of the image, not the whole image. Labels are kept in this browser; "Finish and export" saves them as files.' },
     'label/export': { title: 'Export', text: 'Download all saves two files: the labels (*_labels.csv) and the project record (*_record.json). Give both to the coordinator. Export at the end of each sitting. To go on from another computer, open the same project there and load the labels file in the Session step.' },
     'label/join': { title: 'Join a shared project', text: 'The page lists what the shared project needs. Open the raster and the points it asks for, type an interpreter id (a pseudonym, never a name) and start.' },
     'compare/disagreements': { title: 'Resolve disagreements', text: 'One card for each point where the interpreters gave different labels. The adjudicator types an id first, a pseudonym. The cards show images after two things: "Open the raster", or "Load the project image" when the image came from "Find imagery"; and the settings of the project, from a project record (*_record.json) added in step 2 or from the project file, which "Open the raster" takes too. Then press the class that is right, or leave the point undecided. The labels of the interpreters stand on each card, so this decision is not blind; only the map class is not shown. At the end "Use the decided labels in this comparison" adds them as one more interpreter. An AI second look can label the same points again without seeing any label; the person still decides.' }

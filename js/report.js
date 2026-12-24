@@ -398,8 +398,17 @@
       (coarse.length ? ', ' + px(coarse[0].native_pixel) + ' bands by ' + (s.resampling === 'bilinear' ? 'bilinear' : 'nearest') : '') + (el ? '; with elevation from ' + el.title + (el.version ? ' v' + el.version : '') + (el.experimental ? ' (experimental)' : '') + ', ' + el.model + ', ' + el.native_pixel_m + ' m by ' + el.resampling + ', bands ' + (el.bands || []).map((b) => b.name).join(', ') : '') + (r.content_sha256 ? '; pixel checksum ' + String(r.content_sha256).slice(0, 12) : '');
   }
   /* views an interpreter changed at a point, and the reference imagery next to the image (js/columns.js, js/refimagery.js) */
-  /* counted again from the list per point: a record of 0.5.0 also lists points whose views only stood in another order */
-  const viewsSeen = (o) => { const v = o.views_seen, own = (v && v.project) || [], n = v && (v.per_point && typeof v.per_point === 'object' ? Object.values(v.per_point).filter((l) => !Array.isArray(l) || l.length !== own.length || !l.every((k) => own.includes(k))).length : v.points_changed); return !v || o.ai ? '' : n ? '; other views on screen at <span class="num">' + esc(n) + '</span> ' + (n === 1 ? 'point' : 'points') : '; the interpreter could change them and did not'; };
+  /* counted again from the list per point: a record of 0.5.0 also lists points whose views only stood in another order. A
+     point where a column was only closed had no other view on screen, so it is counted on its own */
+  const viewsSeen = (o) => {
+    const v = o.views_seen, own = (v && v.project) || [], num = (n) => '<span class="num">' + esc(n) + '</span> ' + (n === 1 ? 'point' : 'points'); if (!v || o.ai) return '';
+    let more = v.points_changed, less = 0;
+    if (v.per_point && typeof v.per_point === 'object') {
+      const L = Object.values(v.per_point), within = L.filter((l) => Array.isArray(l) && l.every((k) => own.includes(k)));
+      more = L.length - within.length; less = within.filter((l) => l.length < own.length).length;
+    }
+    return (more ? '; other views on screen at ' + num(more) : '') + (less ? '; only some of the project\'s views at ' + num(less) : '') || '; the interpreter could change them and did not';
+  };
   function refSeen(o) {
     const e = o.reference_imagery; if (!e || o.ai) return '';
     const d = (e.dates || []).slice().sort(), n = e.points_shown || 0;
@@ -918,7 +927,7 @@
       h += open(M, 'sec-adjudication', 'Adjudication', cols.length >= WIDE_FROM_COLUMNS, AD.points.length <= WHOLE_ROWS ? KEEP_BOX : NEED_BOX) +
         '<p>' + AD.decided + ' of ' + AD.n + ' points where the interpreters gave different labels were decided by <b>' + esc(AD.adjudicator) + '</b>, a person. The adjudicator saw every interpreter\'s label, so the decision was not blind.' +
         (AD.aiLooked ? ' For ' + AD.aiLooked + ' of them the adjudicator also saw an AI second look' + (AD.ai ? ' (' + esc(AD.ai.model_name) + ', ' + esc(AD.ai.effort) + ' effort; <span class="num">' + esc(AD.ai.requests) + '</span> requests, <span class="num">' + esc(Number(AD.ai.cost_usd || 0).toFixed(2)) + '</span> USD)' : '') +
-          '. The second look was blind: it saw the same views and zoom levels, never the labels, the point ids or the map class. The decision matched it at ' + AD.aiAgreed + ' of ' + AD.aiLooked + ' points.' : '') +
+          '. The second look was blind: it saw the views and zoom levels of the project, never the labels, the point ids or the map class. The decision matched it at ' + AD.aiAgreed + ' of ' + AD.aiLooked + ' points.' : '') +
         (AD.used ? ' The decided labels are in this report as <b>' + esc(AD.id) + '</b>.' : ' The decided labels are not used in this report.') + '</p>' +
         (AD.points.length <= WHOLE_ROWS ? '' : '</div><div>') + '<table><thead><tr><th>Point id</th>' + cols.map((c) => '<th class="fam">' + esc(c) + '</th>').join('') + (AD.aiLooked ? '<th class="fam">AI second look</th>' : '') + '<th class="fam">Decision</th><th>Note</th></tr></thead><tbody>' +
         AD.points.map((p) => '<tr><td class="k num">' + esc(p.id) + '</td>' + cols.map((c) => { const l = p.labels.find((x) => x.interp === c); return '<td class="fam">' + (l && l.label ? esc(l.label) : NA) + '</td>'; }).join('') +
@@ -949,7 +958,7 @@
       h += '<div class="keep"><h3>Project record of ' + esc(x.id) + '</h3><table class="kv"><tbody>' +
         (ai ? row('AI interpreter', esc((ai.model_name || ai.model || '') + ', ' + (ai.effort || '') + ' effort') + '; <span class="num">' + esc(ai.requests) + '</span> requests, <span class="num">' + esc(Number(ai.cost_usd || 0).toFixed(2)) + '</span> USD' +
           ((ai.declined || []).length ? ', declined: ' + esc(ai.declined.join(', ')) : '') + ((ai.invalid || []).length ? ', no fitting answer: ' + esc(ai.invalid.join(', ')) : '') +
-          '. Blind: it saw the same views and zoom levels, never the map class, the point ids or the coordinates.') : '') +
+          '. Blind: it saw the views and zoom levels of the project, never the map class, the point ids or the coordinates.') : '') +
         row('Written by', esc((o.app || '') + ' ' + (o.version || '')) + (o.exported ? ', exported ' + esc(o.exported) : '') + (o.synthetic ? ' <b>(synthetic record, for testing)</b>' : '')) +
         row('Seed of the random order', o.seed != null ? '<span class="num">' + esc(o.seed) + '</span>' : null) +
         row('Points file', pp.name ? esc(pp.name) + (pp.format ? ' (' + esc(pp.format) + ')' : '') : null) + row('SHA-256 of the points file', pp.sha256 ? sha(pp.sha256) : null) +

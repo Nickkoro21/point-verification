@@ -276,7 +276,7 @@
     if (!c.allDone) {
       const N = c.allLeft, pilotMax = Math.min(N, Math.max(1, ui.pilot || RUN().PILOT));
       const usePilot = N > 30 && ui.pilotOn !== false;
-      h += '<h3>Label with AI</h3><p class="muted">Claude labels each point from the same views and zoom levels a person sees. It never gets the map class, the point ids or the coordinates.</p>';
+      h += '<h3>Label with AI</h3><p class="muted">Claude labels each point from the views and zoom levels of the project. It never gets the map class, the point ids or the coordinates.</p>';
       if (N > 30) {
         h += '<label class="aiopt"><input type="radio" name="aiN" value="pilot"' + (usePilot ? ' checked' : '') + '><span>Try on <input class="inp num ain" type="number" id="aiPilot" min="1" max="' + N + '" value="' + pilotMax + '" aria-label="Number of points to try"> points first <span class="muted">(recommended)</span></span></label>' +
           '<label class="aiopt"><input type="radio" name="aiN" value="all"' + (usePilot ? '' : ' checked') + '><span>All ' + N + ' points</span></label>';

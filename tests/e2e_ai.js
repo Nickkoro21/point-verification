@@ -237,7 +237,7 @@ async function attachMock(page) {
   const csv = dl.find((f) => /_labels\.csv$/.test(f.name)), rec = dl.find((f) => /_record\.json$/.test(f.name)), tr = dl.find((f) => /_trace\.jsonl$/.test(f.name));
   check(csv && csv.name === 'ai_points_ai-sonnet-5-6_labels.csv' && rec && rec.name === 'ai_points_ai-sonnet-5-6_record.json' && tr && tr.name === 'ai_points_ai-sonnet-5-6_trace.jsonl', 'file names: ' + dl.map((f) => f.name).join(', '));
   const head = csv.text.split('\r\n')[0];
-  check(head === 'point_id,label,confidence,timestamp_utc,interpreter_id,order,note,x,y,crs,replaces,used,attr_x,attr_y,attr_crs,attr_backup,attr_group,attr_order', 'the labels CSV has the columns of a person\'s labels CSV');
+  check(head === 'point_id,label,confidence,timestamp_utc,interpreter_id,order,note,x,y,crs,replaces,used,views_seen,attr_x,attr_y,attr_crs,attr_backup,attr_group,attr_order', 'the labels CSV has the columns of a person\'s labels CSV');
   const lines = csv.text.trim().split('\r\n').slice(1).map((l) => l.split(','));
   check(lines.length === 35 && lines.every((l) => l[4] === 'ai-sonnet-5-6') && lines.filter((l) => l[1]).length === 4 && lines.find((l) => l[0] === spareFor)[10] === pilot[0], '35 rows (34 points + the spare point in use, which replaces ' + pilot[0] + '), 4 labelled, interpreter_id ai-sonnet-5-6');
   const R = JSON.parse(rec.text), T = tr.text.trim().split('\n').map((l) => JSON.parse(l));
