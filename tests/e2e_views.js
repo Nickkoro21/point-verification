@@ -4,11 +4,11 @@
 //   mock  no network: the tiles and the dates of Esri are answered by the test
 //         1. a project as it comes: every interpreter has × and "+", nothing about it in the project file, nothing asked of Esri
 //         2. columns: ×, "+", the arrow, up to six, one image stays, the keyboard, Reset, the choice stays for the next points and for
-//            the next visit, what is kept with the labels, both layouts, the Esri column closed and added again
+//            the next visit, what is kept with the labels, both layouts, the Esri column closed and added again, a double click on ×
 //         3. the project file (an interpreter, a file of before), the setup kept in the browser, a labels file read again
 //         4. the reference column: the right ground at the right scale, the dates, the zoom up to ×32, no closer imagery, no
 //            connection, the record
-//         5. the AI interpreter gets the views of the project and no reference column
+//         5. the AI interpreter gets the views of the project and no reference column; the assistant knows the columns on screen
 //         6. compare.html reads the longer labels file, and the report names both
 //   live  the real service: the imagery and its date at a point of the demo, from a page on file:// and from an https page
 // PV_PROFILE: a folder for the browser profile. PV_PARTS=1,4: only these parts (2 makes the files 3 and 6 read).
@@ -131,6 +131,7 @@ async function handle(req) {
   /* the fingerprint of the image of a view at a point, as it stands on the screen */
   const shaOf = (p, k) => E(p, (v) => { const c = document.querySelector('#rows canvas[data-v="' + v + '"][data-j="0"]'); return PV.sha256(c.getContext('2d').getImageData(0, 0, c.width, c.height).data.buffer.slice(0)); }, k);
   const label = async (p, key, conf) => { await E(p, () => document.activeElement && document.activeElement.blur()); await p.keyboard.press(key); await p.keyboard.press(conf || 'h'); await sleep(80); await p.keyboard.press('Enter'); await sleep(250); await drawn(p); };
+  const names = { rgb: 'True colour (RGB)', cir: 'False colour (NIR, Red, Green)', ndvi: 'NDVI', ndwi: 'NDWI (water)', esri: 'Esri World Imagery' };
   const csvOf = (p) => E(p, () => Papa.parse(PV._test.labelsCsv().trim(), { header: true }));
   const record = (p) => E(p, () => JSON.parse(PV._test.recordJson()));
 
@@ -253,6 +254,28 @@ async function handle(req) {
       check(lay.rows && lay.plus === 1 && (await E(p, () => PV.state.cols.join() + ' ' + document.querySelectorAll('#rows canvas[data-v="cir"]').length)) === 'rgb,ndvi,cir 3', 'two views stand in rows: "+" under them adds a third row of three images');
       await shot(p, '2_rows_1366');
       await close(p);
+      /* a wide window: when a column closes, the × of the next one comes under the pointer. The second click of a double click does nothing */
+      p = await coordinator(); await views(p, ['ndvi', 'ndre', 'gndvi', 'ndwi', 'nbr']); await p.setViewport({ width: 1920, height: 1080 }); await start(p, 'cols-05'); await sleep(400); await drawn(p);
+      const twice = async (k, ms) => { const q = await (await p.$('[data-vx="' + k + '"]')).boundingBox(), x = q.x + q.width / 2, y = q.y + q.height / 2; await p.mouse.click(x, y); await sleep(ms); const u = await E(p, (x, y) => (document.elementFromPoint(x, y).dataset || {}).vx || '', x, y); await p.mouse.click(x, y); await sleep(150); await drawn(p); const c = await cols(p); await p.click('#zreset'); await sleep(200); await drawn(p); return { u, c }; };
+      const d1 = await twice('ndvi', 120), d2 = await twice('ndre', 120), d3 = await twice('ndvi', 700);
+      check(d1.u === 'ndre' && d1.c === 'ndre,gndvi,ndwi,nbr' && d2.u === 'gndvi' && d2.c === 'ndvi,gndvi,ndwi,nbr' && d3.c === 'gndvi,ndwi,nbr', 'a double click on × closes one column, though the × of the next one is then under the pointer; a second click later closes that one (' + [d1.c, d2.c, d3.c].join(' | ') + ')');
+      await p.click('[data-vx="ndvi"]'); await p.click('[data-vx="nbr"]'); await sleep(150); await drawn(p);
+      check((await cols(p)) === 'ndre,gndvi,ndwi', 'two quick clicks on two different × close both columns');
+      await p.click('#zreset'); await p.setViewport({ width: 1366, height: 768 }); await sleep(500); await drawn(p);
+      /* the keyboard: a focused × does its own work also while "save this label?" is open, and a list shows itself before anything is chosen */
+      await p.keyboard.press('2'); await p.keyboard.press('h'); await sleep(100); await p.focus('[data-vx="ndre"]'); await p.keyboard.press('Enter'); await sleep(200); await drawn(p);
+      const q1 = await E(p, () => ({ n: Object.keys(PV.state.labels).length, cols: PV.state.cols.join(), ask: document.getElementById('lconfirm').classList.contains('on') }));
+      await p.keyboard.press('h'); await sleep(100); await p.keyboard.press('Enter'); await sleep(250); await drawn(p);
+      check(q1.n === 0 && q1.cols === 'ndvi,gndvi,ndwi,nbr' && q1.ask && (await E(p, 'Object.keys(PV.state.labels).length')) === 1, 'with the question to save open, Enter on a focused × closes the column and saves nothing; the confidence key and Enter then save');
+      const lst = () => E(p, () => ({ cols: PV.state.cols.join(), at: document.activeElement.dataset.col || document.activeElement.dataset.vx || document.activeElement.tagName, open: document.activeElement.matches('select:open') }));
+      const lists = []; for (const at of ['+', '0']) for (const key of ['ArrowDown', 'ArrowUp', 'End', 'PageDown']) { await p.focus('[data-col="' + at + '"]'); await p.keyboard.press(key); await sleep(250); const l = await lst(); lists.push(l); if (l.open) { await p.keyboard.press('Escape'); await sleep(150); } }
+      check(lists.every((l) => l.cols === q1.cols) && [0, 1, 4, 5].every((i) => lists[i].open), 'up and down on a closed list open it and change nothing; End and Page down change nothing either' + (lists.every((l) => l.cols === q1.cols) ? '' : ': ' + JSON.stringify(lists)));
+      await p.focus('[data-col="+"]'); await p.keyboard.press('ArrowDown'); await sleep(250); await p.keyboard.press('ArrowDown'); await p.keyboard.press('Enter'); await sleep(250); await drawn(p); const g1 = await lst();
+      await p.focus('[data-col="0"]'); await p.keyboard.press('Space'); await sleep(250); await p.keyboard.press('ArrowDown'); await p.keyboard.press('Enter'); await sleep(250); await drawn(p); const g2 = await lst();
+      check(g1.cols === 'ndvi,gndvi,ndwi,nbr,rgb' && g1.at === '+' && g2.cols === 'cir,gndvi,ndwi,nbr,rgb' && g2.at === '0', 'after a view is chosen with the keyboard the focus stays on that list (' + JSON.stringify([g1, g2]) + ')');
+      await p.keyboard.press('3'); await sleep(120); const g3 = await E(p, () => [PV.state.pend && PV.state.pend.l, PV.state.cols.join(), document.activeElement.tagName].join('|'));
+      check(g3 === cl[2] + '|cir,gndvi,ndwi,nbr,rgb|BODY', 'and the class keys work from there');
+      await close(p);
       /* both choices on for the first labels, then turned off by the coordinator: what those labels were made with stays in the files */
       p = await coordinator(); await views(p, ['rgb', 'cir', 'ndvi']); await p.click('#vesri'); await start(p, 'cols-03'); await refDone(p); await sleep(150);
       const f1 = await E(p, 'PV.state.order[PV.state.I]'), e0 = await cols(p); await pickIn(p, '[data-col="2"]', 'nbr'); await refDone(p); await sleep(150); await label(p, '1'); await refDone(p); await sleep(150);
@@ -316,6 +339,9 @@ async function handle(req) {
       await E(q, () => { PV.state.R.waterBad = 'missing'; }); await q.type('#iid', 'dry-01'); await W(q, '!document.getElementById("startBtn").disabled'); await q.click('#startBtn'); await drawn(q);
       const dry = await E(q, () => ({ on: [...document.querySelector('[data-col="+"]').options].filter((o) => !o.disabled).map((o) => o.value).join(), off: [...document.querySelector('[data-col="+"]').options].filter((o) => o.disabled).map((o) => o.textContent), no: PV.columns.choose(PV.state, '+', 'ndvi') }));
       check(dry.on === ',swir,ndwi,nbr' && dry.off.length === 3 && dry.off[0] === 'NDVI: the water mask of the project is missing' && !dry.no, 'without the water mask of the project the list of "+" says why NDVI, NDRE and GNDVI cannot be added, and offers the others');
+      await E(q, () => { PV.state.R.waterBad = 'changed'; return PV._test.showPoint(); }); await drawn(q);
+      const wet = await E(q, () => [...document.querySelector('[data-col="+"]').options].filter((o) => o.disabled).map((o) => o.textContent));
+      check(wet.length === 3 && wet[0] === 'NDVI: the water mask is not the one of the project', 'with another water mask than the project\'s it says that: "' + wet[0] + '"');
       await close(q);
       /* somebody else's project with the Esri column on, then a project of one's own in the same tab */
       ({ q } = await asInterp(JSON.stringify(Object.assign(JSON.parse(pr), { esri_imagery: true }))));
@@ -411,7 +437,11 @@ async function handle(req) {
       for (let k = 0; k < 3; k++) await p.click('[data-zj="0"][data-zd="1"]'); await sleep(250); await drawn(p); await refDone(p); await sleep(250); const en2 = await enl();
       check(en2.on[0] && !en2.blank && en2.z['×32'].zoom === 18 && !mock.log.some((u) => /tile\/(19|2\d)\//.test(u)), 'at ×32 where Esri says that its last level is 18: that level is drawn, enlarged, and none beyond it is asked for: "' + en2.t.replace(/^.*Vantor\. /, '') + '"');
       await shot(p, '4_enlarged_1366');
-      mock.deepest = 19; mock.max = 19; await E(p, () => { PV.refImagery._metas.clear(); PV.refImagery._tiles.clear(); }); await p.click('#lnext'); await sleep(200); await drawn(p); await refDone(p); await sleep(150);      // the next point: the browser may still hold the grey tiles of this one
+      /* the service with the dates and levels does not answer: the page stops at a level of its own, and does not say that Esri has nothing closer */
+      mock.dates = 'fail'; mock.deepest = 22; await E(p, () => { PV.refImagery._metas.clear(); PV.refImagery._tiles.clear(); }); await p.click('#lnext'); await sleep(150); mock.log.length = 0;
+      for (let k = 0; k < 3; k++) await p.click('[data-zj="0"][data-zd="1"]'); await sleep(250); await drawn(p); await refDone(p); await sleep(250); const en3 = await enl();
+      check(en3.on[0] && en3.z['×32'].zoom === 17 && !mock.log.some((u) => /tile\/(18|19|2\d)\//.test(u)) && !/no closer imagery/.test(en3.t) && /Esri did not say how close its imagery goes here, so its zoom level 17 is enlarged [\d.]+ times\.$/.test(en3.t), 'where Esri does not answer about its levels the image is enlarged from level 17, and the tooltip claims nothing about Esri: "' + en3.t + '"');
+      mock.dates = 'normal'; mock.deepest = 19; mock.max = 19; await E(p, () => { PV.refImagery._metas.clear(); PV.refImagery._tiles.clear(); }); await p.click('#lnext'); await sleep(200); await drawn(p); await refDone(p); await sleep(150);      // the next point: the browser may still hold the grey tiles of this one
       check((await enl()).on.join() === 'false,false,false', 'and says nothing where the imagery is fine enough');
       { const z = (await record(p)).zoom; check(z.steps.join() === '0.125,0.25,0.5,1,2,4,8,16,32' && z.per_point[pid] === 3, 'the record names the levels that can be chosen (up to ×' + z.steps[z.steps.length - 1] + ') and counts the changes at a point, as before'); }
       const c = await csvOf(p), rec = await record(p), cell = (id) => c.data.find((r) => r.point_id === id).esri_imagery_date;
@@ -439,6 +469,14 @@ async function handle(req) {
         check(ai.row.join('|') === 'rgb cir ndvi|not given to the AI' && ai.rec[0] === 0 && /gets the views of the project/.test(ai.rec[1]) && ai.rec[2] === 0 && /does not get it/.test(ai.rec[3]), 'its labels file and record say so: ' + ai.row.join(' | '));
       }
       await close(p);
+      if (part(5)) {
+        /* the assistant on the labelling screen: what it is told is what is on screen */
+        p = await coordinator(); await views(p, ['rgb', 'cir', 'ndvi']); await p.click('#vesri'); await start(p, 'help-01'); await refDone(p); await shut(p, 'ndvi'); await pickIn(p, '[data-col="+"]', 'ndwi');
+        const as = await E(p, () => ({ d: PV.assist.state('blind').data, t: PV.assist.explain('label/points').text || JSON.stringify(PV.assist.explain('label/points')) }));
+        check((as.d.views_on_screen || []).join('|') === ['rgb', 'cir', 'esri', 'ndwi'].map((k) => names[k]).join('|') && as.d.views.map((v) => v.name).join('|') === ['rgb', 'cir', 'ndvi', 'esri'].map((k) => names[k]).join('|'), 'the assistant knows the columns on screen beside the views of the project: ' + (as.d.views_on_screen || []).join(', '));
+        check(/× beside the name of a view closes its column/.test(as.t) && /\+ after the last column adds another view/.test(as.t) && /six at most/.test(as.t) && /"Reset views" brings the views of the project back/.test(as.t) && !/All views of a point/.test(as.t), 'and its text for this screen names ×, + and "Reset views"');
+        await close(p);
+      }
     }
 
     if (part(6)) {
@@ -465,8 +503,8 @@ async function handle(req) {
       const ok = await W(p, 'PV.cmpState.html', 60000).then(() => true, () => false);
       const html = ok ? await E(p, () => PV.cmpState.html || '') : '';
       const txt = html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
-      check(/Views rgb, cir, swir, ndvi ?; other views on screen at 4 points/.test(txt) && /Reference imagery Esri World Imagery next to the image at 58 points ?, captured 2023-08-01 to 2024-05-06\. Powered by Esri/.test(txt), 'the report names both in the record of that interpreter' + (html ? ': "' + (/(Views rgb.{0,190})/.exec(txt) || ['', ''])[1] + '"' : ' (no report: ' + JSON.stringify(await E(p, () => PV._cmp.blocking())) + ')'));
-      check(/Views ndvi, rgb, cir ?; other views on screen at 1 point /.test(txt), 'a record that counted the same views in another order: the report counts again from its list, 1 point: "' + (/(Views ndvi.{0,60})/.exec(txt) || ['', ''])[1] + '"');
+      check(/Views rgb, cir, swir, ndvi ?; other views on screen at 3 points ?; only some of the project's views at 1 point /.test(txt) && /Reference imagery Esri World Imagery next to the image at 58 points ?, captured 2023-08-01 to 2024-05-06\. Powered by Esri/.test(txt), 'the report names both in the record of that interpreter, and tells a point with another view from one where a column was only closed' + (html ? ': "' + (/(Views rgb.{0,190})/.exec(txt) || ['', ''])[1] + '"' : ' (no report: ' + JSON.stringify(await E(p, () => PV._cmp.blocking())) + ')'));
+      check(/Views ndvi, rgb, cir ?; other views on screen at 1 point (?!; only)/.test(txt), 'a record that counted the same views in another order: the report counts again from its list, 1 point: "' + (/(Views ndvi.{0,60})/.exec(txt) || ['', ''])[1] + '"');
       check((txt.match(/Reference imagery/g) || []).length === 1, 'and says nothing about them for a record without them');
       await close(p);
     }

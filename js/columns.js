@@ -77,16 +77,22 @@
      everything is on screen. words: with its name beside it, where there is room */
   function plus(S, words) {
     const l = free(S), no = full(S), dry = masked(S); if (!l.length && !dry.length) return '';
-    return '<span class="vsel add' + (no ? ' full' : '') + '" title="' + (no ? 'Six columns at most: close one first' : 'Add a view') + '"><select data-col="+" aria-label="Add a view' + (no ? ': six columns at most, close one first' : '') + '"><option value="" selected>' + (no ? 'Six columns at most: close one first' : 'Add a view') + '</option>' + l.map((k) => opt(S, k, no)).join('') + dry.map((k) => opt(S, k, true, ': the water mask of the project is missing')).join('') + '</select></span>' + (words ? '<span class="muted" aria-hidden="true">Add a view</span>' : '');
+    return '<span class="vsel add' + (no ? ' full' : '') + '" title="' + (no ? 'Six columns at most: close one first' : 'Add a view') + '"><select data-col="+" aria-label="Add a view' + (no ? ': six columns at most, close one first' : '') + '"><option value="" selected>' + (no ? 'Six columns at most: close one first' : 'Add a view') + '</option>' + l.map((k) => opt(S, k, no)).join('') + dry.map((k) => opt(S, k, true, S.R.waterBad === 'changed' ? ': the water mask is not the one of the project' : ': the water mask of the project is missing')).join('') + '</select></span>' + (words ? '<span class="muted" aria-hidden="true">Add a view</span>' : '');
   }
   /* A list that was closed without a choice keeps the focus, out of sight, and a letter typed then would change the view. So
      only the keys of a list stay with it (Space, Enter, Tab, up and down): Esc leaves it, and a letter, a digit, left or right goes on
-     as on the rest of the screen (true). An open list keeps all its keys. */
+     as on the rest of the screen (true). Up and down open the list; left to the browser they would choose a view unseen.
+     An open list keeps all its keys. */
+  const KNOWS_OPEN = !!(window.CSS && CSS.supports && CSS.supports('selector(:open)'));
   const isOpen = (s) => { try { return s.matches(':open'); } catch (e) { return false; } };   // a browser that does not know :open
   function leaveList(e) {
     const s = e.target;
     if (!s.dataset.col || isOpen(s) || e.ctrlKey || e.metaKey || e.altKey) return false;
     if (e.key === 'Escape') { s.blur(); return false; }
+    if (KNOWS_OPEN && /^(Arrow(Up|Down)|Page(Up|Down)|Home|End)$/.test(e.key)) {
+      e.preventDefault(); if (/^Arrow/.test(e.key)) { try { s.showPicker(); } catch (x) { /* Space opens it */ } }
+      return false;
+    }
     if (e.key === ' ' || !(e.key.length === 1 || e.key === 'ArrowLeft' || e.key === 'ArrowRight')) return false;
     e.preventDefault(); s.blur(); return true;
   }

@@ -91,7 +91,8 @@
     return { nw: tr(X(c0), Y(r0)), ne: tr(X(c0 + n), Y(r0)), sw: tr(X(c0), Y(r0 + n)), at: tr(X(q.col), Y(q.row)) };
   }
   /* draw the imagery of a chip on a canvas of side x side pixels. o: {R, tr: raster system to longitude and latitude, q: the
-     point, chip: the chip of js/raster.js, canvas, side}. Gives {ok, z, date, res, source, release}; ok false: no tile came */
+     point, chip: the chip of js/raster.js, canvas, side}. Gives {ok, z, date, res, source, release, enlarged, last}; ok false:
+     no tile came; last: z is the deepest level Esri has there (it says so, or sent its grey tile), not a stop of this page */
   async function draw(o) {
     /* a place without imagery at this depth gets a grey tile with a text from Esri: the next zoom up is drawn instead */
     const grey = PV.mapview && PV.mapview.isPlaceholder;
@@ -119,7 +120,7 @@
     for (const t of got) ctx.drawImage(t.im, t.x * 256 - A[0], t.y * 256 - A[1], 256.4, 256.4);   // a little over the edge, so no line shows between two tiles
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     const m = atZoom(list, z) || {};
-    return { ok: true, z, whole: got.length === want.length, date: m.date || '', res: m.res != null ? m.res : null, source: m.source || '', release: m.release || '', known: !!list, enlarged: want0 > z ? +(side / (S * across)).toFixed(1) : 0 };
+    return { ok: true, z, whole: got.length === want.length, date: m.date || '', res: m.res != null ? m.res : null, source: m.source || '', release: m.release || '', known: !!list, last: !!(list && list.length) || o.maxZoom != null, enlarged: want0 > z ? +(side / (S * across)).toFixed(1) : 0 };
   }
   const day = (iso) => { const d = new Date(iso + 'T00:00:00Z'); return iso && !isNaN(d) ? d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }) : ''; };
   /* the date of the project image: of the scene, or of the satellite bands added to it; '' for a file of the user */

@@ -1518,7 +1518,7 @@
     const day = PV.refImagery.day(r.date), what = [day ? 'Captured ' + day : 'Capture date not known', r.res != null ? PV.fmt(r.res) + ' m pixels' : '', r.source].filter(Boolean).join(', ');
     /* closer than the last tiles Esri has there: they are enlarged, and the image says so */
     if (r.enlarged) { box.insertAdjacentHTML('beforeend', '<span class="enl">enlarged</span>'); cv.setAttribute('aria-label', PV.refImagery.NAME + ', ' + PV.magLabel(m) + ', enlarged'); }
-    box.title = what + (r.enlarged ? '. Esri has no closer imagery here: its last zoom level, ' + r.z + ', is enlarged ' + r.enlarged + ' times.' : '');
+    box.title = what + (r.enlarged ? '. ' + (r.last ? 'Esri has no closer imagery here: its last zoom level, ' + r.z + ',' : 'Esri did not say how close its imagery goes here, so its zoom level ' + r.z) + ' is enlarged ' + r.enlarged + ' times.' : '');
     PV.columns.sawRef(S, id, m, r);
     /* the heading names the date of the finest imagery on screen; each image has its own in its tooltip */
     const best = +((dt && dt.dataset.z) || -1); if (dt && (r.z >= best || !dt.dataset.z)) { dt.dataset.z = r.z; dt.textContent = day || 'date not known'; dt.title = what + (r.release ? '. ' + r.release : ''); }
@@ -1557,7 +1557,7 @@
   function saveLabel() {
     if (!S.pend || (!S.pend.c && !isUnclearLabel(S.pend.l))) return;
     const id = S.order[S.I]; S.drafts.delete(id); S.shownId = null;
-    S.labels[id] = { label: S.pend.l, confidence: isUnclearLabel(S.pend.l) ? '' : S.pend.c, note: S.note ? $('lnote').value.slice(0, 500) : '', ts: new Date().toISOString(), order: S.I + 1, ...PV.columns.labelFields(S, id, S.labels[id]) };   // the views on screen, only in a project that lets them change (js/columns.js)
+    S.labels[id] = { label: S.pend.l, confidence: isUnclearLabel(S.pend.l) ? '' : S.pend.c, note: S.note ? $('lnote').value.slice(0, 500) : '', ts: new Date().toISOString(), order: S.I + 1, ...PV.columns.labelFields(S, id, S.labels[id]) };   // the views on screen (js/columns.js)
     if (persist()) { $('lsaved').textContent = 'Saved in this browser'; setTimeout(() => ($('lsaved').textContent = ''), 1500); }
     const ev = reconcile();
     if (ev.length) { rebuildOrder(); S.I = Math.max(0, S.order.indexOf(id)); }
@@ -1599,18 +1599,31 @@
     });
     /* zoom: − and + of a level, Reset zoom, and Ctrl + wheel on a chip (which would otherwise zoom the whole page and
        leave the chips as they are); the plain wheel too while the page fits the window */
+    let shut = null;                                         // the last × pressed with the mouse: the columns move at once, so the second click of a double click would land on the next one
     $('rows').addEventListener('click', (e) => {
+      if (e.detail && shut && performance.now() - shut.t < 500 && Math.hypot(e.clientX - shut.x, e.clientY - shut.y) < 8) return;
+      shut = null;
       const b = e.target.closest('[data-zj]');
       if (b) { zoomBy(+b.dataset.zj, +b.dataset.zd); return; }
       if (e.target.closest('#zreset')) { S.mags.forEach((m, j) => zoomTo(j, m)); if (PV.columns.changed(S)) { PV.columns.start(S); colsNow(); } return; }
       /* × closes a column; with the keyboard the focus goes on to the × that takes its place */
       const x = e.target.closest('[data-vx]'); if (!x) return;
       const at = S.cols.indexOf(x.dataset.vx);
-      if (PV.columns.close(S, x.dataset.vx)) { colsNow(); if (!e.detail) { const l = document.querySelectorAll('#rows .vx:not(:disabled)'); if (l.length) l[Math.min(at, l.length - 1)].focus(); } }
+      if (PV.columns.close(S, x.dataset.vx)) { if (e.detail) shut = { t: performance.now(), x: e.clientX, y: e.clientY }; colsNow(); if (!e.detail) { const l = document.querySelectorAll('#rows .vx:not(:disabled)'); if (l.length) l[Math.min(at, l.length - 1)].focus(); } }
     });
     const colsNow = () => { touchIndex({ columns: PV.columns.kept(S) }); redraw(); };      // kept with the project in this browser
-    /* another view in a column, or one more (js/columns.js) */
-    $('rows').addEventListener('change', (e) => { const s = e.target.closest('[data-col]'); if (!s) return; s.blur(); if (PV.columns.choose(S, s.dataset.col, s.value)) colsNow(); });
+    /* another view in a column, or one more (js/columns.js). Chosen with the keyboard, the focus stays on that list (or goes to
+       the × of the view, where there is nothing left to choose); with the mouse the keys are free again */
+    let byKey = false;
+    $('rows').addEventListener('keydown', () => { byKey = true; }, true);
+    ['pointerdown', 'focusout'].forEach((t) => $('rows').addEventListener(t, () => { byKey = false; }, true));
+    $('rows').addEventListener('change', (e) => {
+      const s = e.target.closest('[data-col]'); if (!s) return;
+      const key = byKey, at = s.dataset.col, k = s.value; s.blur();
+      if (!PV.columns.choose(S, at, k)) return;
+      colsNow(); if (!key) return;
+      const f = document.querySelector('#rows [data-col="' + at + '"]') || document.querySelector('#rows [data-vx="' + k + '"]:not(:disabled)'); if (f) f.focus();
+    });
     let wAcc = 0, wAt = 0;
     $('rows').addEventListener('wheel', (e) => {
       const cv = e.target.closest('.chip') && e.target.closest('.chip').querySelector('canvas');
@@ -1630,6 +1643,7 @@
       if (e.target.tagName === 'SELECT' && !PV.columns.leaveList(e)) return;   // an open list of views has its own keys (js/columns.js)
       if (e.target.tagName === 'TEXTAREA' || e.target.tagName === 'INPUT') { if (e.key === 'Escape') e.target.blur(); return; }
       if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key === 'Enter' && e.target.closest && e.target.closest('.vx')) return;                // a focused × closes its column, also while the question to save is open
       const k = e.key.toLowerCase();
       const c = classList().find((x) => x.key.toLowerCase() === k);
       if ($('lconfirm').classList.contains('on')) {
@@ -1680,7 +1694,7 @@
         not_used: Object.keys(S.labels).filter((id) => !inList.has(id) && sp.has(id) && S.repl.log.some((e) => e.replaced_by === id)).length,
         unclear: L.filter((d) => isUnclearLabel(d.label)).length },
       zoom: zoomRecord()
-    }, PV.columns.record(S), {                // the views and the reference imagery on screen at each point, only where the project has them
+    }, PV.columns.record(S), {                // the views on screen at each point, and the reference imagery where the project has it
       replacements: replacementList(),
       spares_exhausted: S.repl.log.filter((e) => e.event === 'no spare left').map((e) => ({ point_id: e.point_id, group: e.group, at_utc: e.at_utc })),
       unclear_without_spare: unclearWithoutSpare(),
