@@ -1236,7 +1236,7 @@
       }
       if (S.areaSource === 'computed') {
         h += '<div class="row"><button class="btn' + (S.areas ? '' : ' pri') + '" id="areasBtn"' + (S.areasState === 'running' || !S.map || !S.mapCrs ? ' disabled' : '') + '>' + (S.areas ? 'Measure again' : 'Measure the class areas') + '</button><span class="muted">' +
-          (S.map && S.map.kind === 'raster' ? 'Counts the pixels of each class. Maps above ' + (MC.AREA_MAX_PIXELS / 1e6) + ' million pixels are counted on an overview, which is an approximation.' : 'Adds up the polygon areas of each class.') + '</span></div>';
+          (S.map && S.map.kind === 'raster' ? 'Counts the pixels of each class. ' + (S.map.R && S.map.R.exactMax ? 'A ready land cover map is counted on every pixel, whatever its size.' : 'Maps above ' + (MC.AREA_MAX_PIXELS / 1e6) + ' million pixels are counted on an overview, which is an approximation.') : 'Adds up the polygon areas of each class.') + '</span></div>';
         if (S.areasState === 'running') h += '<div class="prog"><i id="aprog"></i></div>';
         if (S.areasState === 'toolarge') h += '<div class="note warn">This map is too large to count in the browser and has no overviews. Type the areas instead.</div>';
         if (S.areasState === 'error') h += '<div class="err">' + esc(S.areasMsg) + '</div>';

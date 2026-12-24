@@ -19,8 +19,9 @@
   /* ---- the panel after a reload ----
      The choices of the panel (map, way of giving the area, the box drawn, the view of its map) are kept for this tab
      (sessionStorage), so a reload of the page loses nothing that was set up. After a reload or Back the panel is open
-     again if it was open; a new visit starts with the panel closed and the choices as they were. An area file is a file
-     of the computer and is not kept: it has to be chosen again. */
+     again if it was open. A new visit of the page (a link, a typed address) is a new piece of work: the panel is closed
+     and nothing is chosen, as on a first visit, so the box of an earlier map is never in the way of the next one. An area
+     file is a file of the computer and is not kept: it has to be chosen again. */
   const KEEP = 'pv1:panel:lc';
   const navType = () => { try { const n = performance.getEntriesByType('navigation')[0]; return n ? n.type : ''; } catch (e) { return ''; } };
   const okBox = (b) => Array.isArray(b) && b.length === 4 && b.every(Number.isFinite) && b[2] > b[0] && b[3] > b[1] && Math.abs(b[1]) <= 90 && Math.abs(b[3]) <= 90;
@@ -35,12 +36,12 @@
   (function restore() {
     let k = null;
     try { k = JSON.parse(sessionStorage.getItem(KEEP) || 'null'); } catch (e) { k = null; }
-    if (!k || k.v !== 1) return;
+    if (!k || k.v !== 1 || !/^(reload|back_forward)$/.test(navType())) return;
     if (PV.landcover && PV.landcover.source(k.src)) U.src = k.src;
     if (['draw', 'view', 'aoi'].includes(k.areaMode)) U.areaMode = k.areaMode;
     if (okBox(k.box)) U.box = k.box;
     if (k.view && [k.view.lat, k.view.lng, k.view.z].every(Number.isFinite)) U.view = k.view;
-    U.open = !!k.open && /^(reload|back_forward)$/.test(navType());
+    U.open = !!k.open;
     U.restored = U.open;
   })();
   window.addEventListener('pagehide', keep);

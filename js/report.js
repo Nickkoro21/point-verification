@@ -992,7 +992,7 @@
       '<tr><td>Label that means "could not decide"</td><td>' + UNCLEAR + ' (left out)</td></tr>' +
       '<tr><td>Points a map class needs for a confidence interval</td><td class="num">' + A.MIN_STRATUM_N + '</td></tr>' +
       '<tr><td>Confused pairs shown in the summary</td><td class="num">' + TOP_CONFUSED + '</td></tr>' +
-      '<tr><td>Largest raster counted at full resolution</td><td class="num">' + (PV.mapclass.AREA_MAX_PIXELS / 1e6) + ' million pixels; above that an overview is counted</td></tr>' +
+      '<tr><td>Largest raster counted at full resolution</td><td class="num">' + (PV.mapclass.AREA_MAX_PIXELS / 1e6) + ' million pixels; above that an overview is counted' + (M.map.sourceCredit ? '. A ready land cover map, as the one of this report, is counted on every pixel whatever its size' : '') + '</td></tr>' +
       '<tr><td>Pixel area on a grid in degrees</td><td class="num">exact area on the WGS 84 ellipsoid</td></tr>' +
       (M.figure ? '<tr><td>Interpreter panels in the map figure</td><td class="num">one per interpreter; the map behind them is faded to ' + Math.round(100 * FIG.fade) + ' %</td></tr>' +
         '<tr><td>Picture of the map in the figure</td><td class="num">' + (M.figure.px ? M.figure.px[0] + ' × ' + M.figure.px[1] + ' px, ' : '') + esc(M.figure.source || 'not drawn') + '</td></tr>' : '') +

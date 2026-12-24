@@ -524,6 +524,12 @@ function expectIo(tg) {
       'report: the pixel checksum in the row of the classified map, and the credit of the source (not the generic WorldCover line)');
     const stem6 = await E(C1, 'PV.cmpState.model.meta.stem');
     check(stem6.startsWith(M1.stem + '_') && /^[A-Za-z0-9._-]+$/.test(stem6) && /^esa-worldcover-2021_\d+\.\d{2}N_\d+\.\d{2}E_\d{4}-\d{2}-\d{2}$/.test(stem6), 'report file names use the stem of sample.html, with no spaces or commas (D-03): ' + stem6 + '_ACCURACY_REPORT.html');
+    /* (0.7.0) a ready map is counted on every pixel whatever its size: the page and the report do not say that it is
+       counted on an overview above 40 million pixels */
+    check(/Largest raster counted at full resolution<\/td><td class="num">40 million pixels; above that an overview is counted\. A ready land cover map, as the one of this report, is counted on every pixel whatever its size<\/td>/.test(rep), 'report, rules used: the rule of 40 million pixels is said with what holds for a ready map');
+    await step(C1, 4); await C1.click('#acomp'); await sleep(300);
+    const how6 = await E(C1, '(document.getElementById("areasBtn") || { parentElement: { innerText: "" } }).parentElement.innerText.replace(/\\s+/g, " ").trim()');
+    check(/Counts the pixels of each class\. A ready land cover map is counted on every pixel, whatever its size\.$/.test(how6) && !/overview/.test(how6), 'compare.html, "Measure on the map" with a ready map: "' + how6 + '"');
     await C1.close();
     mock.changed = true;
     const C2 = await openPage('compare.html', true);
@@ -618,6 +624,11 @@ function expectIo(tg) {
       await openPanel(q);
       const b2 = await st();
       check(closed && b2.src === 'io2022' && JSON.stringify(b2.box) === JSON.stringify(b0.box), 'a panel that was closed stays closed after a reload, and opens with the choices as they were');
+      /* a new visit of the page in the same tab (a link, not a reload) is a new piece of work: the box of the last map is not there */
+      await q.goto('file:///' + ROOT + '/index.html'); await sleep(300);
+      await q.goto('file:///' + ROOT + '/sample.html'); await sleep(500);
+      const nv = await E(q, '({ nav: performance.getEntriesByType("navigation")[0].type, stored: !!sessionStorage.getItem("pv1:panel:lc"), panel: !!document.getElementById("lcPanel"), box: PV.lcState.box, src: PV.lcState.src, mode: PV.lcState.areaMode })');
+      check(nv.nav === 'navigate' && nv.stored && !nv.panel && nv.box === null && nv.src === 'wc2021' && nv.mode === 'draw', 'a new visit of the page in the same tab starts with the panel closed and nothing chosen: ' + JSON.stringify(nv));
       await q.close();
       const fresh = await openPage('sample.html', true);
       check(await E(fresh, '!document.getElementById("lcPanel") && PV.lcState.box === null && PV.lcState.src === "wc2021"'), 'another tab starts with the panel closed and empty');
