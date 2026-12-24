@@ -1,0 +1,58 @@
+{
+ "made_by": "tools/make_workfolder.js",
+ "look": "0edbefd98d9e412b6ac6de6b78fed69670c227b961216181e916a6bf6d82c8f2",
+ "files": {
+  "coordinator/README": {
+   "md": "f1af97c6d31403f41fda1e7d59d90ccb7867c3c56f8360339b26c307fde64163",
+   "pdf": "0ec830b4ee90d8b02743adbb829786baba625fd06c65dadff89535b596a60328"
+  },
+  "coordinator/CHECKLIST": {
+   "md": "62a17e0f09a686202ef5db42a1332a7bb4a051fff58d1a1d5f8d3747564b631d",
+   "pdf": "eaba61ee0d4e4554e0d67c9bd1f6cdf99fc88a9aa31016c8b368300a21a4579f"
+  },
+  "coordinator/map/README": {
+   "md": "18d2b53edcd7fe95a1f7465a9663caf7a984c2dfaaec0c5aee2cdc4d85442d67",
+   "pdf": "fec39d417d84a3b8d1c87f48e09e50fc4b3efc624be51cd1c8ca38ff782956a2"
+  },
+  "coordinator/images/README": {
+   "md": "efad5b7a8de4a93927e0140d1965e87da3e84cc91e74a11ed2bbd7dcc6d2ef0c",
+   "pdf": "5b55b986bf2b5bba53496a7352cf8346fc48338837d20c0971829e7849374dbd"
+  },
+  "coordinator/project/README": {
+   "md": "26315809f8cfc330e93ae9a2a60b894db9481e4d1adb69e1b356cea88d47fe9a",
+   "pdf": "3f8e4c6e2408a306cdf6ee7c76373b8998c92278541e5e403404344d9b24e05a"
+  },
+  "coordinator/sample/README": {
+   "md": "08217007422eff3fea1c15c4ddc8b343d9f3baa33275d928e7f7c6ed42cd4be5",
+   "pdf": "60ef817566f91ba900629a2345fa62a6ad68de3900fa4c5aa804ef46cc8080c3"
+  },
+  "coordinator/labels/README": {
+   "md": "8ab7767ce52962a9282737be82a55fe31c16d6e2b471540d3ed7fc07b03e4072",
+   "pdf": "b0a6fa28b24cc5401c4c9db6f6c71ada89ac210076ad372386a2b664c711da37"
+  },
+  "coordinator/report/README": {
+   "md": "3dd5bb513506300b0dd61e20898c93615990dce3b25afaf9a4903e83db4fa31b",
+   "pdf": "ac3d9de72e73b16fbc0a0ff65391902f859c36b0a5788b07bd67ff625527458f"
+  },
+  "interpreter/README": {
+   "md": "1e057065b227f43cae56891f4f5fba00d1deed22a8c74da8b35992e09d027fdf",
+   "pdf": "4cdb3c76005f73e5d90a6d176667bacdecc17928284a8d00d77bf67f714d6289"
+  },
+  "interpreter/CHECKLIST": {
+   "md": "4829a6b2e9dec5e204c497fb27a2340cdbcfa7f24c0a7cfc406b1cfb77638419",
+   "pdf": "e67fede27803be446955ba6ada2f3fe17997557b675fd05fe1ff664381d79606"
+  },
+  "interpreter/images/README": {
+   "md": "5599c61242b97816dd5e9de4b4fbf04c7b29b0c606a8bb87739d9dbc95c5a973",
+   "pdf": "fad0aded91651c7714a663ed90afd5c0f03ec440acdc1b9857e3562562a8ff23"
+  },
+  "interpreter/project/README": {
+   "md": "cd03af8288a9158b85822db40437284d919a0b66611411fb931870cd4d40a268",
+   "pdf": "342bdb61d55ec28b6d5a595a8a967146041846da736b460c3a3276b4db9dc883"
+  },
+  "interpreter/labels/README": {
+   "md": "dc3bd084d0f46e006d6bbc2c30732b90b2861f04f5045322125bac474ca4e054",
+   "pdf": "87e90cc4c84edb5057668edf73c29b7bbe23c1922c74d2a7ae4f18ab55f97b03"
+  }
+ }
+}

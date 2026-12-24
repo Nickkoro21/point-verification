@@ -1,8 +1,8 @@
 /* Point Verification: the work folder. AGPL-3.0-or-later
 
    One folder for one assessment (Edge and Chrome: showDirectoryPicker, read and write). The page makes a small, fixed
-   set of subfolders in it and a README.txt, remembers the folder (IndexedDB pv1-wf, the handle only), offers the files
-   it finds in the matching subfolder under every file button, opens the file windows there, and writes every result
+   set of subfolders in it with their guides (README and CHECKLIST, as Markdown and as PDF), remembers the folder
+   (IndexedDB pv1-wf, the handle only), offers the files it finds in the matching subfolder under every file button, opens the file windows there, and writes every result
    into its subfolder. Everything is optional: without a work folder, and in a browser that has no such folder window
    (Firefox, Safari), the pages work as before and results go to the downloads.
 
@@ -29,7 +29,7 @@
    PV.workfolder.writeBlob(key, name, blob)         a copy held in memory, into a subfolder under a free name
    PV.workfolder.dirFor(key)           the handle of a subfolder after the user allowed the folder, else null
    PV.workfolder.fresh(handles)        remembered file handles; those inside the folder come back with one question
-   PV.workfolder.make(dir, role, extra)  the subfolders and the README.txt in any folder handle; extra: more lines of it (js/share.js)
+   PV.workfolder.make(dir, role, extra)  the subfolders and their guides in any folder handle; extra: the lines of START_HERE.md (js/share.js)
    PV.workfolder.writeNew(dir, name, bytes)  a new file; never over one that is there
    PV.workfolder.take(dir, role, lent) use this folder from now on; lent: in this tab only, until giveBack() (js/share.js)
    PV.workfolder.giveBack()            the folder that made way for a lent one is the work folder again
@@ -53,8 +53,15 @@
   };
   const ROLES = { coord: ['map', 'images', 'project', 'sample', 'labels', 'report'], interp: ['images', 'project', 'labels'] };
   const ROLE_TEXT = { coord: 'The whole assessment: sample, labelling, comparison', interp: 'Labelling only, as an interpreter' };
-  const README = 'README.txt', NOTE = 'Point Verification work folder';
-  const NOTE_ROLE = { coord: 'One folder for one accuracy assessment.', interp: 'One folder for the labelling of one project.' };
+  /* The guides: README and CHECKLIST in the folder, a README in every subfolder, each as Markdown and as PDF. They are
+     written in workfolder/ and packed by tools/make_workfolder.js into js/workfolder_pack.js, which is loaded only when a
+     folder needs them. The first line of README.md says which task a folder was made for. A folder made before 0.7.0 has a
+     README.txt instead; it stays, and the guides are added beside it. GUIDES goes up when a new guide is added, so that the
+     folders that are remembered get it too. */
+  const GUIDES = 1, START = 'START_HERE.md', HEAD = { coord: '# Point Verification work folder: the whole assessment', interp: '# Point Verification work folder: labelling only' };
+  const ZIP = { coord: 'workfolder/point_verification_work_folder.zip', interp: 'workfolder/point_verification_labelling_folder.zip' };
+  const README = 'README.txt', NOTE = 'Point Verification work folder';      // of 0.5.0 and 0.6.0
+  const NOTE_INTERP = 'One folder for the labelling of one project.';
   /* in a work folder the sample page names its files without the name of the map: the folder is one assessment */
   const NAMES = { csv: 'sample.csv', gj: 'sample.geojson', json: 'sampling.json', int: 'points.csv' };
   /* where a result goes, from its name (the pages name their files; a file may also say f.dir itself), and the shorter
@@ -72,26 +79,9 @@
   const DECIDED = /^.+_(decided-.+_(?:labels\.csv|decisions\.json))$/;      // of Resolve disagreements: the id of the person stays as typed
   const nameIn = (f) => { const m = SHORT.exec(f.name), d = !m && DECIDED.exec(f.name); return m ? m[1].toLowerCase() : d ? d[1] : f.name; };
   const mine = (key) => !key || ROLES[ST.role].includes(key);  // an interpreter's folder takes nothing that names the map class
-  function readmeText(role, extra) {                          // extra: lines of a shared folder (js/share.js), what to do and which image
-    const pad = (s) => (s + '          ').slice(0, 10), L = [];
-    L.push(NOTE, 'Made by ' + PV.APP + ' ' + PV.VERSION + ' on ' + new Date().toISOString().slice(0, 10) + '.', '');
-    L.push(NOTE_ROLE[role]);
-    if (extra) L.push('', ...extra);
-    L.push('Put your files in the folders marked "you". The page saves its results in the folders marked "the page".', '');
-    for (const k of ROLES[role]) { const d = DIRS[k][role] || DIRS[k].coord; L.push('  ' + pad(k) + (d[0] === 'You put' ? 'you: ' : d[0] === 'Both' ? 'you and the page: ' : 'the page: ') + d[1] + '.'); }
-    L.push('', 'Blind labelling');
-    if (role === 'interp') L.push('This folder holds nothing that names the map class of a point. Keep it so:', 'do not put the classified map, the full sample or a report here.');
-    else L.push('To send a project, press Share in its step 6: it makes a link, or the folder for_interpreters.', 'Give an interpreter only the files of "project", and the image from "images".', 'Never give "map", "sample" or "report": they name the map class of the points.',
-      'Points you bring yourself must not have a column with the map class.',
-      'An interpreter makes a work folder of their own (Labelling only), with images, project and labels.');
-    L.push('', 'Files', 'The page never changes or removes a file that is already here. A result made again with other contents is',
-      'saved beside the earlier one with a number (sample_2.csv), and files saved together get the same number.',
-      'Nothing here is uploaded. If you move or rename the folder, choose it again in the page.', '');
-    return L.join('\r\n');
-  }
 
   /* ---------------- the folder the page remembers ---------------- */
-  const ST = { dir: null, name: '', role: 'coord', state: 'none', gone: false, sub: {}, keep: {}, ready: null };   // keep: the remembered subfolders, to open a file window in them before the folder is connected
+  const ST = { dir: null, name: '', role: 'coord', state: 'none', gone: false, sub: {}, keep: {}, guides: 0, ready: null };   // guides: the number of the guides that are in it. keep: the remembered subfolders, to open a file window in them before the folder is connected
   const UI = { open: false, choose: false, role: 'coord', ask: null, tree: false, older: new Set(), err: '', busy: false, answered: 0 };
   function idb(mode, fn) {
     if (typeof indexedDB === 'undefined') return Promise.resolve(null);
@@ -126,7 +116,7 @@
       asking = null;
       const was = ST.state; ST.state = ok ? 'on' : 'locked';
       if (!ok) ST.sub = {};
-      if (was !== ST.state) { cache.clear(); fire(); }
+      if (was !== ST.state) { cache.clear(); fire(); topUp(); }
       return ok;
     });
     return asking;
@@ -148,18 +138,77 @@
     try { await dir.getFileHandle(name); return true; }
     catch (e) { if (e && e.name === 'NotFoundError') return false; if (e && e.name === 'TypeMismatchError') return true; throw e; }
   }
-  const noteOf = (b) => { const t = b && b !== 'taken' ? new TextDecoder().decode(b.subarray(0, 4000)) : ''; return !t.startsWith(NOTE) ? '' : t.includes(NOTE_ROLE.interp) ? 'interp' : 'coord'; };
-  /* the subfolders of a task and the text file, in any folder: nothing that is there is changed. A README.txt of another
-     program, or of the other task, stays, and the text takes the next free name (README_2.txt) */
-  async function make(dir, role, extra) {
+  const firstLine = (b) => new TextDecoder().decode(b.subarray(0, 400)).split(/\r?\n/)[0].trim();
+  /* the task a README says the folder was made for; '' for a README of another program */
+  const noteOf = (b) => {
+    if (!b || b === 'taken') return '';
+    const l = firstLine(b), r = Object.keys(HEAD).find((k) => HEAD[k] === l);
+    return r || (l === NOTE ? (new TextDecoder().decode(b.subarray(0, 4000)).includes(NOTE_INTERP) ? 'interp' : 'coord') : '');
+  };
+  /* the script with the guides, once. Null when it cannot be loaded (offline since the page was opened): asked again next time */
+  let packing = null;
+  function pack() {
+    if (PV.workfolderPack) return Promise.resolve(PV.workfolderPack);
+    if (!packing) packing = new Promise((res) => {
+      const s = document.createElement('script'); s.src = 'js/workfolder_pack.js';
+      s.onload = () => res(PV.workfolderPack || null);
+      s.onerror = () => { s.remove(); packing = null; console.warn('work folder: js/workfolder_pack.js could not be loaded'); res(null); };
+      document.head.appendChild(s);
+    });
+    return packing;
+  }
+  /* One guide, its Markdown and its PDF under the same number. A file of that name that is there is never changed: one of
+     another program, or of the other task, stays, and the guide takes the next free number (README_2.md, README_2.pdf).
+     The guide itself, also one the user wrote in or one of another version, counts as there. */
+  async function putGuide(dir, name, g) {
+    const md = new TextEncoder().encode(g.md), pdf = Uint8Array.from(atob(g.pdf), (c) => c.charCodeAt(0)), head = firstLine(md);
+    for (let k = 1; k <= 500; k++) {
+      const n = numbered(name + '.md', k), p = numbered(name + '.pdf', k), cur = await bytesAt(dir, n), had = await bytesAt(dir, p, pdf.length);
+      const mine = !!cur && cur !== 'taken' && firstLine(cur) === head;
+      if (mine && !(had === null && same(cur, md))) return;
+      if (!mine && (cur !== null || (had !== null && (had === 'taken' || !same(had, pdf))))) continue;
+      if (!mine) await writeNew(dir, n, md);
+      if (had === null) await writeNew(dir, p, pdf);
+      return;
+    }
+  }
+  /* true when every guide of the task is in the folder */
+  async function putGuides(dir, role, sub) {
+    const P = await pack(); if (!P) return false;
+    await Promise.all(Object.keys(P[role]).map((t) => { const i = t.indexOf('/'); return putGuide(i < 0 ? dir : sub[t.slice(0, i)], t.slice(i + 1), P[role][t]); }));
+    return true;
+  }
+  async function makeDirs(dir, role) {
     const sub = {};
     for (const k of ROLES[role]) sub[k] = await dir.getDirectoryHandle(k, { create: true });
-    for (let k = 1; k <= 500; k++) {
-      const n = numbered(README, k), cur = await bytesAt(dir, n);
-      if (cur === null) { await writeNew(dir, n, new TextEncoder().encode(readmeText(role, extra))); break; }
-      if (noteOf(cur) === role) break;
+    return sub;
+  }
+  /* the subfolders of a task and the guides, in any folder: nothing that is there is changed. extra: what to do with this
+     one project (js/share.js), in a file of its own, so that README.md and README.pdf stay the same words */
+  async function make(dir, role, extra) {
+    const sub = await makeDirs(dir, role), told = await putGuides(dir, role, sub);
+    if (extra) {
+      const b = new TextEncoder().encode(['# Start here', '', ...extra].concat(told ? ['Every step is in `CHECKLIST`, and `README` says how the folder works. Both are here as Markdown and as PDF.', ''] : [], 'Made by ' + PV.APP + ' ' + PV.VERSION + ' on ' + new Date().toISOString().slice(0, 10) + '.', '').join('\n'));
+      for (let k = 1; k <= 500; k++) if ((await bytesAt(dir, numbered(START, k))) === null) { await writeNew(dir, numbered(START, k), b); break; }
     }
     return sub;
+  }
+  /* a remembered folder that was made before there were guides (or without the internet) gets them once, a moment after it
+     is connected, so that a save that asked for the folder comes first */
+  let topping = 0;
+  function topUp() {
+    clearTimeout(topping);
+    if (ST.state !== 'on' || ST.guides === GUIDES || OWN) return;
+    topping = setTimeout(() => inTurn(async () => {
+      const { dir, role } = ST;
+      if (ST.state !== 'on' || ST.guides === GUIDES || OWN) return;
+      try { if (!(await putGuides(dir, role, await makeDirs(dir, role)))) return; } catch (e) { console.warn('work folder', e); return; }
+      if (ST.dir !== dir) return;
+      ST.guides = GUIDES;
+      const o = await idb('readonly', (s) => s.get('folder'));
+      if (o && o.dir && (await o.dir.isSameEntry(dir))) await idb('readwrite', (s) => s.put(Object.assign(o, { guides: GUIDES }), 'folder'));
+      if (!$('toast').classList.contains('on')) PV.toast('Guides added to your work folder: README and CHECKLIST, as Markdown and as PDF.', 5000);
+    }), 1500);
   }
   /* what a folder holds before the page makes anything in it: how many things, and the task it was made for when it is
      a work folder already ('' when it is not) */
@@ -167,21 +216,21 @@
     let n = 0, was = '';
     const names = new Set();
     for await (const [name] of dir.entries()) { n++; names.add(name); if (n >= 500) break; }
-    for (let k = 1; k <= 20 && names.has(numbered(README, k)); k++) { const r = noteOf(await bytesAt(dir, numbered(README, k))); if (r) was = was === 'coord' ? was : r; }
+    for (const n of ['README.md', README]) for (let k = 1; k <= 20 && names.has(numbered(n, k)); k++) { const r = noteOf(await bytesAt(dir, numbered(n, k))); if (r) was = was === 'coord' ? was : r; }
     if (was && ['map', 'sample', 'report'].some((d) => names.has(d))) was = 'coord';      // it names the map class, whatever the text says
     return { n, was };
   }
   let OWN = null;                                             // the folder that is remembered, while a lent one is used
   async function take(dir, role, lent) {
-    const sub = await make(dir, role);
+    const sub = await makeDirs(dir, role), told = await putGuides(dir, role, sub);
     OWN = lent ? OWN || Object.assign({}, ST) : null;
-    Object.assign(ST, { dir, name: dir.name, role, state: 'on', gone: false, sub, keep: sub });
+    Object.assign(ST, { dir, name: dir.name, role, state: 'on', gone: false, sub, keep: sub, guides: told ? GUIDES : 0 });
     cache.clear(); wrote.clear(); UI.older.clear();
     Object.assign(UI, { choose: false, ask: null, tree: true, err: '', busy: false });
     fire();
     if (lent) { PV.toast('Your labels are saved in ' + dir.name + '.', 3000); return; }      // the rest was said before Start (js/share.js)
-    await idb('readwrite', (s) => s.put({ dir, role, name: dir.name, sub, made: new Date().toISOString() }, 'folder'));
-    PV.toast('Work folder ready: ' + dir.name + '. Results are saved there from now on.', 5000);
+    await idb('readwrite', (s) => s.put({ dir, role, name: dir.name, sub, guides: told ? GUIDES : 0, made: new Date().toISOString() }, 'folder'));
+    PV.toast('Work folder ready: ' + dir.name + '. Results are saved there from now on.' + (told ? '' : ' Its guides (README, CHECKLIST) could not be loaded and are added on a later visit.'), told ? 5000 : 7000);
   }
   /* after a save that still runs: its files stay together */
   const giveBack = () => (OWN ? inTurn(() => { if (!OWN) return; Object.assign(ST, OWN); OWN = null; cache.clear(); wrote.clear(); UI.older.clear(); Object.assign(UI, { choose: false, ask: null, tree: false, err: '' }); fire(); }) : Promise.resolve());
@@ -510,14 +559,15 @@
   /* ---------------- what the user sees ---------------- */
   function treeHtml(role) {
     return '<table class="wftree"><tbody>' + ROLES[role].map((k) => { const d = DIRS[k][role] || DIRS[k].coord; return '<tr><th scope="row">' + k + '</th><td class="muted">' + d[0] + '</td><td>' + esc(d[1]) + '.</td></tr>'; }).join('') +
-      '<tr><th scope="row">' + README + '</th><td class="muted">A note</td><td>What goes where, and what an interpreter may get.</td></tr></tbody></table>';
+      '<tr><th scope="row">README</th><td class="muted">Guide</td><td>How to work with the folder. Each folder has its own README with the details.</td></tr>' +
+      '<tr><th scope="row">CHECKLIST</th><td class="muted">Guide</td><td>What to do in every step, and the files it needs. Both guides are there as Markdown and as PDF.</td></tr></tbody></table>';
   }
   function askHtml() {
     const A = UI.ask, nm = esc(A.dir.name), other = '<button type="button" class="btn sm" data-wf-pick>Choose another folder</button>', back = '<button type="button" class="lnk" data-wf-back>Cancel</button>';
     const yes = (t) => '<button type="button" class="btn sm" data-wf-yes>' + t + '</button>';
     if (A.was === 'coord') return '<b>Work folder</b><p>' + nm + ' is the folder of a whole assessment. Its files name the map class of the points, so an interpreter needs another folder.</p><div class="row">' + other + yes('Use it for the whole assessment') + back + '</div>';
-    if (A.was) return '<b>Work folder</b><p>' + nm + ' was made for labelling only. The page would add the folders map, sample and report to it and change nothing that is there.</p><div class="row">' + yes('Add them') + other + back + '</div>';
-    return '<b>Work folder</b><p>' + nm + ' already holds ' + A.n + (A.n === 1 ? ' item' : ' items') + '. The page would add ' + ROLES[A.role].length + ' folders and ' + README + ' to it and change nothing that is there.</p><div class="row">' + yes('Make them here') + other + back + '</div>';
+    if (A.was) return '<b>Work folder</b><p>' + nm + ' was made for labelling only. The page would add the folders map, sample and report and their guides to it and change nothing that is there.</p><div class="row">' + yes('Add them') + other + back + '</div>';
+    return '<b>Work folder</b><p>' + nm + ' already holds ' + A.n + (A.n === 1 ? ' item' : ' items') + '. The page would add ' + ROLES[A.role].length + ' folders and their guides (README, CHECKLIST) to it and change nothing that is there.</p><div class="row">' + yes('Make them here') + other + back + '</div>';
   }
   function bodyHtml() {
     if (UI.ask) return askHtml();
@@ -525,6 +575,7 @@
     if (ST.state === 'none' || UI.choose) return '<b>Work folder</b>' + info + '<p class="muted">One folder for an assessment: the page makes its subfolders, finds your files there and saves every result in its place.</p>' +
       Object.keys(ROLES).map((r) => '<label class="tog"><input type="radio" name="wfRole" value="' + r + '"' + (UI.role === r ? ' checked' : '') + '> ' + ROLE_TEXT[r] + ' <span class="muted">(' + ROLES[r].length + ' folders)</span></label>').join('') +
       '<div class="row"><button type="button" class="btn" data-wf-pick>Choose or make the folder</button><button type="button" class="lnk" data-wf-back>Cancel</button><span class="muted">The browser asks once to let the page read and save there.</span></div>' +
+      '<p class="muted wfzip">Or take the empty folder as a zip and unzip it where you want it: ' + zipLinks() + '.</p>' +
       (UI.err ? '<div class="err" role="alert">' + esc(UI.err) + '</div>' : '');
     return '<div class="wfline"><div><b>Work folder: ' + esc(ST.name) + '</b> <span class="muted">' + (ST.role === 'interp' ? 'labelling only' : 'the whole assessment') + '</span>' + info + '</div>' +
       '<div class="wfacts"><button type="button" class="lnk" data-wf-tree aria-expanded="' + UI.tree + '">What goes where</button><button type="button" class="lnk" data-wf-change>Change the folder</button><button type="button" class="lnk" data-wf-stop>Stop using it</button></div></div>' +
@@ -532,6 +583,9 @@
         : ST.state === 'locked' ? '<div class="row"><span>Not connected in this visit.</span><button type="button" class="btn sm" data-wf-connect>Connect it</button><span class="muted">The browser asks once, for the whole folder.</span></div>' : '') +
       (UI.tree ? treeHtml(ST.role) : '') + '<div class="wfproj" id="wfProjSlot"></div>';
   }
+  /* the ready folders: plain files of the site, made by tools/make_workfolder.js */
+  const zipLink = (role, text) => '<a href="' + ZIP[role] + '" download target="_blank" rel="noopener" data-wf-zip="' + role + '">' + text + '</a>';
+  const zipLinks = () => zipLink('coord', 'the whole assessment') + ' or ' + zipLink('interp', 'labelling only');
   const NOFOLDER = 'Work folder: this browser cannot give a page a folder to read and save in, so files are opened one by one and results go to your downloads. Edge and Chrome can.';
   function paint() {
     /* the start page: one quiet line above the saved work and the four paths, because the folder comes first; in a
@@ -544,7 +598,7 @@
       if (CAN) paths.parentNode.insertBefore(card, top); else paths.insertAdjacentElement('afterend', card);
     }
     if (card) {
-      const html = !CAN ? '<p class="muted" id="wfNo">' + NOFOLDER + '</p>'
+      const html = !CAN ? '<p class="muted" id="wfNo">' + NOFOLDER + '</p><p class="muted wfzip">Here you can work with a ready folder: a zip with the subfolders, a checklist and a guide for each, for ' + zipLinks() + '.</p>'
         : ST.state === 'none' && !UI.choose && !UI.ask ? '<div class="wfline"><div><b>Work folder</b> <span class="muted">(optional): one folder for an assessment. Your files are found there and every result is saved in its place.</span></div><button type="button" class="btn" data-wf-setup>Set up a work folder</button></div>'
         : '<div class="wfbody">' + bodyHtml() + '</div>';
       if (card._html !== html) { card._html = html; card.innerHTML = html; const slot = card.querySelector('#wfProjSlot'); if (slot) slot.id = 'wfProj'; decorateSoon(); }
@@ -629,12 +683,13 @@
     if (!CAN) return;
     const o = await idb('readonly', (s) => s.get('folder'));
     if (o && o.dir && o.dir.kind === 'directory') {
-      Object.assign(ST, { dir: o.dir, name: o.name || o.dir.name, role: o.role === 'interp' ? 'interp' : 'coord', keep: o.sub || {}, state: (await allowed(o.dir, false)) ? 'on' : 'locked' });
+      Object.assign(ST, { dir: o.dir, name: o.name || o.dir.name, role: o.role === 'interp' ? 'interp' : 'coord', keep: o.sub || {}, guides: o.guides || 0, state: (await allowed(o.dir, false)) ? 'on' : 'locked' });
       UI.role = ST.role;
       fire();
+      topUp();
     }
   })();
 
   PV.workfolder = { can: () => CAN, active: () => ST.state !== 'none', state: () => ST.state, name: () => ST.name, role: () => ST.role, ready: () => ST.ready,
-    save, writeBlob, writeNew, dirFor, fits, names, fresh, make, take, giveBack, lost: () => setGone(true), unlock, forget, choose, list, found, openOffer, fileAt, pathsOf, readmeText, keyOf, nameIn, numbered, NAMES, DIRS, ROLES, README, INPUTS, NOFOLDER, _ST: ST, _UI: UI, _decorate: decorate };
+    save, writeBlob, writeNew, dirFor, fits, names, fresh, make, take, giveBack, lost: () => setGone(true), unlock, forget, choose, list, found, openOffer, fileAt, pathsOf, keyOf, nameIn, numbered, NAMES, DIRS, ROLES, ZIP, INPUTS, NOFOLDER, _ST: ST, _UI: UI, _decorate: decorate };
 })();

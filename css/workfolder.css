@@ -36,6 +36,7 @@ header.app .wfchip ~ .grpl{margin-left:4px!important}
 .wfoffer .wfone{display:inline-block;max-width:100%}
 .wfoffer .wfplus{margin:0 10px 0 -4px;font-size:12.5px}
 .wfoffer .wfold{color:var(--slate)}
+.wfbody .wfzip,.wfcard .wfzip{margin:8px 0 0}
 .wfproj .wfoffer{margin-top:4px}
 @media (max-width:1000px){.wfchip{max-width:112px}}
 @media (max-width:860px){.wfchip{display:none}.wfline{flex-wrap:wrap}}

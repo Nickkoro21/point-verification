@@ -397,10 +397,11 @@ const WORK = () => { const o = {}; for (let i = 0; i < localStorage.length; i++)
     WITHOUT = await E(p, 'window.__dump("pv_coord/for_interpreters")');
     const after6 = await E(p, 'window.__dump("pv_coord")');
     check((await E(p, 'window.__picks.length')) === n0 && Object.keys(before6).every((k) => after6[k] === before6[k]), 'it is written in the work folder without a question, and no file that was there changes');
-    check(Object.keys(WITHOUT).sort().join() === 'README.txt,images/,labels/,project/,project/points.csv,project/points_project.json', 'in it: ' + Object.keys(WITHOUT).sort().join(' '));
-    const rd = dec('README.txt', WITHOUT), prj = JSON.parse(dec('project/points_project.json', WITHOUT));
+    check(Object.keys(WITHOUT).sort().join() === 'CHECKLIST.md,CHECKLIST.pdf,README.md,README.pdf,START_HERE.md,images/,images/README.md,images/README.pdf,labels/,labels/README.md,labels/README.pdf,project/,project/README.md,project/README.pdf,project/points.csv,project/points_project.json', 'in it: ' + Object.keys(WITHOUT).sort().join(' '));
+    check(['README', 'CHECKLIST', 'images/README', 'labels/README', 'project/README'].every((n) => ['.md', '.pdf'].every((x) => Buffer.from(WITHOUT[n + x], 'base64').equals(fs.readFileSync(ROOT + '/workfolder/interpreter/' + n + x)))), 'its guides are those of an interpreter, byte for byte');
+    const rd = dec('START_HERE.md', WITHOUT), prj = JSON.parse(dec('project/points_project.json', WITHOUT));
     check(dec('project/points.csv', WITHOUT) === INT && prj.kind === 'point-verification-project' && prj.raster.file.sha256 === sha(IMG) && prj.raster.file.size === IMG.length && !('made_by' in prj), 'the points for interpreters as they are, and the project file with the size and SHA-256 of the image');
-    check(rd.includes('The image is NOT in this folder. Put it in "images" first: own image.tif, ' + IMG.length.toLocaleString('en') + ' bytes.') && rd.includes(sha(IMG)) && /press "open a shared folder" and choose this folder/.test(rd) && !DASH.test(rd), 'README.txt says what to do and which image to put there');
+    check(/^# Start here\n/.test(rd) && rd.includes('**The image is NOT in this folder.** Put it in `images` first: `own image.tif`, ' + IMG.length.toLocaleString('en') + ' bytes.') && rd.includes(sha(IMG)) && /press \*\*open a shared folder\*\* and choose this folder/.test(rd) && !DASH.test(rd), 'START_HERE.md says what to do and which image to put there');
     const allText = (T) => Object.keys(T).filter((k) => !/\.tif$/.test(k)).map((k) => k + '\n' + dec(k, T)).join('\n');
     check(!leaks(allText(WITHOUT)).length && leaks(dec('sample/sample.csv', after6)).length > 0, 'blind: no stratum code or name, sampling record or key in any file of the folder');
     check(/^Made pv_coord\/for_interpreters\. Send the whole folder to each interpreter \(as a zip, or on a drive\)\. The image is not in it: the interpreter puts own image\.tif in its folder "images"\.$/.test(await txt(p, '#shMade')), 'the panel says what to send: "' + (await txt(p, '#shMade')) + '"');
@@ -409,7 +410,7 @@ const WORK = () => { const o = {}; for (let i = 0; i < localStorage.length; i++)
     check(JSON.stringify(await E(p, 'window.__dump("pv_coord")')) === JSON.stringify(after6), 'the same project again: nothing is written');
     await p.click('#shImg'); await p.click('#shDir'); await W(p, '/^Made pv_coord\\/for_interpreters_2\\./.test((document.getElementById("shMade") || {}).innerText || "")');
     WITH = await E(p, 'window.__dump("pv_coord/for_interpreters_2")'); const a2 = await E(p, 'window.__dump("pv_coord")');
-    check(sha(Buffer.from(WITH['images/own image.tif'], 'base64')) === sha(IMG) && Object.keys(after6).every((k) => a2[k] === after6[k]) && /The image own image\.tif is in "images"\./.test(dec('README.txt', WITH)), 'with a copy of the image: a second folder, the image byte for byte, the first folder as it was');
+    check(sha(Buffer.from(WITH['images/own image.tif'], 'base64')) === sha(IMG) && Object.keys(after6).every((k) => a2[k] === after6[k]) && /The image `own image\.tif` is in `images`\./.test(dec('START_HERE.md', WITH)), 'with a copy of the image: a second folder, the image byte for byte, the first folder as it was');
     /* a copy that is stopped leaves no folder that opens as a project */
     await E(p, () => { PV.state.note = false; const w = FileSystemFileHandle.prototype.createWritable; window.__cw = w; FileSystemFileHandle.prototype.createWritable = async function (...a) { const s = await w.apply(this, a); if (/\.tif$/.test(this.name)) { window.__slow = true; await new Promise((r) => setTimeout(r, 1500)); } return s; }; });
     await step(p, 4); await step(p, 5); await W(p, '!!document.getElementById("shDir")'); await sleep(800);
