@@ -123,7 +123,7 @@ const C = T.counter(), check = C.check, DIR = T.dir('assistant_actions');
   await step(p, 2); await W(p, 'PV.cmpState.sample.state === "done"');
   r = await turn(p, m, [use('go_to', { place: 'compare/4' }), use('press', { id: 'mapping.confirm' })]);
   check(!r.cards.length && !(await E(p, 'PV.cmpState.mappingConfirmed')) && await E(p, '!!document.querySelector("#confirmMap.acring")') && /user alone/.test(r.res[1].text), 'the mapping is confirmed by the user alone: the button only gets a ring'); await shot(p, '7_ring');
-  await p.click('#confirmMap'); await sleep(200);
+  m.plan.push({ blocks: [text('Seen, it is confirmed.')] }); await p.click('#confirmMap'); await W(p, '/Seen, it is confirmed/.test(document.getElementById("acLog").innerText)', 15000); await T.idle(p);      // it waited for this and goes on by itself (tests/e2e_assistant_trace.js)
   check(await E(p, 'PV.cmpState.mappingConfirmed') && !(await p.$('.acring')), 'the user presses it, and the ring is gone');
   r = await turn(p, m, [use('go_to', { place: 'compare/5' }), set({ 'design.kind': await E(p, 'document.querySelector("#dsrs") ? document.querySelector("#dsrs").value : "srs"') }), use('go_to', { place: 'compare/6' }), use('press', { id: 'report.html' })], [false]);
   check(r.res[2].j && r.res[2].j.place === 'compare/6', 'design set and the report step opened: ' + JSON.stringify(r.res[1].j ? r.res[1].j.results : r.res[1].text).slice(0, 160)); await W(p, 'PV.cmpState.html', 30000);
