@@ -1,13 +1,13 @@
 cff-version: 1.2.0
 message: "If you use this software, please cite it as below."
 title: "Point Verification: point labelling for map accuracy assessment"
-abstract: "Free, open-source, browser-only tool to design a stratified sample of points, label them on multiband imagery (drone, Sentinel-2, Landsat and other GeoTIFFs) for map accuracy assessment. Reads only the raster windows around each point, handles coordinate systems openly, shows the same views and global stretch to every interpreter, and records label, confidence and a seeded random order, and builds an accuracy report with the estimators of Olofsson et al. (2014). Remote Sensing & GIS research group (RSGIS Lab), Department of Geography, University of the Aegean, Mytilene, Greece."
+abstract: "Free, open-source, browser-only tool to design a stratified sample of points, label them on multiband imagery (drone, Sentinel-2, Landsat and other GeoTIFFs) for map accuracy assessment. Reads only the raster windows around each point, handles coordinate systems openly, starts every interpreter from the same views and global stretch, and records label, confidence and a seeded random order, and builds an accuracy report with the estimators of Olofsson et al. (2014). Remote Sensing & GIS research group (RSGIS Lab), Department of Geography, University of the Aegean, Mytilene, Greece."
 type: software
 authors:
   - family-names: Koroniadis
     given-names: Nikolaos
     affiliation: "University of the Aegean, Department of Geography, RSGIS Lab"
-version: "0.6.0"
+version: "0.7.0"
 license: AGPL-3.0-or-later
 repository-code: "https://github.com/Nickkoro21/point-verification"
 keywords:

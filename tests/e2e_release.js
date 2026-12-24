@@ -94,7 +94,7 @@ async function deferredRun() {
 
   /* ---------- 1. the assistant: broken and stopped answers are billed, so they count ---------- */
   let p = await open('sample.html');
-  check(await E(p, 'PV.VERSION') === '0.6.0', 'PV.VERSION is 0.6.0');
+  check(await E(p, 'PV.VERSION') === '0.7.0', 'PV.VERSION is 0.7.0');
   await connect(p);
   const ask = async (mode, stopIt) => {
     await E(p, 'window.__streamMode = ' + JSON.stringify(mode));

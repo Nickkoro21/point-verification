@@ -50,14 +50,15 @@
   const TEXTS = {
     /* the work folder (js/workfolder.js): on the start page, and behind the button in the header of every page */
     workfolder: { title: 'Work folder', where: [['label', 0], ['label', 5], ['sample', 0], ['sample', 5], ['compare', 0], ['compare', 5]], lines: [
-      'One folder on your computer for one assessment. The page makes its subfolders, offers the files it finds in them where a step asks for one, and saves every result in its place.',
+      'One folder on your computer for one assessment. The page makes its subfolders, with a guide in each and a checklist of every step (Markdown and PDF), offers the files it finds in them where a step asks for one, and saves every result in its place.',
       'A file that is already there is never changed: a result made again with other contents is saved beside it with a number (sample_2.csv).',
-      'The browser asks once in a visit to let the page read and save there (Edge and Chrome; other browsers save to your downloads). Nothing is uploaded, and without a work folder everything works as before.'] },
+      'The browser asks once in a visit to let the page read and save there (Edge and Chrome; other browsers save to your downloads, and can take the empty folder as a zip from the start page). Nothing is uploaded, and without a work folder everything works as before.'] },
     /* the assistant of the AI panel (js/ai_chat.js) */
     assistant: { title: 'The assistant', where: [], lines: [
       'It explains the page, and it can work on it: fill fields, press buttons, write a class list, open files of your work folder and go to another step. Filled fields have Undo.',
       'It asks with a card before it clears, replaces, downloads or saves something, sends a picture or opens another page. Nothing happens until you press the button on the card.',
-      'It cannot label a point, confirm the class mapping, accept warnings, start an AI labelling run or delete files. It shows you where those buttons are.',
+      'It cannot label a point, confirm the class mapping, accept warnings, start an AI labelling run or delete files. It shows you where those buttons are, waits, and goes on when you have pressed them.',
+      'While a key is connected it sees which buttons you press and which choices you change, but not what you type in a text field.',
       'A search for imagery sends your study area to the image catalogue. While you label, it is a separate conversation that knows nothing about the map or the sampling plan.'] },
     /* Share (js/share.js): step 6 of the labelling project */
     share: { title: 'Share this project', where: [['label', 0], ['label', 5]], lines: [
