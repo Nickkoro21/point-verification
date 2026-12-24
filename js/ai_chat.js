@@ -16,7 +16,9 @@
 
    Going on by itself. When the assistant asked the user to do one thing (io.expect), c.wait names it, and when the trace of the
    page (js/assist_trace.js) shows that it happened, one more turn starts, with a line that says so. Only in the project
-   conversation, with the panel open, once for each wait; Stop, "Do not wait" or anything typed ends it. */
+   conversation, once for each wait; Stop, "Do not wait" or anything typed ends it. With the panel closed nothing is sent: in a
+   narrow window the user must close it to reach the page, so the turn starts when the panel is opened again (opened). A page
+   that is loaded again has lost its files, so that ends the wait too, and a line says so. */
 (function () {
   'use strict';
   const PV = (window.PV = window.PV || {});
@@ -24,6 +26,7 @@
   const AI = () => PV.ai, A = PV.assist;
   const MAX_TOKENS = 4000, MAX_ROUNDS = 12, EFFORT = 'low', V = 5, CARD_MS = 600;
   const SLOT = { project: 'pv1:chat:project', blind: 'pv1:chat:blind' };
+  const BESIDE = 1100;                                       // px: in a narrower window the panel lies over the page (css/ai.css)
   const PICTURE = 1600;                                      // tokens of one picture of at most 1000 x 1000 px, rounded up
   const CHARS = 2;                                           // characters per token, for text not counted yet: low on purpose, Greek needs about this many
   const TTL = { type: 'ephemeral', ttl: '1h' }, WARM = 55 * 60000;      // the API counts the hour from the start of a request
@@ -47,7 +50,7 @@
   function save(c) {
     try {
       const log = c.log.filter((e) => (e.k !== 'card' || e.state !== 'open') && !e.wait).map((e) => ({ k: e.k, t: e.t, set: e.set, lines: e.lines, title: e.title, state: e.state, done: e.done, no: e.no }));
-      sessionStorage.setItem(SLOT[c.kind], JSON.stringify({ v: V, system: c.system, tools: c.tools, model: c.model, messages: c.messages, log, spent: c.spent, keep: c.keep, at: c.at, ctx: c.ctx, seen: c.seen, lastState: c.lastState, earlier: c.earlier, pending: c.pending, goOn: c.goOn }));
+      sessionStorage.setItem(SLOT[c.kind], JSON.stringify({ v: V, system: c.system, tools: c.tools, model: c.model, messages: c.messages, log, spent: c.spent, keep: c.keep, at: c.at, ctx: c.ctx, seen: c.seen, lastState: c.lastState, earlier: c.earlier, pending: c.pending, goOn: c.goOn, waits: !!c.wait }));
     } catch (e) {
       try { sessionStorage.removeItem(SLOT[c.kind]); } catch (x) { /* blocked */ }      // an older state would come back with less spent
       if (!noStore) { noStore = true; say(c, { k: 'note', t: 'This browser does not keep the conversation. It ends when you leave this page.' }); }
@@ -60,6 +63,8 @@
     const c = Object.assign(chats[kind], o); delete c.v; c.kind = kind; if (kind === 'project') A.flags.folderAsked = !!(c.keep && c.keep.folder);
     /* a call that has no result: the page was left while it ran */
     const last = c.messages[c.messages.length - 1], open = last && last.role === 'assistant' ? last.content.filter((b) => b.type === 'tool_use') : [];
+    if (c.waits && !c.pending) { c.log.push({ k: 'note', t: 'The page was left or loaded again, so the assistant no longer waits for this. Write to it to go on.' }); delete c.waits; save(c); }
+    delete c.waits;
     if (open.length && !c.pending) c.messages.push({ role: 'user', content: open.map((u) => result(u.id, RELOADED, true)) });
   }
   const result = (id, content, isErr) => ({ type: 'tool_result', tool_use_id: id, content, is_error: !!isErr });
@@ -96,7 +101,7 @@
   /* this conversation's side of an action (js/assist_act.js). A quiet line tells the user when the page needs a while */
   async function side(c, fn) {
     let w = null;
-    const io = { keep: c.keep, files: files[c.kind], stopped: () => stopped, ask: (o) => card(c, o), expect: (id, name) => { c.wait = { id, name, from: TR() ? TR().seq('project') : 0 }; }, wait: () => { if (!w) w = say(c, { k: 'tool', t: 'Waiting for the page…', wait: true }); } };
+    const io = { keep: c.keep, files: files[c.kind], stopped: () => stopped, ask: (o) => card(c, o), expect: (id, what) => { c.wait = { id, what, from: TR() ? TR().seq('project') : 0 }; }, wait: () => { if (!w) w = say(c, { k: 'tool', t: 'Waiting for the page…', wait: true }); } };
     try { return await fn(io); } finally { if (w) unsay(c, w); }
   }
   function acting(name) {
@@ -220,14 +225,16 @@
     const w = c.wait; if (!w || !w.hit) return;
     /* the click is still on its way through the page, and may start work there */
     await nap(150); await PV.assistAct.settle({ stopped: () => c.wait !== w, wait: () => {} }, true);
-    if (c.wait !== w || busy) return;
-    c.wait = null; refresh();
-    if (A.kind() !== 'project' || !AI().connected() || !PV.aiUi || !PV.aiUi.isOpen() || ($('acIn') && $('acIn').value.trim())) return;
+    if (c.wait !== w || busy || !PV.aiUi || !PV.aiUi.isOpen()) return;
+    c.wait = null; save(c); refresh();
+    if (A.kind() !== 'project' || !AI().connected() || ($('acIn') && $('acIn').value.trim())) return;
     const t = 'You ' + w.hit.say + '.', q = question(c, '(Written by the app: the user did what you asked for, ' + w.hit.t + '. Go on from here.)');
     q.auto = true; q.line = say(c, { k: 'note', t, go: true });
     await turn(c, q);
   }
-  function noWait() { const c = chats.project; if (c.wait) { c.wait = null; refresh(); } }
+  function noWait() { const c = chats.project; if (c.wait) { c.wait = null; save(c); refresh(); } }
+  /* the panel was opened (js/ai_ui.js): what the user did while it was closed may be what the assistant waits for */
+  function opened() { if (!busy) after(chats.project); }
   /* the rounds of one question. q: the question, which is taken back when its first round fails; null when a turn goes on
      after a change of page. A round that fails takes only itself back: what earlier rounds did has happened */
   async function turn(c, q) {
@@ -362,11 +369,14 @@
 
   /* ---------------- a card that waits for the user ---------------- */
   /* its texts are written by the app. It counts only at the place where it was made, only for a real click, and not in the
-     moment it appears */
+     moment it appears. While it is open the user may act in the page, so the trace listens; from the answer on it is the
+     assistant again, and what onOk does is its doing */
   function card(c, o) {
+    if (TR()) TR().hush(false);
     return new Promise((resolve) => { say(c, { k: 'card', title: o.title, text: o.text || '', lines: o.lines, ok: o.ok || 'OK', done: o.done || 'Done.', no: o.no || 'Cancelled.', onOk: o.onOk, at: A.place(), shown: Date.now(), resolve, state: 'open' }); });
   }
-  function closeCards(c) { c.log.filter((e) => e.k === 'card' && e.state === 'open').forEach((e) => { e.state = 'no'; paintEntry(c, e); e.resolve(false); }); }
+  function answer(c, e, ok) { e.state = ok ? 'ok' : 'no'; paintEntry(c, e); e.resolve(ok); }
+  function closeCards(c) { c.log.filter((e) => e.k === 'card' && e.state === 'open').forEach((e) => { if (TR()) TR().hush(true); answer(c, e, false); }); }
 
   /* ---------------- drawing ---------------- */
   /* simple text: paragraphs, lists (a numbered one keeps its numbers), tables, bold, slanted and code. No links and no images, so an answer cannot open or load an address */
@@ -424,11 +434,12 @@
     el.querySelector('[data-acok]').onclick = (ev) => {
       if (!ev.isTrusted || e.state !== 'open') return;
       if (Date.now() - e.shown < CARD_MS) return;             // the second half of a double click on the card before it
+      if (TR()) TR().hush(true);
       const here = A.place() === e.at, ok = here && !(e.onOk && e.onOk() === false);      // inside the click, so the browser may open a window of its own
-      e.state = ok ? 'ok' : 'no'; if (!ok) e.no = 'The page changed, so nothing was done.';      // the card no longer says what would happen
-      paintEntry(c, e); e.resolve(ok);
+      if (!ok) e.no = 'The page changed, so nothing was done.';      // the card no longer says what would happen
+      answer(c, e, ok);
     };
-    el.querySelector('[data-acno]').onclick = () => { e.state = 'no'; paintEntry(c, e); e.resolve(false); };
+    el.querySelector('[data-acno]').onclick = () => { if (e.state !== 'open') return; if (TR()) TR().hush(true); answer(c, e, false); };
   }
   const FOLD_LINES = 3;                                      // more lines of what was done in a row fold into one; what was set stays in sight under it, with its Undo
   function paint() {
@@ -506,7 +517,7 @@
     const m = AI().ASSIST.find((x) => x.id === AI().assistModel()) || AI().ASSIST[0];
     $('acCost').textContent = AI().money(c.spent) + ' of ' + AI().money(AI().assist.cap) + ' · ' + m.name;
     const w = c.wait && !busy && !c.wait.hit; $('acWait').hidden = !w;
-    if (w) $('acWait').firstElementChild.textContent = 'The assistant goes on when you have done this: ' + c.wait.name + '.';
+    if (w) $('acWait').firstElementChild.textContent = 'The assistant goes on when ' + c.wait.what + '.' + (window.innerWidth < BESIDE ? ' If this panel is in the way, close it. The assistant goes on when you open it again.' : '');
     const R = red(), show = R.length > 0 && !w && !busy && R.join('|') !== redSeen;
     $('acRed').hidden = !show;
     if (show) $('acRed').firstElementChild.textContent = R.length === 1 ? '1 thing blocks this step.' : R.length + ' things block this step.';
@@ -524,7 +535,7 @@
       if (e.k === 'user') return 'You: ' + e.t;
       if (e.k === 'bot') return e.t ? 'Assistant: ' + e.t : '';
       if (e.k === 'tool') return e.wait ? '' : '[' + e.t + ']' + more;
-      if (e.k === 'card') return '[Card: ' + e.title + (e.text ? ' ' + e.text : '') + ' ' + (e.state === 'open' ? 'Not answered yet.' : e.state === 'ok' ? e.done : e.no) + ']' + more;
+      if (e.k === 'card') return '[Card: ' + (/[.?]$/.test(e.title) ? e.title : e.title + '.') + (e.text ? ' ' + e.text : '') + ' ' + (e.state === 'open' ? 'Not answered yet.' : e.state === 'ok' ? e.done : e.no) + ']' + more;
       return '[' + e.t + ']';
     }).filter(Boolean);
     const m = AI().ASSIST.find((x) => x.id === (c.model || AI().assistModel()));
@@ -535,7 +546,8 @@
     try { await navigator.clipboard.writeText(t); ok = true; } catch (e) {      // blocked, or not there: the old way
       const x = document.createElement('textarea'); x.value = t; x.style.cssText = 'position:fixed;left:-9999px'; document.body.appendChild(x); x.select(); try { ok = document.execCommand('copy'); } catch (er) { ok = false; } x.remove();
     }
-    if (btn) { btn.textContent = ok ? 'Copied' : 'Not copied'; clearTimeout(btn._t); btn._t = setTimeout(() => { btn.textContent = 'Copy'; }, 2000); btn.focus({ preventScroll: true }); }
+    hint(ok ? '' : 'This browser does not allow copying here. Select the text of the conversation instead.');
+    if (btn) { btn.textContent = ok ? 'Copied' : 'Copy'; clearTimeout(btn._t); btn._t = setTimeout(() => { btn.textContent = 'Copy'; }, 2000); btn.focus({ preventScroll: true }); }
     return ok;
   }
 
@@ -545,7 +557,7 @@
   AI().on(goOn);
   if (document.readyState === 'complete') setTimeout(arrive, 0); else window.addEventListener('load', () => setTimeout(arrive, 0));
 
-  PV.aiChat = { mount, refresh: moved, ask, stop, reset, fit, copy, plainText, busy: () => !!busy, pending: () => !!chats.project.pending || chats.project.goOn,
+  PV.aiChat = { mount, refresh: moved, opened, ask, stop, reset, fit, copy, plainText, busy: () => !!busy, pending: () => !!chats.project.pending || chats.project.goOn,
     _test: { get chat() { return cur(); }, chats, invalid, systemText: () => A.systemText(A.kind()), toolList: () => A.tools(A.kind()), setFold: (n, m) => { foldAt = n; if (m != null) coldAt = m; }, WARM,
       explainStep: (i) => A.explain(A.page() + '/' + ((PV._smp || PV._cmp || PV._ai).steps.indexOf(i.step) + 1), A.kind()) } };
 })();

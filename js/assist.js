@@ -56,12 +56,12 @@
     const s = String(t == null ? '' : t).replace(BAD, ' ').replace(/ {2,}/g, ' ').trim(), m = max || MAX_TEXT;
     return s.length > m ? s.slice(0, m - 1) + '…' : s;
   }
-  /* the words on an element. Parts that stand apart on the page without a space between them get a comma */
+  /* the words on an element. Parts that stand apart on the page without a space between them get a comma, or only the space where the first part ends with a mark of its own */
   function words(el, max) {
     const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); let t = '', from = null;
     for (let n = w.nextNode(); n; n = w.nextNode()) {
       const x = n.nodeValue; if (!x || n.parentElement.closest('script, style, .ibtn')) continue;
-      t += (from && from !== n.parentElement && /\S$/.test(t) && /^[^\s.,:;)?!]/.test(x) && !/[(“"]$/.test(t) ? ', ' : '') + x; from = n.parentElement;
+      t += (from && from !== n.parentElement && /\S$/.test(t) && /^[^\s.,:;)?!]/.test(x) && !/[(“"]$/.test(t) ? (/[.,:;?!…]$/.test(t) ? ' ' : ', ') : '') + x; from = n.parentElement;
     }
     return clean(t, max || MAX_TEXT);
   }
@@ -204,7 +204,7 @@
   const flags = { folderAsked: false };
   function folderNow() {
     const W = PV.workfolder; if (!W || !W.state) return undefined;
-    const st = W.state(); return st === 'on' ? 'chosen' : st === 'locked' ? 'chosen, not connected in this visit' : W.can && W.can() && !flags.folderAsked ? 'none yet. If the user wants something done (not only a question answered), call propose_work_folder now, before anything else' : undefined;
+    const st = W.state(); return st === 'on' ? 'chosen' : st === 'locked' ? 'chosen, not connected in this visit' : W.can && W.can() && !flags.folderAsked ? 'none yet. If the user wants something done (not only a question answered), call propose_work_folder now, before anything else' + (place() === 'start' ? '; with the purpose "labelling" when they were given a project and only label' : '') : undefined;
   }
   /* two states of the same page as objects: only what is new or different, because the assistant has the first one in its
      conversation already and every repeat is paid again. The data is the same on every step of a page: of it the parts that
@@ -312,7 +312,7 @@
       tool('set_class_list', 'Write the names and descriptions of the classes, in sample/3 (only codes of the map are used) or in label/5 (the whole list is replaced). The user sees the list and approves it.', { classes: rows({ code: str('In sample/3 the code of the map. In label/5 the key, one character, or empty.'), name: str('Short class name.'), description: str('One sentence on what the class includes, or empty.') }) }),
       tool('wait_for_user', 'End your turn with one request to the user, and go on by yourself when they have done it: the app starts your next turn. Use it when only the user can do the next thing. For a control that press has marked it is set already.', { what: str('Id of the control that the user presses, fills or chooses a file for; a drawing control such as map.ready.draw means that the area is drawn.') }),
       tool('show_on_map', 'Move the map that is open in the ready maps (sample/1), in the drawing of the area (sample/2) or in Find imagery (label/1) to a place the user names, with a box from your own knowledge, a little larger than the place. It chooses nothing, unless the area is set to "This map view".', { place: str('Name of the place.'), west: num('Longitude, degrees.'), south: num('Latitude, degrees.'), east: num('Longitude, degrees.'), north: num('Latitude, degrees.') }),
-      tool('propose_work_folder', 'Show the user a card that sets up a work folder for this assessment: one folder in which the page finds the files and saves every result in its place. Once in a conversation.', {}),
+      tool('propose_work_folder', 'Show the user a card that sets up a work folder: one folder in which the page finds the files and saves every result in its place. Once in a conversation.', { purpose: { type: 'string', enum: ['assessment', 'labelling'], description: '"assessment": the whole work, with the map, the sample and the report. "labelling": only for a person who was given a project and labels its points; that folder must hold nothing of the map.' } }),
       tool('read_image', 'Look at one picture of the work folder, for example a field photo or a screenshot of an error, at most 3 in a conversation. The user approves it first.', { name: str('The exact name from find_files with the field "pictures".') }));
     return T;
   }

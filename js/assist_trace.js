@@ -2,12 +2,13 @@
 
    While a key is in the tab, the page keeps a short list of what the user does: a button pressed, a field changed, a file
    chosen or dropped, an area drawn, a step or a page opened, a page loaded again, and what the page answered (an error, a
-   warning or a short message that came up, a loading that ended). What the assistant does itself is not in it (hush).
+   warning or a short message that came up, a loading that ended). What the assistant does itself is not in it (hush, mine).
    The entries that are new go with the next question (js/ai_chat.js), so the assistant knows what happened without asking.
 
    What an entry may hold. A control has its id and its words from the tables of js/assist_pages.js; a control that is in no
    table is left out, unless NAMED there gives it a name. A value stands only for a list, a tick box, a number or a date, as
-   read_page shows it. Text that the user types (a name, a note, an address, a question) is never in it, and no file name.
+   read_page shows it. Text that the user types into a field (a name, a note, an address, a question) is left out, and the name
+   of a file that is chosen. The words of the page stand as they are: "Saved: map_project.json", "Include Forest".
    There is one list for each conversation. An entry goes to the list of the conversation that the place belongs to. The
    labelling conversation gets the ids and fixed words of the controls it may see, and its places, nothing else.
 
@@ -18,7 +19,8 @@
    PV.assistTrace.mark(kind, at)  these are told (at: a number that mark or seq gave before)
    PV.assistTrace.seq(kind), told(kind)
    PV.assistTrace.clear(kind)     without kind: both
-   PV.assistTrace.hush(on)        the assistant is at work: what changes by itself now is its doing
+   PV.assistTrace.hush(on)        the assistant is at work: what changes by itself now is its doing. While a card waits for the user it is not
+   PV.assistTrace.mine(fn)        runs fn, which sets a control or presses it for the assistant: the events of that are not the user's
    PV.assistTrace.on(fn)          fn(entry) for each entry of the project: { do, id, say } */
 (function () {
   'use strict';
@@ -27,7 +29,7 @@
   const MAX = 40, TELL = 20, TELL_CHARS = 1500, SLOT = { project: 'pv1:trace:project', blind: 'pv1:trace:blind' };
   const fresh = () => ({ n: 0, told: 0, l: [] });
   const lists = { project: fresh(), blind: fresh() }, subs = [];
-  let quiet = 0;
+  let quiet = 0, mineNow = false, theirs = false;            // theirs: the user pressed or changed something in the page since the last look
   for (const k of Object.keys(SLOT)) try { const o = JSON.parse(sessionStorage.getItem(SLOT[k]) || 'null'); if (o && Array.isArray(o.l) && Number.isFinite(o.n)) lists[k] = o; } catch (e) { /* a new list */ }
   const active = () => AI.hasKey();
   const keep = (k) => { try { sessionStorage.setItem(SLOT[k], JSON.stringify(lists[k])); } catch (e) { /* only for this page */ } };
@@ -69,15 +71,13 @@
   }
 
   /* ---------------- what the user does ---------------- */
-  /* a tick box or a choice that a script presses sends a change like one of the user. So the last key or press of the user must
-     have been on the page, not in the panel ("Undo"), and while the assistant works a moment ago */
-  const hand = { t: 0, page: false }, touched = (e) => { if (e.isTrusted) { hand.t = Date.now(); hand.page = !!(main() && main().contains(e.target)); } };
-  window.addEventListener('pointerdown', touched, true); window.addEventListener('keydown', touched, true);
-  const byUser = () => hand.page && (!quiet || Date.now() - hand.t < 1500);
+  /* a tick box or a choice that a script presses sends a change that the browser marks like one of the user. The assistant does
+     it inside mine(), and such an event comes before mine() ends */
+  function mine(fn) { const was = mineNow; mineNow = true; try { return fn(); } finally { mineNow = was; } }
   window.addEventListener('click', (e) => {
     if (!e.isTrusted || !active() || !main()) return;
     const el = e.target.closest && e.target.closest('button, a, label, summary, [role="button"]'); if (!el || !main().contains(el)) { later(); return; }
-    const k = A.kind(), f = entryAt(el, k);
+    theirs = true; const k = A.kind(), f = entryAt(el, k);
     if (f && f.entry.kind === 'press') { if (!A.isOff(f)) { const n = nameOf(f, k); add(k, { do: 'pressed', id: f.id, t: 'pressed ' + f.id + ' ' + q(n), say: 'pressed ' + you(n) }); } }
     else if (!f && k === 'project') { const n = PG.NAMED.find((x) => el.closest(x[0])); if (n) add(k, { do: 'pressed', id: '', t: 'pressed ' + q(n[1]), say: 'pressed ' + you(n[1]) }); }
     else if (!f && k === 'blind') blindNamed(el, false);
@@ -89,8 +89,8 @@
     const v = list ? n[2](el) : ''; add('blind', { do: 'shown', id: n[0], t: n[1] + (v ? ' to ' + v : '') });
   }
   window.addEventListener('change', (e) => {
-    const el = e.target; if (!e.isTrusted || !byUser() || !active() || !main() || !main().contains(el) || el.type === 'file') return;
-    const k = A.kind(), f = entryAt(el, k); later();
+    const el = e.target; if (!e.isTrusted || mineNow || !active() || !main() || !main().contains(el) || el.type === 'file') return;
+    theirs = true; const k = A.kind(), f = entryAt(el, k); later();
     if (!f && k === 'blind') { blindNamed(el, true); return; }
     if (!f || f.entry.kind !== 'field') return;
     const n = nameOf(f, k), v = k === 'blind' ? '' : shownValue(f);
@@ -118,10 +118,11 @@
   const toast = () => { const t = document.getElementById('toast'); return t && t.classList.contains('on') ? t.textContent.trim() : ''; };
   let t1 = 0, tBusy = 0;
   const later = () => { if (!t1) t1 = setTimeout(() => { t1 = 0; look(); }, 120); };
-  /* compares the page with how it was. silent: the assistant did it, or the page was just loaded */
+  /* compares the page with how it was. silent: the assistant did it, or the page was just loaded. While the assistant waits for
+     a download the user may go on in the page: what follows a press of the user is told */
   function look(silent) {
     if (!active()) return;
-    silent = silent || quiet > 0;
+    silent = (silent || quiet > 0) && !theirs; theirs = false;
     let pl, k; try { pl = A.place(); k = A.kind(); } catch (e) { return; }
     if (pl !== last.place) { if (!silent) { const e = { do: 'opened', id: pl, t: 'opened ' + pl, say: 'opened ' + pl }; add(k, e); if (k === 'blind') add('project', { do: 'opened', id: pl, t: 'opened ' + pl }); } last.place = pl; last.says = new Set(); }
     if (k !== 'project') { last.busy = 0; return; }
@@ -158,5 +159,5 @@
   let had = active();
   AI.on(() => { const h = active(); if (had && !h) clear(); if (!had && h) look(true); had = h; });
 
-  PV.assistTrace = { news, mark, clear, hush, on: (fn) => subs.push(fn), seq: (k) => lists[k].n, told: (k) => lists[k].told, _test: { lists, look, add } };
+  PV.assistTrace = { news, mark, clear, hush, mine, on: (fn) => subs.push(fn), seq: (k) => lists[k].n, told: (k) => lists[k].told, _test: { lists, look, add } };
 })();

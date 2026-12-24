@@ -15,7 +15,7 @@
      io.ask(card)   shows a card { title, text, lines, ok, onOk } and gives true or false. onOk may refuse the click: false
      io.stopped()   the user pressed Stop
      io.wait()      the page needs a while
-     io.expect(id, name)   the next thing is for the user: the conversation goes on by itself when the trace shows that it happened
+     io.expect(id, what)   the next thing is for the user: the conversation goes on by itself when the trace shows that it happened. what: "the area is drawn"
      io.keep        what lasts as long as the conversation: allowNames, pictures, folder; io.files the names given by find_files
    and gives { text } or { error } or { moved } or { content }, with did (the line for the conversation) and undo.
    PV.assistAct = { setFields, press, findFiles, openFile, setClassList, readImage, waitForUser, showOnMap, workFolder }, and for js/ai_chat.js busy() and
@@ -44,12 +44,18 @@
   const labelOf = (f) => (f.key !== '' && f.els[0].getAttribute('aria-label')) || f.entry.label;
   /* a button by the words on it, for the lines of the conversation */
   const shownName = (f) => { const t = A.words(f.els[0], 90); return f.entry.kind === 'press' && t.length > 2 ? t : labelOf(f); };
+  /* when the thing that the user was asked for is done, in words */
+  const doneOf = (f) => { const e = f.entry, n = '“' + A.clean(shownName(f), 80) + '”'; return e.drawn ? e.drawn + ' is drawn' : e.kind === 'file' ? 'you have chosen a file for ' + n : e.kind === 'field' ? 'you have set ' + n : 'you have pressed ' + n; };
+  /* a control that is set or pressed for the assistant: its events are not the user's (js/assist_trace.js) */
+  const mine = (fn) => (PV.assistTrace ? PV.assistTrace.mine(fn) : fn());
   const whyOf = (e) => (typeof e.cls === 'function' && e.cls.why && e.cls() === 'ask' ? e.cls.why() : '');
+  /* the title of a card names what is open and goes away: "replace the map that is open" */
+  const over = (e, how) => { const t = e.over ? e.over() : ''; return t ? how + t : ''; };
   /* what a card says about an action: a title, and maybe sentences under it */
   function words(f, v) {
     const e = f.entry, s = e.says ? e.says(v == null && f.key !== '' ? f.key : v, f.key, f.key !== '' ? labelOf(f) : '') : labelOf(f), p = Array.isArray(s) ? s : String(s).split(/\. (.*)/s);
     const under = [p[1] || '', whyOf(e)].filter(Boolean).map((x) => x.replace(/\.?$/, '.'));
-    return { title: p[0], under, text: under.join(' ') };
+    return { title: p[0] + over(e, ' and replace '), under, text: under.join(' ') };
   }
   /* a card, and its action inside the click. make() writes the card from the page as it is, null when its control is gone.
      Gives null when the action was done, else the result to give back */
@@ -141,7 +147,8 @@
   }
   const now = (f) => String(A.valueOf(f) == null ? '' : A.valueOf(f));
   const alike = (a, b) => a === b || (a !== '' && b !== '' && Number.isFinite(+a) && +a === +b);
-  function put(f, v) {
+  const put = (f, v) => mine(() => putNow(f, v));
+  function putNow(f, v) {
     const el = f.els[0], fire = (e) => { e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); };
     if (el.type === 'radio') f.els.find((x) => x.value === v).click();
     else if (el.type === 'checkbox') { if (el.checked !== (v === 'on')) el.click(); }
@@ -171,7 +178,7 @@
       let f = get(id, k);
       if (f.error) { told(id, { result: f.error }); continue; }
       if (f.entry.kind !== 'field') { told(id, { result: f.entry.kind === 'file' ? 'This is a file: use open_file or press' : 'This is a button: use press' }); continue; }
-      if (A.classOf(f.entry) === 'person') { ring(f.els); if (k === 'project') io.expect(f.id, labelOf(f)); told(id, { result: 'This one is for the user. It is marked on the page now' }); continue; }
+      if (A.classOf(f.entry) === 'person') { ring(f.els); if (k === 'project') io.expect(f.id, doneOf(f)); told(id, { result: 'This one is for the user. It is marked on the page now' }); continue; }
       if (A.isOff(f)) { told(id, { result: 'It is locked now' }); continue; }
       const x = fit(f, L[i].value);
       if (x.error) { told(id, { result: k === 'blind' ? 'This value does not fit' : x.error }); continue; }
@@ -221,7 +228,7 @@
         const auto = a.own && !z.own ? get(f.entry.auto, k) : null;
         if (!auto && (a.own || alike(a.v, z.v))) continue;
         if (!alike(now(f), z.v)) continue;
-        if (auto && !auto.error) auto.els[0].click(); else put(f, a.v);
+        if (auto && !auto.error) mine(() => auto.els[0].click()); else put(f, a.v);
         n++; await settle(io, true);
       }
       return n ? 'Undone.' : 'Not undone: the page has changed since.';
@@ -234,8 +241,8 @@
     const e = f.entry, el = f.els.find((x) => !x.disabled) || f.els[0], cls = A.classOf(e);
     if (cls === 'person') {
       if (e.point) return { text: e.point(), did: 'Opened ' + quote(e.label) };
-      ring(f.els); if (k === 'project') io.expect(f.id, shownName(f));
-      return { text: 'This one is for the user alone. It is marked on the page now. Now write one or two short lines: name the control, say what the user does with it, and end your turn' + (k === 'project' ? '. The app starts your next turn when ' + (e.drawn ? 'the area is drawn' : 'it is done') + '; wait_for_user is not needed.' : '.'), did: 'Marked on the page: ' + quote(shownName(f)) };
+      ring(f.els); if (k === 'project') io.expect(f.id, doneOf(f));
+      return { text: 'This one is for the user alone. It is marked on the page now. Now write one or two short lines: name the control, say what the user does with it, and end your turn' + (k === 'project' ? '. The app starts your next turn when ' + (e.drawn ? e.drawn + ' is drawn' : 'it is done') + '; wait_for_user is not needed.' : '.'), did: 'Marked on the page: ' + quote(shownName(f)) };
     }
     if (A.isOff(f)) return { error: 'It is locked now. The lines of the Checks column say what is missing.' };
     if (e.kind === 'field') return { error: 'This is a field: use set_fields.' };
@@ -246,9 +253,9 @@
       if (e.link && !/^https?:\/\/[^\s]+$/i.test(url)) return { error: 'There is no web address in the field.' };
       if (url.length > MAX_ADDRESS) return { error: 'This address is too long to show. The user presses the button on the page.' };
       const button = () => { const g = get(input.id, k); return !g.error && !A.isOff(g) && g.els.find((x) => !x.disabled) && g; };      // the step may have been drawn again while the card was open: the control as it is now
-      const q = await sure(io, () => { const g = button(), w = g && words(g), u = g && e.link ? e.link() : ''; return !g ? null : u && w.text ? { title: w.title + '?', text: w.text, lines: [u] } : { title: w.title + '?', text: u || w.text }; }, {}, () => button().els.find((x) => !x.disabled).click());
+      const q = await sure(io, () => { const g = button(), w = g && words(g), u = g && e.link ? e.link() : ''; return !g ? null : u && w.text ? { title: w.title + '?', text: w.text, lines: [u] } : { title: w.title + '?', text: u || w.text }; }, {}, () => mine(() => button().els.find((x) => !x.disabled).click()));
       if (q) return q;
-    } else el.click();
+    } else mine(() => el.click());
     const late = await settle(io); if (A.kind() !== k) return { moved: true, did: cls === 'ask' ? '' : did };
     const files = k === 'project' ? await savedNow() : undefined; if (A.kind() !== k) return { moved: true };
     return Object.assign(after(k, b, Object.assign(noteOf(cls === 'ask', late), files ? { saved_as: files } : {})), cls === 'ask' ? {} : { did });
@@ -256,7 +263,7 @@
   /* a file button: the window of the browser opens inside the click on the card */
   async function chooseFile(k, f, io) {
     const b = before(k), p0 = pageText(k), field = () => { const g = get(f.id, k); return g.error || A.isOff(g) ? null : g; };
-    const q = await sure(io, () => { const g = field(), fits = g && g.entry.fits; return g && { title: (g.entry.what || labelOf(g)) + ': choose the file', text: [typeof fits === 'function' ? fits() : fits, whyOf(g.entry)].filter(Boolean).join(' ') }; }, { ok: 'Choose file', no: 'Cancelled.', done: WINDOW },
+    const q = await sure(io, () => { const g = field(), fits = g && g.entry.fits; return g && { title: (g.entry.what || labelOf(g)) + ': choose the file' + over(g.entry, ' that replaces '), text: [typeof fits === 'function' ? fits() : fits, whyOf(g.entry)].filter(Boolean).join(' ') }; }, { ok: 'Choose file', no: 'Cancelled.', done: WINDOW },
       () => { const inp = field().els[0]; (inp.closest('label') || (inp.id && document.querySelector('label[for="' + inp.id + '"]')) || inp).click(); });
     if (q) return q;
     /* over when the page has changed and is calm. The window closed without a file: the page has the focus again and stays as it is */
@@ -368,7 +375,7 @@
     if (k !== 'project') return { error: 'Not in this conversation.' };
     const f = get(input.what, k); if (f.error) return f;
     if (A.isOff(f)) return { error: 'It is locked now, so the user cannot do it.' };
-    ring(f.els); io.expect(f.id, shownName(f));
+    ring(f.els); io.expect(f.id, doneOf(f));
     return { text: 'The app watches for it and starts your next turn when it is done. Now write one or two short lines: name the control, say what the user does with it, and end your turn.', did: 'Marked on the page: ' + quote(shownName(f)) };
   }
 
@@ -391,7 +398,8 @@
   }
 
   /* ---------------- the work folder ---------------- */
-  /* the window for the folder opens inside the click on the card. The folder itself is made by js/workfolder.js */
+  /* the window for the folder opens inside the click on the card. The folder itself is made by js/workfolder.js. The one for
+     labelling only has no place for the map, so it is made from the start page alone: the other places need all of it */
   async function workFolder(k, input, io) {
     const W = WF(); if (k !== 'project' || !W) return { error: 'Not in this conversation.' };
     const goes = () => { const l = {}; (W.ROLES[W.role()] || []).forEach((d) => { const t = W.DIRS[d] && (W.DIRS[d][W.role()] || W.DIRS[d].coord); if (t) l[d] = t.join(': '); }); return l; };
@@ -399,12 +407,12 @@
     if (!W.can()) return { text: 'This browser cannot give a page a folder (Edge and Chrome can). Files are opened one by one and results go to the downloads.' };
     if (io.keep.folder) return { text: 'It was proposed already in this conversation. The user can set it up with the button "Work folder" at the top of the page.' };
     io.keep.folder = true; A.flags.folderAsked = true;
-    let made = null;
-    const yes = await io.ask({ title: 'Set up a work folder?', text: 'One folder on your computer for this assessment. The page makes its subfolders, finds your files there and saves every result in its place. It changes or removes nothing that is there. The browser asks once to allow it.', ok: 'Choose or make the folder', done: 'The folder window was opened.', no: 'No work folder for now.', onOk: () => { made = W.choose('coord'); } });
+    let made = null; const role = input.purpose === 'labelling' && A.place() === 'start' ? 'interp' : 'coord';
+    const yes = await io.ask({ title: role === 'interp' ? 'Set up a work folder for labelling?' : 'Set up a work folder?', text: 'One folder on your computer for ' + (role === 'interp' ? 'labelling: the images, the project you were given and your labels' : 'this assessment') + '. The page makes its subfolders, finds your files there and saves every result in its place. It changes or removes nothing that is there. The browser asks once to allow it.', ok: 'Choose or make the folder', done: 'The folder window was opened.', no: 'No work folder for now.', onOk: () => { made = W.choose(role); } });
     if (!yes) return { text: NO + ' Go on without it, and do not propose it again: files are chosen one by one, results go to the downloads.' };
     await made; await settle(io, true); if (A.kind() !== k) return { moved: true };
     if (W.state() === 'on') return { text: say({ note: 'The work folder is ready. Tell the user in one or two lines which of their files goes into which subfolder for what they want to do.', subfolders: goes() }), did: 'Work folder ready: ' + quote(W.name()) };
-    if (W._UI && W._UI.ask) { io.expect('work.folder', 'the question about the folder'); return { text: 'The folder that was chosen holds other things already, so the page asks about it under the button "Work folder" at the top. The user answers there. Say so and end your turn: the app starts your next turn when the folder is set.' }; }
+    if (W._UI && W._UI.ask) { io.expect('work.folder', 'you have answered the question about the folder'); return { text: 'The folder that was chosen holds other things already, so the page asks about it under the button "Work folder" at the top. The user answers there. Say so and end your turn: the app starts your next turn when the folder is set.' }; }
     return { text: 'No folder was chosen. Go on without it: files are chosen one by one, results go to the downloads.' };
   }
 

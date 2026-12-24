@@ -18,7 +18,8 @@
        link    () => the address the card must show in full
        reads   (file) => what a file is, and takes  (kind) => what it would replace: for a button whose files are of several kinds
        kept    of a class list that is only changed in part: what is cleared all the same
-       drawn   of a control that starts a drawing on the map: the user is done when the area is drawn, not when it is pressed
+       drawn   of a control that starts a drawing on the map: what is drawn. The user is done when it is drawn, not when the control is pressed
+       over    () => what would be replaced ("the map that is open"), or '': the title of the card says so
        stop    () => what the page would answer instead of doing it, when that is known before: then nothing is pressed
      The way a class was found may say why it asks (cls.why): what is cleared or replaced.
    A control that is not in a table does not exist for the assistant. NOT_FOR lists the others, with the reason.
@@ -44,6 +45,7 @@
   const why = (fn, text) => Object.assign(fn, { why: text }), told = (l) => l.map((f) => f()).filter(Boolean).join(' ');
   const loses = (...l) => why(() => (told(l) ? 'ask' : 'now'), () => told(l));       // each gives a sentence, or '' when nothing is lost
   const always = (...l) => why(() => 'ask', () => told(l));
+  const open = (get, t) => () => (get() ? t : '');
   const isDrawn = () => (smp().draw.state === 'done' ? 'The sample that is drawn is cleared.' : ''), isLabelled = () => (Object.keys(lab().labels || {}).length ? 'Points are labelled already.' : '');
   const takes = (get) => () => { const x = get(); return !x ? '' : x.name ? 'It takes the place of "' + x.name + '".' : 'It takes the place of the one that is open.'; };
   const drawn = loses(isDrawn), labelled = loses(isLabelled), filled = (get) => loses(takes(get));
@@ -81,11 +83,12 @@
     const box = U.areaMode === 'draw' ? U.box : U.areaMode === 'file' ? U.fileBox : null;
     if (U.areaMode === 'draw' || U.areaMode === 'file') { if (!box) return U.areaMode === 'draw' ? 'No area is drawn yet. The user draws it on the map (map.ready.draw), or the area is "This map view".' : 'No area file is open yet.'; }
     else return '';
-    return L.areaProblem(L.source(U.src) || L.SOURCES[0], PV.wrapLonBox(box), U.areaMode) || '';
+    const no = L.areaProblem(L.source(U.src) || L.SOURCES[0], PV.wrapLonBox(box), U.areaMode) || '';
+    return no && U.areaMode === 'draw' ? no + ' When the user should draw it again, press map.ready.draw: it marks the button, and your next turn starts when the area is drawn.' : no;
   };
   const words = (id) => () => [document.getElementById(id).textContent.trim()];
   const SAMPLE = [
-    file('map.file', 'sample/1', '#mfile', 'Choose the map', { what: 'Classified map', cls: loses(takes(() => smp().map), mapWork, isDrawn), value: nameOf(() => smp().map), says: (v) => 'Open the map ' + v }),
+    file('map.file', 'sample/1', '#mfile', 'Choose the map', { what: 'Classified map', over: open(() => smp().map, 'the map that is open'), cls: loses(takes(() => smp().map), mapWork, isDrawn), value: nameOf(() => smp().map), says: (v) => 'Open the map ' + v }),
     field('map.layer', 'sample/1', '#mlayer', 'Layer', { cls: drawn, when: 'the file has several layers', says: set('the layer') }),
     field('map.field', 'sample/1', '#mfield', 'Class field', { cls: drawn, when: 'the map is made of polygons', says: set('the class field') }),
     ...crs('map.crs', 'sample/1', 'm1', 'Coordinate system of the map', isDrawn),
@@ -93,14 +96,14 @@
     field('map.ready.source', 'sample/1', '#lcSrc', 'Map', { when: 'the ready maps are open', says: set('the ready map') }),
     field('map.ready.area', 'sample/1', 'input[name="lcArea"]', 'Area of the ready map', { when: 'the ready maps are open' }),
     file('map.ready.areafile', 'sample/1', '#lcFile', 'Choose a file', { what: 'Area of the ready map', when: 'the ready maps are open and the area is a file', value: () => '' }),
-    press('map.ready.draw', 'sample/1', '#lcDraw', 'Draw area', { cls: 'person', drawn: true, when: 'the ready maps are open and the area is drawn' }),
+    press('map.ready.draw', 'sample/1', '#lcDraw', 'Draw area', { cls: 'person', drawn: 'the area', when: 'the ready maps are open and the area is drawn' }),
     press('map.ready.get', 'sample/1', '#lcGet', 'Get the map', { cls: always(takes(() => smp().map), mapWork, isDrawn), when: 'the ready maps are open', stop: readyStop, says: () => (smp().map ? 'Download this map and replace the map that is open' : 'Download this map for your area') }),
     press('map.ready.close', 'sample/1', '#lcClose', 'Close the ready maps', { when: 'the ready maps are open' }),
-    file('area.file', 'sample/2', '#afile', 'Choose the polygons', { what: 'Area of interest', cls: loses(takes(() => smp().aoi), isDrawn), value: nameOf(() => smp().aoi), when: 'no polygons are being drawn', says: (v) => 'Use the area of interest ' + v }),
+    file('area.file', 'sample/2', '#afile', 'Choose the polygons', { what: 'Area of interest', over: open(() => smp().aoi, 'the area that is open'), cls: loses(takes(() => smp().aoi), isDrawn), value: nameOf(() => smp().aoi), when: 'no polygons are being drawn', says: (v) => 'Use the area of interest ' + v }),
     press('area.remove', 'sample/2', '#arem', 'Remove the area of interest', { cls: always(isDrawn), when: 'an area of interest is open', says: () => 'Remove the area of interest' }),
     ...crs('area.crs', 'sample/2', 'a1', 'Coordinate system of the area', isDrawn),
     press('area.draw', 'sample/2', '#adOpen', 'Draw them on the map', { cls: loses(() => (drawnBefore() ? told([takes(() => smp().aoi), isDrawn]) : '')), when: 'the map is open', says: () => 'Use the polygons drawn earlier as the area' }),
-    press('area.draw.start', 'sample/2', '#adDraw', 'Draw a polygon', { cls: 'person', drawn: true, when: 'the polygons are being drawn' }),
+    press('area.draw.start', 'sample/2', '#adDraw', 'Draw a polygon', { cls: 'person', drawn: 'a polygon', when: 'the polygons are being drawn' }),
     field('area.name', 'sample/2', by('data-adname'), 'Name of a polygon', { keys: attrs('data-adname'), when: 'a polygon is drawn', says: set('the name of the polygon') }),
     field('area.note', 'sample/2', by('data-adnote'), 'Note of a polygon', { keys: attrs('data-adnote'), when: 'a polygon is drawn', says: set('the note of the polygon') }),
     press('area.save', 'sample/2', '#adSave', 'Save the polygons', { cls: 'ask', when: 'a polygon is drawn', says: () => 'Save the polygons as a file' }),
@@ -144,14 +147,14 @@
   const startNote = () => (lab().role === 'coord' && !kept ? '"Save project file" or "Share" in this step keeps this setup for other interpreters and other computers.' : '');
   const LABEL = [
     file('project.file', 'start', '#projFile', 'Open project file', { what: 'Project file you were given', cls: 'ask', value: () => '', says: (v) => ['Open the project ' + v, 'With a project of somebody else you go on as an interpreter.'] }),
-    file('raster.file', 'label/1', '#rfile', 'Choose file', { what: 'Raster', see: 'both', cls: loses(takes(() => lab().R), imageWork), value: nameOf(() => lab().R), says: (v) => 'Open the raster ' + v }),
+    file('raster.file', 'label/1', '#rfile', 'Choose file', { what: 'Raster', see: 'both', over: open(() => lab().R, 'the image that is open'), cls: loses(takes(() => lab().R), imageWork), value: nameOf(() => lab().R), says: (v) => 'Open the raster ' + v }),
     field('raster.url', 'label/1', '#rurl', 'URL of a Cloud-Optimised GeoTIFF', { says: set('the address') }),
-    press('raster.url.open', 'label/1', '#rurlgo', 'Open the address', { cls: always(takes(() => lab().R), imageWork), says: () => 'Open this address', link: () => document.getElementById('rurl').value.trim() }),
+    press('raster.url.open', 'label/1', '#rurlgo', 'Open the address', { over: open(() => lab().R, 'the image that is open'), cls: always(takes(() => lab().R), imageWork), says: () => 'Open this address', link: () => document.getElementById('rurl').value.trim() }),
     ...crs('raster.crs', 'label/1', 'r', 'Coordinate system of the raster'),
     press('image.search', 'label/1', '#stacOpen', 'Find free satellite imagery', { when: 'the setup is made by the coordinator' }),
     ...[['area', 'input[name="stacArea"]', 'Area of the search'], ['source', '#stacSrc', 'Image'], ['from', '#stacFrom', 'From date'], ['to', '#stacTo', 'To date'], ['cloud', '#stacCloud', 'Clouds at most'], ['sort', '#stacSort', 'Sort']]
       .map(([k, el, t]) => field('image.' + k, 'label/1', el, t, { when: 'the image search is open', says: set(t.toLowerCase()) })),
-    press('image.draw', 'label/1', '#stacDraw', 'Draw area', { cls: 'person', drawn: true, when: 'the image search is open and the area is drawn' }),
+    press('image.draw', 'label/1', '#stacDraw', 'Draw area', { cls: 'person', drawn: 'the area', when: 'the image search is open and the area is drawn' }),
     press('image.find', 'label/1', '#stacFind', 'Find images', { when: 'the image search is open' }),
     press('image.pick', 'label/1', by('data-k'), 'Image', { keys: () => Array.from(document.querySelectorAll('main .scard[data-k]')).map((e) => e.dataset.k), when: 'images were found' }),
     field('image.band', 'label/1', by('data-b'), 'Band of the image', { keys: attrs('data-b'), when: 'an image is chosen' }),
@@ -169,7 +172,7 @@
     field('band.scale.factor', 'label/2', '#idxScale', 'Scale', { info: 'bands.values', when: 'the scale is being set', says: set('the scale') }),
     field('band.scale.offset', 'label/2', '#idxOffset', 'Offset', { info: 'bands.values', when: 'the scale is being set', says: set('the offset') }),
     press('band.scale.clear', 'label/2', '#idxClear', 'Use the values in the file', { when: 'the scale was typed' }),
-    file('points.file', 'label/3', '#pfile', 'Choose file', { what: 'Points', fits: 'The points for interpreters fit here, not the full points file.', see: 'both', cls: filled(() => lab().P), value: nameOf(() => lab().P), says: (v) => 'Open the points ' + v }),
+    file('points.file', 'label/3', '#pfile', 'Choose file', { what: 'Points', fits: 'The points for interpreters fit here, not the full points file.', see: 'both', over: open(() => lab().P, 'the points that are open'), cls: filled(() => lab().P), value: nameOf(() => lab().P), says: (v) => 'Open the points ' + v }),
     field('points.layer', 'label/3', '#player', 'Layer', { cls: labelled, when: 'the file has several layers', says: set('the layer') }),
     field('points.x', 'label/3', '#pxf', 'x or longitude column', { cls: labelled, when: 'the points are a table', says: set('the x column') }),
     field('points.y', 'label/3', '#pyf', 'y or latitude column', { cls: labelled, when: 'the points are a table', says: set('the y column') }),
@@ -225,7 +228,7 @@
     return (L.length ? 'Open: labels of ' + who(L) + '. ' : '') + (no.length ? 'Missing: ' + no.join('; ') + '. Choose several at once if you like.' : 'All files are here already.');
   }
   const COMPARE = [
-    file('map.file', 'compare/1', '#mfile', 'Choose the map', { what: 'Classified map', cls: loses(takes(() => cmp().map), () => (cmp().map ? matched() : '')), value: nameOf(() => cmp().map), says: (v) => 'Open the map ' + v }),
+    file('map.file', 'compare/1', '#mfile', 'Choose the map', { what: 'Classified map', over: open(() => cmp().map, 'the map that is open'), cls: loses(takes(() => cmp().map), () => (cmp().map ? matched() : '')), value: nameOf(() => cmp().map), says: (v) => 'Open the map ' + v }),
     field('map.layer', 'compare/1', '#mlayer', 'Layer', { cls: always(matched), when: 'the file has several layers', says: set('the layer') }),
     field('map.field', 'compare/1', '#mfield', 'Class field', { cls: always(matched), when: 'the map is made of polygons', says: set('the class field') }),
     ...crs('map.crs', 'compare/1', 'm1', 'Coordinate system of the map'),

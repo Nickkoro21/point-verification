@@ -104,7 +104,7 @@
     $('aiBtn').setAttribute('aria-expanded', String(ui.open));
     if (ui.open) {
       if (AI.hasKey() && !AI.connected() && !ui.checking) { ui.checking = true; AI.recheck().then((r) => { ui.checking = false; if (!r.ok) ui.keyMsg = r.msg || ''; render(); }); }
-      render();
+      render(); if (!was && CH() && CH().opened) CH().opened();
       if (quiet) return;
       const f = AI.connected() && !ui.lab && $('acIn') ? $('acIn') : $('aiMain').querySelector('input,button.pri,button') || $('aiClose'); if (f) f.focus();
     }
@@ -176,7 +176,7 @@
       '<li>A web page cannot read your computer\'s environment variables. To avoid pasting, open a .env or .txt file with a line ANTHROPIC_API_KEY=…; only that value is kept.</li>' +
       '<li>Requests go from your browser straight to Anthropic (api.anthropic.com). There is no server of ours in between.</li>' +
       '<li>What the assistant sends: your questions, the steps and lines of the Checks column, and what the page holds: names of files and classes, the design, counts and, in Compare, the results. Never the map class, the label or the place of a single point.</li>' +
-      '<li>While a key is connected, the page also notes what you do on it, so that the assistant can help: the buttons you press, the choices you change, steps and pages you open, that a file was chosen or an area drawn, and the messages of the page. It never notes a text that you type or the name of a file. The last of these notes go with your next question; they stay in this tab, and "New conversation" and "Forget key" empty them.</li>' +
+      '<li>While a key is connected, the page also notes what you do on it, so that the assistant can help: the buttons you press, the choices you change, steps and pages you open, that a file was chosen or an area drawn, and the messages of the page. The notes leave out what you type in a text field and the name of a file you choose. A message or a button of the page is noted as it stands there, so it can hold the name of a file or a class. The last of these notes go with your next question; they stay in this tab, and "New conversation" and "Forget key" empty them.</li>' +
       '<li>If you allow it once in a conversation, it also gets the names, sizes and dates of the files in your work folder that fit a step, never what is in them. A picture of the folder is sent only after you say yes to that picture, at most three in a conversation.</li>' +
       '<li>While points are labelled or disagreements are resolved, the assistant uses a separate conversation. It gets only the names and descriptions of the classes, the names of the views, your progress, a few lines of the checks and, if you allow it, the names of the image, points and label files of your own. What you type yourself is sent as you wrote it, so do not tell it what the map says.</li>' +
       '<li>What an AI labelling run sends: the image chips of each point, the band values at the point, the class descriptions and the settings. Not sent: coordinates, point ids, the map class, other interpreters\' labels.</li>' +
