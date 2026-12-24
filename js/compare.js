@@ -715,7 +715,7 @@
         else add(G, pf.rows == null || +pf.rows === P.rows.size ? 'pass' : 'warn', P.rows.size + ' points in ' + P.name, 'The sampling record holds no SHA-256 of ' + what + ', so only the number of points is compared. ' + (pf.rows == null ? '' : +pf.rows === P.rows.size ? 'It is the same as in the record.' : 'The record says ' + pf.rows + ' points.'));
         if (fit.ids) {
           const i = fit.ids, bad = i.missing || i.extra;
-          add(G, bad ? 'warn' : 'pass', bad ? 'Sample and labels do not hold the same points' : 'Every point of the sample is labelled',
+          add(G, bad ? 'warn' : 'pass', bad ? 'Sample and labels do not hold the same points' : 'Sample and labels hold the same points',
             'Point ids in both: ' + i.matching + (i.missing ? '; sample points without a label: ' + i.missing + ' (' + i.missingIds.join(', ') + (i.missing > i.missingIds.length ? '…' : '') + ')' : '') +
             (i.extra ? '; labelled points that are not in the sample: ' + i.extra + ' (' + i.extraIds.join(', ') + (i.extra > i.extraIds.length ? '…' : '') + ')' : '') +
             '; spare points not labelled, which is expected: ' + i.backupUnlabelled + (i.backupLabelled ? '; spare points labelled: ' + i.backupLabelled : '') + (i.backupReplacing ? '; spare points used to replace unclear points: ' + i.backupReplacing : '') + '.',
@@ -1479,7 +1479,7 @@
   function exportBar() {
     const dr = isDraft(), n = people().length > 1 ? 3 : 2, w = dr ? 'draft ' : '';
     const one = (id, what) => { const t = (dr ? 'Draft ' + what : what.charAt(0).toUpperCase() + what.slice(1)); return '<button class="btn sm" id="' + id + '" aria-label="Download the ' + w + what + '">' + t + '</button>'; };
-    return '<div class="rbar"><button class="btn' + (dr ? '' : ' pri') + '" id="rall">Download all (' + n + ' ' + w + 'files)</button><button class="btn" id="rprint">' + (dr ? 'Print or save the draft as PDF' : 'Print or save as PDF') + '</button>' + (RP.marginBoxes() ? '' : '<span class="muted" id="rheads" style="align-self:center">To print, leave the browser\'s headers and footers on: they number the pages.</span>') + '</div>' +
+    return '<div class="rbar"><button class="btn' + (dr ? '' : ' pri') + '" id="rall">Download all (' + n + ' ' + w + 'files)</button><button class="btn" id="rprint">' + (dr ? 'Print or save the draft as PDF' : 'Print or save as PDF') + '</button><span class="muted" id="rpdf" style="align-self:center">' + PV.PDF_HINT + '</span>' + (RP.marginBoxes() ? '' : '<span class="muted" id="rheads" style="align-self:center">To print, leave the browser\'s headers and footers on: they number the pages.</span>') + '</div>' +
       '<div class="rbar one"><span class="muted">Single files:</span>' + one('rhtml', 'report (HTML)') + one('rcsv', 'tables (CSV)') + (people().length > 1 ? one('rdis', 'disagreements (CSV)') : '') + '</div>';
   }
   function reportFiles() {

@@ -135,6 +135,8 @@
     if (todo.length < 2) return Promise.resolve(out);
     return new Promise((done) => todo.slice(1).forEach((f, i, rest) => setTimeout(() => { PV.download(f.name, f.text, f.mime); if (i === rest.length - 1) done(out); }, (i + 1) * 250)));
   }
+  /* the print window of the browser makes the PDF: it opens on the last printer used, in that printer's colour mode */
+  PV.PDF_HINT = 'For a PDF, choose "Save as PDF" as the printer in the print window.';
   /* Print the document of a preview frame. The browser names the PDF after the title of the printed document, so the
      title is set to the name the file should get and put back when the print window closes. */
   PV.printFrame = function (frame, title) {
