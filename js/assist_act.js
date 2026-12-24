@@ -235,7 +235,7 @@
     if (cls === 'person') {
       if (e.point) return { text: e.point(), did: 'Opened ' + quote(e.label) };
       ring(f.els); if (k === 'project') io.expect(f.id, shownName(f));
-      return { text: 'This one is for the user alone. It is marked on the page now. Say in one or two short lines what it does and end your turn' + (k === 'project' ? ': the app starts your next turn when ' + (e.drawn ? 'the area is drawn.' : 'it is done.') : '.'), did: 'Marked on the page: ' + quote(shownName(f)) };
+      return { text: 'This one is for the user alone. It is marked on the page now. Now write one or two short lines: name the control, say what the user does with it, and end your turn' + (k === 'project' ? '. The app starts your next turn when ' + (e.drawn ? 'the area is drawn' : 'it is done') + '; wait_for_user is not needed.' : '.'), did: 'Marked on the page: ' + quote(shownName(f)) };
     }
     if (A.isOff(f)) return { error: 'It is locked now. The lines of the Checks column say what is missing.' };
     if (e.kind === 'field') return { error: 'This is a field: use set_fields.' };
@@ -369,7 +369,7 @@
     const f = get(input.what, k); if (f.error) return f;
     if (A.isOff(f)) return { error: 'It is locked now, so the user cannot do it.' };
     ring(f.els); io.expect(f.id, shownName(f));
-    return { text: 'The app watches for it and starts your next turn when it is done. Ask the user for this one thing in one or two short lines, and end your turn.', did: 'Marked on the page: ' + quote(shownName(f)) };
+    return { text: 'The app watches for it and starts your next turn when it is done. Now write one or two short lines: name the control, say what the user does with it, and end your turn.', did: 'Marked on the page: ' + quote(shownName(f)) };
   }
 
   /* ---------------- the map of a panel goes to a place ---------------- */

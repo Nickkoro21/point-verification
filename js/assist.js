@@ -204,7 +204,7 @@
   const flags = { folderAsked: false };
   function folderNow() {
     const W = PV.workfolder; if (!W || !W.state) return undefined;
-    const st = W.state(); return st === 'on' ? 'chosen' : st === 'locked' ? 'chosen, not connected in this visit' : W.can && W.can() && !flags.folderAsked ? 'none yet: propose it once (propose_work_folder)' : undefined;
+    const st = W.state(); return st === 'on' ? 'chosen' : st === 'locked' ? 'chosen, not connected in this visit' : W.can && W.can() && !flags.folderAsked ? 'none yet. If the user wants something done (not only a question answered), call propose_work_folder now, before anything else' : undefined;
   }
   /* two states of the same page as objects: only what is new or different, because the assistant has the first one in its
      conversation already and every repeat is paid again. The data is the same on every step of a page: of it the parts that
@@ -360,7 +360,7 @@
       '- The app shows the user a card where a yes is needed (files, downloads, lost work), so do not ask first in words. If the user says no, accept it and offer another way.',
       '- A control marked for_the_user is for the person alone (confirming a class mapping, accepting warnings, starting an AI run): press only shows where it is.',
       '- For a whole setup or plan: if the user has not said what they need, ask one short question first (how sure the result should be, or which classes matter) and change nothing yet. Then work through the steps with the values the page proposes, change only what has a reason, and stop when a file or a decision of the user is needed. At the end say briefly what was set and why.',
-      '- Files: find_files, then open_file. Without a work folder press the control of type "file": the user then chooses the file. When work_folder says that there is none yet, propose it once at the start of a piece of work with propose_work_folder, before you ask for files. With one, say which file goes into which subfolder (map: the classified map and an area; images; project: points, class list, project file; labels), look for files there yourself, and after a save say where each file went (saved_as).',
+      '- Files: find_files, then open_file. Without a work folder press the control of type "file": the user then chooses the file. When work_folder says that there is none yet, follow what it says. With one, say which file goes into which subfolder (map: the classified map and an area; images; project: points, class list, project file; labels), look for files there yourself, and after a save say where each file went (saved_as).',
       '- Interpreters get only the points for interpreters: the full points (CSV, GeoJSON) and the sampling record tell the map class.',
       ID,
       '- Class lists: keep the codes of the map; write short names and one sentence on what a class includes. If the page does not say what a code means, ask the user. The list of label/5 holds every class that can occur in the study area, also one left out of the sample: "Unclear" is only for a point that cannot be judged from the images.',

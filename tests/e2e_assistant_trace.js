@@ -146,7 +146,7 @@ const MAP = 'worldcover_2021_v200_lesvos_demo.tif', J = JSON.stringify;
 
   await part('7. the work folder', async () => {
     const HELP = () => { const at = async (q) => (await navigator.storage.getDirectory()).getDirectoryHandle(q, { create: true }); window.showDirectoryPicker = async () => { window.__act = navigator.userActivation.isActive; if (window.__no) throw new DOMException('no', 'AbortError'); return at('tr_work'); }; };
-    p = await open('sample.html', HELP); await T.connect(p); d = await say(p, 'Hello'); check(/propose it once/.test(d.work_folder || ''), 'the first state says that there is no work folder yet');
+    p = await open('sample.html', HELP); await T.connect(p); d = await say(p, 'Hello'); check(/propose_work_folder now/.test(d.work_folder || ''), 'the first state says that there is no work folder yet');
     r = await turn(p, m, [use('propose_work_folder', {})], [false]); check(r.cards.length === 1 && /work folder/i.test(r.cards[0].title) && /changes or removes nothing/.test(r.cards[0].text) && /do not propose it again/.test(r.res[0].text), 'a card proposes it: ' + J(r.cards[0]));
     r = await turn(p, m, [use('propose_work_folder', {}), use('read_page', { part: 'now' })]); check(!r.cards.length && /proposed already/.test(r.res[0].text) && !r.res[1].j.work_folder, 'after a no it is not proposed again');
     await p.click('#acNew'); await sleep(100); r = await turn(p, m, [use('propose_work_folder', {})], [true]); await sleep(200);
