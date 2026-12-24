@@ -7,7 +7,7 @@
 // PV_FIREFOX    Firefox prints the same files too (default: the usual place on Windows, skipped when it is not there; "no" skips it).
 //               Firefox does not know every rule for page breaks, so what holds here must hold in both browsers. It is printed as its
 //               own print window does it, with its head and foot on (tests/firefox_print.js); no printer is used.
-// PV_PRINT_BASE the commit whose report must print the same in Edge (default 5c16829: the report of 0.4.8 but for three wordings for black and white print; read with git; "no" skips it).
+// PV_PRINT_BASE the commit whose report must print the same in Edge (default 33a3ae5: the report of 0.7.0, which prints as that of 0.4.8 but for five wordings; read with git; "no" skips it).
 // PV_REPORT_OWN a folder with the files of a real test (A/ and B/, found by the endings that the app gives them, see part 4); without it
 //               part 4 is skipped. PV_REPORT_OWN_MAP is the map of A.
 // PV_PRINT_OUT  where the reports and PDFs go (default tests/_shots/report_print).
@@ -78,7 +78,7 @@ async function readAll(file) {
 /* the text of a page between two heights (millimetres from the top; below 0: from the bottom) */
 const zone = (p, a, b) => norm(p.items.filter((q) => { const y = q.y * PT_MM, f = p.h * PT_MM; return y >= (a < 0 ? f + a : a) && y < (b <= 0 ? f + b : b); }).map((q) => q.s).join(''));
 /* js/report.js of an earlier version, to write the same report from the same model */
-const BASE = process.env.PV_PRINT_BASE || '5c16829';
+const BASE = process.env.PV_PRINT_BASE || '33a3ae5';
 let baseCode = '';
 if (BASE !== 'no') { try { baseCode = execFileSync('git', ['show', BASE + ':js/report.js'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 1 << 26 }); } catch (e) { console.log('  skip   the comparison with ' + BASE + ': git cannot read it'); } }
 /* what the document holds, read from the report itself */
