@@ -327,9 +327,11 @@
     for (const a of bands) parts.push(await PV.sha256(new Uint8Array(a.buffer, a.byteOffset, a.byteLength)));
     return PV.sha256(new TextEncoder().encode('pv-content-1|' + parts.join(',')));
   }
+  /* the tiles of a block that gave pixels (all of them before the pixels are read) */
+  const usedTiles = (blk) => (blk && blk.mosaic ? blk.mosaic.tiles.filter((t) => t.pixels == null || t.pixels > 0) : []);
   const nameOf = (blk) => {
     const s = PV.stac.sourceOf(blk), nb = blk.bands.length + (blk.elevation ? blk.elevation.bands.length : 0);
-    return (blk.platform || (s && s.short) || 'Image') + (blk.datetime && (!s || s.dates) ? ' ' + blk.datetime.slice(0, 10) : '') + (blk.mosaic ? ', ' + plural(blk.mosaic.tiles.length, 'tile') : '') + ' (' + plural(nb, 'band') + ')';
+    return (blk.platform || (s && s.short) || 'Image') + (blk.datetime && (!s || s.dates) ? ' ' + blk.datetime.slice(0, 10) : '') + (blk.mosaic ? ', ' + plural(usedTiles(blk).length, 'tile') : '') + ' (' + plural(nb, 'band') + ')';
   };
 
   /* Build the raster from a source block (a new plan, or the block of a project file). o: {signal, onProgress} */
@@ -589,7 +591,7 @@
     return Array.from(by.values()).map((e) => ({ date: e.date, share: e.known && M.pixels ? e.pixels / M.pixels : null })).filter((e) => e.share === null || e.share > 0);
   }
   /* the tiles of an image in words, each with its date: for the record, the report and the checks */
-  const tilesText = (src) => (src && src.mosaic ? src.mosaic.tiles.filter((t) => t.pixels == null || t.pixels > 0).map((t) => t.item + ' (' + dayText(t.datetime) + ')').join(', ') : '');
+  const tilesText = (src) => usedTiles(src).map((t) => t.item + ' (' + dayText(t.datetime) + ')').join(', ');
   /* The line of the labelling screen for a point (column and row of the image): empty unless the point lies on a tile of
      another date than the image. A GeoTIFF copy holds the pixels and not the tile of each: it says so once, in words */
   function pointNote(R, col, row) {
@@ -692,6 +694,6 @@
     return R2;
   }
 
-  PV.vraster = { withElevation, estimate, plan, build, waterOf, tooBigText, tooSmallText, BUDGET, BUDGET_8GB, BUDGET_16GB, budget, loadLimit, needs, km2Fit, mbText, MIN_PX, MOSAIC_RULE, otherDates, tilesText, pointNote, dayText, mosaicFrom,
+  PV.vraster = { withElevation, estimate, plan, build, waterOf, tooBigText, tooSmallText, BUDGET, BUDGET_8GB, BUDGET_16GB, budget, loadLimit, needs, km2Fit, mbText, MIN_PX, MOSAIC_RULE, otherDates, tilesText, usedTiles, pointNote, dayText, mosaicFrom,
     _resampleBand: resampleBand, _memImg: memImg, _opened: opened, fmtPx, headerScale };
 })();

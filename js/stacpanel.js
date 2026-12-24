@@ -126,7 +126,7 @@
     const L = U.load, d = blk.datetime ? fmtDate(blk.datetime.slice(0, 10)) : '';
     const size = PV.stac.sizeText(blk.area_lonlat);
     return '<div class="stacload" id="stacLoad"><div class="stacload-t"><b>This project uses a satellite image</b><span class="muted">' +
-      esc([blk.platform, d, blk.mosaic ? blk.mosaic.tiles.length + ' tiles' + PV.vraster.otherDates(blk).map((e) => ', part of it of ' + fmtDate(e.date)).join('') : '', blk.bands.length + (blk.bands.length === 1 ? ' band' : ' bands'), blk.elevation && PV.elevation ? 'elevation (' + PV.elevation.short(blk.elevation) + ')' : '', size].filter(Boolean).join(', ') + ', from ' + blk.provider + '.') + '</span></div>' +
+      esc([blk.platform, d, blk.mosaic ? PV.vraster.usedTiles(blk).length + ' tiles' + PV.vraster.otherDates(blk).map((e) => ', part of it of ' + fmtDate(e.date)).join('') : '', blk.bands.length + (blk.bands.length === 1 ? ' band' : ' bands'), blk.elevation && PV.elevation ? 'elevation (' + PV.elevation.short(blk.elevation) + ')' : '', size].filter(Boolean).join(', ') + ', from ' + blk.provider + '.') + '</span></div>' +
       (L.busy ? '' : '<button class="btn' + (S.R && S.role === 'coord' ? '' : ' pri') + '" id="stacLoadGo">Load it</button>') + '</div>' +
       (L.busy ? progHtml('stacL', L.prog) : '') + (L.msg ? '<div class="note fail" id="stacLoadMsg">' + esc(L.msg) + '</div>' : '') +
       (L.busy ? '' : '<p class="muted stacload-or">Or open a GeoTIFF copy of it below, if the coordinator gave you one.</p>');
@@ -581,7 +581,7 @@
     /* an image of several tiles: each with its date and its share of the pixels; a warning where dates differ */
     const ms = R && R.source && R.source.mosaic ? R.source : null;
     if (ms) {
-      const M = ms.mosaic, used = M.tiles.filter((t) => t.pixels == null || t.pixels > 0), share = (t) => (t.pixels != null && M.pixels ? ' (' + (100 * t.pixels / M.pixels < 1 ? 'under 1' : Math.round(100 * t.pixels / M.pixels)) + ' % of the pixels)' : '');
+      const M = ms.mosaic, used = PV.vraster.usedTiles(ms), share = (t) => (t.pixels != null && M.pixels ? ' (' + (100 * t.pixels / M.pixels < 1 ? 'under 1' : Math.round(100 * t.pixels / M.pixels)) + ' % of the pixels)' : '');
       const others = PV.vraster.otherDates(ms), zones = new Set(used.map((t) => t.crs)).size > 1;
       out.push({ st: 'pass', t: 'Image made of ' + used.length + (used.length === 1 ? ' tile' : ' tiles'), d: used.map((t) => t.item + ', ' + fmtDate(String(t.datetime).slice(0, 10)) + share(t)).join('; ') + '. Where tiles overlap, the first in this list gives the pixel.' +
         (zones ? ' Tiles of another UTM zone are put on the grid of the first by nearest neighbour.' : '') + (M.no_tile ? ' ' + (100 * M.no_tile / M.pixels < 1 ? 'Under 1' : Math.round(100 * M.no_tile / M.pixels)) + ' % of the area has no pixels in any tile (NoData).' : '') });
