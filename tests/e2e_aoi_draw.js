@@ -449,12 +449,15 @@ const canonSha = (polys) => sha(Buffer.from(canonText(polys), 'utf8'));
   /* "Use the area of interest" in the ready-map panel of step 1 */
   await step(p, 0); await p.click('#lcOpen'); await W(p, '!!document.getElementById("lcPanel") && !!PV.lcState.mv'); await sleep(300);
   const radios = await E(p, '[...document.querySelectorAll("input[name=lcArea]")].map((r) => r.value + ":" + r.parentNode.textContent.trim())');
+  await E(p, 'PV.lcState.mv.map.setView([10, 0], 2, {animate:false})'); await sleep(200);          // the map of the panel on the whole world
   await p.click('input[name=lcArea][value=aoi]'); await sleep(250);
   const lc = await E(p, '({ mode: PV.lcState.areaMode, txt: document.getElementById("lcAreaTxt").textContent, draw: !!document.getElementById("lcDraw"), box: !!PV.lcState.layers.box, pri: [...document.querySelectorAll(".btn.pri")].filter((e) => e.offsetParent && !e.disabled).map((e) => e.textContent.trim()) })');
   const ext = polys.slice(0, 3).reduce((b, q) => q.ring.reduce((b2, c) => [Math.min(b2[0], c[0]), Math.min(b2[1], c[1]), Math.max(b2[2], c[0]), Math.max(b2[3], c[1])], b), [180, 90, -180, -90]);
   const lcBox = await E(p, '(() => { const b = PV.lcState.layers.box.getBounds(); return [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()]; })()');
-  check(radios.length === 4 && radios[3] === 'aoi:Use the area of interest' && lc.mode === 'aoi' && /^Your area: [\d.]+ × [\d.]+ km\. Up to about/.test(lc.txt) && !lc.draw && lcBox.every((v, i) => Math.abs(v - ext[i]) < 1e-9) && JSON.stringify(lc.pri) === '["Get the map"]',
+  check(radios.length === 4 && radios[3] === 'aoi:Use the area of interest' && lc.mode === 'aoi' && /^Your area: [\d.]+ × [\d.]+ km, [\d.,]+ km²\. This map fits up to about/.test(lc.txt) && !lc.draw && lcBox.every((v, i) => Math.abs(v - ext[i]) < 1e-9) && JSON.stringify(lc.pri) === '["Get the map"]',
     'the ready-map panel offers "Use the area of interest" as a fourth choice: the box around the drawn polygons, "' + lc.txt + '"');
+  const lcView = await E(p, '(() => { const m = PV.lcState.mv.map, b = m.getBounds(), q = PV.lcState.layers.box.getBounds(); return { z: m.getZoom(), holds: b.contains(q), span: b.getEast() - b.getWest(), box: q.getEast() - q.getWest() }; })()');
+  check(lcView.z >= 8 && lcView.holds && lcView.span < 12 * lcView.box, '0.7.0: the map of the panel goes to the area of interest when it is chosen (zoom 2 before, ' + lcView.z + ' now)');
   const small = await E(p, 'PV.landcover.areaProblem(PV.landcover.SOURCES[0], [26.5, 39.1, 26.504, 39.103], "aoi")');
   check(/^Your area is 0\.\d+ × 0\.\d+ km\. Choose Draw on the map and draw an area of at least 1 × 1 km: a sample needs room\.$/.test(small), 'an area of interest too small for a ready map: "' + small + '"');
   check(asked.length === 0, 'nothing was asked of the network in the whole test (' + asked.length + ' requests refused)');

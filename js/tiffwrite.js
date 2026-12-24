@@ -438,7 +438,7 @@
     const pal = Array.isArray(R.palette) && nb === 1 && R.dtype === 'UInt8' ? R.palette : null;
     const cmap = pal ? [0, 1, 2].reduce((a, ch) => a.concat(Array.from({ length: 256 }, (_, v) => (pal[v] ? pal[v][ch] : 0) * 257)), []) : null;
     const F = { nb, bits, fmt, deflate, predictor, levels, nd, meta, cmap, geo: [[33550, 12, [R.px, R.py || R.px, 0]], [33922, 12, [0, 0, 0, R.origin[0], R.origin[1], 0]], [34735, 3, keys]] };
-    if (R.water && R.water.full && PV.water) F.water = await PV.water.encode(R);
+    if (PV.water && ((R.water && R.water.full) || R.mosaic)) F.water = await PV.water.encode(R);   // the water mask, and the tile of every pixel of an image of several tiles (js/water.js)
     const out = o.sink ? streamer(F, o.sink, { bigtiff: o.bigtiff }) : null;
     if (out && o.check !== false && !R.contentSha && PV.overviews) held.sum = await PV.overviews.rowHasher(nb, R.W * R.H * nb * (bits / 8), o.ctl);
     for (let k = 0; k < levels.length; k++) {

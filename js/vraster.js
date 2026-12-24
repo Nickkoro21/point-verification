@@ -391,6 +391,14 @@
   /* ---------------- an image of several tiles ---------------- */
   /* the tile of every pixel, for the labelling screen: at(col, row) gives the entry of the tile in the source block */
   const mosaicOf = (src, idx, W) => ({ idx, W, tiles: src.mosaic.tiles, at: (col, row) => src.mosaic.tiles[idx[Math.floor(row) * W + Math.floor(col)]] || null });
+  /* the same for a GeoTIFF copy of the image, which holds the tile of every pixel (js/water.js): only when the pixels of
+     every tile count up to what the source block says, else nothing (the copy then says the dates in words) */
+  function mosaicFrom(src, idx, W) {
+    const M = src && src.mosaic; if (!M || !idx || idx.length % W) return null;
+    const n = M.tiles.map(() => 0);
+    for (let i = 0; i < idx.length; i++) { const k = idx[i]; if (k === NONE) continue; if (k >= n.length) return null; n[k]++; }
+    return M.tiles.every((t, k) => t.pixels == null || t.pixels === n[k]) ? mosaicOf(src, idx, W) : null;
+  }
   /* the part of the grid a band file can give: [i0, j0, i1, j1) in pixels of the grid, or null */
   function rectOf(G, h) {
     const e = extentIn(G.crs, G.tcrs, h), p = G.p;
@@ -646,6 +654,6 @@
     return R2;
   }
 
-  PV.vraster = { withElevation, estimate, plan, build, waterOf, tooBigText, tooSmallText, BUDGET, BUDGET_8GB, budget, km2Fit, mbText, MIN_PX, MOSAIC_RULE, otherDates, tilesText, pointNote, dayText,
+  PV.vraster = { withElevation, estimate, plan, build, waterOf, tooBigText, tooSmallText, BUDGET, BUDGET_8GB, budget, km2Fit, mbText, MIN_PX, MOSAIC_RULE, otherDates, tilesText, pointNote, dayText, mosaicFrom,
     _resampleBand: resampleBand, _memImg: memImg, _opened: opened, fmtPx, headerScale };
 })();

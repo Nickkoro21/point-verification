@@ -447,17 +447,21 @@ fs.writeFileSync(PTS, 'point_id,x,y,crs\n' + [['p-main', 460005, 4334005], ['p-o
       check((await E(p, '(document.getElementById("startBtn") || {}).disabled')) === false, 'a warning does not hold labelling back');
       await p.click('#startBtn'); await W(p, 'document.getElementById("s-label").classList.contains("on") && document.querySelector(".chip canvas")', 30000).catch(() => {});
       /* every point: the line is there exactly where the tile of the point is of the other date */
-      const seen = {};
+      const seen = {}, esri = {};
       const n = await E(p, 'PV.state.order.length');
       for (let i = 0; i < n; i++) {
         await E(p, (k) => { PV.state.I = k; return PV._test.showPoint(); }, i); await sleep(120);
-        const r = await E(p, () => { const S = PV.state, id = S.order[S.I], e = document.getElementById('tileNote'); return [id, e ? e.textContent : '', document.getElementById('vals').innerText.replace(/\s+/g, ' ')]; });
-        seen[r[0]] = r[1];
+        const r = await E(p, () => { const S = PV.state, id = S.order[S.I], e = document.getElementById('tileNote'), ref = document.querySelector('.mlab.ref'); return [id, e ? e.textContent : '', ref ? (/Your image: ([^P]+?)(Powered|$)/.exec(ref.innerText.replace(/\s+/g, ' ')) || [])[1] : null]; });
+        seen[r[0]] = r[1]; esri[r[0]] = (r[2] || '').trim();
         if (r[0] === 'p-other') await shot(p, '3_label_other_date');
       }
       const OTHER = 'The image at this point is of 10 Oct 2025. The rest of the image is of 8 Oct 2025.';
       check(seen['p-other'] === OTHER && seen['p-other2'] === OTHER && seen['p-hole'] === OTHER, 'a point on the tile of the other date, and one in a hole filled from it, show that date: "' + seen['p-hole'] + '"');
       check(seen['p-main'] === '' && seen['p-main2'] === '' && seen['p-main3'] === '', 'a point on the tile of the day shows no line');
+      check(esri['p-other'] === '10 Oct 2025' && esri['p-hole'] === '10 Oct 2025' && esri['p-main'] === '8 Oct 2025', 'the date of "Your image" beside Esri World Imagery is the one of the tile of the point: ' + JSON.stringify(esri));
+      /* GeoTIFF copies of the image, for the interpreter below: as the page writes it, and as a version before 0.7.0 would have (without the tile of every pixel) */
+      const b64 = (keep) => E(p, async (k) => { const R = PV.state.R, m = R.mosaic; if (!k) R.mosaic = null; const o = await PV.tiffwrite.write(R, {}); R.mosaic = m; const u = new Uint8Array(await o.blob.arrayBuffer()); let t = ''; for (let i = 0; i < u.length; i += 0x8000) t += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(t); }, keep);
+      fs.writeFileSync(DIR + '/copy_fill.tif', Buffer.from(await b64(true), 'base64')); fs.writeFileSync(DIR + '/copy_fill_plain.tif', Buffer.from(await b64(false), 'base64'));
       const rec = JSON.parse(await E(p, 'PV._test.recordJson()')), rt = rec.project.raster.source.mosaic.tiles;
       check(rt.length === 2 && rt[0].datetime.slice(0, 10) === '2025-10-08' && rt[1].datetime.slice(0, 10) === '2025-10-10' && rt[1].other_date === true && rt[0].pixels === ex.counts[0] && rt[1].pixels === ex.counts[1], 'the record names both tiles with their dates and their pixels: ' + rt.map((t) => t.item.slice(0, 19) + ' ' + t.pixels).join(', '));
       await p.close();
@@ -470,6 +474,22 @@ fs.writeFileSync(PTS, 'point_id,x,y,crs\n' + [['p-main', 460005, 4334005], ['p-o
       const im2 = await image(p);
       check(!!im2 && im2.sha === im.sha && im2.idx === im.idx, 'the interpreter gets the same pixels and the same tiles');
       await p.close();
+      /* a GeoTIFF copy as the image of the project: the same pixels, and the tile of every pixel is in the copy */
+      const copyAt = async (file) => {
+        const q = await openPage(null, true); await q.reload();
+        await (await q.$('#projFile')).uploadFile(DIR + '/project_fill.json'); await W(q, 'document.getElementById("s-setup").classList.contains("on")');
+        await (await q.$('#rfile')).uploadFile(DIR + '/' + file); await W(q, 'PV.state.R && !PV.state.reading && !PV.state.R.virtual', 60000).catch(() => {}); await sleep(300);
+        const out = await E(q, ([ox, oy]) => { const R = PV.state.R; if (!R) return null; const at = (x, y) => PV.vraster.pointNote(R, Math.floor((x - R.origin[0]) / R.px), Math.floor((R.origin[1] - y) / R.px));
+          return { copy: !!R.copyOf, mosaic: !!R.mosaic, water: !!R.water, other: at(457205, 4334005), hole: at(ox + 58305, oy - 66105), main: at(460005, 4334005), card: !!document.getElementById('stacLoad') }; }, [OX, OY]);
+        out.ck = await ledger(q);
+        await q.close();
+        return out;
+      };
+      const cp = await copyAt('copy_fill.tif');
+      check(!!cp && cp.copy && !cp.card && cp.ck.some((l) => /^pass: Copy of the project image/.test(l)) && cp.water, 'a GeoTIFF copy of the image is taken as the image of the project (the same pixels), with its water mask');
+      check(!!cp && cp.mosaic && cp.other === OTHER && cp.hole === OTHER && cp.main === '' && cp.ck.some((l) => /^warn: Part of the image is of another date .*The labelling screen shows the date at every point there\./.test(l)), 'the copy keeps the tile of every pixel: the same line at the same points');
+      const old = await copyAt('copy_fill_plain.tif'), WORDS = 'Parts of this image are of 10 Oct 2025, the rest of 8 Oct 2025. This copy of the image does not keep which part a point is on.';
+      check(!!old && old.copy && !old.mosaic && old.other === WORDS && old.main === WORDS && old.ck.some((l) => /^warn: Part of the image is of another date .*This copy of the image does not keep which part a point is on\./.test(l)), 'a copy without it says in words that parts are of another date: "' + (old && old.main) + '"');
     }
 
     if (part(4)) {

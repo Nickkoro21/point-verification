@@ -599,6 +599,35 @@ function expectIo(tg) {
       await q.close();
       mock.search = 'normal';
     }
+
+    /* 9. (0.7.0) a reload of the page keeps the panel: open again, with the map chosen, the area drawn and the view */
+    {
+      const q = await openPage('sample.html', true);
+      await openPanel(q); mock.log = [];
+      await setBox(q, drawn.box, 'io2022'); await E(q, 'PV.lcState.mv.map.setView([38.99, 26.345], 12, {animate:false})'); await sleep(250);
+      const st = () => E(q, () => { const U = PV.lcState, pn = document.getElementById('lcPanel'); return { panel: !!pn && pn.offsetParent !== null, src: (document.getElementById('lcSrc') || {}).value, box: U.box, mode: U.areaMode, txt: (document.getElementById('lcAreaTxt') || {}).textContent, rect: !!(U.layers && U.layers.box), c: U.mv ? U.mv.map.getCenter() : null, z: U.mv ? U.mv.map.getZoom() : null }; });
+      const b0 = await st();
+      await q.reload(); await W(q, 'document.readyState === "complete"'); await sleep(700);
+      const b1 = await st();
+      check(b1.panel && b1.src === 'io2022' && JSON.stringify(b1.box) === JSON.stringify(b0.box) && b1.mode === 'draw' && b1.rect && b1.txt === b0.txt && /^Your area: /.test(b1.txt), 'after a reload the panel "Ready land cover map" is open again with its map and the area that was drawn: "' + b1.txt + '"');
+      check(!!b1.c && Math.abs(b1.c.lat - b0.c.lat) < 1e-3 && Math.abs(b1.c.lng - b0.c.lng) < 1e-3 && b1.z === b0.z && mock.log.length === 0, 'its map shows the same place, and the reload asked nothing of the catalogue');
+      await shot(q, 'mock_after_reload');
+      await q.click('#lcClose'); await sleep(200);
+      await q.reload(); await W(q, 'document.readyState === "complete"'); await sleep(500);
+      const closed = await E(q, '!document.getElementById("lcPanel")');
+      await openPanel(q);
+      const b2 = await st();
+      check(closed && b2.src === 'io2022' && JSON.stringify(b2.box) === JSON.stringify(b0.box), 'a panel that was closed stays closed after a reload, and opens with the choices as they were');
+      await q.close();
+      const fresh = await openPage('sample.html', true);
+      check(await E(fresh, '!document.getElementById("lcPanel") && PV.lcState.box === null && PV.lcState.src === "wc2021"'), 'another tab starts with the panel closed and empty');
+      /* before an area is drawn the panel says what fits, at the latitude its map shows */
+      await openPanel(fresh);
+      await E(fresh, 'PV.lcState.mv.map.setView([39.2, 26.2], 9, {animate:false})'); await sleep(250);
+      const hint = await E(fresh, 'document.getElementById("lcAreaTxt").textContent');
+      check(/^Press Draw area, then drag on the map\. Zoom to your place first\. This map fits up to about 4,2\d0 km² at this latitude\.$/.test(hint), 'the limit is said before an area is drawn: "' + hint + '"');
+      await fresh.close();
+    }
   }
 
   /* ======================= LIVE ======================= */
