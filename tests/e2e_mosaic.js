@@ -180,6 +180,13 @@ const lsItem = (k, id, time, geom) => ({ type: 'Feature', stac_version: '1.0.0',
     ...LS_ASSETS.concat(['qa_pixel']).map((a) => ({ [a]: { href: 'https://landsateuwest.blob.core.windows.net/landsat-c2/mock/' + k + '_' + a + '.TIF', type: 'image/tiff; application=geotiff', 'raster:bands': [a === 'qa_pixel' ? { data_type: 'uint16', spatial_resolution: 30 } : { scale: 2.75e-5, offset: -0.2, nodata: 0, data_type: 'uint16', spatial_resolution: 30 }] } }))), links: [] });
 const LS_ITEMS = [lsItem('N', 'LC09_L2SP_181033_20251002_02_T1', '08:52:38', ring(455985, 4334685, 463785, 4337985)), lsItem('S', 'LC09_L2SP_181034_20251002_02_T1', '08:53:02', ring(455985, 4331385, 463785, 4335285))];
 
+/* Sentinel-2 of Planetary Computer: the same two tiles of 10 Oct under the asset names and the storage of that catalogue.
+   Its items state no scale: with no product metadata to read, the page takes it from the processing baseline (05.11) */
+const PC_S2 = 'https://sentinel2l2a01.blob.core.windows.net/sentinel2-l2/mock/', PC_NAMES = ['B02', 'B03', 'B04', 'B05', 'B06', 'B07', 'B08', 'B8A', 'B11', 'B12'];
+const pcItem = (k, id, time, geom) => ({ type: 'Feature', stac_version: '1.0.0', id, collection: 'sentinel-2-l2a', bbox: [25.8, 38.7, 27.2, 39.8], geometry: geom,
+  properties: { datetime: '2025-10-10T' + time + 'Z', platform: 'Sentinel-2A', 'eo:cloud_cover': k === 'E' ? 4 : 1, 'proj:epsg': 32635, 's2:processing_baseline': '05.11' },
+  assets: Object.assign({ SCL: { href: PC_S2 + k + '/SCL.tif', type: 'image/tiff; application=geotiff', gsd: 20 } }, ...PC_NAMES.map((a, i) => ({ [a]: { href: PC_S2 + k + '/' + a + '.tif', type: 'image/tiff; application=geotiff; profile=cloud-optimized', gsd: BANDS[i][1] } }))), links: [] });
+const PC_ITEMS = [pcItem('E', 'S2A_MSIL2A_20251010T090719_R050_T35SMD_20251010T124811', '09:09:46.785', G_E), pcItem('W', 'S2A_MSIL2A_20251010T090719_R050_T35SLD_20251010T124811', '09:09:50.100', G_W)];
 const mock = { search: 'normal', log: [], files: new Map(), tokens: 0, next: false, failTile: '' };
 const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS' };
 const PNG1 = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkqPhfDwAEhgHBSyeZ6QAAAABJRU5ErkJggg==', 'base64');
@@ -187,6 +194,8 @@ function fileFor(u) {
   let key = null, make = null;
   const m = u.startsWith(ES_FILES) && /\/([A-Z])\/([a-z0-9]+)\.tif$/.exec(u);
   if (m) { key = m[1] + '|' + m[2]; make = () => fileOf(m[1], m[2]); }
+  const pc = u.startsWith(PC_S2) && /\/([EW])\/([A-Z0-9]+)\.tif$/.exec(u);
+  if (pc) { const asset = pc[2] === 'SCL' ? 'scl' : BANDS[PC_NAMES.indexOf(pc[2])][0]; key = pc[1] + '|' + asset; make = () => fileOf(pc[1], asset); }
   const l = /\/mock\/([NS])_([a-z0-9_]+)\.TIF$/.exec(u);
   if (l) { key = 'ls' + l[1] + '|' + l[2]; make = () => lsFile(l[1], l[2]); }
   if (!key) return null;
@@ -206,7 +215,7 @@ async function handle(req) {
     }
     return json({ type: 'FeatureCollection', features: SEARCH[mock.search].map((k) => IT[k]), links: [] });
   }
-  if (u === 'https://planetarycomputer.microsoft.com/api/stac/v1/search') return json({ type: 'FeatureCollection', features: LS_ITEMS, links: [] });
+  if (u === 'https://planetarycomputer.microsoft.com/api/stac/v1/search') return json({ type: 'FeatureCollection', features: /sentinel-2-l2a/.test(req.postData() || '') ? PC_ITEMS : LS_ITEMS, links: [] });
   if (u.startsWith('https://planetarycomputer.microsoft.com/api/sas/v1/token/')) { mock.tokens++; return json({ token: 'st=mock&se=later&sig=t' + mock.tokens, 'msft:expiry': new Date(Date.now() + 45 * 60000).toISOString() }); }
   if (/thumb\.jpg$|preview\.jpg/.test(u)) return req.respond({ status: 200, headers: Object.assign({ 'Content-Type': 'image/png' }, CORS), body: PNG1 });
   if (/blob\.core\.windows\.net/.test(u) && !/sig=/.test(url)) return req.respond({ status: 409, headers: CORS, body: 'PublicAccessNotPermitted' });
@@ -543,6 +552,17 @@ fs.writeFileSync(PTS, 'point_id,x,y,crs\n' + [['p-main', 460005, 4334005], ['p-o
       })();
       check(!!L && L.name === 'Landsat 9 2025-10-02, 2 tiles (6 bands)' && L.sha === exL.sha && L.mosaic.tiles[0].pixels === exL.cnt[0] && L.mosaic.tiles[1].pixels === exL.cnt[1] && L.mosaic.tiles.every((t) => t.hrefs.every((h) => !h.includes('?'))), 'Landsat opens with every pixel by the rule, plain addresses kept: ' + (L ? L.name + ', ' + L.mosaic.tiles.map((t) => t.pixels).join(' + ') + ' pixels' : await msg(p)));
       check(!!L && !!L.water && mock.tokens >= 1 && !(await E(p, 'JSON.stringify(localStorage).includes("sig=") || JSON.stringify(sessionStorage).includes("sig=")')), 'its water mask (QA_PIXEL of each scene) is read with a token that is never stored');
+      /* Sentinel-2 from Planetary Computer: the same two tiles give the same pixels as from Earth Search */
+      await openPanel(p); await setBox(p); await p.select('#stacSrc', 's2pc'); await sleep(150); mock.tokens = 0;
+      await find(p);
+      const cp = await cards(p);
+      check(cp.length === 1 && /T35SMD_20251010T124811 \+ S2A_MSIL2A_20251010T090719_R050_T35SLD/.test(cp[0].id) && /2 tiles of this day$/.test(cp[0].text), 'Sentinel-2 of Planetary Computer: two tiles of one day make one image: "' + (cp[0] || {}).text + '"');
+      await p.click('.scard'); await sleep(200); await useImage(p);
+      const P2 = await image(p), exP = expected(['E', 'W'], SEL10, P2 ? P2.grid : { width: 1, height: 1, pixel: 10, origin: [0, 0] });
+      check(!!P2 && P2.name === 'Sentinel-2A 2025-10-10, 2 tiles (10 bands)' && P2.sha === contentSha(exP.arrays) && same(Buffer.from(P2.idx, 'base64'), exP.idx) && !!P2.water && same(Buffer.from(P2.water.full, 'base64'), exP.water) && mock.tokens >= 1,
+        'it opens with every pixel and the water mask by the rule, read with signed addresses: ' + (P2 ? P2.name : await msg(p)));
+      const pv = await E(p, '(() => { const s = PV.state.R.source; return { from: s.values && s.values.values_from, b: s.bands[0].scale + " " + s.bands[0].offset, plain: s.mosaic.tiles.every((t) => t.hrefs.every((h) => !h.includes("?"))) }; })()');
+      check(pv.from === 'processing baseline' && pv.b === '0.0001 -0.1' && pv.plain, 'the scale and offset of its bands are the same for both tiles (' + pv.from + ': ' + pv.b + '), and the block keeps plain addresses');
       await p.close();
       mock.search = 'normal';
     }
