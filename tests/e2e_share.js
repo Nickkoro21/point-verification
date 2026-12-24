@@ -239,7 +239,7 @@ const WORK = () => { const o = {}; for (let i = 0; i < localStorage.length; i++)
     let p = await open(I1, HASH);
     await W(p, 'document.querySelector("#s-join.on")');
     const j0 = await txt(p, '#joinBody');
-    check(/^Shared project 24 points on Sentinel-2A 2025-10-10 \(4 bands\) For every point you see the same views and choose one of 3 classes: Alpha, Beta, Gamma\. Everything is set up\./.test(j0), 'one screen says what it is: "' + j0.slice(0, 150) + '…"');
+    check(/^Shared project 24 points on Sentinel-2A 2025-10-10 \(4 bands\) For every point you see the views of the project and choose one of 3 classes: Alpha, Beta, Gamma\. Everything is set up\./.test(j0), 'one screen says what it is: "' + j0.slice(0, 150) + '…"');
     check(!(await p.$eval('#jStart', (b) => !b.disabled)), 'Start labelling waits for an id');
     await shot(p, '2_join_loading_1366');
     await setId(p, 'interp-07'); await p.click('#jStart'); await sleep(200);

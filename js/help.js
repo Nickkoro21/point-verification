@@ -128,13 +128,13 @@
       'Used for slopes, valleys and terraces. A surface model includes trees and buildings; a terrain model does not.'] },
 
     /* index.html, step 5 and the labelling screen: views changed at a point (js/columns.js), the reference column (js/refimagery.js) */
-    'views.open': { title: 'Views at a point', where: VIEWS, lines: [
-      'Off: every interpreter sees the same views at every point. On: an arrow beside the name of a view changes it, and + adds one more, up to six.',
-      'Every point still opens with the views of the project. The labels file and the record keep which views were on screen at each point.',
+    'views.open': { title: 'Views while labelling', where: VIEWS, lines: [
+      'The views ticked here are what every interpreter sees first. While labelling, × closes a column, + adds any other view the bands allow, and the arrow beside a name shows another view in its place. Six columns at most.',
+      'The choice stays for the next points, until "Reset" brings the views of the project back. A view is drawn in the same colours for everybody. The labels file and the record keep which views were on screen at each point.',
       'An AI interpreter always gets the views of the project.'] },
     'views.esri': { title: 'Esri World Imagery', where: VIEWS, lines: [
       'High-resolution imagery of the same ground. It helps with buildings and roads in images of 10 to 30 m. It is of another date than your image, so not for crops, water or anything else that changes.',
-      'The date is the capture date Esri states for the place of the point. The record keeps where it was on screen, with the dates.',
+      'The date is the capture date Esri states for the place of the point. The record keeps where it was on screen, with the dates. Where Esri has no closer imagery, the last one is enlarged and says so.',
       'It is on from the start for an image from "Find imagery"; untick it to leave it out. For an image of your own you tick it yourself.',
       'It needs the internet and sends the place of each point to Esri. An AI interpreter does not get it. Powered by Esri.'] }
   };

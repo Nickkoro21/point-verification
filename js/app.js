@@ -18,7 +18,7 @@
     order: [], labels: {}, I: 0, storeKey: '', pend: null,
     mainIds: [], mainSet: new Set(), pools: new Map(), repl: { log: [] },
     zoom: [], zoomPid: null, zooms: {},                 // zoom levels of the point on screen, and zoom changes per point
-    viewsOpen: false, esri: false, esriTouched: false, cols: [], colsPid: null, saw: new Map(),   // js/columns.js: the views may change at a point, the Esri World Imagery column, the views of the point on screen, what was seen
+    esri: false, esriTouched: false, cols: [], saw: new Map(),   // js/columns.js: the Esri World Imagery column of the project, the columns on screen, what was seen
     resume: null, handles: { raster: null, points: null }, rasterUrl: null,
     importLab: null, importErr: '', importMsg: '', importErrWho: '', importFiles: null, importAdded: 0
   };
@@ -156,7 +156,7 @@
       /* a view the image has no bands for draws nothing (fitViews leaves it out; a project file can still ask for it) */
       const no = noBands(), wrong = !!S.project && S.R.fingerprint !== S.project.raster.fingerprint;
       if (no.length && !wrong) add('Views', S.role === 'interp' && no.length < S.views.length ? 'warn' : 'fail', 'No bands for ' + viewNames(no), S.role === 'interp' ? 'The project asks for ' + (no.length > 1 ? 'these views' : 'this view') + ', but its image cannot show ' + (no.length > 1 ? 'them' : 'it') + '. Tell the coordinator.' : 'Untick ' + (no.length > 1 ? 'them' : 'it') + ' in step 5, or set the band roles in step 2.');
-      add('Views', S.views.length >= 1 && nv <= PV.views.MAX ? 'pass' : 'fail', nv + ' of at most ' + PV.views.MAX + ' views', nv > PV.views.MAX && ref ? 'The Esri World Imagery column takes one place. Untick a view, or the column.' : S.viewsOpen ? 'Interpreters may change them at a point.' : '');
+      add('Views', S.views.length >= 1 && nv <= PV.views.MAX ? 'pass' : 'fail', nv + ' of at most ' + PV.views.MAX + ' views', nv > PV.views.MAX && ref ? 'The Esri World Imagery column takes one place. Untick a view, or the column.' : '');
       if (ref) add('Views', 'pass', 'Esri World Imagery next to your image', 'Needs the internet. The place of each point is sent to Esri; the capture dates go into the record.');
       if (S.stretchState === 'running') add('Views', 'pend', 'Computing the stretch', S.stretchMsg);
       else if (S.stretch && S.stretchKey === stretchKey()) add('Views', 'pass', 'Stretch ' + S.lo + ' to ' + S.hi + ' % for the whole image', S.stretch.how);
@@ -218,7 +218,9 @@
   function waterChecks(idx) {
     const R = S.R, W = PV.water, veg = idx.filter((V) => V.veg), names = veg.map((V) => V.name).join(', ');
     if (!W) return [];
-    if (R.waterBad) return veg.length || (S.viewsOpen && PV.views.available(S.roles).some((V) => V.veg)) ? [{ st: 'fail', t: R.waterBad === 'changed' ? 'Not the water mask of the project' : 'The water mask of the project is missing', d: W.badText(R) }] : [];
+    const bad = R.waterBad === 'changed' ? 'Not the water mask of the project' : 'The water mask of the project is missing';
+    if (R.waterBad && veg.length) return [{ st: 'fail', t: bad, d: W.badText(R) }];
+    if (R.waterBad) { const l = PV.views.available(S.roles).filter((V) => V.veg).map((V) => V.name).join(', '); return l ? [{ st: 'warn', t: bad, d: 'No view of the project needs it. ' + l + ' cannot be added while labelling.' }] : []; }
     if (!veg.length) return [];
     const on = veg.filter((V) => PV.views.masksOf(V, S.roles, R).length), below = ' or a band below 0';
     if (on.length) {
@@ -233,7 +235,7 @@
   function idxShown() {
     const u = S.idxUp; if (!u || !S.R) return null;
     const how = S.views.map(PV.views.byKey).filter((V) => V && V.fn).map((V) => PV.views.indexHow(V, S.roles, S.R).how);
-    return (u.kind === 'earlier' ? how.some((h) => h !== 'file') : how.length) ? u : null;
+    return (u.kind === 'earlier' ? how.some((h) => h !== 'file') : PV.views.available(S.roles).some((V) => V.fn)) ? u : null;      // an interpreter can add any index
   }
   /* do labels of this project exist in this browser (a person's or an AI interpreter's)? */
   async function labelsBefore(pr) {
@@ -581,7 +583,7 @@
         }).join('') + PV.columns.setupHtml(S);
         const units = S.rasterCrs ? S.rasterCrs.units : 'm';
         h += '<h3 style="margin:16px 0 6px">Zoom levels</h3><div class="muted" style="margin-bottom:6px">From the pixel size (' + PV.fmt(S.R.px) + (units === 'degree' ? '°' : ' m') + '). ×4 shows each pixel as 4 × 4 screen pixels; ×1/4 puts 4 × 4 pixels in one screen pixel.</div><div class="row">' +
-          S.mags.map((m, i) => '<select class="inp num" data-m="' + i + '" aria-label="Zoom level ' + (i + 1) + '">' + [8, 4, 2, 1, 0.5, 0.25, 0.125].map((o) => '<option value="' + o + '"' + (o === m ? ' selected' : '') + '>' + PV.magLabel(o) + '</option>').join('') + '</select>').join('') + '</div>' +
+          S.mags.map((m, i) => '<select class="inp num" data-m="' + i + '" aria-label="Zoom level ' + (i + 1) + '">' + ZSTEPS.slice().reverse().map((o) => '<option value="' + o + '"' + (o === m ? ' selected' : '') + '>' + PV.magLabel(o) + '</option>').join('') + '</select>').join('') + '</div>' +
           '<div class="muted num" style="margin-top:6px">' + S.mags.map((m) => PV.magLabel(m) + ': ' + PV.fmtLen((S.chipPx / m) * S.R.px, units) + ' across').join(', ') + '</div>' +
           '<h3 style="margin:16px 0 6px">Stretch</h3><div class="row"><input class="inp num n" type="number" id="slo" aria-label="Stretch from, percent" min="0" max="20" step="0.5" value="' + S.lo + '"> to <input class="inp num n" type="number" id="shi" aria-label="Stretch to, percent" min="80" max="100" step="0.5" value="' + S.hi + '"> % <span class="muted">for the whole image, not per chip</span></div>';
       }
@@ -1046,7 +1048,7 @@
       roles: S.roles, views: S.views, mags: S.mags, chipPx: S.chipPx, lo: S.lo, hi: S.hi, stretch: PV.views.stretchOut(S.stretch, PV.views.valuesKey(S.R, S.roles)),
       index_values: indexValues(),           // how the index views were made: scale, offset and source per band (js/views.js)
       classes: S.classes, unclear: S.unclear, note: S.note, seed: S.seed
-    }, PV.columns.config(S));                 // view_choice, esri_imagery: only when they are on (js/columns.js)
+    }, PV.columns.config(S));                 // esri_imagery: only when it is on (js/columns.js)
   }
   /* who made a project file and for whom: a file is for interpreters, made by a coordinator in a browser that keeps a random
      mark of its own (no personal data). Opened again in that browser, the file opens for its coordinator; anywhere else it
@@ -1126,7 +1128,8 @@
     const moved = await migrateOldLabels();
     S.zooms = readJson(S.storeKey + ':zoom', {}) || {};
     const imp = mergeImport();
-    S.zoomPid = null; S.colsPid = null; S.saw = new Map();
+    S.zoomPid = null; S.saw = new Map();
+    PV.columns.start(S, (readIndex()[S.storeKey] || {}).columns);      // the columns of the project, or those this interpreter chose before
     if (S.draftKey !== S.storeKey) { S.drafts = new Map(); S.draftKey = S.storeKey; }     // another project or interpreter
     S.shownId = null;
     reconcile();
@@ -1354,9 +1357,9 @@
   const loadPoint = (i, mags) => Promise.all((mags || S.mags).map((m) => loadChip(S.order[i], m)));   // by point id: the list grows when a spare point comes in
   /* ---------------- zoom on the chips ----------------
      Every point opens at the zoom levels of the project, the same for every interpreter. The interpreter can change
-     each level with − and + (or the mouse wheel on a chip, also with Ctrl) in steps of two, from ×8 to ×1/8; the
+     each level with − and + (or the mouse wheel on a chip, also with Ctrl) in steps of two, from ×32 to ×1/8; the
      number of changes per point goes into the record (zoom.per_point), so the record says where the views differed. */
-  const ZSTEPS = [0.125, 0.25, 0.5, 1, 2, 4, 8];
+  const ZSTEPS = [0.125, 0.25, 0.5, 1, 2, 4, 8, 16, 32];
   const zoomed = () => S.zoom.some((m, j) => m !== S.mags[j]);
   function zoomHead(j, byView) {
     const m = S.zoom[j], units = S.rasterCrs.units, k = ZSTEPS.indexOf(m), chg = m !== S.mags[j];
@@ -1422,7 +1425,6 @@
     const tok = ++showToken, i = S.I, id = S.order[i], q = S.byId.get(id);
     keepDraft(); S.shownId = id;
     if (S.zoomPid !== id) { S.zoom = S.mags.slice(); S.zoomPid = id; }      // a new point opens at the project's zoom levels
-    if (S.colsPid !== id) PV.columns.start(S, id);                          // and with its views (js/columns.js)
     PV.columns.sawViews(S, id);
     const n = S.order.filter((k) => S.labels[k]).length;
     $('lpos').textContent = 'Point ' + (i + 1) + ' of ' + S.order.length;
@@ -1437,20 +1439,20 @@
     $('lstatus').textContent = d ? 'Saved: ' + d.label + (d.confidence ? ', ' + d.confidence + ' confidence' : '') : 'Label pending';
     if (dr) $('lstatus').textContent += d ? '. Your change is not saved yet' : ', not saved yet';
     if (dr && dr.pend && (dr.pend.c || isUnclearLabel(dr.pend.l))) openConfirm();
-    const V = S.cols.map(PV.views.byKey), ref = PV.columns.refOn(S), plus = PV.columns.plus(S), nv = V.length + (ref ? 1 : 0);
-    const L = matrixLayout(nv, !!plus);
-    const viewLab = (v, k) => '<div class="mlab' + (v.k !== S.views[k] ? ' chg' : '') + '"><b>' + esc(PV.views.viewName(v, S.R, S.roles)) + PV.columns.pick(S, k) + viewHelp(v) + '</b><span class="num" data-val="' + v.k + '"></span>' + (v.ramp ? '<div class="ramp" style="background:' + PV.rampCss(v.ramp) + '"></div><span class="muted num">' + esc(PV.views.rangeText(v, S.roles, S.stretch, S.R)) + '</span>' : '') + '</div>';
+    const C = PV.columns, V = C.images(S).map(PV.views.byKey), ref = C.refShown(S), nv = S.cols.length;      // js/columns.js: the columns, and × and +
+    const L = matrixLayout(nv, !!C.plus(S)), plus = C.plus(S, L.byView);
+    const viewLab = (v) => '<div class="mlab' + (S.views.includes(v.k) ? '' : ' chg') + '"><b>' + esc(PV.views.viewName(v, S.R, S.roles)) + '<span class="vbtn">' + C.pick(S, v.k) + viewHelp(v) + C.cross(S, v.k) + '</span></b><span class="num" data-val="' + v.k + '"></span>' + (v.ramp ? '<div class="ramp" style="background:' + PV.rampCss(v.ramp) + '"></div><span class="muted num">' + esc(PV.views.rangeText(v, S.roles, S.stretch, S.R)) + '</span>' : '') + '</div>';
     const chipEl = (v, j) => '<div class="chip"><canvas data-v="' + v.k + '" data-j="' + j + '" aria-label="' + esc(PV.views.viewName(v, S.R, S.roles)) + ', ' + PV.magLabel(S.zoom[j]) + '"></canvas><div class="ld">Loading…</div></div>';
-    const refEl = (j) => (ref ? '<div class="chip ref"><canvas data-ref="' + j + '" data-j="' + j + '" aria-label="' + PV.refImagery.NAME + ', ' + PV.magLabel(S.zoom[j]) + '"></canvas><div class="ld">Loading…</div></div>' : '');
+    const refEl = (j) => ('<div class="chip ref"><canvas data-ref="' + j + '" data-j="' + j + '" aria-label="' + PV.refImagery.NAME + ', ' + PV.magLabel(S.zoom[j]) + '"></canvas><div class="ld">Loading…</div></div>');
+    const lab = (k) => (k === C.ESRI ? refLab() : viewLab(PV.views.byKey(k))), cell = (k, j) => (k === C.ESRI ? refEl(j) : chipEl(PV.views.byKey(k), j));
     let g = '';
     if (L.byView) {
       g += '<div class="zcorner" id="zcorner"></div>' + S.zoom.map((m, j) => '<div class="colh zh" data-zh="' + j + '"></div>').join('');
-      V.forEach((v, k) => { g += viewLab(v, k) + S.zoom.map((m, j) => chipEl(v, j)).join(''); });
-      if (ref) g += refLab() + S.zoom.map((m, j) => refEl(j)).join('');
+      S.cols.forEach((k) => { g += lab(k) + S.zoom.map((m, j) => cell(k, j)).join(''); });
       if (plus) g += '<div class="addv">' + plus + '</div>';
     } else {
-      g += '<div class="zcorner" id="zcorner"></div>' + V.map(viewLab).join('') + (ref ? refLab() : '') + (plus ? '<div class="addv">' + plus + '</div>' : '');
-      S.zoom.forEach((m, j) => { g += '<div class="mlab zl zh" data-zh="' + j + '"></div>' + V.map((v) => chipEl(v, j)).join('') + refEl(j) + (plus ? '<div></div>' : ''); });
+      g += '<div class="zcorner" id="zcorner"></div>' + S.cols.map(lab).join('') + (plus ? '<div class="addv">' + plus + '</div>' : '');
+      S.zoom.forEach((m, j) => { g += '<div class="mlab zl zh" data-zh="' + j + '"></div>' + S.cols.map((k) => cell(k, j)).join('') + (plus ? '<div></div>' : ''); });
     }
     const grid = $('rows');
     grid.style.setProperty('--cs', L.cs + 'px');
@@ -1492,7 +1494,7 @@
   /* ---------------- the reference column (js/refimagery.js): never waited for, and never in the way of a label ---------------- */
   function refLab() {
     const d = PV.refImagery.day(PV.refImagery.imageDate(S.R));
-    return '<div class="mlab ref"><b>' + PV.refImagery.NAME + (PV.help ? PV.help.btn('views.esri') : '') + '</b><span class="num" id="refDate"></span>' + (d ? '<span class="muted num">Your image: ' + esc(d) + '</span>' : '') + '<span class="muted">' + PV.refImagery.POWERED + '</span></div>';
+    return '<div class="mlab ref"><b>' + PV.refImagery.NAME + '<span class="vbtn">' + (PV.help ? PV.help.btn('views.esri') : '') + PV.columns.cross(S, PV.columns.ESRI) + '</span></b><span class="num" id="refDate"></span>' + (d ? '<span class="muted num">Your image: ' + esc(d) + '</span>' : '') + '<span class="muted">' + PV.refImagery.POWERED + '</span></div>';
   }
   async function drawRef(j, m, tok) {
     const cv = document.querySelector('#rows canvas[data-ref="' + j + '"]'); if (!cv) return;
@@ -1508,11 +1510,14 @@
     } catch (e) { console.warn('reference imagery', e); }
     if (!live()) return;
     const ld = box.querySelector('.ld'), old = box.querySelector('svg'), dt = $('refDate'); if (old) old.remove();
+    const e0 = box.querySelector('.enl'); if (e0) e0.remove();
     if (!r.ok) { if (ld) ld.textContent = navigator.onLine === false ? 'No connection' : 'Not available now'; if (dt && !dt.textContent) dt.textContent = 'not shown'; box.classList.add('off'); return; }
     if (ld) ld.remove(); box.classList.remove('off');
     box.insertAdjacentHTML('beforeend', crossSvg((100 * chip.cx) / chip.n, (100 * chip.cy) / chip.n));
     const day = PV.refImagery.day(r.date), what = [day ? 'Captured ' + day : 'Capture date not known', r.res != null ? PV.fmt(r.res) + ' m pixels' : '', r.source].filter(Boolean).join(', ');
-    box.title = what;
+    /* closer than the last tiles Esri has there: they are enlarged, and the image says so */
+    if (r.enlarged) { box.insertAdjacentHTML('beforeend', '<span class="enl">enlarged</span>'); cv.setAttribute('aria-label', PV.refImagery.NAME + ', ' + PV.magLabel(m) + ', enlarged'); }
+    box.title = what + (r.enlarged ? '. Esri has no closer imagery here: its last zoom level, ' + r.z + ', is enlarged ' + r.enlarged + ' times.' : '');
     PV.columns.sawRef(S, id, m, r);
     /* the heading names the date of the finest imagery on screen; each image has its own in its tooltip */
     const best = +((dt && dt.dataset.z) || -1); if (dt && (r.z >= best || !dt.dataset.z)) { dt.dataset.z = r.z; dt.textContent = day || 'date not known'; dt.title = what + (r.release ? '. ' + r.release : ''); }
@@ -1596,10 +1601,15 @@
     $('rows').addEventListener('click', (e) => {
       const b = e.target.closest('[data-zj]');
       if (b) { zoomBy(+b.dataset.zj, +b.dataset.zd); return; }
-      if (e.target.closest('#zreset')) { S.mags.forEach((m, j) => zoomTo(j, m)); if (PV.columns.changed(S)) { PV.columns.start(S, S.order[S.I]); redraw(); } }
+      if (e.target.closest('#zreset')) { S.mags.forEach((m, j) => zoomTo(j, m)); if (PV.columns.changed(S)) { PV.columns.start(S); colsNow(); } return; }
+      /* × closes a column; with the keyboard the focus goes on to the × that takes its place */
+      const x = e.target.closest('[data-vx]'); if (!x) return;
+      const at = S.cols.indexOf(x.dataset.vx);
+      if (PV.columns.close(S, x.dataset.vx)) { colsNow(); if (!e.detail) { const l = document.querySelectorAll('#rows .vx:not(:disabled)'); if (l.length) l[Math.min(at, l.length - 1)].focus(); } }
     });
-    /* another view in a column, one more, or one less (js/columns.js) */
-    $('rows').addEventListener('change', (e) => { const s = e.target.closest('[data-col]'); if (!s) return; s.blur(); if (PV.columns.choose(S, s.dataset.col, s.value)) redraw(); });
+    const colsNow = () => { touchIndex({ columns: PV.columns.kept(S) }); redraw(); };      // kept with the project in this browser
+    /* another view in a column, or one more (js/columns.js) */
+    $('rows').addEventListener('change', (e) => { const s = e.target.closest('[data-col]'); if (!s) return; s.blur(); if (PV.columns.choose(S, s.dataset.col, s.value)) colsNow(); });
     let wAcc = 0, wAt = 0;
     $('rows').addEventListener('wheel', (e) => {
       const cv = e.target.closest('.chip') && e.target.closest('.chip').querySelector('canvas');
@@ -1874,7 +1884,7 @@
   /* the settings of a setup as one text, to tell whether anything changed. The stretch follows from them; the way a coordinate
      system was found (its source) is not a setting */
   const sigText = (r, p, spares) => JSON.stringify([r.fingerprint || '', p.sha256 || '', p.layer || '', p.idField == null ? '' : p.idField, p.csv || null, !!p.swap, spares || '',
-    S.roles, S.views, S.mags, S.chipPx, S.lo, S.hi, S.classes.map((c) => [c.name, c.key, c.guide || '']), !!S.unclear, !!S.note, S.seed, r.crs || null, p.crs || null, S.typed ? [S.typed.scale, S.typed.offset] : null, !!S.viewsOpen, !!S.esri], (k, v) => (k === 'source' ? undefined : v));
+    S.roles, S.views, S.mags, S.chipPx, S.lo, S.hi, S.classes.map((c) => [c.name, c.key, c.guide || '']), !!S.unclear, !!S.note, S.seed, r.crs || null, p.crs || null, S.typed ? [S.typed.scale, S.typed.offset] : null, !!S.esri], (k, v) => (k === 'source' ? undefined : v));
   const setupSig = () => sigText(S.R ? { fingerprint: S.R.fingerprint, crs: S.rasterCrs } : {}, S.P ? { sha256: S.P.sha256, layer: S.P.layer, idField: S.P.idField, csv: S.P.csv, swap: S.swap, crs: S.pointsCrs } : {}, S.spares);
   /* the same for a saved project just taken in (applyProject), whose files are not open yet */
   const projectSetupSig = (pr) => sigText(pr.raster, pr.points, S.spares);
@@ -1888,7 +1898,7 @@
       roles: S.roles.slice(), views: S.views.slice(), mags: S.mags.slice(), chipPx: S.chipPx, lo: S.lo, hi: S.hi, stretch: S.stretch && S.stretchKey === stretchKey() ? PV.views.stretchOut(S.stretch, PV.views.valuesKey(R, S.roles)) : null,
       index_values: R ? indexValues() : S.typed ? { key: '', typed: S.typed } : { key: '' },
       classes: S.classes.map((c) => Object.assign({}, c)), unclear: S.unclear, note: S.note, seed: S.seed
-    }, S.viewsOpen ? { view_choice: 'interpreter' } : {}, S.esri ? { esri_imagery: true } : {});
+    }, S.esri ? { esri_imagery: true } : {});
   }
   function saveSetup() {
     if (!SS || !(S.R || S.P) || (S.role === 'interp' && !S.project)) return;   // nothing open yet

@@ -82,7 +82,7 @@ fs.mkdirSync(DIR, { recursive: true });
   check(z0.zoom.join() === z0.mags.join() && z0.heads === 3 && z0.btns === 6 && !z0.reset, 'every point opens at the zoom levels of the project (' + z0.mags.join(', ') + '), with − and + by each of the 3 levels and no Reset button');
   await p.click('[data-zj="0"][data-zd="1"]'); await chipsReady(p);
   const z1 = await E(p, '({zoom:PV.state.zoom.slice(), w:document.querySelector("#rows canvas[data-j=\\"0\\"]").width, head:document.querySelector("[data-zh=\\"0\\"]").innerText, reset:!!document.getElementById("zreset"), plusOff:document.querySelector("[data-zj=\\"0\\"][data-zd=\\"1\\"]").disabled})');
-  check(z1.zoom[0] === 8 && z1.w === 20 && /×8/.test(z1.head) && z1.reset && z1.plusOff, '+ on the first level: ×8, the chip is read again (20 × 20 pixels), + is now off (×8 is the largest) and Reset zoom shows');
+  check(z1.zoom[0] === 8 && z1.w === 20 && /×8/.test(z1.head) && z1.reset && !z1.plusOff, '+ on the first level: ×8, the chip is read again (20 × 20 pixels), + goes on (to ×32) and Reset zoom shows');
   const box = await (await p.$('#rows canvas[data-j="2"]')).boundingBox();
   await p.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await p.mouse.wheel({ deltaY: 120 }); await sleep(200); await chipsReady(p);
