@@ -111,6 +111,7 @@
     if (!pr || !J.R || J.fileErr || J.verifying) return;
     J.verifying = true;
     try {
+      PV.raster.settleColours(J.R, pr);                     // JPEG colours: as the interpreters saw them (js/raster.js)
       if (pr.raster.composite && PV.composite && J.R.fingerprint !== pr.raster.fingerprint) await addBands(pr);   // satellite bands added to the user's image (js/composite.js)
       if (!J.fileErr && J.R && J.R.fingerprint !== pr.raster.fingerprint) J.fileErr = 'This is not the raster of the project. ' + (fromCatalogue() ? 'Press Load the project image.' : 'Open ' + pr.raster.name + '.');
       /* a GeoTIFF copy of a catalogue image ("Save a copy as GeoTIFF", js/tiffwrite.js): the same pixels make it the project image */

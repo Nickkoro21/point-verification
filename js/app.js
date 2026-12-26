@@ -85,8 +85,8 @@
     if (!R) add('Raster', S.rasterErr ? 'fail' : 'pend', S.rasterErr ? 'Raster not readable' : 'Open a raster', S.rasterErr);
     else {
       add('Raster', 'pass', R.virtual ? 'Image ready' : 'GeoTIFF readable', R.W + ' × ' + R.H + ' px, ' + R.nb + ' bands, ' + R.dtype + (R.size ? ', ' + (R.size / 1e9).toFixed(2) + ' GB' : ''));
-      /* JPEG inside the file with its colours as brightness and two colour differences (YCbCr): the reader hands them over as they are, so every view would show false colours. Said, with the way out (GDAL turns them into red, green and blue) */
-      if (PV.raster.ycc(R)) add('Raster', 'warn', 'The colours of this file are not shown right', 'It is compressed as JPEG with its colours in another form (YCbCr), which the page does not turn into red, green and blue. Make a copy without JPEG and open that one:', '<div class="d">' + (PV.help ? PV.help.cmd(PV.raster.yccCmd(R)) : esc(PV.raster.yccCmd(R))) + '</div>');
+      /* a project of before 0.7.0 on a JPEG file with YCbCr colours stays as its interpreters saw it (js/raster.js, asRgb) */
+      if (PV.raster.oldColours(R)) add('Raster', 'warn', 'The colours of this image are not the real ones', 'The file is a JPEG that keeps its colours in another form (YCbCr), and the version that made this project did not turn them into red, green and blue. The image is shown as it was then, so that all labels are made from the same pictures. For the real colours set up a new project with this file.');
       /* a file on a server that is not made for reading in parts: every image comes through many requests, or large ones */
       const web = !R.isFile && !R.virtual && !R.composite, slow = web ? [R.tiled ? '' : 'tiles', R.ovr.length || Math.max(R.W, R.H) <= 1024 ? '' : 'overviews'].filter(Boolean).join(' and no ') : '';
       if (slow) add('Raster', 'warn', 'Not a Cloud-Optimised GeoTIFF', 'It has no ' + slow + ' inside, so it opens and draws slowly over the internet. Better: download it and open it with Choose file.');
@@ -618,7 +618,7 @@
       /* in memory only: a redraw of the step, or an address that does not open, keeps it in its field to be corrected; not one with a key in it (urlSecret), as the assistant reads the fields of the page */
       const keepUrl = (u) => { S.urlTry = urlKept(u.trim()) ? u : ''; };
       url.oninput = () => keepUrl(url.value);
-      $('rurlgo').onclick = () => { const u = url.value.trim(); if (!u) return; keepUrl(u); S.handles.raster = null; openRaster(u).then(() => { if (S.R && S.rasterUrl === u && S.urlTry === u) { S.urlTry = ''; if ($('rurl')) $('rurl').value = ''; } }); };
+      $('rurlgo').onclick = () => { const u = url.value.trim(); if (!u) return; keepUrl(u); S.handles.raster = null; openRaster(u); };
       url.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); $('rurlgo').click(); } };
       const pv = $('rprev'), gb = pv && $('stepBody').querySelector('.gbox'); if (gb) gb.insertAdjacentElement('beforebegin', pv);      // at the head of the step, where it is seen: the open "What goes here" fills a laptop screen
       makePreview();
@@ -804,13 +804,14 @@
       if (want && want.source && R.virtual && R.source && want.content_sha256 && R.contentSha === want.content_sha256 && want.source.loaded_utc) R.source.loaded_utc = want.source.loaded_utc;
       /* the project decides about the water masks (js/water.js): the same as it was made with, or labelling waits */
       const pr0 = S.role === 'interp' && S.project ? S.project : S.resume && S.resume.project;
+      if (pr0) PV.raster.settleColours(R, pr0);              // JPEG colours: as the project was made (js/raster.js)
       if (PV.water && pr0 && pr0.raster && R.fingerprint === pr0.raster.fingerprint) await PV.water.settle(R, pr0);
       /* the settings come from the project file (interpreter), or from the saved project being continued when this is its raster */
       const pr = S.role === 'interp' && S.project ? S.project : S.resume && R.fingerprint === S.resume.project.raster.fingerprint ? S.resume.project : null;
       const baseFp = (x) => (x ? (x.composite && x.base ? x.base.fingerprint : x.fingerprint) : '');
       if (pr) { const iv = pr.index_values || {}; S.typed = iv.typed || null; S.idxEarlier = iv.earlier || null; }   // as the project has them, also when another file was opened first
       else if (baseFp(R) !== baseFp(S.R)) { S.typed = null; S.typedOpen = false; S.idxEarlier = null; }   // they belong to another file
-      S.R = R; S.rasterUrl = typeof src === 'string' ? src : null; S.samples = null; S.thumb = null; S.stretch = pr ? PV.views.stretchIn(pr.stretch) : null; S.stretchKey = pr ? stretchKeyFor(pr) : ''; S.idxUp = null;
+      S.R = R; S.urlTry = ''; S.rasterUrl = typeof src === 'string' ? src : null; S.samples = null; S.thumb = null; S.stretch = pr ? PV.views.stretchIn(pr.stretch) : null; S.stretchKey = pr ? stretchKeyFor(pr) : ''; S.idxUp = null;
       if (pr) {
         S.rasterCrs = pr.raster.crs;
         S.roles = pr.roles.slice(0, R.nb);
@@ -1076,7 +1077,7 @@
     const P = S.P;
     return Object.assign({
       kind: 'point-verification-project', app: PV.APP, version: PV.VERSION, created: new Date().toISOString(),
-      raster: Object.assign({ name: S.R.name, fingerprint: S.R.fingerprint, crs: S.rasterCrs, pixel: S.R.px }, S.R.source ? { content_sha256: S.R.contentSha, source: S.R.source } : {}, S.R.composite ? { composite: S.R.composite } : {}),   // satellite bands added to the user's image (js/composite.js)
+      raster: Object.assign({ name: S.R.name, fingerprint: S.R.fingerprint, crs: S.rasterCrs, pixel: S.R.px }, PV.raster.colourMark(S.R), S.R.source ? { content_sha256: S.R.contentSha, source: S.R.source } : {}, S.R.composite ? { composite: S.R.composite } : {}),   // satellite bands added to the user's image (js/composite.js)
       points: { name: P.name, format: P.format, sha256: P.sha256, layer: P.layer || null, idField: P.idField, csv: P.csv || null, crs: S.pointsCrs, swap: S.swap, count: S.built.pts.length, spares: spareIds().size ? SPARE_PROJECT[spareMode()] : null },
       roles: S.roles, views: S.views, mags: S.mags, chipPx: S.chipPx, lo: S.lo, hi: S.hi, stretch: PV.views.stretchOut(S.stretch, PV.views.valuesKey(S.R, S.roles)),
       index_values: indexValues(),           // how the index views were made: scale, offset and source per band (js/views.js)
@@ -1960,7 +1961,7 @@
     const R = S.R, P = S.P;
     return Object.assign({
       kind: 'point-verification-setup', version: PV.VERSION,
-      raster: R ? Object.assign({ name: R.name, fingerprint: R.fingerprint, crs: S.rasterCrs, pixel: R.px }, R.source ? { content_sha256: R.contentSha, source: R.source } : {}, R.composite ? { composite: R.composite } : {}) : { name: '', fingerprint: null },
+      raster: R ? Object.assign({ name: R.name, fingerprint: R.fingerprint, crs: S.rasterCrs, pixel: R.px }, PV.raster.colourMark(R), R.source ? { content_sha256: R.contentSha, source: R.source } : {}, R.composite ? { composite: R.composite } : {}) : { name: '', fingerprint: null },
       points: P ? { name: P.name, format: P.format, sha256: P.sha256, layer: P.layer || null, idField: P.idField, csv: P.csv || null, crs: S.pointsCrs, swap: S.swap } : { name: '', sha256: null },
       roles: S.roles.slice(), views: S.views.slice(), mags: S.mags.slice(), chipPx: S.chipPx, lo: S.lo, hi: S.hi, stretch: S.stretch && S.stretchKey === stretchKey() ? PV.views.stretchOut(S.stretch, PV.views.valuesKey(R, S.roles)) : null,
       index_values: R ? indexValues() : S.typed ? { key: '', typed: S.typed } : { key: '' },
@@ -1998,7 +1999,7 @@
   /* this setup is done (labelling starts, or Finish with its project file saved): forgotten, and not kept again until a setting changes */
   function forgetSetup() { if (!SS) return; clearTimeout(SETUP.t); SS.forget(SPAGE, SETUP.id); SETUP.kept = false; SETUP.h = {}; SETUP.done = setupSig(); }
   /* another setup starts in this tab (a project file, a saved project): it is kept under a new id */
-  function newSetup() { if (!SS) return; clearTimeout(SETUP.t); SETUP.id = SS.newId(); SETUP.kept = false; SETUP.h = {}; SETUP.done = ''; }
+  function newSetup() { S.urlTry = ''; if (!SS) return; clearTimeout(SETUP.t); SETUP.id = SS.newId(); SETUP.kept = false; SETUP.h = {}; SETUP.done = ''; }
   const notSetupFile = (got, want, what) => got + ' is not the ' + what + ' of the saved setup' + (got === want ? ': it has the same name but other contents.' : '. Open ' + want + '.');
 
   /* "Continue setup" on the start page: the click is what lets the browser ask to read the remembered files */
@@ -2243,7 +2244,7 @@
     if ($('aboutSrc')) { $('aboutSrc').href = PV.REPO; $('aboutBug').href = $('issue').href; $('aboutIdea').href = PV.REPO + '/issues/new?template=feature_request.yml'; }
     $('brand').onclick = () => go('start');
     document.querySelectorAll('[data-go]').forEach((b) => (b.onclick = () => go(b.dataset.go)));
-    $('pathCoord').onclick = () => { if (S.role === 'interp' || S.resume) newSetup(); if (S.role === 'interp') Object.assign(S, PV.columns.read(null)); S.role = 'coord'; S.project = null; S.spares = null; S.resume = null; S.step = 0; go('setup'); };   // the two choices of step 5 are those of the project that was open, never of the next one
+    $('pathCoord').onclick = () => { if (S.role === 'interp' || S.resume) newSetup(); if (S.role === 'interp') Object.assign(S, PV.columns.read(null)); if (PV.raster.oldColours(S.R)) { Object.assign(S, { R: null, samples: null, stretch: null, stretchKey: '' }); invalidateCheck(); } S.role = 'coord'; S.project = null; S.spares = null; S.resume = null; S.step = 0; go('setup'); };   // an image kept in the colours of an old project (js/raster.js) is opened again for a new one; the two choices of step 5 are those of the project that was open, never of the next one
     $('projFile').onchange = async (e) => {
       const f = e.target.files[0]; if (!f) return;
       try { const pr = JSON.parse(await f.text()); openProjectFile(pr, !!(pr && pr.kind === 'point-verification-project' && ownProject(pr))); $('projErr').textContent = ''; }

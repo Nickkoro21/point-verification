@@ -215,6 +215,40 @@
     finally { clearTimeout(t); ac.abort(); }                 // a server that sends the whole file is stopped here
   }
 
+  /* ---------------- JPEG with its colours as YCbCr ----------------
+     A GeoTIFF compressed as JPEG mostly keeps brightness and two colour differences (PhotometricInterpretation 6) in place
+     of red, green and blue, and geotiff.js hands them over as they are. Every read of such an image is turned into red,
+     green and blue here, with the numbers of the JPEG standard (JFIF), as GDAL does. Until 0.6.0 the page did not do it:
+     a project of that time holds a stretch, and perhaps labels, made from the other numbers. So a project says that its
+     colours were turned (raster.colours, colourMark), and for one that does not the image stays as it was then (off), with
+     a warning in the checks. stored: true in the options of a read gives the numbers of the file, for a checksum. */
+  const isYcc = (fd) => fd.PhotometricInterpretation === 6 && fd.Compression === 7;
+  function asRgb(read, ycc) {
+    return async (opts) => {
+      const o = Object.assign({}, opts), stored = o.stored; delete o.stored;
+      if (ycc.off || stored) return read(o);
+      const want = o.samples && o.samples.length ? o.samples : [0, 1, 2], fill = o.fillValue == null ? 0 : o.fillValue; delete o.samples;
+      /* past the edge of the image all three numbers are 0, which no colour gives (it would be far outside red, green and blue) */
+      const d = await read(Object.assign(o, { fillValue: 0, interleave: false })), Y = d[0], B = d[1], R = d[2], n = Y.length;
+      const rgb = [0, 1, 2].map(() => new Uint8ClampedArray(n));      // rounds, and keeps 0 to 255
+      for (let i = 0; i < n; i++) {
+        const y = Y[i], b = B[i] - 128, r = R[i] - 128;
+        if (!y && b === -128 && r === -128) { rgb[0][i] = rgb[1][i] = rgb[2][i] = fill; continue; }
+        rgb[0][i] = y + 1.402 * r; rgb[1][i] = y - 0.344136 * b - 0.714136 * r; rgb[2][i] = y + 1.772 * b;
+      }
+      const out = want.map((k) => new Uint8Array(rgb[k].buffer)); out.width = d.width; out.height = d.height;
+      return out;
+    };
+  }
+  const yccOf = (R) => { const b = R && R.composite ? R.base : R; return (b && b.ycc) || null; };      // satellite bands added to such an image: that of the image
+  /* before an image is used with a project: as the project was made */
+  function settleColours(R, pr) {
+    const r = pr && pr.raster, want = r && (r.composite ? r.composite.base : r);
+    if (R && R.ycc && want && want.fingerprint === R.fingerprint) R.ycc.off = r.colours !== 'rgb';
+  }
+  const colourMark = (R) => { const y = yccOf(R); return y && !y.off ? { colours: 'rgb' } : {}; };      // for the raster of a project file
+  const oldColours = (R) => { const y = yccOf(R); return !!(y && y.off); };
+
   async function open(source) {
     const isFile = typeof source !== 'string';
     if (isFile && !source.size) { const er = new Error(PV.EMPTY); er.notTiff = true; throw er; }   // see PV.emptyFile (js/util.js)
@@ -277,6 +311,10 @@
     R.fingerprint = [R.W, R.H, R.nb, R.dtype, tie[0].toFixed(4), tie[1].toFixed(4), R.px.toPrecision(8)].join('|');
     R.pixelIsPoint = isPoint(img);
     if (isFile) for (const o of [img, mask].concat(ovr.map((v) => v.img))) if (o) { const rr = o.readRasters.bind(o); o.readRasters = (opts) => told(() => rr(opts)); }   // every read of the file, whoever asks
+    if (dtype === 'UInt8' && nb === 3 && isYcc(fd)) {       // JPEG colours: every read gives red, green and blue
+      R.ycc = { off: false };
+      for (const o of [img].concat(ovr.map((v) => v.img))) if (isYcc(o.fileDirectory)) o.readRasters = asRgb(o.readRasters.bind(o), R.ycc);
+    }
     R.hasMask = hasMask;                                   // js/overviews.js carries the mask into its copy
     R.mask = mask;                                         // the mask of the full image as an image of one band, or null
     if (PV.water) await PV.water.fromFile(R);              // the provider's water mask inside a GeoTIFF copy (js/water.js)
@@ -429,9 +467,5 @@
   /* the same command for the file that is open, its name in quotes (a name with spaces works in every shell) */
   const ovrCmd = (kind, name) => (name ? OVR_CMD[kind].replace(/ \S+\.tif$/, ' "' + String(name).replace(/"/g, '') + '"') : OVR_CMD[kind]);
 
-  /* JPEG that keeps its colours as YCbCr (PhotometricInterpretation 6): the bands read are not red, green and blue */
-  const ycc = (R) => { const fd = R && !R.virtual && !R.composite && R.img && R.img.fileDirectory; return !!fd && fd.PhotometricInterpretation === 6 && fd.Compression === 7; };
-  const yccCmd = (R) => { const n = String(R.name).replace(/"/g, ''); return 'gdal_translate -co COMPRESS=DEFLATE -co TILED=YES "' + n + '" "' + n.replace(/\.[^.]+$/, '') + '_rgb.tif"'; };
-
-  PV.raster = { open, remote, ycc, yccCmd, NOTHING, toPixel, readPixel, pixelIsNoData, readChip, preview, sampleImage, isND, nodataText, canCoarse, coarseLevel, originOf, isPoint, OVR_CMD, ovrCmd };
+  PV.raster = { open, remote, settleColours, colourMark, oldColours, NOTHING, toPixel, readPixel, pixelIsNoData, readChip, preview, sampleImage, isND, nodataText, canCoarse, coarseLevel, originOf, isPoint, OVR_CMD, ovrCmd };
 })();

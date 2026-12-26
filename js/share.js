@@ -192,7 +192,7 @@
     let data = false;
     for (let i = 0; i < 16; i++) {
       const x = Math.floor(((i % 4) + 0.5) * R.W / 4 - w / 2), y = Math.floor((Math.floor(i / 4) + 0.5) * R.H / 4 - h / 2), a = Math.max(0, Math.min(R.W - w, x)), b = Math.max(0, Math.min(R.H - h, y));
-      for (const d of Array.from(await R.img.readRasters({ window: [a, b, a + w, b + h], interleave: false }))) { if (!data) data = d.some((v) => !PV.raster.isND(R, v)); parts.push(d); }
+      for (const d of Array.from(await R.img.readRasters({ window: [a, b, a + w, b + h], interleave: false, stored: true }))) { if (!data) data = d.some((v) => !PV.raster.isND(R, v)); parts.push(d); }
     }
     const sum = data ? await PV.sha256(await new Blob(parts).arrayBuffer()) : '', out = /^[0-9a-f]{64}$/.test(sum) ? sum : '';
     seen.set(R, out);

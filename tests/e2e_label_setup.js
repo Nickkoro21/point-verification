@@ -12,6 +12,9 @@
 //   5  the notice of the page while the browser asks about the folder: shown while it waits, gone after either answer
 //   6  "or URL": a file on a server with range requests, and what the page says for a server without CORS or range
 //      requests, a wrong address, a web page, another kind of file, a place on the computer
+//   7  a GeoTIFF compressed as JPEG with YCbCr colours (most aerial and drone images on the web): the red, green and blue
+//      GDAL reads, in the image, its overviews, the preview and past the edge; a project of an earlier version keeps the
+//      pictures it was made with, and says so
 // WHAT THIS DOES NOT PROVE. The question of the browser itself cannot be shown in a headless browser: the test holds the
 // answer back in place of the user. The real public server of part 6 is not asked.
 const puppeteer = require('puppeteer-core');
@@ -23,7 +26,7 @@ const { execFileSync } = require('child_process');
 
 const ROOT = path.resolve(__dirname, '..').replace(/\\/g, '/'), DEMO = ROOT + '/demo', DIR = ROOT + '/tests/_shots/label_setup', FX = DIR + '/fixtures', DL = DIR + '/dl';
 const EDGE = process.env.PV_BROWSER || 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
-const PY = process.env.PV_PYTHON || 'C:/Program Files/ArcGIS/Pro/bin/Python/envs/arcgispro-py3/python.exe';      // GDAL, for one JPEG file of part 6
+const PY = process.env.PV_PYTHON || 'C:/Program Files/ArcGIS/Pro/bin/Python/envs/arcgispro-py3/python.exe';      // GDAL, for the JPEG file of part 7
 const PARTS = process.env.PV_PARTS ? process.env.PV_PARTS.split(',').map(Number) : null, part = (k) => !PARTS || PARTS.includes(k);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let fails = 0, n = 0;
@@ -329,13 +332,76 @@ const HELP = () => {
     const ck2 = await E(p, () => document.getElementById('checkList').innerText), size = fs.statSync(FX + '/cog.tif').size, most = Math.max(...WEB.log.map((l) => { const m = /bytes=(\d+)-(\d+)/.exec(l); return m ? m[2] - m[1] + 1 : 0; }));
     check(g.R === 'cog.tif' && !g.err && g.url === '' && WEB.log.length > 0 && WEB.log.every((l) => /^GET .* bytes=/.test(l)) && most < size / 2, 'a Cloud-Optimised GeoTIFF opens with Enter, by range requests only (' + WEB.log.length + ', the largest ' + most + ' of ' + size + ' bytes)');
     check(!/Not a Cloud-Optimised GeoTIFF/.test(ck2), 'and nothing is said against it'); await prevDone(p); check((await E(p, PREV)).img, 'with its preview');
-    /* JPEG with YCbCr colours, written by GDAL: a red square. The page reads other numbers, and says so */
-    execFileSync(PY, ['-I', '-W', 'ignore', '-c', 'import sys\nfrom osgeo import gdal, osr\ngdal.UseExceptions()\nd=gdal.GetDriverByName("GTiff").Create(sys.argv[1],512,512,3,gdal.GDT_Byte,["COMPRESS=JPEG","PHOTOMETRIC=YCBCR","TILED=YES"])\ns=osr.SpatialReference();s.ImportFromEPSG(32635);d.SetProjection(s.ExportToWkt());d.SetGeoTransform([450000,10,0,4340000,0,-10])\nfor b,v in ((1,220),(2,30),(3,30)): d.GetRasterBand(b).Fill(v)\nd=None', FX + '/ycc.tif']);
-    const y = await go(SITE + '/ok/ycc.tif'), yk = await E(p, async () => ({ t: document.getElementById('checkList').innerText, v: Array.from(await PV.raster.readPixel(PV.state.R, 100, 100)) }));
-    check(y.R === 'ycc.tif' && Math.abs(yk.v[0] - 220) > 40 && /The colours of this file are not shown right/.test(yk.t) && /gdal_translate -co COMPRESS=DEFLATE -co TILED=YES "ycc\.tif" "ycc_rgb\.tif"/.test(yk.t), 'a JPEG file whose colours are stored in another form (red 220, 30, 30 is read as ' + yk.v.join(', ') + '): the checks say so, with the command that makes a right copy');
-    check(!/not shown right/.test(ck + ck2), 'and nothing of it for the other files');
     check(/A URL to try, .*: https:\/\/\S+\/TCI\.tif/.test(await E(p, 'document.querySelector("#stepBody .gbox").textContent')) && (await E(p, 'document.documentElement.scrollWidth - innerWidth')) <= 0, '"What goes here" gives an address to try');
     await shut(p);
+  }
+
+  /* ======================= 7. JPEG with YCbCr colours ======================= */
+  if (part(7)) {
+    console.log('7. the colours of a JPEG file');
+    /* squares of 100 pixels in known colours with a soft slope over them, two overviews; GDAL then reads the finished file */
+    const code = `import sys,json
+import numpy as np
+from osgeo import gdal, osr
+gdal.UseExceptions()
+gdal.SetConfigOption('TIFF_USE_OVR','NO'); f=sys.argv[1]; r=np.random.default_rng(5); W,H=900,700
+a=np.repeat(np.repeat(r.integers(20,226,(3,7,9)),100,1),100,2)+(np.arange(W)%100)[None,None,:]//10
+a=np.clip(a,0,255).astype('uint8')
+d=gdal.GetDriverByName('GTiff').Create(f,W,H,3,gdal.GDT_Byte,['COMPRESS=JPEG','PHOTOMETRIC=YCBCR','TILED=YES','JPEG_QUALITY=92'])
+s=osr.SpatialReference(); s.ImportFromEPSG(32635); d.SetProjection(s.ExportToWkt()); d.SetGeoTransform([450000,10,0,4340000,0,-10])
+d.WriteArray(a); d.BuildOverviews('AVERAGE',[2,4]); d=None
+d=gdal.Open(f); o=[]
+for y in range(0,700,50):
+  for x in range(0,900,50):
+    if x%100==50 and y%100==50: o.append([x,y]+[int(v) for v in d.ReadAsArray(x,y,1,1).ravel()]+[int(d.GetRasterBand(b).GetOverview(0).ReadAsArray(x//2,y//2,1,1)[0,0]) for b in (1,2,3)])
+print(json.dumps(o))`;
+    const truth = JSON.parse(execFileSync(PY, ['-I', '-W', 'ignore', '-c', code, FX + '/ycc.tif']).toString());
+    fs.writeFileSync(FX + '/ycc_points.csv', 'id,x,y\n' + truth.slice(0, 12).map((t, i) => ['J' + i, 450000 + (t[0] + 0.5) * 10, 4340000 - (t[1] + 0.5) * 10].join()).join('\n') + '\nEDGE,450015,4339985\n');
+    const p = await open('index.html'); await p.click('#pathCoord');
+    const values = () => E(p, async (T) => {
+      const R = PV.state.R; let bad = 0, raw = 0, ovr = 0, most = 0; const o = R.ovr[0].img;
+      for (const t of T) {
+        const v = await PV.raster.readPixel(R, t[0], t[1]), w = await o.readRasters({ window: [t[0] >> 1, t[1] >> 1, (t[0] >> 1) + 1, (t[1] >> 1) + 1], samples: [2, 0], interleave: false });
+        const e = Math.max(...[0, 1, 2].map((k) => Math.abs(v[k] - t[2 + k]))); most = Math.max(most, e); if (e > 3) bad++; if (Math.abs(w[0][0] - t[7]) > 3 || Math.abs(w[1][0] - t[5]) > 3) ovr++;
+        const s = await R.img.readRasters({ window: [t[0], t[1], t[0] + 1, t[1] + 1], interleave: false, stored: true }), y = 0.299 * t[2] + 0.587 * t[3] + 0.114 * t[4]; if (Math.abs(s[0][0] - y) > 3) raw++;
+      }
+      const c = await PV.raster.readChip(R, 1, 1, 4, 160), t = document.getElementById('checkList').innerText;
+      return { n: T.length, bad, ovr, raw, most, out: [c.data[0][0], c.data[1][0], c.data[2][0], c.data[1].constructor.name].join(), old: /not the real ones/.test(t), txt: t };
+    }, truth);
+    await (await p.$('#rfile')).uploadFile(FX + '/ycc.tif'); await W(p, '!!PV.state.R'); await prevDone(p); await sleep(150);
+    const a = await values();
+    check(a.n > 30 && a.bad === 0 && a.ovr === 0 && a.raw === 0, 'the page reads the red, green and blue that GDAL reads: ' + a.n + ' places, the largest difference ' + a.most + ' of 255; the same in an overview, and the numbers of the file for a checksum');
+    check(a.out === '0,0,0,Uint8Array' && !a.old, 'past the edge the image is empty and not green, and the checks have nothing to say');
+    await step(p, 1); for (const [i, r] of [[0, 'Red'], [1, 'Green'], [2, 'Blue']]) await p.select('.role[data-i="' + i + '"]', r); await step(p, 0); await prevDone(p);
+    const seen = await E(p, async (T) => {      // the preview stretches each band, so it keeps the order of the values and not the values
+      const i = document.querySelector('#rprev img'), c = document.createElement('canvas'); c.width = i.naturalWidth; c.height = i.naturalHeight; const x = c.getContext('2d'); x.drawImage(i, 0, 0); let r = 1;
+      for (let k = 0; k < 3; k++) { const a = T.map((t) => t[2 + k]), b = T.map((t) => x.getImageData(Math.floor((t[0] + 0.5) * c.width / 900), Math.floor((t[1] + 0.5) * c.height / 700), 1, 1).data[k]), m = (v) => v.reduce((q, w) => q + w, 0) / v.length, ma = m(a), mb = m(b); let ab = 0, aa = 0, bb = 0; a.forEach((v, j) => { ab += (v - ma) * (b[j] - mb); aa += (v - ma) ** 2; bb += (b[j] - mb) ** 2; }); r = Math.min(r, ab / Math.sqrt(aa * bb)); }
+      return r;
+    }, truth);
+    check(seen > 0.97, 'the preview shows these colours (each band goes with that of GDAL, r = ' + seen.toFixed(3) + ' or more)'); await shot(p, '7_jpeg_1366');
+    await step(p, 2); await (await p.$('#pfile')).uploadFile(FX + '/ycc_points.csv'); await W(p, '!!PV.state.P'); await sleep(200);
+    await E(p, () => { const c = document.getElementById('pconf'); if (c) c.click(); }); await sleep(150);
+    await step(p, 3); await W(p, 'PV.state.check.state === "done"'); await step(p, 4); await (await p.$('#cfile')).uploadFile(DEMO + '/classes_demo.json'); await W(p, 'PV.state.classes.length > 2'); await sleep(150);
+    await start(p, 'jpeg-01');
+    const pr = await E(p, () => ({ o: PV._test.projectObject(), typed: !!PV.share.typed(PV._test.projectObject()) }));
+    check(pr.o.raster.colours === 'rgb' && pr.typed, 'the project file says that its colours are red, green and blue');
+    await shut(p);
+    /* the project file opened again; then the same as an earlier version wrote it, without that word */
+    for (const old of [false, true]) {
+      const q = await open('index.html'), o = JSON.parse(JSON.stringify(pr.o)); if (old) { delete o.raster.colours; o.version = '0.6.0'; }
+      fs.writeFileSync(FX + '/ycc_project.json', JSON.stringify(o)); await (await q.$('#projFile')).uploadFile(FX + '/ycc_project.json'); await W(q, '!!document.querySelector("#s-setup.on #rfile")'); await sleep(150);
+      await (await q.$('#rfile')).uploadFile(FX + '/ycc.tif'); await W(q, '!!PV.state.R'); await sleep(300);
+      const v = await E(q, async (t) => ({ v: Array.from(await PV.raster.readPixel(PV.state.R, t[0], t[1])), t: document.getElementById('checkList').innerText, m: PV.raster.colourMark(PV.state.R).colours || '' }), truth[3]);
+      const near = Math.max(...[0, 1, 2].map((k) => Math.abs(v.v[k] - truth[3][2 + k])));
+      if (!old) check(near <= 3 && !/not the real ones/.test(v.t) && v.m === 'rgb', 'the project opened again shows the same colours (' + v.v.join(', ') + ')');
+      else {
+        check(near > 10 && /not the real ones/.test(v.t) && v.m === '' && !DASH.test(v.t), 'a project of 0.6.0 keeps the pictures it was made with (' + v.v.join(', ') + ' for ' + truth[3].slice(2, 5).join(', ') + '), and the checks say so');
+        await E(q, () => PV.go('start')); await sleep(150); await q.click('#pathCoord'); await sleep(200); await (await q.$('#rfile')).uploadFile(FX + '/ycc.tif'); await W(q, '!!PV.state.R'); await sleep(200);
+        const w = await E(q, async (t) => Array.from(await PV.raster.readPixel(PV.state.R, t[0], t[1])), truth[3]);
+        check(Math.max(...[0, 1, 2].map((k) => Math.abs(w[k] - truth[3][2 + k]))) <= 3, 'and a new project with the same file has the real colours');
+      }
+      await shut(q);
+    }
   }
 
   check(!errs.length, 'no error in the console' + (errs.length ? ': ' + errs.slice(0, 5).join(' | ') : ''));
