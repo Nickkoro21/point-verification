@@ -268,6 +268,8 @@ function expectIo(tg) {
 
     /* 2. the entry and the panel, before anything is read */
     check(await E(p, '!document.getElementById("lcPanel") && document.getElementById("lcOpen").textContent === "use a ready land cover map" && document.getElementById("lcOpen").tagName === "BUTTON"'), 'step 1 shows one closed text link "use a ready land cover map" next to the map input');
+    { const g = await E(p, '[...document.querySelectorAll("#stepBody .gbox li, #stepBody .gbox dd")].map((e) => e.textContent).find((t) => /^A ready land cover map is read/.test(t)) || ""'), mp = await E(p, 'PV.landcover.MAX_PX / 1e6');
+      check(g.includes('up to ' + mp + ' million pixels (about ' + Math.sqrt(mp) * 10 + ' × ' + Math.sqrt(mp) * 10 + ' km for pixels of 10 m;'), '"What goes here" follows the limit of the page: "' + g.slice(0, 160) + '"'); }
     check(await E(p, '/free global land cover map found here \\(ESA WorldCover, Esri land cover\\)/.test(document.querySelector(".gbox").innerText)'), '"What goes here" names the ready land cover maps');
     check(JSON.stringify(await visPri(p)) === '["Choose the map"]', 'one primary button before a map is open (Continue is plain): ' + JSON.stringify(await visPri(p)));
     await openPanel(p);

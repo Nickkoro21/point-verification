@@ -334,7 +334,7 @@ fs.writeFileSync(PTS, 'point_id,x,y,crs\n' + [['p-main', 460005, 4334005], ['p-o
       check(c1.length === 3 && head === '3 images. Pick one.' && partLink === 'Show 2 images that cover part of your area', 'three images cover the area; the day that covers a small part, and the day of 8 Oct alone, wait behind the link: ' + head + ' / ' + partLink);
       check(/^S2A_T35SMD_20251010T090719_L2A \+ S2A_T35SLD_20251010T090719_L2A$/.test(c1[0].id) && /^10 Oct 2025 clouds 1 to 4 % · covers all of your area Sentinel-2A 2 tiles of this day$/.test(c1[0].text) && !c1[0].warn, 'the newest: two tiles of the same day, said on the card: "' + c1[0].text + '"');
       check(/^S2C_T35SMD_20251005/.test(c1[1].id) && /^5 Oct 2025 clouds 9 % · covers all of your area Sentinel-2C$/.test(c1[1].text), 'a single scene reads as before: "' + c1[1].text + '"');
-      check(/^S2B_T35SMD_20251008T091031_L2A \+ S2A_T35SLD_20251010T090719_L2A$/.test(c1[2].id) && /^8 Oct 2025 clouds 1 to 2 % · covers all of your area Sentinel-2B 1 tile of this day, 2\d % of your area from 10 Oct 2025$/.test(c1[2].text) && c1[2].warn,
+      check(/^S2B_T35SMD_20251008T091031_L2A \+ S2A_T35SLD_20251010T090719_L2A$/.test(c1[2].id) && /^8 Oct 2025 clouds 1 to 2 % · covers all of your area Sentinel-2B 2 tiles: 1 of this day, 1 of 10 Oct 2025 \(2\d % of your area\)$/.test(c1[2].text) && c1[2].warn,
         'an image with a part of another date comes after the images of one date, and says the date and the share: "' + c1[2].text + '"');
       await p.select('#stacSort', 'cloud'); await sleep(150);
       const c1b = await cards(p);
@@ -362,7 +362,11 @@ fs.writeFileSync(PTS, 'point_id,x,y,crs\n' + [['p-main', 460005, 4334005], ['p-o
       await pick(p, /^S2A_T35SMD_20251010/);
       const est = await E(p, 'document.getElementById("stacEst").textContent');
       check(/^About \d+ MB to download, \d+ MB in memory\. \d+ × \d+ pixels at 10 m, from 2 tiles\.$/.test(est) && !(await E(p, '!!document.getElementById("stacOther")')), 'the size line names the tiles, and nothing warns about another date: "' + est + '"');
+      /* the progress, with a clock that runs 200 times as fast: a download of several minutes */
+      await E(p, () => { window.__now = PV.timeLeft.now; PV.timeLeft.now = () => 200 * performance.now(); window.__said = []; window.__see = new MutationObserver(() => { const e = document.getElementById('stacUPmsg'), l = window.__said; if (e && l[l.length - 1] !== e.textContent) l.push(e.textContent); }); window.__see.observe(document.body, { childList: true, subtree: true, characterData: true }); });
       mock.log = []; await useImage(p);
+      const said = await E(p, () => { PV.timeLeft.now = window.__now; window.__see.disconnect(); return window.__said; }), rd = said.filter((x) => /^Reading tile/.test(x));
+      check(rd.length > 5 && rd.every((x) => /^Reading tile [12] of 2, band \d+ of 10(, (about \d+ (minutes?|hours)|less than a minute) left)?$/.test(x)) && rd.some((x) => / left$/.test(x)) && !said.some((x) => /^Opening.* left$/.test(x)), 'while it downloads, the time that is left stands beside the tile and the band: ' + rd.filter((x) => / left$/.test(x)).slice(0, 2).join(' | '));
       const im = await image(p);
       check(!!im && im.name === 'Sentinel-2A 2025-10-10, 2 tiles (10 bands)' && im.nb === 10 && im.dtype === 'UInt16', 'the image opens: ' + (im ? im.name + ', ' + im.W + ' × ' + im.H : await msg(p)));
       const ex = expected(['E', 'W'], SEL10, im.grid);
@@ -469,7 +473,7 @@ fs.writeFileSync(PTS, 'point_id,x,y,crs\n' + [['p-main', 460005, 4334005], ['p-o
       await pick(p, /^S2B_T35SMD_20251008/);
       const warn = await E(p, '(document.getElementById("stacOther") || {}).textContent'), line = await E(p, 'document.querySelectorAll(".stac-sum span")[1].textContent');
       check(/^Part of this image is of another date: 2\d % of your area from 10 Oct 2025\. The labelling screen says so at every point there, and the project file and the record name every tile with its date\.$/.test(warn || ''), 'before the download a warning says the date and the share: "' + warn + '"');
-      check(/^8 Oct 2025 · Sentinel-2B · clouds 1 to 2 % · 1 tile of this day, 2\d % of your area from 10 Oct 2025$/.test(line), 'the line of the image: "' + line + '"');
+      check(/^8 Oct 2025 · Sentinel-2B · clouds 1 to 2 % · 2 tiles: 1 of this day, 1 of 10 Oct 2025 \(2\d % of your area\)$/.test(line) && /, from 2 tiles\./.test(await E(p, 'document.getElementById("stacEst").textContent')), 'the line of the image counts the same tiles as the size line: "' + line + '"');
       await ticks(p, ['Blue', 'Green', 'Red', 'NIR']);
       await shot(p, '3_stage3_other_date');
       await useImage(p);
@@ -661,6 +665,8 @@ fs.writeFileSync(PTS, 'point_id,x,y,crs\n' + [['p-main', 460005, 4334005], ['p-o
         check(st.fit.length >= 1 && st.fit.every((x) => mbOf(x) <= hold), 'every choice offered as fitting is under the limit the line above it says (' + hold + ' MB): ' + st.fit.map(mbOf).join(', ') + ' MB');
         if (budget === 160e6) check(st.fit.length >= 1 && st.fit.every((x) => /at 20 m, \d+ MB$/.test(x)) && /^True colour and near infrared at 20 m, \d+ MB$/.test(st.fit[0]) && st.fit.some((x) => /^True colour at 20 m/.test(x)), 'what fits in 160 MB, each with its size: ' + JSON.stringify(st.fit));
         else check(st.fit.length >= 3 && st.fit.some((x) => /^10 bands at 20 m, \d+ MB$/.test(x)) && /^True colour and near infrared at 10 m, \d+ MB$/.test(st.fit[0]) && st.fit.some((x) => /^True colour at 10 m, \d+ MB$/.test(x)), 'what fits in 400 MB, each with its size: ' + JSON.stringify(st.fit));
+        const every = await E(p, '(document.getElementById("stacFitAll") || {}).textContent');
+        check(every === 'For the interpreters: with 10 bands at 10 m any computer opens about 800 km², one with 8 GB of memory about 2,000 km², one with 16 GB about 4,500 km² (the last two in Edge or Chrome). A GeoTIFF copy of the image ("Save a copy as GeoTIFF" in step 1) opens on any computer, whatever its size: the page reads it piece by piece.', 'and what every other computer opens: "' + every + '"');
         /* every choice offered fits, with the size it names */
         const all = await E(p, () => PV.stacState.fitList.map((c) => { const s = PV.stac.source('s2'), e = PV.vraster.estimate(s, PV.stacState.item, c.idx.map((i) => s.bands[i]), PV.stacState.res.area, c.pixel); return { text: c.text, fits: e.fits, mb: Math.round((e.mem + e.mask) * 1.33 / 1e6), W: e.W, H: e.H }; }));
         check(all.every((c) => c.fits && new RegExp(', ' + c.mb.toLocaleString('en') + ' MB$').test(c.text)), 'every choice fits, and its size is the one the estimate gives: ' + all.map((c) => c.mb + ' MB').join(', '));
@@ -679,6 +685,9 @@ fs.writeFileSync(PTS, 'point_id,x,y,crs\n' + [['p-main', 460005, 4334005], ['p-o
       await openPanel(p); await setBox(p, [24.0, 37.5, 27.5, 40.0]); mock.log = [];
       await p.click('#stacFind'); await sleep(250);
       check(/^Your area is 30\d × 276 km, [\d,]+ km²\. With 3 bands at 20 m, the least this panel offers, the page can hold about 10,660 km²\. Draw a smaller area\.$/.test(await msg(p)) && mock.log.length === 0, 'an area that nothing fits is refused before the search, with the reason: "' + (await msg(p)) + '"');
+      /* an area far over the limit that the search may take (few bands at 20 m would fit), and no image covers: its size is said first */
+      await setBox(p, [25.9, 38.9, 26.9, 39.4]); mock.search = 'normal'; await find(p); const far = await msg(p);
+      check(/^Your area is far too large: 86 × 55 km, 4,7\d\d km²\. Sentinel-2 with 10 bands at 10 m fits up to about 800 km²\. Draw a smaller area, or show the images that cover part of it\.$/.test(far) && (await E(p, '!!document.getElementById("stacPart")')), 'an area far over the limit that no image covers: "' + far + '"');
       /* the budget of the page follows the memory the browser reports */
       const bud = await E(p, () => { const keep = PV.vraster._budget; PV.vraster._budget = 0; const d = Object.getOwnPropertyDescriptor(Navigator.prototype, 'deviceMemory'); const out = {};
         for (const m of [undefined, 2, 4, 8, 16, 32]) { Object.defineProperty(navigator, 'deviceMemory', { value: m, configurable: true }); out[String(m)] = PV.vraster.budget() / 1e6 + '/' + PV.vraster.loadLimit() / 1e6; }
@@ -819,9 +828,9 @@ fs.writeFileSync(PTS, 'point_id,x,y,crs\n' + [['p-main', 460005, 4334005], ['p-o
         for (const [label, sel, pixel, rs] of sets) {
           const blk = await PV.vraster.plan(s, it, sel, U.res.area, { pixel, resampling: rs }), runs = [];
           for (const sz of [0, 45000, 1]) {
-            PV.vraster._strip = sz; PV.vraster._reads = [];
-            const R = await PV.vraster.build(JSON.parse(JSON.stringify(blk)));
-            runs.push({ sz, sha: R.contentSha, water: R.water ? R.water.masks[0].sha256 : '', n: PV.vraster._reads.length, max: Math.max.apply(null, PV.vraster._reads) });
+            PV.vraster._strip = sz; PV.vraster._reads = []; const f = [], t = new Set();
+            const R = await PV.vraster.build(JSON.parse(JSON.stringify(blk)), { onProgress: (m, q) => { f.push(q); t.add(m); } });
+            runs.push({ steps: f.length, up: f.every((q, i) => !i || q >= f[i - 1] - 1e-9) && f.every((q) => q >= 0.25 && q <= 1), end: Math.max.apply(null, f.filter((q) => q < 0.9 + 1e-9)), said: Array.from(t).filter((m) => /^Reading band/.test(m)).join('|'), sz, sha: R.contentSha, water: R.water ? R.water.masks[0].sha256 : '', n: PV.vraster._reads.length, max: Math.max.apply(null, PV.vraster._reads) });
           }
           PV.vraster._strip = 0; PV.vraster._reads = null;
           out.push({ label, tiles: !!blk.mosaic, grid: blk.grid, rs: blk.resampling, ds: blk.downsampling, nb: sel.length, runs });
@@ -833,6 +842,7 @@ fs.writeFileSync(PTS, 'point_id,x,y,crs\n' + [['p-main', 460005, 4334005], ['p-o
       for (const c of one) {
         const r0 = c.runs[0], r1 = c.runs[2];
         check(c.runs.every((r) => r.sha === r0.sha && r.water === r0.water), c.label + ' (' + c.rs + '/' + c.ds + '): the same pixels and water mask in one piece and in strips of rows');
+        check(c.runs.every((r) => r.up && Math.abs(r.end - 0.9) < 1e-6 && r.said === Array.from({ length: c.nb }, (_, i) => 'Reading band ' + (i + 1) + ' of ' + c.nb).join('|')) && r1.steps > r0.steps, '   the progress only goes up, by the strips read (' + r1.steps + ' steps, ' + r0.steps + ' in one piece), to the end of the reading');
         check(r0.n === c.nb && r1.n > 4 * c.nb && (c.rs === 'bilinear' ? r1.n > r0.n + 100 : r1.max * 8 < r0.max), '   read as ' + r0.n + ' windows in one piece (one per band, the largest of ' + r0.max + ' pixels of its file), ' + r1.n + ' in the smallest strips' + (c.rs === 'bilinear' ? ' (the smoothed bands stay in one piece)' : ', the largest of ' + r1.max + ' pixels'));
       }
       /* a band kept from a choice that failed does not stay in memory when another choice is read */

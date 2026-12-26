@@ -802,7 +802,7 @@
      and puts linkHtml('image', note) where it tells the user that the file has no overviews (only when can(R)).
      use() opens the copy in place of the file; it returns false when the page did not take it. A message that the copy
      failed is shown under the link (never in the checks, which name the step instead). */
-  const UI = { busy: false, asking: false, host: '', R: null, name: '', f: 0, text: '', err: '', errCmd: '', errHost: '', errR: null, ctl: null, last: null };
+  const UI = { busy: false, asking: false, host: '', R: null, name: '', f: 0, text: '', err: '', errCmd: '', errHost: '', errR: null, ctl: null, last: null, left: '' };
   const HOSTS = {};
   const NOTE = 'to save a copy that has them, with statistics. Your file stays as it is.';
   /* the progress; named by its file where the page now shows another one */
@@ -810,7 +810,7 @@
     if (UI.asking) return PV.tiffwrite.ASKING;
     if (UI.ctl && UI.ctl.cancelled) return 'Stopping…';
     const Hh = HOSTS[host], mine = UI.host === host && !!Hh && Hh.current() === UI.R;
-    return UI.text + (mine ? '' : ' (' + UI.name + ')') + '… ' + Math.round(100 * UI.f) + ' %';
+    return UI.text + (mine ? '' : ' (' + UI.name + ')') + '… ' + Math.round(100 * UI.f) + ' %' + UI.left;
   };
   function inner(host, note) {
     if (UI.busy) return '<span class="muted" role="status">' + PV.esc(statusText(host)) + '</span>' + (UI.asking || (UI.ctl && UI.ctl.cancelled) ? '' : ' <button type="button" class="lnk" data-pv-ovrstop>Cancel</button>');
@@ -835,7 +835,8 @@
   async function start(host) {
     const Hh = HOSTS[host], R = Hh && Hh.current();
     if (UI.busy || !R || !can(R)) return;
-    Object.assign(UI, { busy: true, host, R, name: R.name, err: '', errCmd: '', f: 0, text: 'Building overviews', ctl: { cancelled: false } });
+    Object.assign(UI, { busy: true, host, R, name: R.name, err: '', errCmd: '', f: 0, text: 'Building overviews', left: '', ctl: { cancelled: false } });
+    const left = PV.timeLeft();
     /* a copy too large to hold in memory: the page asks once for a folder (inside the click) and writes it there, under
        a name that is free in it */
     const TW = PV.tiffwrite;
@@ -851,7 +852,7 @@
     paintAll();
     try {
       if (target) sink = await TW.fileSink(target.handle);
-      const out = await build(R, { kind: Hh.kind, ctl: UI.ctl, sink, reopen: target ? () => target.handle.getFile() : null, onProgress: (f, text) => { UI.f = f; UI.text = text; paintStatus(); } });
+      const out = await build(R, { kind: Hh.kind, ctl: UI.ctl, sink, reopen: target ? () => target.handle.getFile() : null, onProgress: (f, text) => { UI.f = f; UI.text = text; UI.left = left(f, text); paintStatus(); } });
       /* a copy held in memory: into the work folder when there is one (js/workfolder.js), else to the downloads */
       const put = !target && PV.workfolder && PV.workfolder.active() ? await PV.workfolder.writeBlob(Hh.kind === 'map' ? 'map' : 'images', out.name, out.blob) : null;
       if (put) out.name = put.name;
