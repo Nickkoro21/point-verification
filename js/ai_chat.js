@@ -237,7 +237,7 @@
     const c = chats.project, w = c.wait;
     if (fits(e, c.asked)) c.asked = null;
     /* an offered button that the user pressed on the page itself is done */
-    const o = c.log.find((x) => x.k === 'offer' && x.state === 'open' && x.act === 'press' && x.ctl === e.id && e.do !== 'set');
+    const o = c.log.find((x) => x.k === 'offer' && x.state === 'open' && (x.act === 'folder' ? e.id === 'work.folder' : x.act === 'press' && x.ctl === e.id && e.do !== 'set'));
     if (o) { o.state = 'ok'; o.done = 'Done on the page.'; paintEntry(c, o); }
     if (!w || w.hit || !fits(e, w)) return;
     w.hit = e; if (!busy) after(c);
@@ -342,7 +342,7 @@
         busy = null; abort = null;
         closeCards(c); if (stopped) { c.wait = null; c.asked = null; }
         if (more && !stopped && A.kind() === c.kind) putOffer(c, { act: 'more', btn: 'Continue', card: { title: 'Go on from here?', text: MAX_ROUNDS + ' steps are done, the most for one question.' } });
-        clearOffers(c, (e) => e.act !== 'more' && e.act !== 'folder' && e.at !== A.place());
+        clearOffers(c, (e) => !anywhere(e) && e.at !== A.place());
         const o = openOffer(c); if (o) c.log = c.log.filter((e) => e !== o).concat(o);      // the button stands under the last words
         waitOn(c); save(c);
         paint(); refresh();
@@ -401,6 +401,8 @@
   window.addEventListener('pagehide', hidden); window.addEventListener('pageshow', back);
 
   /* ---------------- the next step as a button ---------------- */
+  /* buttons that do not belong to one step. The folder for labelling only is made from the start page alone (js/assist_act.js, workFolder) */
+  const anywhere = (e) => e.act === 'more' || (e.act === 'folder' && e.purpose !== 'labelling');
   const openOffer = (c) => c.log.find((e) => e.k === 'offer' && e.state === 'open');
   function putOffer(c, o) {
     clearOffers(c);
@@ -413,7 +415,7 @@
   /* the click on an offered button. Everything up to the press runs inside it, so that the browser may open a window of its own,
      and the page must still say what the button said */
   async function take(c, e) {
-    const near = e.act === 'more' || e.act === 'folder' || A.place() === e.at; let changed = false, out = null;
+    const near = anywhere(e) || A.place() === e.at; let changed = false, out = null;
     e.state = 'ok';
     const no = (t) => { e.state = 'no'; e.no = t || 'The page changed, so nothing was done.'; paintEntry(c, e); save(c); refresh(); };
     if (A.kind() !== c.kind || !near) return no();
