@@ -23,6 +23,8 @@
 //      a folder left by a copy that was stopped
 //  10  the clipboard (the whole link, and a short phrase that is the link); an image of two tiles, which 0.6.0 (from git,
 //      PV_SHARE_BASE) says is of a newer version; what an image needs on the interpreter's computer; the join screen in the middle
+//  11  from a public GitHub repository (js/repo.js): the folder to upload, the short link, the check of the repository, the
+//      interpreter who opens it, a saved project continued, and what is said when something is missing or was changed
 //   7  the key file: in no storage, link, file, folder or log, and gone after a reload
 //   8  the interface at 1366 x 768 and 1920 x 1080
 // NOT PROVEN HERE: the folder window (answered by the browser's private file system, as in e2e_workfolder.js), how a mail
@@ -72,7 +74,7 @@ BANDS.forEach(([, a], k) => { FILES[a] = bandFile(k, false); CHANGED[a] = bandFi
 const BLOCK = { kind: 'stac', api: 'https://earth-search.aws.element84.com/v1', provider: 'Earth Search (Element 84)', collection: 'sentinel-2-c1-l2a', title: 'Sentinel-2 L2A Collection 1', item: 'S2A_T35SMD_20251010T090719_L2A',
   datetime: '2025-10-10T09:09:46.785Z', platform: 'Sentinel-2A', cloud_cover: 5.2, signing: null, grid: { crs: 'EPSG:32635', origin: [X0, Y0], pixel: 10, width: 400, height: 360 }, pixel_is_point: 'as-gdal', area_lonlat: [26.48, 39.15, 26.53, 39.18],
   resampling: 'none', downsampling: 'none', bands: BANDS.map(([name, asset]) => ({ name, asset, href: HOST + asset + '.tif', index: 0, native_pixel: 10, nodata: 0, scale: 0.0001, offset: -0.1 })), licence: 'Copernicus Sentinel data, free and open', credit: 'Contains modified Copernicus Sentinel data 2025' };
-const net = { changed: false, down: false, delay: 0, log: [], auth: [] };
+const net = { changed: false, down: false, delay: 0, log: [], auth: [], gh: {} };      // gh: the files of public repositories, by their address after raw.githubusercontent.com/
 const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS' };
 async function answer(r) {
   const u = r.url();
@@ -82,6 +84,7 @@ async function answer(r) {
   if (r.method() === 'OPTIONS') return r.respond({ status: 204, headers: CORS, body: '' });
   if (u.startsWith('https://api.anthropic.com/v1/models')) { net.auth.push(r.headers().authorization || ''); return r.respond({ status: 200, headers: Object.assign({ 'Content-Type': 'application/json' }, CORS), body: JSON.stringify({ data: [{ id: 'claude-sonnet-5-6' }, { id: 'claude-haiku-5-5' }] }) }); }
   if (u.startsWith('https://img.example.org/')) { if (net.down) return r.abort('failed'); return bytes(r, own(net.other || 0)); }
+  if (u.startsWith('https://raw.githubusercontent.com/')) { if (net.down) return r.abort('failed'); const g = net.gh[decodeURIComponent(u.slice(34).split('?')[0])]; return r.respond({ status: g ? 200 : 404, headers: { 'Access-Control-Allow-Origin': '*', 'Content-Type': 'application/octet-stream' }, body: g || '404: Not Found' }); }
   const M = u.startsWith(MHOST) && /\/M([12])\/([a-z]+)\.tif/.exec(u);
   if (M) return bytes(r, MFILES['M' + M[1] + M[2]]);
   const a = u.startsWith(HOST) && (/\/([a-z]+)\.tif/.exec(u) || [])[1], f = a && (net.changed ? CHANGED : FILES)[a];
@@ -679,6 +682,71 @@ const WORK = () => { const o = {}; for (let i = 0; i < localStorage.length; i++)
   }
 
   /* ======================= 7. the key file ======================= */
+  /* ======================= 11. a public GitHub repository ======================= */
+  if (RUN(11)) {
+    console.log('--- 11. from a public GitHub repository');
+    const SITE = 'https://nickkoro21.github.io/point-verification/', AT = 'test-lab/forest.points/HEAD/area1/', LINKG = SITE + '#github=test-lab/forest.points/area1', body = (o) => Buffer.from(typeof o === 'string' ? o : JSON.stringify(o));
+    const X = await person(); let p = await setup(X, { image: 'own image.tif', data: IMG, points: 'points.csv', csv: INT });
+    const names = await E(p, () => ['a/b', 'https://github.com/a/b', 'github.com/a/b.git', 'https://github.com/a/b/tree/main/x/y', 'a/b/x', 'a', '', 'a/..', 'a/b/../c', '-a/b', 'a/b c', 'a/b/<x>', 'a/b%2F..%2Fc', 'https://evil.example/a/b/c/d/e/f/g/h'].map((t) => { const q = PV.repo.parse(t); return q ? q.id : null; }));
+    check(JSON.stringify(names) === JSON.stringify(['a/b', 'a/b', 'a/b', 'a/b/x/y', 'a/b/x', null, null, null, null, null, null, null, null, null]), 'a repository is read from its name or its address, and nothing else is taken for one: ' + JSON.stringify(names));
+    await E(p, async () => { window.__pickName = 'pv_git'; await PV.workfolder.choose('coord'); }); await W(p, 'PV.workfolder.state() === "on"');
+    await share(p);
+    check((await txt(p, '#shGit')) === 'Or share it from a public GitHub repository, with a short link' && !(await p.$('#shRepo')), 'the panel offers it in one quiet line');
+    await p.click('#shGit'); const g0 = await txt(p, '.sh-git');
+    check(/Everybody on the internet can see a public repository: the image, the classes and the place of every point\. Use it only for an image that you may publish\./.test(g0), 'before anything is made it says that everybody can see it');
+    await p.type('#shRepo', 'forest'); await p.click('#shGitMake'); await W(p, '!!document.querySelector(".sh-git .note.fail")');
+    check(/^Type the repository as GitHub shows it: your-name\/repository\./.test(await txt(p, '.sh-git .note.fail')) && !Object.keys(await E(p, 'window.__dump("pv_git")')).some((k) => /for_github/.test(k)), 'a name that is no repository: it says how to type it, and no folder is made');
+    await p.$eval('#shRepo', (e) => { e.value = ''; }); await p.type('#shRepo', 'https://github.com/test-lab/forest.points/tree/main/area1'); await p.click('#shGitMake'); await W(p, '!!document.getElementById("shGitMade")');
+    const D = await E(p, 'window.__dump("pv_git/for_github")'), J11 = JSON.parse(dec('project_share.json', D)), md = dec('README.md', D);
+    check(Object.keys(D).sort().join() === 'README.md,images/,images/own image.tif,project_share.json' && sha(Buffer.from(D['images/own image.tif'], 'base64')) === sha(IMG), 'the folder holds the project, a README and the image byte for byte: ' + Object.keys(D).sort().join(' '));
+    check(J11.kind === 'point-verification-share' && J11.points.text === INT && J11.project.raster.file.sha256 === sha(IMG) && J11.image.github === 'test-lab/forest.points/area1' && !('made_by' in J11.project), 'the project file has the points for interpreters and the checksum of the image');
+    check(md.includes('**[Open the labelling project](' + LINKG + ')**') && /pseudonym, not a name/.test(md) && /Do not add the classified map, the sample or the sampling record/.test(md) && /under which licence/.test(md) && !DASH.test(md), 'README.md has the link, what to do, and what the coordinator must not add');
+    check(!leaks(JSON.stringify(J11)).length && !/stratum|90417|sk-ant-/i.test(md), 'blind: no stratum code or name and no key in the files that become public');
+    check((await p.$eval('#shLink2', (e) => e.value)) === LINKG && LINKG.length < 110, 'the link is short (' + LINKG.length + ' characters): ' + LINKG);
+    await p.click('#shGitCopy'); await sleep(200); check((await E(p, 'window.__clip')) === LINKG && /<a href="[^"]*#github=test-lab\/forest\.points\/area1">/.test(await E(p, 'window.__clipHtml')), 'Copy the link copies it, as text and as a phrase that is a link');
+    await shot(p, '11_made_1366');
+    const seenG = async () => { await p.click('#shGitCheck'); await W(p, '!!document.getElementById("shGitSeen")'); return txt(p, '#shGitSeen'); };
+    let t = await seenG(); check(/^Nothing is there yet: project_share\.json was not found/.test(t) && /up to 5 minutes/.test(t), 'before the upload the check says so: "' + t.slice(0, 90) + '…"');
+    net.gh[AT + 'project_share.json'] = body(dec('project_share.json', D)); t = await seenG(); check(/^The image own image\.tif is not in the folder "images"/.test(t), 'the image forgotten: "' + t.slice(0, 80) + '…"');
+    net.gh[AT + 'images/own image.tif'] = body('version https://git-lfs.github.com/spec/v1\noid sha256:00\nsize 1\n'); t = await seenG(); check(/Git LFS/.test(t), 'an image kept with Git LFS is named');
+    net.gh[AT + 'images/own image.tif'] = IMG; t = await seenG(); check(t === '✓ The repository is ready: the project and the image are there. You can send the link.', 'after the upload: "' + t + '"');
+    await shot(p, '11_ready_1366');
+    { const o = JSON.parse(JSON.stringify(J11)); o.project.seed = 1; net.gh[AT + 'project_share.json'] = body(o); t = await seenG(); check(/^The repository holds another version of the project\./.test(t), 'an older project in the repository is seen'); net.gh[AT + 'project_share.json'] = body(dec('project_share.json', D)); }
+    await p.click('#shGitMake'); await W(p, '/^Already there/.test((document.getElementById("shGitMade") || {}).innerText || "")'); check(JSON.stringify(await E(p, 'window.__dump("pv_git/for_github")')) === JSON.stringify(D) && !Object.keys(await E(p, 'window.__dump("pv_git")')).some((k) => /for_github_2/.test(k)), 'the same project again: nothing is written');
+    await p.$eval('#shRepo', (e) => { e.value = ''; }); await p.type('#shRepo', 'test-lab/other'); await E(p, () => { window.__wn = PV.workfolder.writeNew; PV.workfolder.writeNew = async () => { throw new DOMException('full', 'QuotaExceededError'); }; }); await p.click('#shGitMake'); await W(p, '!!document.querySelector(".sh-git .note.fail")');
+    check(/not enough room/.test(await txt(p, '.sh-git .note.fail')) && !Object.keys(await E(p, 'window.__dump("pv_git")')).some((k) => /for_github_2/.test(k)), 'a disk that is full: it says so, and no half folder stays'); await E(p, () => { PV.workfolder.writeNew = window.__wn; });
+    await E(p, () => { PV.share._U.state.image.size = 4.63e9; }); await p.click('#shGit'); await p.click('#shGit');
+    check(/^GitHub takes files up to 100 MB, and this image has 4\.63 GB\./.test(await txt(p, '#shGitBig')) && !(await p.$('#shRepo')), 'an image that is too large for GitHub: "' + (await txt(p, '#shGitBig')) + '"');
+    await shut(p);
+
+    /* the interpreter */
+    const Y = await person(); net.log.length = 0; p = await open(Y, 'github=test-lab/forest.points/area1'); await joined(p);
+    check(/The image is ready and is the one of the project\./.test(await txt(p, '#joinBody')) && /^#github=test-lab\/forest\.points\/area1$/.test(await E(p, 'location.hash')), 'the short link opens the same screen; the image was loaded and its checksum is that of the project');
+    const asked11 = net.log.filter((u) => !/arcgisonline/.test(u)); check(asked11.length === 2 && asked11.every((u) => u.startsWith('GET https://raw.githubusercontent.com/test-lab/forest.points/HEAD/area1/')), 'two files are read and nothing else: ' + asked11.map((u) => u.split('/').pop()).join(', '));
+    await shot(p, '11_join_1366');
+    await setId(p, 'interp-11'); await p.click('#jStart'); await W(p, LABELLING); await label(p, '1'); await label(p, '2');
+    check(net.log.filter((u) => /raw\.github/.test(u)).length === 2, 'labelling asks GitHub nothing more');
+    await p.reload({ timeout: 120000 }); await sleep(500); await p.click('#resume [data-resume]'); await joined(p);
+    check((await txt(p, '#jStart')) === 'Continue labelling' && /^2 of 24 labels of interp-11/.test(await txt(p, '#jHint')), 'after a reload the start page offers it, and Continue loads the image from the repository again');
+    await p.click('#jStart'); await W(p, LABELLING); check((await txt(p, '#lpos')) === 'Point 3 of 24', 'labelling goes on at point 3'); await shut(p);
+
+    /* what can be wrong */
+    const bad11 = async (hash) => { const q = await open(await person(), hash); await W(q, '!!document.querySelector("#shareCard .note.fail") || !!document.getElementById("jMsg")'); const x = [(await txt(q, '#shareCard .note.fail')) || (await txt(q, '#jMsg')), await q.$$eval('#jMsg .btn', (l) => l.map((b) => b.textContent))]; return [q, ...x]; };
+    let r1 = await bad11('github=test-lab/nothing'); check(/There is no labelling project at github\.com\/test-lab\/nothing\. The repository may be private/.test(r1[1]) && /Your own work in this browser is as it was/.test(r1[1]), 'no such repository: "' + r1[1].slice(0, 120) + '…"'); await shut(r1[0]);
+    r1 = await bad11('github=../../x'); check(/This link names no GitHub repository/.test(r1[1]), 'a link that names none'); await shut(r1[0]);
+    { const o = JSON.parse(JSON.stringify(J11)); o.points.text = o.points.text.replace('point_id,x,y,crs', 'point_id,x,y,stratum'); o.project.points.sha256 = sha(o.points.text); net.gh['test-lab/leaky/HEAD/project_share.json'] = body(o); r1 = await bad11('github=test-lab/leaky'); check(/hold more than an interpreter may see \(stratum\)/.test(r1[1]), 'a repository whose points name the map class is not opened'); await shut(r1[0]); }
+    { const o = JSON.parse(JSON.stringify(J11)); o.image.name = '../../x.tif'; net.gh['test-lab/odd/HEAD/project_share.json'] = body(o); r1 = await bad11('github=test-lab/odd'); check(/names no image that can be read/.test(r1[1]), 'an image name that leads elsewhere is refused'); await shut(r1[0]); }
+    net.gh[AT + 'images/own image.tif'] = own(1); r1 = await bad11('github=test-lab/forest.points/area1'); check(/has other contents than the image of the project/.test(r1[1]), 'an image with the same size and other pixels is refused: "' + r1[1].slice(0, 110) + '…"'); await shut(r1[0]);
+    delete net.gh[AT + 'images/own image.tif']; r1 = await bad11('github=test-lab/forest.points/area1'); check(/The image own image\.tif is not in the folder "images"/.test(r1[1]) && JSON.stringify(r1[2]) === '["Try again","Choose the image"]', 'the image is missing: it says so, with "Try again" and "Choose the image"');
+    net.gh[AT + 'images/own image.tif'] = IMG; await r1[0].click('#jAgain'); await joined(r1[0]); check(true, 'Try again opens it once the image is there'); await shut(r1[0]);
+
+    /* a satellite image: only the project lies in the repository */
+    p = await setup(await person(), { block: BLOCK, points: 'testmap_sample_interpreters.csv', csv: INT }); await share(p); check((await txt(p, '#shGit')) === 'Or share a shorter link, from a public GitHub repository', 'with a satellite image it is offered as a shorter link');
+    await E(p, () => { window.__pickName = 'pv_git2'; }); await p.click('#shGit'); await p.type('#shRepo', 'test-lab/sat'); await p.keyboard.press('Enter'); await W(p, '!!document.getElementById("shGitMade")');
+    const D2 = await E(p, 'window.__dump("pv_git2/for_github")'); check(Object.keys(D2).sort().join() === 'README.md,project_share.json' && !/own image/.test(dec('README.md', D2)), 'the folder holds the project and the README only'); await shut(p);
+    net.gh['test-lab/sat/HEAD/project_share.json'] = body(dec('project_share.json', D2)); p = await open(await person(), 'github=test-lab/sat'); await joined(p); check(/The image is ready and is the one of the project/.test(await txt(p, '#joinBody')), 'and the interpreter\'s page reads the image from its catalogue'); await shut(p);
+  }
+
   if (RUN(7)) {
     console.log('--- 7. the key of the interpreter');
     const X = await person(), p = await open(X, HASH); await joined(p);

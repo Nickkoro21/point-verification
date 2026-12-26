@@ -62,7 +62,7 @@
     /* Share (js/share.js): step 6 of the labelling project */
     share: { title: 'Share this project', where: [['label', 0], ['label', 5]], lines: [
       'With a satellite image found in the app, or an image at a public address, you send one link that holds everything. The interpreter\'s page reads the image again and checks its pixels (at an address, a sample).',
-      'With an image of your own you send a folder, with the image or with its name and checksum. Many points make a link too long: then you send a small file.',
+      'With an image of your own you send a folder, with the image or with its name and checksum. Many points make a link too long: then you send a small file. A public GitHub repository can hold the project and an image of up to 100 MB: then the link is short, and everybody can see them.',
       'Interpreters get the settings, the classes and the points (ids and coordinates). Never the map class of a point, the sampling record or an API key. Nothing is sent to a server.'] },
     /* sample.html, step 4 */
     'design.u': { title: 'Expected accuracy U', where: DESIGN, lines: [

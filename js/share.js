@@ -1,12 +1,14 @@
 /* Point Verification: share a labelling project. AGPL-3.0-or-later
 
    The coordinator prepares a project and presses Share in step 6; the interpreter opens what was sent, types an id and
-   starts labelling, without the setup steps. Three forms, one content:
+   starts labelling, without the setup steps. Four forms, one content:
 
      link      the image comes from a catalogue (Find imagery) or from a public address: everything is in the part of the
                address after the "#", which a browser never sends to a server: #share=<format>.<packed>.<checksum>
      file      <points>_share.json, the same content as one small file: when the points make the link too long, or for an
                image of the coordinator in a browser that cannot write a folder
+     repository  a public GitHub repository that holds the file and the image; the link is short: #github=<owner>/<repository>
+               (js/repo.js). The page makes the folder to upload
      folder    for_interpreters, with images, project, labels, their guides and START_HERE.md (js/workfolder.js), for an image of the
                coordinator: the project file, the points, and the image itself only when the coordinator asks for a copy;
                otherwise its name and checksum, and the interpreter puts it there
@@ -36,7 +38,7 @@
   /* How long a link may be. Outlook for Windows keeps 8,192 characters of a link (2,084 before build 16116), Telegram
      splits a message after 4,096, and Windows starts a program with at most 32,767. */
   const LINK_MAX = 8000, LINK_CHAT = 4000;
-  const PACK = 'for_interpreters', WHOLE = 256 * 1024 * 1024, PARTS = 64, PART = 65536;
+  const PACK = 'for_interpreters', GITPACK = 'for_github', WHOLE = 256 * 1024 * 1024, PARTS = 64, PART = 65536;
   let H = null, S = null;                                     // the functions and the state of js/app.js
   const fail = (msg, code) => { const e = new Error(msg); e.userMsg = msg; e.code = code || ''; return e; };
   const text = (e) => (e && e.userMsg) || (e && e.message) || String(e);
@@ -250,6 +252,7 @@
     const x = extraOf(o.points.text, o.project.points);
     if (x.length) throw fail(NOTBLIND(x), 'notblind');
     if (o.image && o.image.url != null && !/^https?:\/\//.test(o.image.url)) throw fail(BAD, 'bad');
+    if (o.image && o.image.github != null && !(PV.repo && PV.repo.parse(o.image.github))) throw fail(BAD, 'bad');
     if (o.image && o.image.pixels != null && !/^[0-9a-f]{64}$/.test(o.image.pixels)) throw fail(BAD, 'bad');
     o.points.n = count(o.points.text, o.project);
     return o;
@@ -268,7 +271,7 @@
   /* ---------------- step 6: the Share panel ---------------- */
   /* busy, f, abort, ending, run: the work of the panel while it runs: what it says, how far it is (0 to 1), how to stop it,
      whether it is being stopped, and the state of the panel it began with. The panel is drawn from them, so a redraw of the step under it changes nothing */
-  const U = { open: false, busy: '', f: 0, state: null, sig: '', copy: false, abort: null, ending: false, closing: false, run: null, made: null, msg: '', token: 0 };
+  const U = { open: false, busy: '', f: 0, state: null, sig: '', copy: false, abort: null, ending: false, closing: false, run: null, made: null, msg: '', token: 0, git: { open: false, text: '', made: null, msg: '', seen: '', busy: false } };
   const say = (m, f) => { U.busy = m; if (f != null) U.f = f; const b = $('shPbar'), t = $('shPmsg'); if (b) b.style.width = Math.round(100 * U.f) + '%'; if (t) t.textContent = m; };
   /* what an interpreter's computer needs for the image. A file and an address are read window by window; an image of a catalogue is loaded into memory */
   const ANY = 'opens on any computer, whatever its size: the page reads it piece by piece';
@@ -296,20 +299,110 @@
     if (T.kind === 'link') return h + '<p>Each interpreter opens the link, types an id and starts labelling.</p>' +
       '<div class="row"><input class="inp" id="shLink" readonly aria-label="Link to this project" value="' + esc(T.link) + '"><button type="button" class="btn" id="shCopy" aria-live="polite">Copy the link</button></div>' +
       '<p class="muted" id="shHow">Pasted in a mail or a document it is one short line that is a link. Pasted as plain text it is the whole link.</p>' +
-      '<p class="muted" id="shLen">' + esc(T.len) + '</p>' + memHtml() + '<p>' + file('Save it as a small file instead') + '</p>' + err;
+      '<p class="muted" id="shLen">' + esc(T.len) + '</p>' + memHtml() + '<p>' + file('Save it as a small file instead') + '</p>' + err + gitHtml(T);
     if (T.kind === 'long') return h + '<p id="shLen">' + esc(T.len) + '</p><div class="row"><button type="button" class="btn" id="shFile">Save the file to send</button></div>' +
-      '<p class="muted">The interpreter opens it with "Open project file" on ' + esc(site()) + '</p>' + memHtml() + err;
+      '<p class="muted">The interpreter opens it with "Open project file" on ' + esc(site()) + '</p>' + memHtml() + err + gitHtml(T);
     /* the image is a file of the coordinator */
     const nm = '<b>' + esc(T.image.name) + '</b>', M = U.made;
     const busy = U.busy ? '<div class="stac-prog"><div class="stac-prog-t"><span id="shPmsg">' + esc(U.busy) + '</span>' + (U.abort && !U.ending ? '<button type="button" class="btn sm" id="shCancel">Cancel</button>' : '') + '</div><div class="prog"><i id="shPbar" style="width:' + Math.round(100 * U.f) + '%"></i></div></div>' : '';
-    if (!T.canDir || !T.hasFile) return h + '<p>The image ' + nm + (T.hasFile ? ' is your own file.' : ' was opened from an address that others cannot use.') + ' Save the project as one small file, and send it with the image.</p>' + (busy || '<div class="row"><button type="button" class="btn" id="shFile">Save the file to send</button></div>' + err);
+    if (!T.canDir || !T.hasFile) return h + '<p>The image ' + nm + (T.hasFile ? ' is your own file.' : ' was opened from an address that others cannot use.') + ' Save the project as one small file, and send it with the image.</p>' + (busy || '<div class="row"><button type="button" class="btn" id="shFile">Save the file to send</button></div>' + err + (T.hasFile ? gitHtml(T) : ''));
     h += '<p>The image ' + nm + ' is your own file, so the project is shared as a folder: ' + PACK + '.</p>';
     if (busy) return h + busy;
     h += memHtml();
     h += '<label class="tog"><input type="checkbox" id="shImg"' + (U.copy ? ' checked' : '') + '> Put a copy of the image in it' + (T.image.size ? ' <span class="muted">(' + sizeText(T.image.size) + ')</span>' : '') + '</label>' +
       '<div class="row"><button type="button" class="btn" id="shDir">Make the folder</button><span class="muted">' + (inFolder() ? 'In your work folder ' + esc(PV.workfolder.name()) + '.' : 'The browser asks where to make it.') + '</span></div>';
     if (M && M.sig === T.sig) h += '<div class="note" id="shMade" role="status">' + esc(M.say) + '</div>';
-    return h + '<p>' + file('Or save one small file, and send it with the image') + '</p>' + err;
+    return h + '<p>' + file('Or save one small file, and send it with the image') + '</p>' + err + gitHtml(T);
+  }
+  /* ---------------- from a public GitHub repository (js/repo.js) ----------------
+     The page makes the folder to upload and gives the short link; the upload itself is done by the coordinator, on GitHub.
+     The address is asked for first, because README.md in the folder holds the link. */
+  function gitHtml(T) {
+    const G = U.git, M = G.made && G.made.sig === T.sig ? G.made : null;
+    let h = '<div class="sh-git"><button type="button" class="lnk" id="shGit" aria-expanded="' + G.open + '">' + (T.kind === 'link' ? 'Or share a shorter link, from a public GitHub repository' : 'Or share it from a public GitHub repository, with a short link') + '</button>';
+    if (!G.open) return h + '</div>';
+    const im = T.kind === 'file' ? T.image : null, big = !!im && im.size > PV.repo.MAX;
+    if (big) return h + '<p id="shGitBig">GitHub takes files up to 100 MB, and this image has ' + sizeText(im.size) + '. Share the folder above, or set up the project with a smaller GeoTIFF: the part of the image around the points.</p></div>';
+    h += '<div class="note warn">Everybody on the internet can see a public repository: ' + (im ? 'the image, ' : '') + 'the classes and the place of every point. Use it only for ' + (im ? 'an image that you may publish.' : 'points that you may publish.') + '</div>' +
+      '<div class="row"><label for="shRepo">Repository</label><input class="inp" id="shRepo" value="' + esc(G.text) + '" placeholder="your-name/repository" autocomplete="off" spellcheck="false" maxlength="300"><button type="button" class="btn" id="shGitMake">Make the folder to upload</button></div>' +
+      '<p class="muted">Make the repository on github.com (New repository, Public), and type its name here. A folder in it works too: your-name/repository/folder.</p>';
+    if (G.msg) h += '<div class="note fail" role="alert">' + esc(G.msg) + '</div>';
+    if (G.made && !M) h += '<div class="note warn">You changed the setup. Make the folder again and upload it again.</div>';
+    if (M) h += '<div class="note" id="shGitMade" role="status">' + esc(M.say) + '<ol><li>On GitHub open ' + esc(M.at.owner + '/' + M.at.repo) + ', press "Add file", then "Upload files", and drop everything that is in the folder' + (M.at.path ? ' into ' + esc(M.at.path) : '') + '.' +
+      (im && im.size > PV.repo.WEB ? ' The image is over 25 MB, which that page does not take: use GitHub Desktop or git for it.' : '') + '</li><li>Press "Check the repository".</li><li>Send the link to the interpreters.</li></ol></div>' +
+      '<div class="row"><input class="inp" id="shLink2" readonly aria-label="Short link to this project" value="' + esc(M.link) + '"><button type="button" class="btn" id="shGitCopy" aria-live="polite">Copy the link</button><button type="button" class="btn" id="shGitCheck"' + (G.busy ? ' disabled' : '') + '>Check the repository</button></div>' +
+      (G.busy ? '<p class="muted" role="status">Looking at the repository…</p>' : G.seen ? '<div class="note ' + (G.seen === 'ok' ? 'ok' : 'warn') + '" id="shGitSeen" role="status">' + (G.seen === 'ok' ? '✓ The repository is ready: the project' + (im ? ' and the image are' : ' is') + ' there. You can send the link.' : esc(G.seen)) + '</div>' : '');
+    return h + '</div>';
+  }
+  /* the folder: project_share.json, README.md and the image. The project file is written last, so a copy that was stopped
+     never looks like a project; and what this click made is taken back when it fails */
+  async function makeGit(T) {
+    const G = U.git, W = PV.workfolder; if (U.busy) return;
+    G.msg = ''; G.seen = ''; U.msg = '';
+    const at = PV.repo.parse(G.text); if (!at) { G.msg = 'Type the repository as GitHub shows it: your-name/repository. Letters, digits, dots, hyphens and underscores only.'; paint(); const i = $('shRepo'); if (i) i.focus(); return; }
+    const own1 = T.kind === 'file', file = own1 ? ownFile() : null, can = !!(W && W.can());
+    let top = null;
+    if (can) {
+      try { top = inFolder() ? await W.dirFor('') : null; if (!top) top = await W.asking('folder', () => window.showDirectoryPicker({ id: 'pv-share', mode: 'readwrite' })); }
+      catch (e) { if (!(e && e.name === 'AbortError')) { G.msg = 'The browser could not open the window that asks for a folder.'; paint(); } return; }
+      if (U.busy) return;
+    }
+    const ac = (U.abort = new AbortController()), wf = inFolder() ? W.name() + '/' : '';
+    Object.assign(U, { run: T, f: 0, ending: false, closing: false }); U.busy = own1 ? 'Checking the image…' : 'Making the folder…'; paint();
+    let mine = '';                                            // the folder this click made, until everything is in it
+    try {
+      let o = T.o;
+      if (own1) {
+        let s = null; try { s = await stamped(T); } catch (e) { console.warn('share', e); }
+        if (!s || !s.st) throw fail('The page cannot read the image file. Open it again in step 1.', 'image');
+        o = Object.assign({}, s.o, { image: Object.assign({}, s.o.image, { github: at.id }) });
+      }
+      if (ac.signal.aborted) throw stopErr();
+      const link = site() + '#github=' + at.id, json = JSON.stringify(o, null, 1);
+      const md = PV.repo.readme({ title: title({ project: o.project, count: H.labelSet().length }), link, site: site(), classes: o.project.classes.map((c) => c.name.trim()), image: own1 ? o.image.name : '' });
+      let say1;
+      if (top) {
+        let dir = null, name = '', done = false;
+        for (let k = 1; k <= 200 && !dir; k++) {
+          name = W.numbered(GITPACK, k); const d = await dirAt(top, name);
+          if (!d) { dir = await top.getDirectoryHandle(name, { create: true }); mine = name; break; }
+          const l = await listOf(d), j = l.find(([n]) => n === PV.repo.FILE), r = l.find(([n]) => n === 'README.md'), i = own1 && (await listOf(await dirAt(d, 'images'))).find(([n]) => n === o.image.name);
+          const had = j && readJson(new Uint8Array(await (await j[1].getFile()).arrayBuffer()));
+          if (had && noTime(had) === noTime(o) && r && (await (await r[1].getFile()).text()) === md && (!own1 || (i && (await i[1].getFile()).size === file.size))) { dir = d; done = true; }
+        }
+        if (!dir) throw fail('There are too many folders named ' + GITPACK + ' there. Choose another place.', 'full');
+        if (!done) {
+          if (own1) {
+            const h = await (await dir.getDirectoryHandle('images', { create: true })).getFileHandle(o.image.name, { create: true });
+            await copy(file, h, ac.signal);
+            if ((await h.getFile()).size !== file.size) throw fail('The copy of the image is not complete. Try again.', 'copy');
+          }
+          if (ac.signal.aborted) throw stopErr();
+          await W.writeNew(dir, 'README.md', enc(md));
+          await W.writeNew(dir, PV.repo.FILE, enc(json));
+        }
+        mine = ''; say1 = (done ? 'Already there: ' : 'Made ') + wf + name + '.';
+      } else {
+        await PV.save($('shGitMake'), [{ name: PV.repo.FILE, text: json, mime: 'application/json', same: noTime(o) }, { name: 'README.md', text: md, mime: 'text/markdown;charset=utf-8' }]);
+        say1 = 'Saved ' + PV.repo.FILE + ' and README.md.' + (own1 ? ' Make a folder "images" beside them and put ' + o.image.name + ' in it.' : '');
+      }
+      G.made = { sig: sigNow() === T.sig ? T.sig : '', at, o, link, say: say1 };
+    } catch (e) {
+      const stopped = ac.signal.aborted || (e && e.name === 'AbortError');
+      if (!stopped) console.warn('share', e);
+      let left = '';
+      if (mine) { try { await top.removeEntry(mine, { recursive: true }); } catch (x) { if (!(x && x.name === 'NotFoundError')) left = ' The folder ' + wf + mine + ' is not finished: delete it.'; } }
+      G.msg = (stopped ? 'Stopped. The folder was not made.' : e && e.name === 'QuotaExceededError' ? 'There is not enough room on that disk.' : (e && e.userMsg) || 'The folder could not be written: ' + text(e)) + left;
+    }
+    Object.assign(U, { busy: '', abort: null, ending: false, closing: false, run: null });
+    paint(); if (U.open && $('sharePanel')) await look();
+    const m = $('shGitMade') || document.querySelector('#sharePanel .sh-git .note.fail'); if (m && m.getClientRects().length) m.scrollIntoView({ block: 'nearest' });
+  }
+  async function checkGit() {
+    const G = U.git, M = G.made; if (!M || G.busy) return;
+    G.busy = true; G.seen = ''; paint();
+    const r = await PV.repo.look(M.at, (t) => { try { return noTime(JSON.parse(t)) === noTime(M.o); } catch (e) { return false; } }, M.o.image.kind === 'file' ? { name: M.o.image.name, size: M.o.image.size } : null);
+    G.busy = false; if (G.made === M) G.seen = r || 'ok'; paint();
   }
   /* what the panel shows now; asked again after every change of the setup */
   async function look() {
@@ -354,6 +447,11 @@
     on('shFile', () => saveFile(T));
     if ($('shImg')) $('shImg').onchange = (e) => { U.copy = e.target.checked; };
     on('shDir', () => makeFolder(T));
+    on('shGit', () => { U.git.open = !U.git.open; U.git.msg = ''; paint(); if (U.git.open && $('shRepo')) $('shRepo').focus({ preventScroll: true }); });
+    on('shGitMake', () => makeGit(T)); on('shGitCheck', checkGit);
+    if ($('shRepo')) { $('shRepo').oninput = (e) => { U.git.text = e.target.value; }; $('shRepo').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); makeGit(T); } }; }
+    if ($('shLink2')) $('shLink2').onfocus = (e) => e.target.select();
+    on('shGitCopy', () => copyLink({ link: U.git.made.link, o: U.git.made.o }, 'shLink2', 'shGitCopy'));
     on('shCancel', () => { if (!U.abort || U.ending) return; U.ending = true; say(U.closing ? CLOSING : 'Stopping…'); U.abort.abort(); paint(); });
   }
   /* the shared project with the checksum of the coordinator's own file in it */
@@ -381,7 +479,7 @@
   }
   /* The link goes to the clipboard twice: as text, whole, and as HTML, one short phrase that is the link. A mail program or
      a document takes the second, a chat or the address bar the first. */
-  async function copyLink(T) {
+  async function copyLink(T, field, button) {
     const link = T.link, html = '<a href="' + esc(link) + '">Open the labelling project: ' + esc(title({ project: T.o.project, count: H.labelSet().length })) + '</a>';
     let ok = false;
     try {
@@ -389,11 +487,11 @@
       await navigator.clipboard.write([new ClipboardItem({ 'text/plain': new Blob([link], { type: 'text/plain' }), 'text/html': new Blob([html], { type: 'text/html' }) })]); ok = true;
     } catch (e) {
       /* a browser without it: the copy command, whose event takes both forms too */
-      const i = $('shLink'), both = (ev) => { ev.preventDefault(); ev.stopImmediatePropagation(); ev.clipboardData.setData('text/plain', link); ev.clipboardData.setData('text/html', html); };
+      const i = $(field || 'shLink'), both = (ev) => { ev.preventDefault(); ev.stopImmediatePropagation(); ev.clipboardData.setData('text/plain', link); ev.clipboardData.setData('text/html', html); };
       if (i) { i.focus(); i.select(); document.addEventListener('copy', both, true); try { ok = document.execCommand('copy'); } catch (x) { ok = false; } document.removeEventListener('copy', both, true); }
       if (!ok) try { await navigator.clipboard.writeText(link); ok = true; } catch (x) { ok = false; }
     }
-    const b = $('shCopy'), l = $('shLen');                    // said in the panel: a message at the bottom would cover its lines
+    const b = $(button || 'shCopy'), l = $('shLen');                    // said in the panel: a message at the bottom would cover its lines
     if (!ok) { if (l) l.textContent = 'Press Ctrl + C to copy the selected link.'; return; }
     if (b) { b.textContent = 'Copied'; b.classList.add('dl-ok'); clearTimeout(b._t); b._t = setTimeout(() => { b.textContent = 'Copy the link'; b.classList.remove('dl-ok'); }, 5000); }
   }
@@ -568,7 +666,7 @@
      read), id, busy, msg, ready, want (Start was pressed before the image was there), started, ask (work open in this tab) */
   let J = null, NOTE = '';                                    // NOTE: why a link could not be opened, on the start page
   const waiting = () => !!(J && !J.started && !J.away && S.project === J.project);      // its setup is not one to keep: it comes back from the link, the file or the folder
-  const hash = () => (J && J.from === 'link' ? 'share=' + J.code : '');
+  const hash = () => (J && J.from === 'link' ? 'share=' + J.code : J && J.from === 'github' ? 'github=' + J.gh : '');
   const nameOfImage = (j) => { const r = j.project.raster; return r.composite ? r.composite.base.name : r.name; };
   function title(j) { const r = j.project.raster, n = j.count; return plural(n, 'point') + ' on ' + r.name; }
   function begin(j) {
@@ -620,7 +718,7 @@
     }
     if (!R && !file && j.file) { file = j.file.file; handle = j.file.handle; }
     if (!R && !file && !r.source && !j.image.url) {
-      const f = j.look ? await j.look() : null; if (!still()) return;
+      const f = j.look ? await j.look(o) : null; if (!still()) return;
       if (!f) { j.busy = ''; j.need = true; paintJoin(); return; }
       file = f.file; handle = f.handle;
     }
@@ -711,7 +809,7 @@
     else if (j.ready) h += '<p class="jok"><span aria-hidden="true">✓</span> ' + (j.sure ? 'The image is ready and is the one of the project.' : 'The image is ready. Its size and position are those of the project; the project holds no checksum of its pixels.') + '</p>';
     const pick = '<label class="btn" for="jFile">Choose the image</label><input type="file" id="jFile" accept=".tif,.tiff,image/tiff" hidden>', f = pr.raster.file || j.image || {};
     if (!j.busy && j.need) h += '<div class="note" id="jNeed">This project needs the image <b>' + esc(img) + '</b>' + (f.size ? ' (' + sizeText(f.size) + ')' : '') + ' from the coordinator.' + (j.dir ? ' Put it in the folder "images" of ' + esc(j.dir.name) + ', or choose it here.' : '') + '<div class="row">' + pick + '</div></div>';
-    if (j.msg) h += '<div class="note fail" role="alert" id="jMsg">' + esc(j.msg) + '<div class="row">' + (j.code2 === 'net' || (j.code2 === 'raster' && j.image.url) ? '<button type="button" class="btn" id="jAgain">Try again</button>' : '') + (['changed', 'other', 'raster', 'check'].includes(j.code2) || (j.code2 === 'net' && pr.raster.source) ? pick : '') + '</div></div>';
+    if (j.msg) h += '<div class="note fail" role="alert" id="jMsg">' + esc(j.msg) + '<div class="row">' + (j.code2 === 'net' || (j.code2 === 'raster' && j.image.url) ? '<button type="button" class="btn" id="jAgain">Try again</button>' : '') + (['changed', 'other', 'raster', 'check', 'lfs'].includes(j.code2) || (j.code2 === 'net' && (pr.raster.source || j.image.github)) ? pick : '') + '</div></div>';
     const can = S.interp.trim() && !j.want && !(j.msg && !j.ready) && !j.need;
     h += '<div class="row jid"><label for="jId"><b>Your interpreter id</b></label><input class="inp" id="jId" value="' + esc(S.interp) + '" placeholder="interp-02" autocomplete="off" maxlength="60"><button type="button" class="btn pri" id="jStart"' + (can ? '' : ' disabled') + '>' + (S.interp.trim() && prev.some((e) => e.interp === S.interp.trim()) ? 'Continue labelling' : 'Start labelling') + '</button></div>' +
       '<p class="muted" id="jHint">' + esc(hint(j)) + '</p>';
@@ -781,7 +879,26 @@
     try { const o = await check(await read(t)); begin({ from: 'link', code: String(t).replace(/^.*?share=/, ''), project: o.project, pts: o.points, image: o.image || {} }); } catch (e) { refuse(e); }
   }
   async function open(o) {                                    // a shared file (js/app.js openProjectFile)
-    try { const c = await code(o); await check(o); begin({ from: 'file', code: c, project: o.project, pts: o.points, image: o.image || {} }); } catch (e) { refuse(e); }
+    try { const c = await code(o); await check(o); begin({ from: 'file', code: c, project: o.project, pts: o.points, image: o.image || {}, look: fromRepo(o) }); } catch (e) { refuse(e); }
+  }
+  /* the image of a project that lies in a GitHub repository: downloaded once, whole */
+  const fromRepo = (o) => {
+    const im = o.image, at = im && im.kind === 'file' && im.github ? PV.repo.parse(im.github) : null, f = o.project.raster.file;
+    return at ? async (how) => ({ file: await PV.repo.image(at, { name: im.name, size: (f && f.size) || im.size || 0 }, how), handle: null }) : null;
+  };
+  let asked = 0;
+  async function openRepo(t) {                                // a short link: #github=<owner>/<repository>
+    const my = ++asked;
+    try {
+      const at = PV.repo.parse(t); if (!at) throw fail('This link names no GitHub repository. Copy the whole link from the message, or ask the coordinator.', 'bad');
+      PV.toast('Reading the project from github.com/' + at.id + '…', 6000);
+      const got = await PV.repo.project(at); if (my !== asked) return;
+      let o = null; try { o = JSON.parse(got); } catch (e) { throw fail(BAD, 'bad'); }
+      if (o && o.image && o.image.kind === 'file') o.image.github = at.id;      // where it was found, also in a copy of the repository
+      await check(o); const c = await code(o); if (my !== asked) return;
+      PV.toastOff();
+      begin({ from: 'github', gh: at.id, code: c, project: o.project, pts: o.points, image: o.image || {}, look: fromRepo(o) });
+    } catch (e) { if (my !== asked) return; PV.toastOff(); refuse(e); }
   }
   /* a saved project that came as a link or a file, continued from the start page: its points are kept with it, the image is
      read again, or opened from its remembered file. handles: a promise of the remembered files */
@@ -790,7 +907,7 @@
     (async () => {
       const o = await check(await read(e.share)), hs = o.image && o.image.kind === 'file' ? await handles : null, h = hs && hs.raster;
       begin({ from: 'again', code: e.share, id: e.interp, project: o.project, pts: o.points, image: o.image || {},
-        look: h ? async () => { const r = await PV.session.openHandle(h); return r.file ? { file: r.file, handle: r.handle } : null; } : null });
+        look: h ? async () => { const r = await PV.session.openHandle(h); return r.file ? { file: r.file, handle: r.handle } : null; } : fromRepo(o) });
     })().catch(refuse);
     return true;
   }
@@ -857,7 +974,7 @@
       const i = document.createElement('input'); i.type = 'file'; i.id = 'shareDirIn'; i.hidden = true; i.webkitdirectory = true; document.body.appendChild(i);
       i.onchange = () => { const l = Array.from(i.files); i.value = ''; if (l.length) fromFolder(scanFiles(l)).catch(refuse); };
     }
-    const go = () => { if (/^#share=/.test(location.hash)) openCode(location.hash.slice(1)); };
+    const go = () => { if (/^#share=/.test(location.hash)) openCode(location.hash.slice(1)); else if (/^#github=/.test(location.hash)) openRepo(location.hash.slice(8)); };
     window.addEventListener('hashchange', go);                // a link pasted in the address bar of this tab
     document.addEventListener('pv-workfolder', () => { if (!U.open || U.busy) return; U.msg = ''; paint(); });      // the panel names the work folder
     /* the interpreter put the image in the folder and came back to the page */

@@ -7,6 +7,12 @@
 .share .row{margin:8px 0}
 .share .lnk{font-size:13.5px}
 #shLink{flex:1 1 260px;min-width:0;font-size:13px;color:var(--slate);text-overflow:ellipsis}
+/* from a public GitHub repository */
+.sh-git{margin-top:12px;padding-top:10px;border-top:1px solid var(--mist)}
+.sh-git ol{margin:6px 0 0;padding-left:20px}
+.sh-git .note.ok{background:var(--passbg);color:var(--pass)}
+#shRepo{flex:1 1 220px;min-width:0}
+#shLink2{flex:1 1 260px;min-width:0;font-size:13px;color:var(--slate);text-overflow:ellipsis}
 /* the screen of an interpreter who opened a shared project */
 .join{max-width:680px;margin:0 auto;padding:56px 24px 40px}
 .join h1{font-size:28px;font-weight:700;margin:4px 0 12px;overflow-wrap:anywhere}
