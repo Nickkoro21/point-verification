@@ -407,7 +407,7 @@
     return ['1. Open ' + site() + ' in Edge or Chrome.', '2. On the card "Label points for a project", press **open a shared folder** and choose this folder.',
       '3. Type your interpreter id (a pseudonym, not a name) and press **Start labelling**.', '4. At the end press **Finish and export**, then **Download all (2 files)**: your labels are saved in `labels`. Send the two files back.', '',
       copied ? 'The image ' + code(im.name) + ' is in `images`.' : '**The image is NOT in this folder.** Put it in `images` first: ' + code(im.name) + (im.size ? ', ' + num(im.size) + ' bytes' : '') + '.',
-      '', 'SHA-256 of ' + st.of + ': ' + code(st.sha256), '', 'The page checks that it is the right image.', ''];
+      '', 'SHA-256 of ' + st.of + ': ' + code(st.sha256), '', 'The page checks that it is the right image, and reads it piece by piece: a large image opens on any computer.', ''];
   }
   /* While the image is copied the folder holds a note that says so. It goes when everything is in place, so a folder that
      was left by a page that closed never looks ready: the note is in it, and no project. */
@@ -459,7 +459,7 @@
      is written last, so a folder whose copy was stopped never opens as a project. No file that is there is changed. */
   async function makeFolder(T) {
     if (U.busy) return;
-    const W = PV.workfolder, TW = PV.tiffwrite, file = ownFile(), withImg = !!(file && U.copy);
+    const W = PV.workfolder, file = ownFile(), withImg = !!(file && U.copy);
     U.msg = '';
     let top = null;
     try { top = inFolder() ? await W.dirFor('') : null; if (!top) top = await window.showDirectoryPicker({ id: 'pv-share', mode: 'readwrite' }); }
@@ -470,7 +470,7 @@
     U.busy = 'Checking the image…'; paint();
     const pName = S.P.name, jName = pName.replace(/\.[^.]+$/, '') + '_project.json', wf = inFolder() ? W.name() + '/' : '';
     let made = null, image = '';                              // made: the folder this click works in, until everything is in place
-    if (withImg) TW.guard(true);                              // closing the page asks first
+    if (withImg) window.addEventListener('beforeunload', onLeave);      // closing the page asks first
     try {
       let o, st;
       try { ({ o, st } = await stamped(T)); } catch (e) { console.warn('share', e); }
@@ -504,9 +504,11 @@
         await W.writeNew(prj, pName, enc(o.points.text));
         await W.writeNew(prj, jName, enc(JSON.stringify(o.project, null, 2)));
         made = null;
-        await drop(dir, UNDONE);
       }
-      U.made = { sig: T.sig, name, say: (done ? 'Already there: ' : 'Made ') + wf + name + '. Send the whole folder to each interpreter (as a zip, or on a drive).' + (withImg ? '' : ' The image is not in it: the interpreter puts ' + image + ' in its folder "images".') };
+      const noted = !(await drop(dir, UNDONE));               // also in a folder that was whole when the page closed, a moment before its note was taken away
+      const now = sigNow(), changed = now !== T.sig;          // the setup may have changed while the image was copied: the folder is that of the click
+      U.made = { sig: changed ? now : T.sig, name, say: (done ? 'Already there: ' : 'Made ') + wf + name + '. Send the whole folder to each interpreter (as a zip, or on a drive).' + (withImg ? '' : ' The image is not in it: the interpreter puts ' + image + ' in its folder "images".') +
+        (noted ? ' Delete ' + UNDONE + ' in it first.' : '') + (changed ? ' You changed the setup meanwhile: this folder holds the settings from before. For the new ones, press Make the folder again.' : '') };
     } catch (e) {
       const stopped = ac.signal.aborted || (e && e.name === 'AbortError');
       if (!stopped) console.warn('share', e);
@@ -517,13 +519,18 @@
         : stopped ? 'Stopped. The folder was not made.' : e && e.name === 'QuotaExceededError' ? 'There is not enough room on that disk for the image. Free some space, or make the folder without the image.' : (e && e.userMsg) || 'The folder could not be written: ' + text(e);
       if (!clean) U.msg += ' The folder ' + wf + made.name + ' is not finished: do not send it. Delete it, or press Make the folder again.';
     }
-    if (withImg) TW.guard(false);
+    window.removeEventListener('beforeunload', onLeave);
     Object.assign(U, { busy: '', abort: null, ending: false, closing: false, run: null });
     paint();
-    const seen = () => { const m = $('shMade') || $('sharePanel'); return m && m.getClientRects().length ? m : null; }, m = seen();
-    if (m) m.scrollIntoView({ block: 'nearest' }); else PV.toast(U.msg || U.made.say, 9000);      // the user went on to another step or screen
-    if (U.open && $('sharePanel')) look();                    // the setup may have changed while the image was copied
+    const end = U.msg || U.made.say;
+    if (U.open && $('sharePanel')) await look();              // the panel of the setup as it is now
+    const m = $('shMade') || document.querySelector('#sharePanel .note.fail');
+    if (m && m.getClientRects().length) m.scrollIntoView({ block: 'nearest' }); else PV.toast(end, 9000);      // the user went on to another step or screen, or the panel has no place for it now
   }
+  /* the setup as look() knows it; '' when there is none to share */
+  const sigNow = () => { try { return noTime(H.projectObject()) + (S.rasterUrl || ''); } catch (e) { return ''; } };
+  /* its own listener: that of js/tiffwrite.js goes when a copy with overviews, made at the same time, ends */
+  const onLeave = (e) => { e.preventDefault(); e.returnValue = ''; };
   const stopErr = () => new DOMException('Stopped', 'AbortError');
   /* The image goes over in pieces of 16 MB. A write has a cost of its own, however small it is (about 50 ms for a write that a
      busy hard disk had to finish), and file.stream() gives pieces of 64 to 400 KB there: about 40,000 writes for a file of

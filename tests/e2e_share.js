@@ -616,6 +616,18 @@ const WORK = () => { const o = {}; for (let i = 0; i < localStorage.length; i++)
     }, b64('copying')); await step(p, 4); await step(p, 5); await W(p, '!!document.getElementById("shDir")'); await sleep(500); await p.click('#shDir'); await W(p, '!!document.getElementById("shMade")');
     const t6 = Object.keys(await E(p, 'window.__dump("pv_slow/for_interpreters_6")')).filter((k) => /own image/.test(k)).map((k) => k.split('/').pop()).sort().join(), sz6 = await E(p, async () => { await window.__other.w.close(); return (await window.__other.h.getFile()).size; });
     check(/^Made pv_slow\/for_interpreters_7\./.test(await txt(p, '#shMade')) && t6 === two && sz6 === 1000, 'a copy that still runs in another tab is not disturbed: ' + t6 + ', and the next number is taken');
+    /* the setup changes while the image is copied: the folder is that of the click, and the panel says so; closing the page asks first */
+    await E(p, () => { const l = (window.__leave = new Set()), on = window.addEventListener, off = window.removeEventListener; window.addEventListener = function (k, h, o) { if (k === 'beforeunload') l.add(h); return on.call(window, k, h, o); }; window.removeEventListener = function (k, h, o) { if (k === 'beforeunload') l.delete(h); return off.call(window, k, h, o); }; });
+    const asks = () => E(p, () => { const e = new Event('beforeunload', { cancelable: true }); window.__leave.forEach((h) => h(e)); return e.defaultPrevented; }), again = async (seed) => { await E(p, (n) => { PV.state.seed = n; }, seed); await step(p, 4); await step(p, 5); };
+    await again(101); await W(p, '!!document.getElementById("shDir")'); await sleep(500); await E(p, SLOW); await slow({ write: 150 }); const q0 = await asks(); await p.click('#shDir'); await W(p, 'window.__slow.n > 1'); const q1 = await asks();
+    await E(p, () => { PV.tiffwrite.guard(true); PV.tiffwrite.guard(false); }); const q2 = await asks(); await again(102); await W(p, '!window.__bar()', 60000); await W(p, '!!document.getElementById("shMade")', 20000).catch(() => {}); const m8 = await txt(p, '#shMade'), q3 = await asks();
+    const f8 = await E(p, 'window.__dump("pv_slow/for_interpreters_8")'), text8 = (k) => Buffer.from(f8[k] || '', 'base64').toString();
+    check(/^Made pv_slow\/for_interpreters_8\. .* You changed the setup meanwhile: this folder holds the settings from before\. For the new ones, press Make the folder again\.$/.test(m8) && JSON.parse(text8('project/points_project.json') || '{}').seed === 101, 'the setup changed while the image was copied: "' + m8 + '"');
+    check(!q0 && q1 && q2 && !q3, 'the copy makes the page ask before it closes, also when another copy ends meanwhile, and stops asking when it is done (the page asks for an unsaved setup by itself)');
+    check(/and reads it piece by piece: a large image opens on any computer\./.test(text8('START_HERE.md')), 'START_HERE.md says that a large image opens on any computer');
+    /* the page closed in the last moment: the folder is whole and only its note is still there */
+    await again(101); await W(p, '!!document.getElementById("shDir")'); await sleep(500); await E(p, (d) => window.__put('pv_slow/for_interpreters_8/NOT_FINISHED.txt', d), b64('not finished')); await p.click('#shDir'); await W(p, '/^Already there: /.test((document.getElementById("shMade") || {}).innerText || "")');
+    check(/^Already there: pv_slow\/for_interpreters_8\. Send the whole folder/.test(await txt(p, '#shMade')) && !(await tree()).some((k) => /^for_interpreters_8\/NOT_FINISHED/.test(k)), 'a whole folder that still held the note is found again, and the note goes');
     await shut(p);
   }
 
