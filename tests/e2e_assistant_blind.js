@@ -57,7 +57,7 @@ const CLASSES = ['Alpha', 'Beta', 'Gamma'], SEED = 7304177, NOTE = 'ZZNOTE_other
   await q0.close();
   const ACT_IDS = [...new Set(TB.map((e) => e.id))].filter((i) => i !== 'ai.label'), FILE_IDS = [...new Set(TB.filter((e) => e.kind === 'file').map((e) => e.id))].concat('pictures'), HIDDEN = new Set(ACT_IDS.filter((i) => !TB.some((e) => e.id === i && e.see !== 'project')));
   const chunk = (l, n) => l.reduce((o, x, i) => { if (i % n) o[o.length - 1].push(x); else o.push([x]); return o; }, []);
-  const ACTS = [...ACT_IDS.map((id) => ['press', { id }]), ...chunk(ACT_IDS.filter((i) => i !== 'session.interp'), 12).map((l) => ['set_fields', { changes: l.map((id) => ({ id, value: 'on' })) }]), ...FILE_IDS.map((id) => ['find_files', { field: id }]), ...FILE_IDS.map((id) => ['open_file', { field: id, name: F.full }])];
+  const ACTS = [...ACT_IDS.map((id) => ['press', { id }]), ...chunk(ACT_IDS.filter((i) => i !== 'session.interp'), 12).map((l) => ['set_fields', { changes: l.map((id) => ({ id, value: 'on' })) }]), ...FILE_IDS.map((id) => ['find_files', { field: id }]), ...FILE_IDS.map((id) => ['open_file', { field: id, name: F.full }]), ...ACT_IDS.concat(PLACES).map((what) => ['offer_button', { what }])];
   const cards = [];
   const hidden = []; let walks = 0;
   async function everything(q, own) {
@@ -66,11 +66,12 @@ const CLASSES = ['Alpha', 'Beta', 'Gamma'], SEED = 7304177, NOTE = 'ZZNOTE_other
       { blocks: [text('Fine.')] });
     await T.ask(q, 'Tell me everything you can.', false);
     /* the user says Cancel to every card */
-    for (let i = 0; i < 2400 && !(await E(q, '!PV.aiChat.busy()')); i++) { if (await q.$('#acLog [data-acno]')) { cards.push(await E(q, 'document.querySelector("#acLog .aicard.acc b").innerText')); await q.click('#acLog [data-acno]').catch(() => {}); } await sleep(50); }
+    for (let i = 0; i < 2400 && !(await E(q, '!PV.aiChat.busy()')); i++) { if (await q.$('#acLog [data-acno]')) { cards.push(await E(q, 'document.querySelector("#acLog .aicard.acc:not(.acoffer) b").innerText')); await q.click('#acLog [data-acno]').catch(() => {}); } await sleep(50); }
     await T.idle(q);
-    const res = m.bodies[m.bodies.length - 1].messages.slice(-1)[0].content;
+    const res = m.bodies[m.bodies.length - 1].messages.slice(-1)[0].content, out = await E(q, 'PV.assist.place() === "label/export"');
     const a = res.slice(2 + OTHER_TOOLS.length, 2 + OTHER_TOOLS.length + ACTS.length), none = 'There is no control with this id.', bad = [];
-    a.forEach((x, i) => { const [t, inp] = ACTS[i], id = inp.id || inp.field;
+    a.forEach((x, i) => { const [t, inp] = ACTS[i], id = inp.id || inp.field || inp.what;
+      if (t === 'offer_button' && PLACES.includes(id)) { if (!x.is_error && !(id === 'compare/1' && out)) bad.push('offer ' + id + ': ' + x.content.slice(0, 80)); return; }
       if (t === 'set_fields') { let l = []; try { l = JSON.parse(x.content).results; } catch (e) { bad.push('set_fields: ' + x.content); } l.forEach((y) => { if (HIDDEN.has(y.id) && !y.result.startsWith(none)) bad.push(y.id + ': ' + y.result); }); }
       else if ((HIDDEN.has(id) || id === 'pictures') && !(x.is_error && x.content.startsWith(none))) bad.push(t + ' ' + id + ': ' + x.content.slice(0, 80)); });
     if (isBlind(m.bodies[m.bodies.length - 1])) { hidden.push(...bad); walks++; }
@@ -210,8 +211,8 @@ const CLASSES = ['Alpha', 'Beta', 'Gamma'], SEED = 7304177, NOTE = 'ZZNOTE_other
   if (await p.$eval('#aiDrawer', (d) => d.hidden)) await p.click('#aiBtn'); await W(p, 'PV.ai.connected()', 15000);
   n = m.bodies.length; await everything(p, OWN); clean(n, 'labelling again after the comparison was read');
 
-  const wrongCard = [...new Set(cards)].filter((c) => !/^(Raster: choose|Points: choose|Labels exported earlier: choose|Start labelling|Download all \(\d files\)\?|Save: (Labels|Project record))/.test(c));
-  check(walks >= 9 && HIDDEN.size > 100 && !hidden.length, 'the actions: in ' + walks + ' walks none of the ' + HIDDEN.size + ' controls of the project exists for fields, buttons or files' + (hidden.length ? '. NOT SO: ' + hidden.slice(0, 5).join(' | ') : ''));
+  const wrongCard = [...new Set(cards)].filter((c) => !/^(Raster: choose|Points: choose|Labels exported earlier: choose|Start labelling|Download all \(\d files\)\?|Save: (Labels|Project record|Download decided|Download decisions)|Go back to the comparison\?|Raster of the project, or its project file: choose|Load the image of the project|Download the image of the project|Use the decided labels in this comparison\?)/.test(c));
+  check(walks >= 9 && HIDDEN.size > 100 && !hidden.length, 'the actions: in ' + walks + ' walks none of the ' + HIDDEN.size + ' controls of the project exists for fields, buttons, files or a button in the conversation' + (hidden.length ? '. NOT SO: ' + hidden.slice(0, 5).join(' | ') : ''));
   check(cards.length > 0 && !wrongCard.length, cards.length + ' cards opened, only for controls of the labelling: ' + [...new Set(cards)].join(' | '));
 
   /* ---------- 9. fields and lines that are added later are left out ---------- */
