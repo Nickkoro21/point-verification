@@ -2274,7 +2274,7 @@
     renderStart();
     /* Back and Forward move between screens and steps (js/guide.js); labelling only when nothing blocks it, and the
        export screen only for the labelling session of the files open now */
-    PV.guide.history({ go, allow: (s) => (s === 'label' ? !blocking() : s === 'done' ? !!(S.storeKey && S.R && S.P && S.order.length) : s === 'join' ? !!(PV.share && PV.share.can()) : true), hash: (s) => (s === 'join' && PV.share ? PV.share.hash() : null) });
+    PV.guide.history({ go, allow: (s) => (s === 'label' ? !blocking() : s === 'done' ? !!(S.storeKey && S.R && S.P && S.order.length) : s === 'join' ? !!(PV.share && PV.share.can()) : true), hash: (s) => (PV.share && s === 'join' ? PV.share.hash() : PV.share && s === 'start' ? PV.share.pending() : null) });
   }
   /* ---------------- hooks for the AI interpreter (js/ai_interp.js) ----------------
      An AI interpreter labels as one more interpreter, with its own id, through the same labels, spare points and export

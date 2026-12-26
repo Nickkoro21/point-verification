@@ -55,15 +55,16 @@
       if (e.code === 'none') throw fail('There is no labelling project at github.com/' + at.id + '. The repository may be private, its name may have changed, or the files were just uploaded. ' + WAIT + ' Ask the coordinator.', 'none');
       throw e;
     }
-    const t = await r.text();
-    if (t.length > 2e7) throw fail('The project file at github.com/' + at.id + ' is too large.', 'bad');
-    return t;
+    const rd = r.body.getReader(), parts = [];
+    for (let n = 0; ;) { const q = await rd.read(); if (q.done) break; n += q.value.length; if (n > 2e7) { rd.cancel().catch(() => {}); throw fail('The project file at github.com/' + at.id + ' is too large.', 'bad'); } parts.push(q.value); }
+    return new Blob(parts).text();
   }
   const LFS = 'The repository keeps the image with Git LFS, which a web page cannot read. Ask the coordinator to upload it as a normal file (up to 100 MB).';
   const isLfs = (u8) => new TextDecoder().decode(u8.subarray(0, 24)).startsWith('version https://git-lfs');
   const MISSING = (at, im) => 'The image ' + im.name + ' is not in the folder "images" of github.com/' + at.id + '. ' + WAIT;
+  const OTHER = 'The image in the repository is not the one of the project. After an upload GitHub may give the old image for up to 5 minutes more: try again then, or ask the coordinator.';
   async function image(at, im, o) {
-    nameOf(im); let r;
+    nameOf(im); let r; if (o.onProgress) o.onProgress('Loading the image from GitHub', 0);      // before GitHub answers
     try { r = await get(at, 'images/' + im.name, o.signal); } catch (e) { if (e.code === 'none') throw fail(MISSING(at, im) + ' Ask the coordinator, or choose the image here if you have it.'); throw e; }
     const rd = r.body.getReader(), parts = [], size = im.size || +r.headers.get('content-length') || 0, mb = (n) => (n / 1e6).toFixed(n < 1e7 ? 1 : 0) + ' MB'; let n = 0, first = true;
     const tell = () => { if (o.onProgress) o.onProgress('Loading the image from GitHub: ' + mb(n) + (size ? ' of ' + mb(size) : ''), size ? Math.min(1, n / size) : 0); };
@@ -73,15 +74,15 @@
       if (q.done) break;
       if (first && isLfs(q.value)) { rd.cancel().catch(() => {}); throw fail(LFS, 'lfs'); }
       first = false; n += q.value.length; parts.push(q.value);
-      if (n > (im.size || MAX) + 1024) { rd.cancel().catch(() => {}); throw fail('The image in the repository is not the one of the project: it is larger. Ask the coordinator.', 'other'); }
+      if (n > (im.size || MAX) + 1024) { rd.cancel().catch(() => {}); throw fail(OTHER, 'repo'); }
       tell();
     }
-    if (im.size && n < im.size) throw fail('The image in the repository is not the one of the project, or it was not loaded whole. Try again, or ask the coordinator.');
+    if (im.size && n < im.size) throw fail(OTHER, 'repo');
     return new File(parts, im.name, { type: 'image/tiff' });
   }
   /* after the upload: what an interpreter would meet. want: the text that identifies the project (js/share.js), same(text): is it that one */
   async function look(at, same, im) {
-    let t; try { t = await project(at); } catch (e) { return e.code === 'none' ? 'Nothing is there yet: ' + FILE + ' was not found in github.com/' + at.id + '. Is the repository public, and are the files of the folder at this place? ' + WAIT : e.userMsg || 'GitHub could not be read.'; }
+    let t; try { t = await project(at); } catch (e) { return e.code === 'none' ? 'Nothing is there yet: ' + FILE + ' was not found in github.com/' + at.id + '. Is the repository public, and are the files at this place, on its default branch? ' + WAIT : e.userMsg || 'GitHub could not be read.'; }
     if (!same(t)) return 'The repository holds another version of the project. Upload the files of the folder again. ' + WAIT;
     if (!im) return '';
     const ac = new AbortController();
@@ -105,5 +106,5 @@
       ['', '## For the coordinator', '', '- This repository is public: everybody can see ' + (o.image ? 'the image, ' : '') + 'the classes and where the points are.', '- Do not add the classified map, the sample or the sampling record while labelling goes on. They name the map class of the points, and the labels would no longer be blind.',
         o.image ? '- Write here who made the image and under which licence others may use it.' : '- The image comes from its public catalogue or address, under the licence named there.', '']).join('\n');
   }
-  PV.repo = { FILE, MAX, WEB, WAIT, parse, url, page, project, image, look, readme };
+  PV.repo = { FILE, MAX, WEB, WAIT, OTHER, parse, url, page, project, image, look, readme };
 })();
