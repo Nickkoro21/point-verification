@@ -14,7 +14,8 @@ Sources (public, no account):
 Run with a Python that has GDAL and requests, e.g. the ArcGIS Pro env (read-only use):
   python tools/fetch_demo_data.py              everything
   python tools/fetch_demo_data.py worldcover   only the classified map (raster and polygons)
-  python tools/fetch_demo_data.py labels       only the synthetic label files (needs the WorldCover raster)
+  python tools/fetch_demo_data.py labels       only the synthetic label files and project records (needs the
+                                               WorldCover raster and the Sentinel-2 composite, reads no network)
 Licence: AGPL-3.0-or-later (this script). Data licences: Copernicus Sentinel data (free, full and open),
 Landsat data courtesy of the U.S. Geological Survey (public domain), ESA WorldCover (CC BY 4.0):
 (c) ESA WorldCover project / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover
@@ -212,6 +213,43 @@ SYNTH = {"interp-A": {"agree": 0.85, "seed": 2021, "unclear": 1, "empty": 0},
          "interp-B": {"agree": 0.75, "seed": 2022, "unclear": 2, "empty": 1}}
 
 
+def demo_views():
+    """The part of a project that shows the images: raster, band roles, views, zoom levels and stretch, as the setup of
+    index.html proposes them for the Sentinel-2 composite. With it "Resolve disagreements" draws the points of the
+    synthetic records, and the AI second look can be tried."""
+    name = "sentinel2_l2a_lesvos_demo.tif"
+    ds = gdal.Open(os.path.join(OUT, name))
+    gt = ds.GetGeoTransform()
+    roles = [ds.GetRasterBand(i + 1).GetDescription() for i in range(ds.RasterCount)]     # its band names are the roles
+    # the page samples the first overview; pixels that are NoData in every band are left out
+    a = np.stack([ds.GetRasterBand(i + 1).GetOverview(0).ReadAsArray().astype("float64").ravel() for i in range(ds.RasterCount)])
+    a = a[:, ~np.all(a == NODATA, axis=0)]
+    lo, hi = 2, 98
+
+    def cut(v):
+        return [float(round(x, 6)) for x in np.percentile(v, [lo, hi])]
+
+    def index(p, q):                                   # (p - q) / (p + q), without pixels that have a negative band
+        x, y = a[roles.index(p)], a[roles.index(q)]
+        ok = (x >= 0) & (y >= 0) & (x + y > 0)
+        return cut((x[ok] - y[ok]) / (x[ok] + y[ok]))
+    fingerprint = "|".join([str(ds.RasterXSize), str(ds.RasterYSize), str(ds.RasterCount), "Float32", f"{gt[0]:.4f}", f"{gt[3]:.4f}", f"{gt[1]:#.8g}"])
+    return {
+        "raster": {"name": name, "fingerprint": fingerprint, "crs": demo_crs("from the file"), "pixel": gt[1]},
+        "roles": roles, "views": ["rgb", "cir", "ndvi", "swir", "ndre"], "mags": [4, 1, 0.25], "chipPx": 160, "lo": lo, "hi": hi,
+        "stretch": {"band": [cut(b[b != NODATA]) for b in a],
+                    "view": {"ndvi": index("NIR", "Red"), "ndre": index("NIR", "RedEdge"), "gndvi": index("NIR", "Green"),
+                             "ndwi": index("Green", "NIR"), "nbr": index("NIR", "SWIR2")},
+                    "lo": lo, "hi": hi, "how": f"from overview 1/2, {a.shape[1]:,} pixels, by tools/fetch_demo_data.py"},
+        # the bands hold reflectance already, so the page applies no scale or offset to the index views
+        "index_values": {"key": "", "summary": "from the values in the file"}}
+
+
+def demo_crs(source):
+    return {"code": str(EPSG), "def": f"+proj=utm +zone={EPSG - 32600} +datum=WGS84 +units=m +no_defs",
+            "name": f"WGS 84 / UTM zone {EPSG - 32600}N", "source": source, "units": "m"}
+
+
 def synthetic_labels():
     """Two SYNTHETIC interpreters for the 60 valid demo points: labels drawn from the WorldCover class at
     each point, changed at random for a set share of the points. For testing the compare page only."""
@@ -228,6 +266,7 @@ def synthetic_labels():
     with open(os.path.join(OUT, "classes_demo.json"), encoding="utf-8") as f:
         classes = json.load(f)["classes"]
     names = [c["name"] for c in classes]
+    images = demo_views()
     valid, outside = [], []
     for p in pts:
         x, y = float(p["x"]), float(p["y"])
@@ -273,22 +312,21 @@ def synthetic_labels():
             w.writerows(rows)
         done = [r for r in rows if r[1]]
         record = {
-            "kind": "point-verification-record", "app": "Point Verification", "version": "0.1.0",
+            "kind": "point-verification-record", "app": "Point Verification", "version": "0.7.0",
             "synthetic": True, "synthetic_note": "Written by tools/fetch_demo_data.py for testing. Not a real labelling session.",
             "exported": "2026-12-14T12:00:00.000Z", "interpreter_id": who, "seed": 20261214,
             "project": {
-                "kind": "point-verification-project", "app": "Point Verification", "version": "0.1.0",
-                "raster": {"name": "sentinel2_l2a_lesvos_demo.tif", "pixel": 10},
+                "kind": "point-verification-project", "app": "Point Verification", "version": "0.7.0",
+                "created": "2026-12-14T09:00:00.000Z", "raster": images["raster"],
                 "points": {"name": "points_demo_utm.csv", "format": "CSV", "sha256": sha, "layer": None, "idField": "pid",
                            "csv": {"mode": "xy", "xField": "x", "yField": "y"},
-                           "crs": {"code": str(EPSG), "def": f"+proj=utm +zone={EPSG - 32600} +datum=WGS84 +units=m +no_defs",
-                                   "name": f"WGS 84 / UTM zone {EPSG - 32600}N", "source": "set by you", "units": "m"},
-                           "swap": False, "count": len(pts)},
+                           "crs": demo_crs("set by you"), "swap": False, "count": len(pts), "spares": None},
+                **{k: v for k, v in images.items() if k != "raster"},
                 "classes": classes, "unclear": True, "note": True, "seed": 20261214},
             "points": {"total": len(pts), "labelled_set": n, "outside_raster": outside, "on_nodata": [], "without_coordinates": []},
             "labels": {"done": len(done), "high": sum(r[2] == "high" for r in done),
                        "medium": sum(r[2] == "medium" for r in done), "low": sum(r[2] == "low" for r in done)}}
-        with open(os.path.join(OUT, f"synthetic_record_{who}.json"), "w", encoding="utf-8") as f:
+        with open(os.path.join(OUT, f"synthetic_record_{who}.json"), "w", encoding="utf-8", newline="\n") as f:
             json.dump(record, f, indent=2)
         agree = sum(1 for r, i in zip(rows, order) if r[1] == SYNTH_TRUTH[valid[i][1]])
         out[who] = {"file": os.path.basename(path), "record": f"synthetic_record_{who}.json", "points": n,
