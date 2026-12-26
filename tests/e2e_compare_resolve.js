@@ -2,7 +2,7 @@
 // Usage: node tests/e2e_compare_resolve.js      (needs puppeteer-core and Edge or Chrome; the assistant is mocked, no key, no network)
 //   1  the sampling design stays as it was set (by hand and by the assistant) through Resolve and back, also after a reload,
 //      and with a sampling record; the map class and the confirmed mapping stay when only the decided labels came in
-//   2  a second click of a double click and the arrow keys change no design and confirm no mapping
+//   2  a second click of a double click and the arrow keys change no design and confirm no mapping, also when the step stays
 //   3  Resolve with the demo records shows the points; with records that hold no views it makes default views and says so;
 //      with nothing to go by it names what is missing
 //   4  the button "AI second look (blind)"
@@ -77,7 +77,16 @@ const where = (p, q) => p.$eval(q, (e) => { const r = e.getBoundingClientRect();
   await E(p, 'Array.from(document.querySelectorAll("ul.open li")).find((e) => /Confirm the class mapping/.test(e.innerText)).querySelector("button").setAttribute("id", "t1")'); await p.click('#t1'); await sleep(200);
   check(await at(p) === 4 && !(await p.$('#mapOk')), 'the button opens step 4, which does not say that the mapping is confirmed');
   await p.click('#confirmMap'); await sleep(200); check(/You have confirmed this mapping/.test(await E(p, 'document.getElementById("mapOk").innerText')) && await E(p, 'document.getElementById("mapOk").getBoundingClientRect().bottom < innerHeight'), 'once confirmed, step 4 says so at the top');
-  await p.screenshot({ path: DIR + '/step4_confirmed.png' }); await p.close();
+  await p.screenshot({ path: DIR + '/step4_confirmed.png' });
+  /* more files while the map is still read for the ones before, and another map while a confirmation waits for that reading */
+  const slow = (p) => E(p, '(() => { const o = PV.mapclass.sampleRaster; PV.mapclass.sampleRaster = async (...a) => { await new Promise((r) => setTimeout(r, 1200)); return o(...a); }; })()');
+  const more = (id) => { const f = DIR + '/more_labels_' + id + '.csv'; fs.writeFileSync(f, [csv[0]].concat(csv.slice(1).map((l, i) => l.replace(/,interp-A,/, ',' + id + ',').replace(/^D(\d+)/, i ? 'D$1' : id + '$1'))).join('\r\n') + '\r\n'); return f; };
+  await slow(p); await step(p, 2); await (await p.$('#lfile')).uploadFile(more('interp-E')); await W(p, 'PV.cmpState.labels.length===6');
+  const mid = await E(p, 'PV.cmpState.sample.state'); await (await p.$('#lfile')).uploadFile(more('interp-F')); await W(p, 'PV.cmpState.labels.length===7'); await sleep(3000);
+  check(mid === 'running' && await E(p, 'PV.cmpState.sample.state==="done" && PV.cmpState.sample.pts.length===63 && PV.cmpState.mappingConfirmed'), 'a file that comes while the map is read: read again for all points, the mapping stays confirmed');
+  await (await p.$('#lfile')).uploadFile(more('interp-G')); await W(p, 'PV.cmpState.labels.length===8 && PV.cmpState.sample.state==="running"'); await step(p, 1);
+  const other = DIR + '/another_worldcover_map.tif'; fs.writeFileSync(other, fs.readFileSync(MAP)); await (await p.$('#mfile')).uploadFile(other); await W(p, 'PV.cmpState.map.name==="another_worldcover_map.tif" && !PV.cmpState.mapBusy'); await sleep(200); await step(p, 3); await W(p, 'PV.cmpState.sample.state==="done"');
+  check(await E(p, '!PV.cmpState.mappingConfirmed'), 'another map opened meanwhile has to be confirmed itself'); await p.close();
   /* with a sampling record the design comes from it and stays */
   const F = await b.newPage(); await m.attach(F); await F.goto(T.url('compare.html')); await sleep(300); await toStep5(F);
   const codes = await E(F, 'Array.from(new Set(PV.cmpState.sample.pts.filter((x) => x.status === "ok").map((x) => x.code)))'), rec = DIR + '/made_up_sampling.json';
@@ -103,6 +112,21 @@ const where = (p, q) => p.$eval(q, (e) => { const r = e.getBoundingClientRect();
     check(far > 5 && !wrong.length, w + ' x ' + h + ': ' + far + ' double clicks on Continue go one step and change nothing' + (wrong.length ? ': ' + wrong.join('; ') : ''));
     if (w === 1366 && h === 700) {      // two single clicks are two steps
       await E(p, 'PV._cmp.goStep(1)'); for (let i = 0; i < 2; i++) { const x = await p.$('#fw'); await x.click(); await sleep(150); } check(await at(p) === 4, 'two single clicks go two steps');
+    }
+    /* a choice draws the same step again from its top: the second click must not reach what is under the pointer then */
+    let n2 = 0; const bad2 = [];
+    for (const [q, i, set, want] of [['#dsrs', 5, 'S.design="strat";S.areaSource="computed"', 'srs computed'], ['#dstrat', 5, 'S.design="srs";S.areaSource="computed"', 'strat computed'], ['#atyped', 5, 'S.design="strat";S.areaSource="computed"', 'strat typed'], ['#acomp', 5, 'S.design="strat";S.areaSource="typed"', 'strat computed'], ['#confirmMap', 4, 'S.design="srs";S.areaSource="computed";S.mappingConfirmed=false', 'srs computed']]) for (let up = 0; up <= 700; up += 70) {
+      await E(p, '(() => { const S = PV.cmpState; S.mappingConfirmed = true; ' + set + '; PV._cmp.goStep(' + (i - 1) + '); scrollTo(0, ' + up + '); })()'); await sleep(80);
+      const x = await p.$eval(q, (e) => { const r = (e.closest('label') || e).getBoundingClientRect(); return { x: r.x + Math.min(r.width / 2, 200), y: r.y + r.height / 2, up: scrollY }; }); if (x.y > h - 4 || x.y < 70 || x.up < up) continue;
+      await twice(p, x); await sleep(150); n2++;
+      const s = await E(p, 'PV.cmpState.step + 1 + " " + PV.cmpState.design + " " + PV.cmpState.areaSource + " " + PV.cmpState.mappingConfirmed'); if (s !== i + ' ' + want + ' true') bad2.push(q + ' at ' + up + ': ' + s);
+    }
+    check(n2 > 8 && !bad2.length, w + ' x ' + h + ': ' + n2 + ' double clicks on a choice of steps 4 and 5 do what one click does' + (bad2.length ? ': ' + bad2.join('; ') : ''));
+    if (w === 1366 && h === 700) {      // the areas bring classes without points after the confirmation
+      await E(p, 'PV._cmp.goStep(3)'); await p.click('#confirmMap'); await sleep(100); const t1 = await E(p, 'document.getElementById("mapOk").innerText');
+      await E(p, '(() => { const S = PV.cmpState; S.areas = null; S.areasState = "idle"; PV._cmp.refreshMapping(); PV._cmp.goStep(3); })()'); await p.click('#confirmMap'); await sleep(100); await step(p, 5); await E(p, 'PV._cmp.computeAreas()'); await step(p, 4);
+      const t2 = await E(p, '({ note: document.getElementById("mapOk").innerText, none: Array.from(document.querySelectorAll(".maptab tr.nop .tag")).map((e) => e.innerText) })');
+      check(/Nothing in it has changed since/.test(t1) && /Since then the class areas were measured, which added map classes 40 Cropland, .* No point lies there/.test(t2.note) && t2.none.length > 0 && !t2.none.some((x) => /, confirmed/.test(x)) && t2.none.some((x) => /, not reviewed/.test(x)), 'classes that came with the areas are named, and are not said to be confirmed: ' + t2.none.join(' | '));
     }
     await p.close();
   }
@@ -146,6 +170,11 @@ const where = (p, q) => p.$eval(q, (e) => { const r = e.getBoundingClientRect();
   check(v.imgs === 0 && v.err === 'This is not the raster of the project. Open sentinel2_l2a_lesvos_demo.tif.', 'a record without views that names another image: "' + v.err + '"'); await p.close();
   p = await load(cut('old', (pr) => { bareOf(pr); pr.raster = { name: 'x.tif' }; }), MAP); v = await shown(p);
   check(v.imgs === 0 && v.warn === 'The project records of step 2 do not hold the views of the image, and the page has no default views for the bands of worldcover_2021_v200_lesvos_demo.tif. Drop the project file (*_project.json) here to draw the points.', 'an image whose bands have no known names: "' + v.warn + '"'); await p.close();
+  p = await load(cut('old', (pr) => { bareOf(pr); pr.raster = { name: 'my_image.tif' }; })); v = await shown(p);
+  check(v.imgs === 22 && /names another file, my_image\.tif\. Check that this is the image they used\./.test(v.from) && await E(p, '!!document.querySelector(".rsfrom.warn")'), 'a record that names another file and holds no checksum: the points are drawn, with a warning'); await p.close();
+  const broken = DIR + '/broken.tif'; fs.writeFileSync(broken, fs.readFileSync(IMAGE).subarray(0, 60000));
+  p = await load(cut('old', (pr) => { bareOf(pr); pr.raster = { name: 'broken.tif' }; }), broken); v = await shown(p);
+  check(v.imgs === 0 && /^The pixels of broken\.tif cannot be read\./.test(v.err) && !(await p.$('#rsLoadMsg')), 'a file that is not complete: "' + v.err + '"'); await p.close();
   p = await load(cut('none', (pr) => { bareOf(pr); delete pr.raster; })); v = await shown(p);
   check(v.imgs === 0 && /^The project records of step 2 do not hold the views of the image\. Drop the project file/.test(v.warn), 'records without an image: "' + v.warn + '"'); await p.close();
   p = await load([]); v = await shown(p); check(v.imgs === 0 && /^Add a project record in step 2, or drop the project file here, to draw the points\.$/.test(v.warn), 'no record at all: "' + v.warn + '"');

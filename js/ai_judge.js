@@ -13,7 +13,7 @@
 
   /* ---------------- state ---------------- */
   const blank = () => ({ requests: 0, retries: 0, tokens: { input: 0, output: 0, thinking: 0, cache_read: 0, cache_write: 0 }, cost_usd: 0, served_models: [], started_utc: null, finished_utc: null, model: '', effort: '' });
-  const J = { open: false, key: '', adj: '', decisions: {}, second: {}, stats: blank(), project: null, projFrom: '', projName: '', made: '', noViews: null, R: null, fileErr: '', loading: false, imgs: {}, pics: {}, imgBusy: false, P: null, run: null };
+  const J = { open: false, key: '', adj: '', decisions: {}, second: {}, stats: blank(), project: null, projFrom: '', projName: '', made: '', madeOther: false, noViews: null, R: null, fileErr: '', loading: false, imgs: {}, pics: {}, imgBusy: false, P: null, run: null };
   const listeners = [];
   const changed = () => listeners.forEach((fn) => { try { fn(); } catch (e) { console.error(e); } });
 
@@ -69,12 +69,13 @@
     if (pr.raster.fingerprint && pr.raster.fingerprint !== R.fingerprint) { J.fileErr = 'This is not the raster of the project. Open ' + pr.raster.name + '.'; return; }
     if (!made.views.length || !(pr.raster.crs || R.crs)) { J.noViews = R; return; }
     J.loading = true; J.loadMsg = 'Preparing the views of the image…'; render();
-    const smp = await PV.raster.sampleImage(R);
+    let smp; try { smp = await PV.raster.sampleImage(R); } catch (e) { console.warn('default views', e); if (J.R === R) J.fileErr = 'The pixels of ' + R.name + ' cannot be read. The file may be damaged or not complete. Open it again, or another copy.'; return; }
     if (J.R !== R || projectFromRecords()) return;
     made.stretch = PV.views.stretchOut(PV.views.stretch(smp.samples, made.roles, made.lo, made.hi, (x) => PV.raster.isND(R, x), R), PV.views.valuesKey(R, made.roles));
     made.index_values = { key: PV.views.valuesKey(R, made.roles) };
     J.project = Object.assign({}, pr, made, { raster: Object.assign({}, pr.raster, { fingerprint: R.fingerprint, crs: pr.raster.crs || R.crs }) });
     J.projFrom = 'the default views for the bands of ' + R.name;
+    J.madeOther = !pr.raster.fingerprint && pr.raster.name !== R.name;     // said as a warning: the image may be another one
     J.made = 'No project record of step 2 holds the views of the image, so these are the default views for its bands. The interpreters may have seen others.' +
       (pr.raster.fingerprint ? '' : ' The record holds no checksum of the image' + (pr.raster.name === R.name ? ', only its name, which fits.' : ' and names another file, ' + pr.raster.name + '. Check that this is the image they used.'));
   }
@@ -520,7 +521,7 @@
         : '<div class="drop" id="rsDrop"><label class="btn" for="rsFiles">' + (J.R ? 'Change the raster' : 'Open the raster') + '</label><input type="file" id="rsFiles" accept=".json,.tif,.tiff" multiple hidden>' +
           (J.R ? '<span class="fn">' + esc(J.R.name) + '</span>' : '<span class="muted">to see each point as the interpreters did (optional)</span>') + '</div>') +
       (J.R && !pr && !J.loading && !J.fileErr ? '<div class="note warn" id="rsNoProj">' + esc(noProject()) + '</div>' : '') +
-      (pr && J.R && !J.fileErr ? '<div class="' + (J.made ? 'note' : 'muted') + ' rsfrom">' + (J.made ? esc(J.made) : 'Views, zoom levels and stretch from ' + esc(J.projFrom) + '.') + esc(J.st && J.st.R === J.R && J.st.pr === pr ? J.st.note : '') + (showsEsri() ? ' Esri World Imagery, as in the project, sends the place of each point to Esri.' : '') + '</div>' : '') +
+      (pr && J.R && !J.fileErr ? '<div class="' + (J.made ? 'note' + (J.madeOther ? ' warn' : '') : 'muted') + ' rsfrom">' + (J.made ? esc(J.made) : 'Views, zoom levels and stretch from ' + esc(J.projFrom) + '.') + esc(J.st && J.st.R === J.R && J.st.pr === pr ? J.st.note : '') + (showsEsri() ? ' Esri World Imagery, as in the project, sends the place of each point to Esri.' : '') + '</div>' : '') +
       (J.R && !J.loading && PV.overviews && PV.overviews.can(J.R) ? '<div class="muted" id="rsOvr">This raster has no overviews, so the wide views read more data. ' + PV.overviews.linkHtml('resolve', true) + '</div>' : '') +
       (J.loading ? '<div class="note" id="rsLoadMsg">' + esc(J.loadMsg || 'Reading the raster…') + '</div>' : '') + (J.fileErr ? '<div class="err" role="alert">' + esc(J.fileErr) + '</div>' : '') + '</div>';
     if (d.length) h += '<div class="row rsai2"><button class="btn" type="button" id="rsAi" data-ai-open>AI second look (blind)</button><span class="muted">Optional. Claude labels these points again without seeing anyone\'s labels, with your own API key. The panel shows the cost before it starts, and you still make every decision.</span></div>';

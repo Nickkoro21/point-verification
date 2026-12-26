@@ -34,7 +34,7 @@
      text of labels made here (Resolve disagreements), and a session that is being continued (resume) */
   const SS = PV.session, PAGE = 'compare';
   const SES = { id: SS.newId(), handles: { map: null, files: {} }, made: {}, hDirty: false, hKeys: '', resume: null, t: 0 };
-  let token = 0;
+  let token = 0, drawn = 0;                                 // drawn: how many times a step was drawn
 
   /* ---------------------------------------------- derived ---------------------------------------------- */
   const numLike = (a) => a.every((c) => /^-?\d+(\.\d+)?$/.test(c));
@@ -223,23 +223,24 @@
   /* A change of the label files draws the points again (derive). What was read for them and what the user confirmed does not
      depend on the files but on the map, the two coordinate systems, the points and the classes: where these are the same, as
      with labels decided in Resolve, both stay. With other points the map is read again by itself, and the confirmation of
-     the class mapping stays only when every row is as it was confirmed. */
+     the class mapping stays only when every row is as it was confirmed. Any other change (another map, another coordinate
+     system) goes through invalidateSample and drops it for good. */
   const sampleKey = () => JSON.stringify([S.mapSeq, (S.map && S.map.classField) || '', S.mapCrs && S.mapCrs.def, S.pointsCrs && S.pointsCrs.def, S.swap, S.pts.map((p) => [p.id, p.x, p.y])]);
   let confirmed = null;                                     // the mapping that was confirmed, while the map is read again
   function rederive() {
-    const was = S.sample.state === 'done' ? { sample: S.sample, key: sampleKey() } : null;
-    const c = was && S.mappingConfirmed ? { refs: S.refClasses.join('\n'), mapping: Object.assign({}, S.mapping), names: Object.assign({}, S.codeNames) } : null;
+    const st = S.sample.state, was = st === 'done' ? { sample: S.sample, key: sampleKey() } : null;
+    const c = !was ? confirmed : S.mappingConfirmed ? { refs: S.refClasses.join('\n'), mapping: Object.assign({}, S.mapping), names: Object.assign({}, S.codeNames) } : null;
     derive();
-    if (!was || !S.labels.length) return;
+    if ((!was && st !== 'running') || !S.labels.length) return;      // running: more files came while the map was still being read for the ones before
     confirmed = c;
-    if (sampleKey() === was.key) { S.sample = was.sample; refreshMapping(); keepConfirmed(); } else runSample();
+    if (was && sampleKey() === was.key) { S.sample = was.sample; refreshMapping(); keepConfirmed(); } else runSample();
   }
   function keepConfirmed() {
     const c = confirmed, at = codesAtPoints(); confirmed = null;
-    if (c && S.refClasses.join('\n') === c.refs && allCodes().every((k) => (S.mapping[k] || '') === (c.mapping[k] || '') && (S.mapping[k] || !at[k]) && (S.codeNames[k] || '') === (c.names[k] || ''))) S.mappingConfirmed = true;
+    if (c && S.refClasses.join('\n') === c.refs && allCodes().every((k) => (S.mapping[k] || '') === (c.mapping[k] || '') && (!at[k] || (S.mapping[k] && S.reviewed[k])) && (S.codeNames[k] || '') === (c.names[k] || ''))) S.mappingConfirmed = true;
   }
   const isUnclear = (label) => String(label).trim().toLowerCase() === UNCLEAR.toLowerCase() && !(S.recordClasses || []).includes(label);
-  function invalidateSample() { token++; S.sample = { state: 'idle' }; S.mappingConfirmed = false; S.model = null; S.html = ''; }
+  function invalidateSample() { token++; confirmed = null; S.sample = { state: 'idle' }; S.mappingConfirmed = false; S.model = null; S.html = ''; }
   function invalidateAreas() { S.areas = null; S.areasState = 'idle'; S.areasMsg = ''; S.model = null; S.html = ''; }
 
   /* ---------------------------------------------- loading ---------------------------------------------- */
@@ -1061,7 +1062,7 @@
 
   /* ---------------------------------------------- rendering ---------------------------------------------- */
   function renderStep() {
-    S.visited.add(S.step);
+    S.visited.add(S.step); drawn++;
     const G = guideSpecs();
     $('stepList').innerHTML = STEPS.map((n, i) => {
       const sk = PV.guide.isSkipped(GPAGE, i);
@@ -1207,7 +1208,8 @@
       let h = '<h2>Class mapping</h2><p class="sub muted">Say which reference class each map class stands for. The page suggests a match when the names agree; check every row, because a wrong match here makes every number in the report wrong. Several map classes may share one reference class (they are merged). A map class can also be kept apart or excluded.</p>';
       if (S.sample.state !== 'done') return h + '<div class="note">The map class at the points is not read yet (step 3).</div>';
       const at = codesAtPoints(), codes = allCodes();
-      if (S.mappingConfirmed) h += '<div class="note ok" id="mapOk"><b>✓ You have confirmed this mapping.</b> Nothing in it has changed since, so there is nothing to press here. Go on with Continue.</div>';
+      const late = S.mappingConfirmed ? codes.filter((c) => !S.reviewed[c] && !at[c]) : [];     // map classes without points, found when the areas were measured after the confirmation
+      if (S.mappingConfirmed) h += '<div class="note ok" id="mapOk"><b>✓ You have confirmed this mapping.</b> ' + (late.length ? 'Since then the class areas were measured, which added ' + (late.length === 1 ? 'map class ' : 'map classes ') + esc(late.map(showCode).join(', ')) + ' to the table. No point lies there, so no figure changes.' : 'Nothing in it has changed since, so there is nothing to press here.') + ' Go on with Continue.</div>';
       const isWc = codes.every((c) => MC.WORLDCOVER[c]);
       const recN = codes.some((c) => S.nameSrc[c] === 'record'), rn = recordNames(), canRec = !recN && codes.some((c) => rn[c]);
       h += '<div class="row" style="margin-bottom:10px"><span class="muted">Names of the map classes: ' + (recN ? 'from the sampling record ' + esc(S.sampling.name) + '. Check them and edit any that is wrong.' : S.presetOn ? 'taken from the ESA WorldCover preset (an assumption, the file does not hold them); edit them below if they are wrong.' : S.namesFrom ? esc(S.namesFrom) + ', edit them below if they are wrong.' : 'if the map stores codes, type their names below; a class is matched by its name.') + '</span>' + (canRec ? '<button class="btn sm" id="recnames">Use the names of the sampling record</button>' : '') + (isWc ? '<button class="btn sm" id="wcpreset">Use ESA WorldCover names</button>' : '') + '</div>';
@@ -1215,7 +1217,7 @@
         '<option value="' + KEEP + '"' + (cur === KEEP ? ' selected' : '') + '>keep as its own class</option><option value="' + EXCLUDE + '"' + (cur === EXCLUDE ? ' selected' : '') + '>exclude these points</option>';
       h += '<table class="kv maptab"><thead><tr><th>Map class</th><th>Name on the map</th><th class="r">Points</th><th>Reference class</th><th>How it was matched</th></tr></thead><tbody>' +
         codes.map((c) => {
-          const how = S.mapHow[c], t = S.mapping[c], cf = S.mappingConfirmed ? 'confirmed' : 'confirm', tg = S.mappingConfirmed ? 'pass' : 'warn';
+          const how = S.mapHow[c], t = S.mapping[c], ok = S.mappingConfirmed && !late.includes(c), cf = ok ? 'confirmed' : late.includes(c) ? 'not reviewed' : 'confirm', tg = ok ? 'pass' : 'warn';
           const msg = !t ? (at[c] ? '<span class="tag fail">choose a class</span>' : '<span class="muted">no points here, optional</span>')
             : how === 'name' ? '<span class="tag pass">same name</span>'
             : how === 'record' ? '<span class="tag pass">same name</span> <span class="src">from the sampling record</span>'
@@ -1322,9 +1324,10 @@
       r.onchange = () => { const k = key; key = false; set(r); if (k && $(r.id)) $(r.id).focus({ preventScroll: true }); };
     });
   }
-  /* The second click of a double click on Continue, Back or a step falls on what the next step has just drawn under the
-     pointer: it could choose the other sampling design, confirm the mapping or skip a step. It does nothing. */
-  const placeNow = () => S.step + ($('s-setup').classList.contains('on') ? '' : ' resolve'); let clickedAt = '';
+  /* The first click of a double click can draw a step (the next one, or the same one again) from its top. The second falls on
+     what is under the pointer now: it could choose the other sampling design, confirm the mapping or skip a step. It does
+     nothing. */
+  const placeNow = () => drawn + ($('s-setup').classList.contains('on') ? '' : ' resolve'); let clickedAt = '';
   window.addEventListener('click', (e) => {
     if (e.detail < 2) clickedAt = placeNow();
     else if (e.isTrusted && clickedAt !== placeNow() && e.target.closest && e.target.closest('main')) { e.preventDefault(); e.stopImmediatePropagation(); }
