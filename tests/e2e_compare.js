@@ -809,7 +809,7 @@ const python = (args) => execFileSync(PY, ['-I', '-W', 'ignore', ROOT + '/tests/
     const nd = await S(pg, '(() => { const c = [...document.querySelectorAll(".rscard")]; c.slice(1).forEach((x) => x.querySelector("[data-dec]").click()); return c.length; })()'); await sleep(300);
     /* the pictures: as wide as the window allows, a crosshair of a light and a dark line, and the row of Esri where the project has it (no network: its drawing is replaced here) */
     await S(pg, '(() => { window.__esri = 0; PV.refImagery.draw = async (o) => { window.__esri++; o.canvas.width = o.canvas.height = o.side; const c = o.canvas.getContext("2d"); c.fillStyle = "#123456"; c.fillRect(0, 0, o.side, o.side); return { ok: true, z: 17, date: "2023-05-04" }; }; })()');
-    /* the project file of the image, as the labelling page saves it: the synthetic records hold no views and no stretch */
+    /* the project file of the image, as the labelling page saves it, with the Esri column, which the synthetic records do not have */
     const ix = await browser.newPage(); await ix.goto('file:///' + ROOT + '/index.html'); await S(ix, 'window.__p = ""; PV.download = (n, t) => { window.__p = t; }');
     await ix.click('#pathCoord'); await (await ix.$('#rfile')).uploadFile(DEMO + '/sentinel2_l2a_lesvos_demo.tif'); await W(ix, 'PV.state.R && !PV.state.reading');
     await step(ix, 2); await (await ix.$('#pfile')).uploadFile(DEMO + '/points_demo_utm.csv'); await W(ix, 'PV.state.built'); await ix.click('#pconf'); await step(ix, 3); await W(ix, 'PV.state.check.state === "done"');

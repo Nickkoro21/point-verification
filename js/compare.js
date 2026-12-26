@@ -1215,12 +1215,12 @@
         '<option value="' + KEEP + '"' + (cur === KEEP ? ' selected' : '') + '>keep as its own class</option><option value="' + EXCLUDE + '"' + (cur === EXCLUDE ? ' selected' : '') + '>exclude these points</option>';
       h += '<table class="kv maptab"><thead><tr><th>Map class</th><th>Name on the map</th><th class="r">Points</th><th>Reference class</th><th>How it was matched</th></tr></thead><tbody>' +
         codes.map((c) => {
-          const how = S.mapHow[c], t = S.mapping[c];
+          const how = S.mapHow[c], t = S.mapping[c], cf = S.mappingConfirmed ? 'confirmed' : 'confirm', tg = S.mappingConfirmed ? 'pass' : 'warn';
           const msg = !t ? (at[c] ? '<span class="tag fail">choose a class</span>' : '<span class="muted">no points here, optional</span>')
             : how === 'name' ? '<span class="tag pass">same name</span>'
             : how === 'record' ? '<span class="tag pass">same name</span> <span class="src">from the sampling record</span>'
-            : how === 'preset' ? '<span class="tag warn">name from the preset, confirm</span><div class="muted">Map class ' + esc(c) + ' is named ' + esc(S.codeNames[c]) + ' by the ESA WorldCover preset, not by the file. Labels you named ' + esc(t) + ': matched by suggestion, confirm.</div>'
-            : how === 'suggested' ? '<span class="tag warn">suggested, names differ</span><div class="muted">Labels you named ' + esc(t) + ' and map class ' + esc(showCode(c)) + ': matched by suggestion, confirm.</div>'
+            : how === 'preset' ? '<span class="tag ' + tg + '">name from the preset, ' + cf + '</span><div class="muted">Map class ' + esc(c) + ' is named ' + esc(S.codeNames[c]) + ' by the ESA WorldCover preset, not by the file. Labels you named ' + esc(t) + ': matched by suggestion, ' + cf + '.</div>'
+            : how === 'suggested' ? '<span class="tag ' + tg + '">suggested, names differ</span><div class="muted">Labels you named ' + esc(t) + ' and map class ' + esc(showCode(c)) + ': matched by suggestion, ' + cf + '.</div>'
             : '<span class="tag">chosen by you</span>';
           return '<tr' + (at[c] ? '' : ' class="nop"') + '><td>' + swatch(c) + '<b>' + esc(c) + '</b></td><td><input class="inp w" data-nm="' + esc(c) + '" aria-label="Name of map class ' + esc(c) + '" value="' + esc(S.codeNames[c] || '') + '" placeholder="' + (/^-?\d+$/.test(c) ? 'name' : 'same as the class') + '"></td>' +
             '<td class="r num">' + (at[c] || 0) + '</td><td><select class="inp" data-map="' + esc(c) + '" aria-label="Reference class for map class ' + esc(c) + '">' + opts(t) + '</select></td><td>' + msg + '</td></tr>';

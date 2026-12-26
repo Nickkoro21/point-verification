@@ -81,7 +81,7 @@
   /* why no point can be drawn, in words that name what is missing */
   function noProject() {
     const n = records().length;
-    if (!n) return 'Add a project record (*_record.json) in step 2, or drop the project file (*_project.json) here, to draw the points.';
+    if (!n) return 'Add a project record in step 2, or drop the project file here, to draw the points.';
     return (n === 1 ? 'The project record of step 2 does' : 'The project records of step 2 do') + ' not hold the views of the image' + (J.noViews === J.R ? ', and the page has no default views for the bands of ' + J.R.name : '') + '. Drop the project file (*_project.json) here to draw the points.';
   }
   function project() {
@@ -503,6 +503,7 @@
       purpose: 'Decide the label of each point where the interpreters disagree. The decided labels can be the reference of the report.',
       accepts: ['optional: the raster the interpreters used (.tif), to see each point as they did', 'optional: the project file (*_project.json), when no project record was added in step 2'],
       todo: ['Type your id: a pseudonym, never a name.', 'For each point, read the labels and choose the class you decide on. A second click takes the choice back.', 'Optional: press "AI second look (blind)" and Claude labels the same points again without seeing any label.', 'Press "Use the decided labels in this comparison", or download them.'],
+      tryWith: { file: 'sentinel2_l2a_lesvos_demo.tif', note: 'the image of the synthetic demo records' },
       gives: ['*_decided-<id>_labels.csv: one label per point, in the labels format', '*_decided-<id>_decisions.json: every label, the AI second look and your decision'],
       limits: ['You see every label, so the decision is not blind. The report says so.', 'The AI second look never sees the labels, the point ids or the map class.', 'Decisions stay in this browser until you download them.'] });
   }

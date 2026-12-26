@@ -33,6 +33,9 @@ const where = (p, q) => p.$eval(q, (e) => { const r = e.getBoundingClientRect();
 
 (async () => {
   const b = await T.launch({ width: 1500, height: 1000 }), m = T.mock();
+  /* a double click that goes wrong can land on a download button of step 6: whatever is saved stays in the folder of this test */
+  const DL = DIR + '/dl'; fs.rmSync(DL, { recursive: true, force: true }); fs.mkdirSync(DL, { recursive: true });
+  await (await b.target().createCDPSession()).send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: DL.replace(/\//g, '\\') });
 
   console.log('1. the design through Resolve and back');
   let p = await open(b, m); await T.connect(p); await toStep5(p);
@@ -104,6 +107,8 @@ const where = (p, q) => p.$eval(q, (e) => { const r = e.getBoundingClientRect();
     await p.close();
   }
 
+  await sleep(500); check(!fs.readdirSync(DL).length, 'and none of them saves a file of step 6' + fs.readdirSync(DL).map((f) => ' ' + f).join());
+
   console.log('3. the images of Resolve');
   const shown = (p) => E(p, '({ imgs: document.querySelectorAll(".rscard .rsimg img").length, cards: document.querySelectorAll(".rscard").length, from: (document.querySelector(".rsfrom") || {}).innerText || "", warn: (document.getElementById("rsNoProj") || {}).innerText || "", err: (document.querySelector("#rsBody .err") || {}).innerText || "" })');
   const load = async (records, image) => {
@@ -143,7 +148,7 @@ const where = (p, q) => p.$eval(q, (e) => { const r = e.getBoundingClientRect();
   check(v.imgs === 0 && v.warn === 'The project records of step 2 do not hold the views of the image, and the page has no default views for the bands of worldcover_2021_v200_lesvos_demo.tif. Drop the project file (*_project.json) here to draw the points.', 'an image whose bands have no known names: "' + v.warn + '"'); await p.close();
   p = await load(cut('none', (pr) => { bareOf(pr); delete pr.raster; })); v = await shown(p);
   check(v.imgs === 0 && /^The project records of step 2 do not hold the views of the image\. Drop the project file/.test(v.warn), 'records without an image: "' + v.warn + '"'); await p.close();
-  p = await load([]); v = await shown(p); check(v.imgs === 0 && /^Add a project record \(\*_record\.json\) in step 2, or drop the project file/.test(v.warn), 'no record at all: "' + v.warn + '"');
+  p = await load([]); v = await shown(p); check(v.imgs === 0 && /^Add a project record in step 2, or drop the project file here, to draw the points\.$/.test(v.warn), 'no record at all: "' + v.warn + '"');
   await p.close();
 
   console.log('6. what step 6 says about its files');
