@@ -327,7 +327,7 @@
     if (A.isOff(f)) return { error: 'It is locked now. The lines of the Checks column say what is missing.' };
     const no = e.kind === 'file' ? await inFolder(k, f, io) : refuses(e); if (no) return { error: no.replace(/^Not pressed, because/, 'Not offered, because') };
     const card = e.kind === 'file' ? fileCard(k, what) : cls === 'ask' ? pressCard(k, what) : { title: shownName(f) + '?', text: '' }; if (!card) return { error: CHANGED };
-    return { offer: { act: 'press', id: what, name: e.label, asks: e.kind === 'file' || cls === 'ask', btn: e.kind === 'file' ? 'Choose file' : shownName(f), card }, text: OFFERED + more };
+    return { offer: { act: 'press', id: what, name: e.label, btn: e.kind === 'file' ? 'Choose file' : shownName(f), card }, text: OFFERED + more };
   }
 
   /* ---------------- files of the work folder ---------------- */
@@ -368,6 +368,7 @@
     io.files[input.field] = new Map(l.slice(0, MAX_FILES).map((x) => [A.clean(x.name), pics ? x : WF().pathsOf(x)]));
     const o = { files: l.slice(0, MAX_FILES).map((x) => ({ name: x.name, size: sizeText(x.size), date: new Date(x.t).toISOString().slice(0, 10), opens_with: x.mate ? x.mate.name : undefined })) };
     if (k === 'blind') return { text: JSON.stringify(A.blind(o)), did: 'Looked in the work folder' };
+    if (!pics && q.f.entry.hint) o.about_this_control = q.f.entry.hint;
     if (l.length > MAX_FILES) o.not_listed = l.length - MAX_FILES;
     if (!l.length) o.note = 'Nothing there fits. It looks in ' + (pics ? 'images and the folder itself' : q.cfg.dirs.filter((d) => WF().ROLES[WF().role()].includes(d)).join(', ') || 'no folder of this kind of work folder') + '.';
     return { text: say(o), did: 'Looked in the work folder' };

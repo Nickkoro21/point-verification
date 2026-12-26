@@ -21,7 +21,7 @@
    PV.assistTrace.clear(kind)     without kind: both
    PV.assistTrace.hush(on)        the assistant is at work: what changes by itself now is its doing. While a card waits for the user it is not
    PV.assistTrace.mine(fn)        runs fn, which sets a control or presses it for the assistant: the events of that are not the user's
-   PV.assistTrace.on(fn)          fn(entry) for each entry of the project: { do, id, say } */
+   PV.assistTrace.on(fn)          fn(entry, kind) for each entry: { do, id, say } */
 (function () {
   'use strict';
   const PV = (window.PV = window.PV || {});
@@ -44,7 +44,7 @@
     /* the same thing again: one entry with a count, or with the last value */
     if (last && last.do === e.do && last.id === e.id && (e.id || last.t === e.t) && last.s > L.told) { L.l.pop(); x.c = last.c + (/^(set|moved)$/.test(e.do) ? 0 : 1); }
     x.s = ++L.n; L.l.push(x); while (L.l.length > MAX) L.l.shift();
-    keep(k); if (k === 'project') subs.forEach((fn) => { try { fn(x); } catch (er) { console.error(er); } });
+    keep(k); subs.forEach((fn) => { try { fn(x, k); } catch (er) { console.error(er); } });
   }
   function news(k) {
     if (k === 'project') mapRests();

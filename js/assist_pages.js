@@ -22,6 +22,7 @@
        over    () => what would be replaced ("the map that is open"), or '': the title of the card says so
        own     (key) => the name of a control in a row, where the element has no aria-label
        full    of a button whose own words say too little ("Change"): the label names it everywhere
+       hint    of a file control: what the assistant must know before it opens a file there; find_files says it in the project conversation. At most 120 characters
        stop    () => what the page would answer instead of doing it, when that is known before: then nothing is pressed
      The way a class was found may say why it asks (cls.why): what is cleared or replaced.
    A control that is not in a table does not exist for the assistant. NOT_FOR lists the others, with the reason.
@@ -149,7 +150,7 @@
   const startNote = () => (lab().role === 'coord' && !kept ? '"Save project file" or "Share" in this step keeps this setup for other interpreters and other computers.' : '');
   const ATSEARCH = 'the search part is open: press image.change.search';
   const LABEL = [
-    file('project.file', 'start', '#projFile', 'Open project file', { what: 'Project file you were given', cls: 'ask', value: () => '', says: (v) => ['Open the project ' + v, 'With a project of somebody else you go on as an interpreter.'] }),
+    file('project.file', 'start', '#projFile', 'Open project file', { what: 'Project file you were given', hint: 'Opens it for labelling only, without "Share". To change or share the project: project.own in label/1.', cls: 'ask', value: () => '', says: (v) => ['Open the project ' + v, 'With a project of somebody else you go on as an interpreter.'] }),
     file('project.own', 'label/1', '#coordProj', 'Open its project file', { what: 'Project file to go on with as its coordinator', fits: 'It opens for changing and for "Share". A person who only labels opens it on the start page.', cls: 'ask', value: () => '', when: 'no raster is open yet', says: (v) => ['Open the project ' + v + ' as its coordinator', 'You can change it, save it again and share it.'] }),
     file('raster.file', 'label/1', '#rfile', 'Choose file', { what: 'Raster', see: 'both', over: open(() => lab().R, 'the image that is open'), cls: loses(takes(() => lab().R), imageWork), value: nameOf(() => lab().R), says: (v) => 'Open the raster ' + v }),
     field('raster.url', 'label/1', '#rurl', 'URL of a Cloud-Optimised GeoTIFF', { says: set('the address') }),

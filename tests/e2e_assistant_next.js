@@ -28,7 +28,8 @@ const HELP = () => {
   const browser = await T.launch({ width: 1500, height: 1000 }), m = T.mock();
   const open = async (f) => { const p = await m.attach(await browser.newPage()); await p.evaluateOnNewDocument(HELP); await p.goto(T.url(f)); await sleep(250); return p; };
   const file = async (p, sel, ...f) => (await p.$(sel)).uploadFile(...f.map((x) => (/[\\/]/.test(x) ? x : DEMO + '/' + x)));
-  const step = async (p, i) => { await p.click('#stepList [data-step="' + i + '"]'); await sleep(300); };
+  /* the page draws its step list again when a reading of its own ends: a click that met a line that was gone is made once more */
+  const step = async (p, i) => { for (let n = 0; n < 6; n++) { await p.click('#stepList [data-step="' + i + '"]').catch((e) => { if (!/detached|not clickable/.test(e.message)) throw e; }); await sleep(300); if (await E(p, 'PV.assist.place()').then((x) => x.endsWith('/' + (i + 1)))) return; } throw new Error('step ' + (i + 1) + ' did not open'); };
   const put = (p, to, data) => E(p, ([a, b]) => window.__put(a, b), [to, (Buffer.isBuffer(data) ? data : fs.readFileSync(data)).toString('base64')]);
   const folder = (p, n, role) => E(p, ([a, r]) => { window.__pickName = a; return PV.workfolder.choose(r); }, [n, role]).then(() => W(p, 'PV.workfolder.state() === "on"'));
   /* the step list is drawn again when a reading of the page ends: a click in that moment would meet a node that is gone */
@@ -36,7 +37,7 @@ const HELP = () => {
   const part = async (n, name, fn) => { if (ONLY.length && !ONLY.includes(String(n))) return; console.log(n + '. ' + name); try { await fn(); } catch (e) { check(false, 'this part ended early: ' + String((e && e.stack) || e).split('\n').slice(0, 3).join(' ')); m.plan.length = 0; m.route = null; } };
   const log = (p) => T.log(p), last = () => m.bodies[m.bodies.length - 1];
   const words = (b) => b.messages.filter((y) => y.role === 'user' && y.content[0].type === 'text').pop().content[0].text;
-  const offer = (what) => use('offer_button', { what }), shown = (p) => E(p, () => [...document.querySelectorAll('#acLog .acoffer')].map((e) => ({ title: (e.querySelector('b') || {}).innerText || '', text: (e.querySelector('p') || {}).innerText || '', btn: e.querySelector('[data-acgo]').innerText, off: e.querySelector('[data-acgo]').disabled })));
+  const offer = (what) => use('offer_button', { what }), shown = (p) => E(p, () => [...document.querySelectorAll('#acLog .acoffer')].map((e) => ({ title: (e.querySelector('b') || {}).innerText || '', text: (e.querySelector('p') || {}).innerText || '', seen: e.getClientRects().length > 0, btn: e.querySelector('[data-acgo]').innerText, off: e.querySelector('[data-acgo]').disabled })));
   const take = async (p) => { await sleep(700); await p.click('#acLog [data-acgo]'); };
   /* the button is pressed and the assistant answers once more */
   const takeAnd = async (p, t) => { const n = m.bodies.length; m.plan.push({ blocks: [text(t)] }); await take(p); await W(p, 'document.getElementById("acLog").innerText.includes(' + J(t) + ')', 20000); await T.idle(p); await sleep(60); return { n: m.bodies.length - n, said: words(last()) }; };
@@ -83,7 +84,8 @@ const HELP = () => {
     r = await turn(p, m, [offer('ai.label')]); check(/shows what a run costs/.test(r.res[0].text) && !(await shown(p)).length, 'a control for the person alone is shown to the user, as before'); await E(p, 'document.getElementById("acChange").click()');
     r = await turn(p, m, [offer('label/5')]); x = await takeAnd(p, 'Here are the classes.'); check(await E(p, 'PV.assist.place()') === 'label/5' && /label\/5 is open/.test(x.said), 'a step: it opens at the click: ' + x.said);
     /* the page is not the one the button was made on */
-    await turn(p, m, [offer('class.add')]); await step(p, 5); n = m.bodies.length; await take(p); await sleep(400); check(m.bodies.length === n && /The page changed, so nothing was done/.test(await log(p)), 'the user is on another step by now: nothing is pressed');
+    await turn(p, m, [offer('class.add')]); await calm(p); await step(p, 5); x = await shown(p); check(x.length === 1 && !x[0].seen, 'the user is on another step by now: the button is not shown there'); await calm(p); await step(p, 4); x = await shown(p); check(x.length === 1 && x[0].seen, 'and it is there again on its own step');
+    await calm(p); await E(p, 'document.getElementById("cadd").disabled = true'); n = m.bodies.length; await take(p); await sleep(400); check(m.bodies.length === n && !(await shown(p)).length && /locked now|page changed, so nothing was done/.test(await log(p)), 'the button of the page cannot be pressed any more: nothing is done, and the line says so'); await calm(p); await step(p, 5); await calm(p);
     /* done on the page itself */
     await turn(p, m, [offer('session.share')]); await p.click('#pshare'); await sleep(400); check(!(await shown(p)).length && /Done on the page\./.test(await log(p)), 'the user pressed the button of the page instead: the one in the conversation is done');
     await p.click('#pshare'); await sleep(200);
@@ -108,11 +110,15 @@ const HELP = () => {
     n = m.bodies.length; m.dialog = (d) => d.accept(); await sleep(700); await Promise.all([p.waitForNavigation(), p.click('#acLog [data-acgo]')]); await W(p, 'window.PV && PV.aiChat && PV.ai.connected()', 15000); await sleep(900);
     x = await log(p); check(/compare\.html/.test(p.url()) && await E(p, '!document.getElementById("aiDrawer").hidden && PV.assist.kind() === "project"') && /ZZPROJECT/.test(x) && /You opened Compare and report\. Ask here/.test(x) && !/ZZBLIND/.test(x) && m.bodies.length === n, 'the comparison opens with the conversation of the project, a line of the app, no request, and nothing of the labelling conversation');
     m.plan.push({ blocks: [text('Ready.')] }); await T.ask(p, 'Set it up'); check(!/ZZBLIND/.test(J(last())) && !m.raw.slice(from, n).some((y) => /ZZPROJECT/.test(y)), 'neither conversation learns what was said in the other'); await p.close();
+    /* pressed on the page itself, also in the labelling conversation */
+    p = await open('index.html'); await ready(p); await T.connect(p); await p.click('#startBtn'); await W(p, 'document.querySelector("#s-label.on")'); await E(p, 'PV.download = () => {}; PV.go("done")'); await sleep(400); if (await E(p, 'document.getElementById("aiDrawer").hidden')) await p.click('#aiBtn'); await turn(p, m, [offer('done.all')]); x = await shown(p); n = m.bodies.length; await p.click('#dlall'); await sleep(400);
+    check(x.length === 1 && !(await shown(p)).length && /Done on the page\./.test(await log(p)) && m.bodies.length === n, 'the user pressed "Download all" on the page: the button in the conversation is done, and nothing is sent'); await p.close();
     /* an interpreter is told that the files go to the coordinator */
     p = await open('index.html'); await T.connect(p); await E(p, 'PV.state.role = "interp"; PV.go("done")').catch(() => {}); await sleep(200); r = await turn(p, m, [offer('compare/1')]); x = await shown(p); check(/an interpreter sends the two files/.test((x[0] || {}).text || ''), 'an interpreter: ' + J(x)); await p.close();
   });
 
   await part(4, 'the work folder after a closed window', async () => {
+    p = await open('index.html'); x = await E(p, 'PV.assist.state("project").work_folder'); check(/propose_work_folder/.test(x) && /only label/.test(x) && !x.endsWith('…'), 'the state says the whole of it, not cut at 120 characters: ' + x); await p.close();
     p = await open('sample.html'); await T.connect(p); r = await turn(p, m, [use('propose_work_folder', { purpose: 'assessment' })], [true]); x = await shown(p);
     check(r.cards.length === 1 && !/not to\./.test(r.res[0].text) && /not a no/.test(r.res[0].text) && /"Work folder" at the top/.test(r.res[0].text) && x.length === 1 && x[0].btn === 'Choose or make the folder' && /paste its path into the address bar/.test(x[0].text), 'the window was closed: a button that opens it again, and the button of the page is named: ' + J(x));
     m.plan.push({ blocks: [text('Fine.')] }); await T.ask(p, 'D:\\my_folder, I want this one'); check(/closed the window without a folder/.test(J(last())) && /given a path: propose_work_folder/.test(J(last())), 'the user writes a path: the state says that the folder may be proposed again');
@@ -120,8 +126,8 @@ const HELP = () => {
     await E(p, 'window.__pickName = "nx_work"'); x = await takeAnd(p, 'The folder is there.'); check(await E(p, 'PV.workfolder.state() === "on" && window.__act === true && PV.workfolder.name() === "nx_work"') && /window for the work folder/.test(x.said) && /ready/.test(x.said), 'the button in the conversation: the window opens inside the click, and the folder is set: ' + x.said.slice(0, 200));
     await E(p, () => PV.workfolder.forget()); await p.close();
     /* the folder for labelling only: its button belongs to the start page; and the user may take the button of the page */
-    p = await open('index.html'); await T.connect(p); await turn(p, m, [use('propose_work_folder', { purpose: 'labelling' })], [true]); await p.click('#pathCoord'); await sleep(200); n = m.bodies.length; await E(p, 'window.__pickName = "nx_other"'); await take(p); await sleep(400);
-    check(m.bodies.length === n && await E(p, 'PV.workfolder.state() === "none"') && /The page changed, so nothing was done/.test(await log(p)), 'a folder for labelling only is not made from another step'); await p.close();
+    p = await open('index.html'); await T.connect(p); await turn(p, m, [use('propose_work_folder', { purpose: 'labelling' })], [true]); await p.click('#pathCoord'); await sleep(200); x = await shown(p);
+    check(x.length === 1 && !x[0].seen && await E(p, 'PV.workfolder.state() === "none"'), 'a folder for labelling only is not made from another step: its button is not shown there'); await p.close();
     p = await open('sample.html'); await T.connect(p); await turn(p, m, [use('propose_work_folder', { purpose: 'assessment' })], [true]); await folder(p, 'nx_page', 'coord'); await sleep(200); check(!(await shown(p)).length && /Done on the page\./.test(await log(p)), 'the folder was chosen on the page: the button is done'); await E(p, () => PV.workfolder.forget()); await p.close();
     p = await open('sample.html'); await T.connect(p); await turn(p, m, [use('propose_work_folder', { purpose: 'assessment' })], [false]); r = await turn(p, m, [use('propose_work_folder', { purpose: 'assessment' })]);
     check(!r.cards.length && !(await shown(p)).length && /said no/.test(r.res[0].text) && await E(p, 'document.getElementById("wfChip").classList.contains("acring")'), 'after a no there is no second card; the button of the page is marked: ' + r.res[0].text); await p.close();
@@ -152,6 +158,7 @@ const HELP = () => {
     r = await turn(p, m, [cls('Θάλασσα, λίμνες και ποτάμια.')]); check(!r.cards.length && r.res[0].err && /always in English/.test(r.res[0].text) && /Water/.test(r.res[0].text) && await E(p, 'JSON.stringify(PV.state.classes)') === n, 'a description in Greek is sent back, and no card opens: ' + r.res[0].text);
     r = await turn(p, m, [cls('Sea, lakes and rivers wider than 10 μm.')], [true]); check(r.cards.length === 1 && !r.res[0].err && await E(p, 'PV.state.classes[0].guide') === 'Sea, lakes and rivers wider than 10 μm.', 'in English it goes on the card');
     await E(p, 'PV._ai.setGuide(0, "Κείμενο του χρήστη")'); r = await turn(p, m, [cls('Κείμενο του χρήστη')]); check(!r.res[0].err, 'a text that the user wrote on the page stays as it is'); check(last().tools.find((t) => t.name === 'set_class_list').description.includes('these always in English') && /descriptions are always in English, whatever language/.test(last().system[0].text), 'the tool and the fixed text ask for English');
+    m.dialog = (d) => d.accept(); await p.goto(T.url('index.html')); await W(p, 'PV.workfolder.state() === "on" && PV.assist.place() === "start"'); await sleep(300); r = await turn(p, m, [use('find_files', { field: 'project.file' })]); check(/without "Share".{0,60}project\.own in label\/1/.test((r.res[0].j || {}).about_this_control || ''), 'on the start page: before it opens the project there, the assistant is told that this way has no Share: ' + r.res[0].text);
     await E(p, () => PV.workfolder.forget()); await p.close();
   });
 
@@ -161,7 +168,9 @@ const HELP = () => {
     check(!T.pairs(last().messages).length && J(last().tools) === J(m.bodies[n].tools) && !(await E(p, '[...document.querySelectorAll("#acLog .acq")].some((e) => /Written by the app/.test(e.innerText))')), 'the conversation stays whole, with the same tools, and that request is not shown');
     x = await takeAnd(p, 'Going on.'); check(x.n === 1 && /pressed Continue/.test(x.said) && !T.pairs(last().messages).length, 'Continue starts the next turn: ' + x.said);
     n = m.bodies.length; m.plan.push(...Array.from({ length: 13 }, look)); await T.ask(p, 'And again'); check(m.bodies.length === n + 13 && /Stopped after 12 steps\./.test(await log(p)) && (await shown(p)).length === 1, 'an assistant that asks for one more tool instead: it does not run, a line says so, and the button is there');
-    x = await takeAnd(p, 'Here.'); check(!T.pairs(last().messages).length && !m.errs.length, 'and the conversation goes on after it'); await p.close();
+    check(!/Call no tool now/.test(J(await E(p, 'PV.aiChat._test.chat.messages.slice(-1)'))), 'without a summary the order to call no tool does not stay in the conversation');
+    x = await takeAnd(p, 'Here.'); check(!T.pairs(last().messages).length && !m.errs.length, 'and the conversation goes on after it');
+    m.plan.push(...Array.from({ length: 12 }, look), { blocks: [text('Done: A. Next: B.'), offer('sample/2')] }); await T.ask(p, 'Once more'); x = await shown(p); check(/Done: A\. Next: B\./.test(await log(p)) && x.length === 1 && x[0].btn === 'Continue', 'a summary with a call after it: the words stay, the call does not run'); x = await takeAnd(p, 'Well.'); check(!T.pairs(last().messages).length, 'and every call still has its result'); await p.close();
   });
 
   await part(8, 'a question while the assistant waits', async () => {
@@ -170,7 +179,10 @@ const HELP = () => {
     check(/asked_already/.test(x) && /the area is drawn\. Do not say it again/.test(x) && await waits(), 'another question: the assistant is told that it asked already, and the wait goes on'); check(/Say it once: when your last answer said it already/.test(last().system[0].text), 'the fixed text says so too');
     n = m.bodies.length; m.plan.push({ blocks: [text('I see the area.')] }); await p.click('#lcDraw'); const b = await (await p.$('#lcMap .leaflet-container')).boundingBox(); await p.mouse.move(b.x + 80, b.y + 60); await p.mouse.down(); await p.mouse.move(b.x + 160, b.y + 120, { steps: 5 }); await p.mouse.up(); await W(p, '/I see the area/.test(document.getElementById("acLog").innerText)', 15000); await T.idle(p); check(m.bodies.length === n + 1 && !(await waits()), 'the area is drawn: the assistant goes on, once');
     m.plan.push({ blocks: [text('Fine.')] }); await T.ask(p, 'And now?'); check(!/asked_already/.test(J(last().messages.slice(-3))) && !(await waits()), 'what is done is not told as open');
-    await turn(p, m, [use('press', { id: 'map.ready.draw' })]); await p.click('#acNoWait'); m.plan.push({ blocks: [text('Fine.')] }); await T.ask(p, 'And now?'); check(!(await waits()), '"Do not wait" ends it for good'); await p.close();
+    await turn(p, m, [use('press', { id: 'map.ready.draw' })]); await p.click('#acNoWait'); m.plan.push({ blocks: [text('Fine.')] }); await T.ask(p, 'And now?'); check(!(await waits()), '"Do not wait" ends it for good');
+    /* the thing is done, and the page still reads the file, when the user writes */
+    await turn(p, m, [use('wait_for_user', { what: 'map.file' })]); await E(p, 'window.__slow = PV.assistPages.BUSY.sample; PV.assistPages.BUSY.sample = () => true'); await file(p, '#mfile', MAP); await W(p, 'PV._smp.S.map'); await sleep(300); n = m.bodies.length; m.plan.push({ blocks: [text('Some seconds.')] }); await T.ask(p, 'How long does this take?'); x = J(last()); await E(p, 'PV.assistPages.BUSY.sample = window.__slow'); await sleep(900);
+    check(m.bodies.length === n + 1 && !/asked_already/.test(J(last().messages.slice(-2))) && /chose a file/.test(x) && !(await waits()), 'a file was chosen and a question is asked while the page reads it: it is not told as open, and one answer comes, not two'); await p.close();
   });
 
   await part(9, 'the map of a panel', async () => {

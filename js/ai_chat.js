@@ -24,7 +24,7 @@
 
    The next step as a button. The assistant may put one button into the conversation (js/assist_act.js, offer). It holds nothing
    up. A real click of the user does it (take), and in the project conversation the next turn starts with what came of it. The
-   button stays under the last answer while its step is on screen, and goes with a new button and when the page is left.
+   button stays under the last answer, is shown while its step is on screen, and goes with a new button and when the page is left.
 
    After MAX_ROUNDS steps the assistant is asked once for a short summary, without tools, and a button "Continue" goes on. */
 (function () {
@@ -196,7 +196,7 @@
     if (!AI().connected()) { hint('Connect your Anthropic API key first.'); return; }
     if (/sk-ant-[A-Za-z0-9_-]{8,}/.test(text)) { hint('This looks like an API key. Do not put it in a question.'); return; }
     const c = cur(); hint('');
-    c.goOn = false; if (c.wait) c.asked = c.wait; c.wait = null; clearOffers(c, (e) => e.act === 'more');
+    c.goOn = false; if (c.wait) c.asked = notYet(c.wait); c.wait = null; clearOffers(c, (e) => e.act === 'more');
     const q = question(c, text);
     q.line = say(c, { k: 'user', t: text });
     if ($('acIn')) { $('acIn').value = ''; fit(); }
@@ -213,7 +213,7 @@
        with its result. Of a page that it has seen, only what changed */
     const t = pageText(c); if (t == null) return q;
     const now = JSON.parse(t), was = c.lastState && !c.earlier ? JSON.parse(c.lastState) : null, same = !!was && t === c.lastState;
-    const b = c.kind === 'project' && openOffer(c), open = c.asked && stillOpen(c) ? { asked_already: 'You asked for this in an earlier answer and it is still open: the assistant goes on when ' + c.asked.what + '. Do not say it again.' }
+    const b = c.kind === 'project' && offerHere(c), open = c.asked && stillOpen(c) ? { asked_already: 'You asked for this in an earlier answer and it is still open: the assistant goes on when ' + c.asked.what + '. Do not say it again.' }
       : b ? { asked_already: 'Your button "' + b.btn + '" is still in the conversation. Do not offer it or speak of it again, unless the user asks about it.' } : null;
     const o = withDid(c, same ? { place: now.place, page: 'as before' } : was && c.kind === 'project' ? A.changes(was, now) : now);
     if (open) Object.assign(o, open);
@@ -233,12 +233,14 @@
     const T = (PV.assistPages.TABLE[A.page()] || []).find((x) => x.id === w.id || (x.keys && w.id.startsWith(x.id + '.')));
     return !(T && T.drawn ? e.do !== 'drew' : T && T.kind === 'file' ? e.do !== 'file' : false);
   }
-  function happened(e) {
-    const c = chats.project, w = c.wait;
-    if (fits(e, c.asked)) c.asked = null;
+  function happened(e, k) {
+    const c = chats[k], w = c.wait;
+    if (e.do === 'opened') refresh();                          // another step: an offered button of that step comes or goes
     /* an offered button that the user pressed on the page itself is done */
     const o = c.log.find((x) => x.k === 'offer' && x.state === 'open' && (x.act === 'folder' ? e.id === 'work.folder' : x.act === 'press' && x.ctl === e.id && e.do !== 'set'));
     if (o) { o.state = 'ok'; o.done = 'Done on the page.'; paintEntry(c, o); }
+    if (k !== 'project') return;                               // the labelling conversation waits for nothing
+    if (fits(e, c.asked)) c.asked = null;
     if (!w || w.hit || !fits(e, w)) return;
     w.hit = e; if (!busy) after(c);
   }
@@ -257,8 +259,10 @@
     q.auto = true; q.line = say(c, { k: 'note', t, go: true });
     await turn(c, q);
   }
+  /* a wait that may go on after a question in between: not when the thing was done already and the page only reads it */
+  const notYet = (w) => (w.hit ? null : w);
   /* typed: the user is writing, and the wait may go on after the answer. Not typed: "Do not wait" */
-  function noWait(typed) { const c = chats.project; if (typed !== true) c.asked = null; if (c.wait) { if (typed === true) c.asked = c.wait; c.wait = null; save(c); refresh(); } }
+  function noWait(typed) { const c = chats.project; if (typed !== true) c.asked = null; if (c.wait) { if (typed === true) c.asked = notYet(c.wait); c.wait = null; save(c); refresh(); } }
   /* the panel was opened (js/ai_ui.js): what the user did while it was closed may be what the assistant waits for */
   function opened() { if (!busy) after(chats.project); }
   /* the rounds of one question. q: the question, which is taken back when its first round fails; null when a turn goes on
@@ -276,8 +280,9 @@
         if (A.kind() !== c.kind) return left(first);
         const model = AI().assistModel(), cap = AI().assist.cap;
         const body = { model, max_tokens: MAX_TOKENS, system: [{ type: 'text', text: c.system, cache_control: TTL }], tools: c.tools, tool_choice: { type: 'auto' }, messages: c.messages, output_config: { effort: EFFORT }, cache_control: TTL };
+        const unasked = () => { if (sum) c.messages.pop(); };                        // no summary came: "Call no tool now" must not stand before the next question
         if (sum) { more = true; c.messages.push({ role: 'user', content: [{ type: 'text', text: LAST_STEP }] }); }
-        if (c.spent + AI().worstCost(model, nextTokens(c), MAX_TOKENS, true) > cap) { more = false; return end('The next answer could pass your limit of ' + AI().money(cap) + '. Raise the limit under Change, or start a new conversation.', first); }
+        if (c.spent + AI().worstCost(model, nextTokens(c), MAX_TOKENS, true) > cap) { more = false; unasked(); return end('The next answer could pass your limit of ' + AI().money(cap) + '. Raise the limit under Change, or start a new conversation.', first); }
         const bot = say(c, { k: 'bot', t: '' }), t0 = Date.now();
         const r = await AI().stream(body, { signal: abort.signal, onWait: (s, m) => { bot.wait = m + ' Retrying in ' + s + ' s…'; paintEntry(c, bot); } }, (t) => { bot.wait = ''; bot.t += t; paintEntry(c, bot); });
         if (over()) return;
@@ -287,16 +292,17 @@
         const trace = () => AI().traceAdd({ action: 'chat', model, served_model: r.served || '', effort: EFFORT, input_tokens: r.tokens.input, output_tokens: r.tokens.output, thinking_tokens: r.tokens.thinking,
           cache_read_tokens: r.tokens.cache_read, cache_write_tokens: r.tokens.cache_write, usd: r.usd, ms: r.ms, status: r.status || (r.ok ? 200 : r.kind === 'network' ? 0 : ''), stop_reason: r.stop || '', refusal_category: r.refusal || '',
           retries: r.retries || 0, request_id: r.requestId || '', question_chars: first && q ? q.text.length : 0, answer_chars: bot.t.length, error: r.ok ? '' : r.kind, tool_calls: calls });
-        const drop = (t) => { trace(); unsay(c, bot); return t == null ? left(first) : end(t, first); };
+        const drop = (t) => { trace(); unsay(c, bot); unasked(); return t == null ? left(first) : end(t, first); };
         if (A.kind() !== c.kind) return drop(null);
         if (!r.ok) return drop(r.kind === 'abort' ? 'Stopped.' : errText(r));
-        const content = r.message.content, uses = content.filter((b) => b.type === 'tool_use'), stop = r.stop;
-        if (stop === 'schema_enforcement_failed' && !again) { again = true; trace(); unsay(c, bot); round--; continue; }   // the answer is thrown away and asked for once more
+        let content = r.message.content; const uses = content.filter((b) => b.type === 'tool_use'), stop = r.stop;
+        if (stop === 'schema_enforcement_failed' && !again) { again = true; trace(); unsay(c, bot); unasked(); round--; continue; }   // the answer is thrown away and asked for once more
         if (stop === 'refusal') return drop('The model declined to answer this. Ask in another way.');
-        if (sum && uses.length) return drop('Stopped after ' + MAX_ROUNDS + ' steps.');      // it wanted to go on: the button does that
+        if (sum && uses.length && !bot.t.trim()) return drop('Stopped after ' + MAX_ROUNDS + ' steps.');      // it wanted to go on: the button does that
+        const words = sum && uses.length > 0; if (words) content = content.filter((b) => b.type !== 'tool_use');      // a summary with a call after it: the words stay, the call does not run
         const cut = stop === 'max_tokens' || stop === 'model_context_window_exceeded';
         /* calls run only when the answer ended to make them. Any other end with calls, or without text, is thrown away */
-        if (stop === 'tool_use' ? !uses.length : uses.length || !bot.t.trim() || stop === 'schema_enforcement_failed') return drop(cut ? 'The answer was cut off. Ask a narrower question.' : 'No complete answer came. Ask again.');
+        if (!words && (stop === 'tool_use' ? !uses.length : uses.length || !bot.t.trim() || stop === 'schema_enforcement_failed')) return drop(cut ? 'The answer was cut off. Ask a narrower question.' : 'No complete answer came. Ask again.');
         const bad = {};
         content.forEach((b) => { if (b._bad != null) { bad[b.id] = b._bad; delete b._bad; } });
         if (!bot.t.trim()) unsay(c, bot); else paintEntry(c, bot);
@@ -307,7 +313,7 @@
           if (results) c.messages.push({ role: 'user', content: results });
           c.earlier = null; save(c);
         };
-        if (!uses.length) {
+        if (words || !uses.length) {
           trace(); keep(null);
           if (cut) { if (stop !== 'max_tokens') c.ctx = Math.max(c.ctx, foldAt + 1); say(c, { k: 'err', t: 'The answer was cut off. Ask a narrower question.' }); }
           return;
@@ -342,7 +348,7 @@
         busy = null; abort = null;
         closeCards(c); if (stopped) { c.wait = null; c.asked = null; }
         if (more && !stopped && A.kind() === c.kind) putOffer(c, { act: 'more', btn: 'Continue', card: { title: 'Go on from here?', text: MAX_ROUNDS + ' steps are done, the most for one question.' } });
-        clearOffers(c, (e) => !anywhere(e) && e.at !== A.place());
+        clearOffers(c, (e) => !inPlace(e));
         const o = openOffer(c); if (o) c.log = c.log.filter((e) => e !== o).concat(o);      // the button stands under the last words
         waitOn(c); save(c);
         paint(); refresh();
@@ -404,6 +410,7 @@
   /* buttons that do not belong to one step. The folder for labelling only is made from the start page alone (js/assist_act.js, workFolder) */
   const anywhere = (e) => e.act === 'more' || (e.act === 'folder' && e.purpose !== 'labelling');
   const openOffer = (c) => c.log.find((e) => e.k === 'offer' && e.state === 'open');
+  const inPlace = (e) => anywhere(e) || e.at === A.place(), offerHere = (c) => { const e = openOffer(c); return e && inPlace(e) ? e : null; };
   function putOffer(c, o) {
     clearOffers(c);
     const file = o.btn === 'Choose file' || o.act === 'folder';
@@ -415,7 +422,8 @@
   /* the click on an offered button. Everything up to the press runs inside it, so that the browser may open a window of its own,
      and the page must still say what the button said */
   async function take(c, e) {
-    const near = anywhere(e) || A.place() === e.at; let changed = false, out = null;
+    if (!AI().connected()) { hint('Connect your Anthropic API key first.'); return; }
+    const near = inPlace(e) && (e.act !== 'press' || A.find(A.place()).some((f) => f.id === e.ctl && A.shown(f))); let changed = false, out = null;
     e.state = 'ok';
     const no = (t) => { e.state = 'no'; e.no = t || 'The page changed, so nothing was done.'; paintEntry(c, e); save(c); refresh(); };
     if (A.kind() !== c.kind || !near) return no();
@@ -618,6 +626,7 @@
     if (!root || !$('acSend')) return;
     const c = cur(), first = !c.log.length;
     if ($('acLog').dataset.kind !== c.kind) paint();
+    const off = openOffer(c), at = off && $(off.id); if (at) at.hidden = !inPlace(off);      // on another step its button would do nothing; back on its own it is there again
     $('acSend').textContent = busy ? 'Stop' : 'Send';
     $('acFirst').hidden = !first;
     if (first) {

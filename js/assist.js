@@ -201,11 +201,11 @@
     if (folder) o.work_folder = folder;
     return tidy(o);
   }
-  /* the work folder in a few words. Nothing where the browser has none, or when it was proposed already and not taken */
+  /* the work folder in a few words, at most 120 characters (tidy cuts the rest). Nothing where the browser has none, or when it was proposed already and not taken */
   const flags = { folderAsked: false, folderClosed: false };
   function folderNow() {
     const W = PV.workfolder; if (!W || !W.state) return undefined;
-    const st = W.state(); return st === 'on' ? 'chosen' : st === 'locked' ? 'chosen, not connected in this visit' : W.can && W.can() && flags.folderClosed ? 'none: the user closed the window without a folder, which is no "no". Asked again, or given a path: propose_work_folder' : W.can && W.can() && !flags.folderAsked ? 'none yet. If the user wants something done (not only a question answered), call propose_work_folder now, before anything else' + (place() === 'start' ? '; with the purpose "labelling" when they were given a project and only label' : '') : undefined;
+    const st = W.state(); return st === 'on' ? 'chosen' : st === 'locked' ? 'chosen, not connected in this visit' : W.can && W.can() && flags.folderClosed ? 'none: the user closed the window without a folder, which is no "no". Asked again, or given a path: propose_work_folder' : W.can && W.can() && !flags.folderAsked ? 'none yet. When the user wants something done, call propose_work_folder first' + (place() === 'start' ? '; purpose "labelling" if they only label' : '') : undefined;
   }
   /* two states of the same page as objects: only what is new or different, because the assistant has the first one in its
      conversation already and every repeat is paid again. The data is the same on every step of a page: of it the parts that
