@@ -73,7 +73,7 @@
     if (J.R !== R || projectFromRecords()) return;
     made.stretch = PV.views.stretchOut(PV.views.stretch(smp.samples, made.roles, made.lo, made.hi, (x) => PV.raster.isND(R, x), R), PV.views.valuesKey(R, made.roles));
     made.index_values = { key: PV.views.valuesKey(R, made.roles) };
-    J.project = Object.assign({}, pr, made, { raster: Object.assign({}, pr.raster, { fingerprint: R.fingerprint, crs: pr.raster.crs || R.crs }) });
+    J.project = Object.assign({}, pr, made, { raster: Object.assign({}, pr.raster, { fingerprint: R.fingerprint, crs: pr.raster.crs || R.crs }, PV.raster.colourMark(R)) });
     J.projFrom = 'the default views for the bands of ' + R.name;
     J.madeOther = !pr.raster.fingerprint && pr.raster.name !== R.name;     // said as a warning: the image may be another one
     J.made = 'No project record of step 2 holds the views of the image, so these are the default views for its bands. The interpreters may have seen others.' +
@@ -143,6 +143,7 @@
     if ((!pr && !b) || !J.R || J.fileErr || J.verifying) return;
     J.verifying = true;
     try {
+      PV.raster.settleColours(J.R, pr || b.obj.project);    // JPEG colours: as the interpreters saw them (js/raster.js), before any default stretch is made
       if (b) { await defaultViews(b); pr = project(); if (!pr || J.fileErr) return; }
       if (pr.raster.composite && PV.composite && J.R.fingerprint !== pr.raster.fingerprint) await addBands(pr);   // satellite bands added to the user's image (js/composite.js)
       if (!J.fileErr && J.R && J.R.fingerprint !== pr.raster.fingerprint) J.fileErr = 'This is not the raster of the project. ' + (fromCatalogue() ? 'Press Load the project image.' : 'Open ' + pr.raster.name + '.');

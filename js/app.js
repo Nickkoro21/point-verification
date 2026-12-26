@@ -17,7 +17,7 @@
     project: null, projectErr: '',
     order: [], labels: {}, I: 0, storeKey: '', pend: null,
     mainIds: [], mainSet: new Set(), pools: new Map(), repl: { log: [] },
-    zoom: [], zoomPid: null, zooms: {},                 // zoom levels of the point on screen, and zoom changes per point
+    zoom: [], zooms: {},                                // zoom levels on screen, and zoom changes per point
     esri: false, esriTouched: false, cols: [], saw: new Map(),   // js/columns.js: the Esri World Imagery column of the project, the columns on screen, what was seen
     resume: null, handles: { raster: null, points: null }, rasterUrl: null,
     importLab: null, importErr: '', importMsg: '', importErrWho: '', importFiles: null, importAdded: 0
@@ -85,6 +85,11 @@
     if (!R) add('Raster', S.rasterErr ? 'fail' : 'pend', S.rasterErr ? 'Raster not readable' : 'Open a raster', S.rasterErr);
     else {
       add('Raster', 'pass', R.virtual ? 'Image ready' : 'GeoTIFF readable', R.W + ' × ' + R.H + ' px, ' + R.nb + ' bands, ' + R.dtype + (R.size ? ', ' + (R.size / 1e9).toFixed(2) + ' GB' : ''));
+      /* a project of before 0.7.0 on a JPEG file with YCbCr colours stays as its interpreters saw it (js/raster.js, asRgb) */
+      if (PV.raster.oldColours(R)) add('Raster', 'warn', 'The colours of this image are not the real ones', 'The file is a JPEG that keeps its colours in another form (YCbCr), and the version that made this project did not turn them into red, green and blue. The image is shown as it was then, so that all labels are made from the same pictures. For the real colours set up a new project with this file.');
+      /* a file on a server that is not made for reading in parts: every image comes through many requests, or large ones */
+      const web = !R.isFile && !R.virtual && !R.composite, slow = web ? [R.tiled ? '' : 'tiles', R.ovr.length || Math.max(R.W, R.H) <= 1024 ? '' : 'overviews'].filter(Boolean).join(' and no ') : '';
+      if (slow) add('Raster', 'warn', 'Not a Cloud-Optimised GeoTIFF', 'It has no ' + slow + ' inside, so it opens and draws slowly over the internet. Better: download it and open it with Choose file.');
       if (!R.virtual) add('Raster', R.tiled ? 'pass' : (R.size > 3e8 ? 'warn' : 'pass'), R.tiled ? 'Tiled ' + R.tileW + ' × ' + R.tileH : 'Stripped (not tiled)', R.tiled ? 'Only the windows around each point are read.' : 'Works, but large stripped files are slow. Tiled or COG is better.');
       if (R.rotated) add('Raster', 'fail', 'Rotated grid', 'Rotated or sheared rasters are not supported. Warp it to a north-up grid first.');
       if (!S.rasterCrs) add('Raster', 'fail', 'No coordinate system', 'Set it in step 1 (EPSG code, WKT or PROJ).');
@@ -357,7 +362,7 @@
         todo: interp ? (S.project && S.project.raster.source && !S.project.raster.composite ? 'Press Load it. The image of this project comes from the internet.' : 'Open the image the coordinator sent with the project file.') : '',
         needs: interp ? '' : ['georeferencing on a north-up grid (rotated or sheared grids are not supported)', 'a coordinate system; if the file has none you can set it here (EPSG code, WKT or PROJ text)', 'bands the app can show: red, green and blue, or one thermal, nDSM or DEM band'],
         tryWith: interp ? '' : [{ file: 'sentinel2_l2a_lesvos_demo.tif', note: '7 bands, 10 m' }, { file: 'landsat9_c2l2_lesvos_demo.tif', note: '7 bands, 30 m' }],
-        limits: interp ? '' : ['Large files should be tiled inside (a Cloud-Optimised GeoTIFF is). Stripped files work but get slow above about 300 MB.', 'The preview on the map of step 4 needs overviews inside the file, unless the image is small (about 2 million pixels); a tiled, uncompressed file without them gets a coarse preview. For a file without them, "Build overviews" here saves a copy that has them; for a file too large for that, see "Prepare your files" on the start page.', 'A URL works only if the server allows range requests and CORS.', 'A satellite image found here is read once into the page. Where one tile of the satellite does not cover your area, tiles of the same day are put together, and a part no tile of that day covers comes from the nearest date, which the list says. With the 10 Sentinel-2 bands at 10 m about 800 km² fit, or 2,000 km² on a computer with 8 GB of memory or more; fewer bands, 20 m pixels or Landsat fit more, and the panel offers what fits.','Band names in the file let the app suggest the band roles in step 2.'] },
+        limits: interp ? '' : ['Large files should be tiled inside (a Cloud-Optimised GeoTIFF is). Stripped files work but get slow above about 300 MB.', 'The preview on the map of step 4 needs overviews inside the file, unless the image is small (about 2 million pixels); a tiled, uncompressed file without them gets a coarse preview. For a file without them, "Build overviews" here saves a copy that has them; for a file too large for that, see "Prepare your files" on the start page.', 'A URL is the address of the file itself (https://, as a rule ending in .tif), not of the page around it. The server has to let web pages read parts of its files (range requests and CORS); if it does not, the page says so: download the file and open it with Choose file.', 'A URL to try, a Sentinel-2 image of Lesvos in true colour: https://e84-earth-search-sentinel-data.s3.us-west-2.amazonaws.com/sentinel-2-c1-l2a/35/S/MD/2025/9/S2A_T35SMD_20250923T091703_L2A/TCI.tif', 'A satellite image found here is read once into the page. Where one tile of the satellite does not cover your area, tiles of the same day are put together, and a part no tile of that day covers comes from the nearest date, which the list says. With the 10 Sentinel-2 bands at 10 m about 800 km² fit, or 2,000 km² on a computer with 8 GB of memory or more; fewer bands, 20 m pixels or Landsat fit more, and the panel offers what fits.','Band names in the file let the app suggest the band roles in step 2.'] },
       { status: 'check',
         purpose: interp ? 'What each band is. This comes from the project file and is locked.' : 'What each band is, so the app can offer the right views.',
         todo: interp ? 'Nothing to change. Look at it if you want to know which band feeds which view.' : ['The roles are suggested from the band names in the file. Correct any that is wrong.', 'Each role can be used once. Give "Other" to bands you only want as values, "Ignore" to bands you do not want at all.'],
@@ -379,7 +384,7 @@
         needs: interp ? '' : ['JSON: {"classes": [{"name": "Tree", "key": "1"}]} or a plain list of names', 'CSV: one class per line, the key in a second column if you want', 'at least two classes'],
         todo: interp ? 'Nothing to change.' : ['Type at least two classes or load a list: every class that can occur in the area, also one that was left out of the sample. Each class gets a one-character key.', 'The views, zoom levels and stretch are filled in from the band roles and the pixel size. Change them if you need to.'],
         tryWith: interp ? '' : ['classes_demo.json'],
-        limits: interp ? '' : ['Keys L, M, H and Z are taken; 9 (or 0) is taken by "Unclear" while it is offered.', 'At most six views at once.'] },
+        limits: interp ? '' : ['The sampling record of "Design a sample" (*_sampling.json) works as a class list too: only the names and descriptions of its classes are taken.', 'Keys L, M, H and Z are taken; 9 (or 0) is taken by "Unclear" while it is offered.', 'At most six views at once.'] },
       { status: 'required',
         purpose: interp ? 'Your interpreter id. Then you can start.' : 'Who is labelling, the random order of the points, and the project file for other interpreters.',
         todo: interp ? 'Type your interpreter id: a pseudonym such as interp-02, never a name.' : ['Type an interpreter id: a pseudonym such as interp-01, never a name.', 'If others will label the same points, press Share: it makes a link, a small file or a folder to send. Or save the project file and give it to them with the same raster and points files.'],
@@ -481,12 +486,12 @@
       h += '<div class="drop" id="rdrop"><svg width="30" height="30" viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="#3A4F66" stroke-width="1.6" d="M4 5h16v14H4zM4 15l5-5 4 4 3-3 4 4"/></svg>' +
         '<div>' + (R ? '<div class="fn">' + esc(R.name) + '</div><div class="muted">' + (R.composite ? esc(R.where) : R.virtual ? 'from ' + esc(R.source.provider) + ', held in this tab; the project file loads it again' : R.builtFrom ? esc(PV.overviews.copyLine(R)) : R.isFile ? (R.size / 1e6).toFixed(1) + ' MB, read from disk, not uploaded' : 'read from the web with range requests') + '</div>' : '<div class="fn">Drop a GeoTIFF here</div><div class="muted">.tif or .tiff, any size</div>') + '</div>' +
         '<label class="btn" style="margin-left:auto">Choose file<input type="file" id="rfile" accept=".tif,.tiff,image/tiff" hidden></label></div>' +
-        '<div class="or"><span class="muted">or URL</span><input class="inp" style="flex:1" id="rurl" aria-label="URL of a Cloud-Optimised GeoTIFF" placeholder="https://…/image.tif (server must allow range requests and CORS)"><button class="btn sm" id="rurlgo">Open</button></div>' +
+        '<div class="or"><span class="muted">or URL</span><input class="inp" style="flex:1" id="rurl" aria-label="URL of a Cloud-Optimised GeoTIFF" placeholder="https://…/image.tif, a Cloud-Optimised GeoTIFF" value="' + esc(S.urlTry || '') + '"><button class="btn sm" id="rurlgo">Open</button></div>' +
         (PV.stacpanel ? PV.stacpanel.entry(S) : '') +
         (S.role === 'coord' && !S.R && !S.resume ? '<p class="muted ownproj">Changing a project you saved? <label class="lnk" for="coordProj">Open its project file</label><input type="file" id="coordProj" class="free" accept=".json,application/json" hidden></p>' : '') +
         '<div id="rstat" class="muted" style="margin-top:6px"></div>' + (S.rasterErr ? '<div class="note fail">' + esc(S.rasterErr) + '</div>' : '');
       if (R) {
-        h += '<table class="kv num"><tr><td class="k">Size</td><td>' + R.W + ' × ' + R.H + ' pixels, ' + R.nb + ' bands, ' + R.dtype + '</td></tr>' +
+        h += '<figure class="rprev" id="rprev">' + previewHtml() + '</figure><table class="kv num"><tr><td class="k">Size</td><td>' + R.W + ' × ' + R.H + ' pixels, ' + R.nb + ' bands, ' + R.dtype + '</td></tr>' +
           '<tr><td class="k">Layout</td><td>' + (R.tiled ? 'Tiled ' + R.tileW + ' × ' + R.tileH : 'Stripped') + ', ' + R.compression + ', ' + (R.ovr.length ? R.ovr.length + ' overviews (' + R.ovr.map((o) => '1/' + Math.round(o.factor)).join(', ') + ')' : 'no overviews') + '</td></tr>' +
           '<tr><td class="k">Pixel size</td><td>' + PV.fmt(R.px) + ' × ' + PV.fmt(R.py) + '</td></tr>' +
           '<tr><td class="k">NoData</td><td>' + PV.raster.nodataText(R.nodata, R.dtype) + '</td></tr>' +
@@ -609,7 +614,14 @@
   const WIRE = [
     () => {
       dropZone('rdrop', 'rfile', (f, h) => { S.handles.raster = h; openRaster(f); }, 'raster');
-      $('rurlgo').onclick = () => { const u = $('rurl').value.trim(); if (u) { S.handles.raster = null; openRaster(u); } };
+      const url = $('rurl');
+      /* in memory only: a redraw of the step, or an address that does not open, keeps it in its field to be corrected; not one with a key in it (urlSecret), as the assistant reads the fields of the page */
+      const keepUrl = (u) => { S.urlTry = urlKept(u.trim()) ? u : ''; };
+      url.oninput = () => keepUrl(url.value);
+      $('rurlgo').onclick = () => { const u = url.value.trim(); if (!u) return; keepUrl(u); S.handles.raster = null; openRaster(u); };
+      url.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); $('rurlgo').click(); } };
+      const pv = $('rprev'), gb = pv && $('stepBody').querySelector('.gbox'); if (gb) gb.insertAdjacentElement('beforebegin', pv);      // at the head of the step, where it is seen: the open "What goes here" fills a laptop screen
+      makePreview();
       wireCrs('r', (c) => { S.rasterCrs = c; });
       if (PV.stacpanel) PV.stacpanel.wire({ S, open: (R) => { S.handles.raster = null; return openRaster(R); }, rerender, fitViews });
     },
@@ -792,13 +804,14 @@
       if (want && want.source && R.virtual && R.source && want.content_sha256 && R.contentSha === want.content_sha256 && want.source.loaded_utc) R.source.loaded_utc = want.source.loaded_utc;
       /* the project decides about the water masks (js/water.js): the same as it was made with, or labelling waits */
       const pr0 = S.role === 'interp' && S.project ? S.project : S.resume && S.resume.project;
+      if (pr0) PV.raster.settleColours(R, pr0);              // JPEG colours: as the project was made (js/raster.js)
       if (PV.water && pr0 && pr0.raster && R.fingerprint === pr0.raster.fingerprint) await PV.water.settle(R, pr0);
       /* the settings come from the project file (interpreter), or from the saved project being continued when this is its raster */
       const pr = S.role === 'interp' && S.project ? S.project : S.resume && R.fingerprint === S.resume.project.raster.fingerprint ? S.resume.project : null;
       const baseFp = (x) => (x ? (x.composite && x.base ? x.base.fingerprint : x.fingerprint) : '');
       if (pr) { const iv = pr.index_values || {}; S.typed = iv.typed || null; S.idxEarlier = iv.earlier || null; }   // as the project has them, also when another file was opened first
       else if (baseFp(R) !== baseFp(S.R)) { S.typed = null; S.typedOpen = false; S.idxEarlier = null; }   // they belong to another file
-      S.R = R; S.rasterUrl = typeof src === 'string' ? src : null; S.samples = null; S.thumb = null; S.stretch = pr ? PV.views.stretchIn(pr.stretch) : null; S.stretchKey = pr ? stretchKeyFor(pr) : ''; S.idxUp = null;
+      S.R = R; S.urlTry = ''; S.rasterUrl = typeof src === 'string' ? src : null; S.samples = null; S.thumb = null; S.stretch = pr ? PV.views.stretchIn(pr.stretch) : null; S.stretchKey = pr ? stretchKeyFor(pr) : ''; S.idxUp = null;
       if (pr) {
         S.rasterCrs = pr.raster.crs;
         S.roles = pr.roles.slice(0, R.nb);
@@ -824,6 +837,28 @@
       S.R = null; S.rasterErr = (e && e.message) || String(e);
     } finally { S.reading--; }
     rerender();
+  }
+
+  /* the small picture of the image in step 1 (js/raster.js, preview): made once per image and choice of colours, after the
+     step is drawn, and put into its place without drawing the step again. A file that would have to be read whole gets a
+     line that says how to have one */
+  const PREV = new WeakMap();                               // image -> { key: the bands it is made of, state, p }
+  const prevKey = () => ['Red', 'Green', 'Blue'].map((r) => S.roles.indexOf(r)).join();
+  function previewHtml() {
+    const R = S.R, e = R && PREV.get(R), v = e && e.key === prevKey() ? e : null;
+    if (!v || v.state === 'busy') return '<div class="rprev-w muted" data-busy role="status">Making a preview…</div>';
+    if (v.p) return '<img src="' + v.p.url + '" alt="Preview of ' + esc(R.name) + '" style="width:' + Math.round(Math.max(40, Math.min(420, 200 * v.p.ratio))) + 'px;aspect-ratio:' + v.p.ratio.toFixed(4) + '"><figcaption class="muted"><b class="fn">' + esc(R.name) + '</b><br>' + (v.p.colour ? 'True colour' : 'Band 1 in grey') + ', from ' + esc(v.p.how) + '.' +
+      (v.p.coarse ? ' The file has no overviews: Build overviews below saves a copy that shows more.' : !v.p.colour && R.nb > 2 ? ' Set the band roles in step 2 to see it in colour.' : '') + '</figcaption>';
+    if (v.state === 'error') return '<figcaption class="muted">The preview could not be made.</figcaption>';
+    return '<figcaption class="note">No preview: this file has no overviews' + (R.ovr.length ? ' small enough' : '') + ', so the page would have to read all of it. ' + (PV.overviews && PV.overviews.can(R) ? 'Build overviews below saves a copy that has them, and shows it here.' : 'See "Prepare your files" on the start page.') + ' Labelling works without one.</figcaption>';
+  }
+  function makePreview() {
+    const R = S.R, key = prevKey(); if (!R) return;
+    const old = PREV.get(R); if (old && old.key === key) return;
+    const e = { key, state: 'busy', p: null }; PREV.set(R, e);
+    const show = () => { if (S.R === R && PREV.get(R) === e && $('rprev')) $('rprev').innerHTML = previewHtml(); };
+    show();
+    PV.raster.preview(R, S.roles).then((p) => { e.p = p; e.state = 'done'; }, (err) => { console.warn('preview', err); e.state = 'error'; }).then(show);
   }
 
   /* "Build overviews": the page goes on with the copy in place of the file */
@@ -1042,7 +1077,7 @@
     const P = S.P;
     return Object.assign({
       kind: 'point-verification-project', app: PV.APP, version: PV.VERSION, created: new Date().toISOString(),
-      raster: Object.assign({ name: S.R.name, fingerprint: S.R.fingerprint, crs: S.rasterCrs, pixel: S.R.px }, S.R.source ? { content_sha256: S.R.contentSha, source: S.R.source } : {}, S.R.composite ? { composite: S.R.composite } : {}),   // satellite bands added to the user's image (js/composite.js)
+      raster: Object.assign({ name: S.R.name, fingerprint: S.R.fingerprint, crs: S.rasterCrs, pixel: S.R.px }, PV.raster.colourMark(S.R), S.R.source ? { content_sha256: S.R.contentSha, source: S.R.source } : {}, S.R.composite ? { composite: S.R.composite } : {}),   // satellite bands added to the user's image (js/composite.js)
       points: { name: P.name, format: P.format, sha256: P.sha256, layer: P.layer || null, idField: P.idField, csv: P.csv || null, crs: S.pointsCrs, swap: S.swap, count: S.built.pts.length, spares: spareIds().size ? SPARE_PROJECT[spareMode()] : null },
       roles: S.roles, views: S.views, mags: S.mags, chipPx: S.chipPx, lo: S.lo, hi: S.hi, stretch: PV.views.stretchOut(S.stretch, PV.views.valuesKey(S.R, S.roles)),
       index_values: indexValues(),           // how the index views were made: scale, offset and source per band (js/views.js)
@@ -1127,8 +1162,10 @@
     const moved = await migrateOldLabels();
     S.zooms = readJson(S.storeKey + ':zoom', {}) || {};
     const imp = mergeImport();
-    S.zoomPid = null; S.saw = new Map();
-    PV.columns.start(S, (readIndex()[S.storeKey] || {}).columns);      // the columns of the project, or those this interpreter chose before
+    S.saw = new Map();
+    const kept = readIndex()[S.storeKey] || {};
+    PV.columns.start(S, kept.columns);                       // the columns of the project, or those this interpreter chose before
+    startZoom(kept.zoom);                                   // and so the zoom levels
     if (S.draftKey !== S.storeKey) { S.drafts = new Map(); S.draftKey = S.storeKey; }     // another project or interpreter
     S.shownId = null;
     reconcile();
@@ -1355,10 +1392,20 @@
   }
   const loadPoint = (i, mags) => Promise.all((mags || S.mags).map((m) => loadChip(S.order[i], m)));   // by point id: the list grows when a spare point comes in
   /* ---------------- zoom on the chips ----------------
-     Every point opens at the zoom levels of the project, the same for every interpreter. The interpreter can change
-     each level with − and + (or the mouse wheel on a chip, also with Ctrl) in steps of two, from ×32 to ×1/8; the
-     number of changes per point goes into the record (zoom.per_point), so the record says where the views differed. */
-  const ZSTEPS = [0.125, 0.25, 0.5, 1, 2, 4, 8, 16, 32];
+     Labelling starts at the zoom levels of the project, the same for every interpreter. The interpreter can change each
+     level with − and + (or the mouse wheel on a chip, also with Ctrl) in steps of two, from ×128 to ×1/8. The choice stays
+     from point to point, and when the project is continued in this browser, until Reset or until the coordinator changes
+     the levels of the project, as the columns do (js/columns.js). The record says where the images differed: the number of
+     changes per point (zoom.per_point) and the levels of every label saved at others than those of the project
+     (zoom.levels_per_point). */
+  const ZSTEPS = [0.125, 0.25, 0.5, 1, 2, 4, 8, 16, 32, 64, 128];
+  const sameLevels = (a, b) => a.length === b.length && a.every((m, j) => m === b[j]);
+  /* the levels of the project, or those kept from an earlier visit (zoomKept) while the project still has the same ones */
+  function startZoom(k) {
+    S.zoom = S.mags.slice();
+    if (k && Array.isArray(k.now) && Array.isArray(k.project) && sameLevels(k.project, S.mags) && k.now.length === S.mags.length && k.now.every((m, j) => ZSTEPS.includes(m) || m === S.mags[j])) S.zoom = k.now.slice();
+  }
+  const zoomKept = () => (zoomed() ? { now: S.zoom.slice(), project: S.mags.slice() } : undefined);
   const zoomed = () => S.zoom.some((m, j) => m !== S.mags[j]);
   function zoomHead(j, byView) {
     const m = S.zoom[j], units = S.rasterCrs.units, k = ZSTEPS.indexOf(m), chg = m !== S.mags[j];
@@ -1388,6 +1435,7 @@
     S.zoom[j] = m;
     S.zooms[id] = (S.zooms[id] || 0) + 1;
     try { localStorage.setItem(S.storeKey + ':zoom', JSON.stringify(S.zooms)); } catch (e) { /* the record is written from memory */ }
+    touchIndex({ zoom: zoomKept() });                       // kept with the project in this browser
     drawLevel(j);
   }
   function zoomBy(j, dir) {
@@ -1423,7 +1471,6 @@
   async function showPoint() {
     const tok = ++showToken, i = S.I, id = S.order[i], q = S.byId.get(id);
     keepDraft(); S.shownId = id;
-    if (S.zoomPid !== id) { S.zoom = S.mags.slice(); S.zoomPid = id; }      // a new point opens at the project's zoom levels
     PV.columns.sawViews(S, id);
     const n = S.order.filter((k) => S.labels[k]).length;
     $('lpos').textContent = 'Point ' + (i + 1) + ' of ' + S.order.length;
@@ -1492,7 +1539,7 @@
       console.error(e);
       document.querySelectorAll('#rows .chip:not(.ref) .ld').forEach((l) => (l.textContent = 'Read error'));
     }
-    if (i + 1 < S.order.length) loadPoint(i + 1).catch(() => {});
+    if (i + 1 < S.order.length) loadPoint(i + 1, S.zoom.slice()).catch(() => {});
   }
   /* ---------------- the reference column (js/refimagery.js): never waited for, and never in the way of a label ---------------- */
   function refLab() {
@@ -1560,7 +1607,7 @@
   function saveLabel() {
     if (!S.pend || (!S.pend.c && !isUnclearLabel(S.pend.l))) return;
     const id = S.order[S.I]; S.drafts.delete(id); S.shownId = null;
-    S.labels[id] = { label: S.pend.l, confidence: isUnclearLabel(S.pend.l) ? '' : S.pend.c, note: S.note ? $('lnote').value.slice(0, 500) : '', ts: new Date().toISOString(), order: S.I + 1, ...PV.columns.labelFields(S, id, S.labels[id]) };   // the views on screen (js/columns.js)
+    S.labels[id] = { label: S.pend.l, confidence: isUnclearLabel(S.pend.l) ? '' : S.pend.c, note: S.note ? $('lnote').value.slice(0, 500) : '', ts: new Date().toISOString(), order: S.I + 1, ...PV.columns.labelFields(S, id, S.labels[id]), ...(zoomed() ? { zoom: S.zoom.slice() } : {}) };   // the views on screen (js/columns.js), and the zoom levels where they are not those of the project
     if (persist()) { $('lsaved').textContent = 'Saved in this browser'; setTimeout(() => ($('lsaved').textContent = ''), 1500); }
     const ev = reconcile();
     if (ev.length) { rebuildOrder(); S.I = Math.max(0, S.order.indexOf(id)); }
@@ -1704,12 +1751,15 @@
       cite: PV.APP + ' ' + PV.VERSION + ', Remote Sensing & GIS research group, University of the Aegean. ' + PV.REPO
     }), null, 2);
   }
-  /* zoom in the record: the levels every point opened at, the steps allowed, and the points where the interpreter
-     changed a level (number of changes per point) */
+  /* zoom in the record: the levels of the project, the steps allowed, the points where the interpreter changed a level
+     (number of changes per point), and the levels of each label that was saved at others than those of the project */
   function zoomRecord() {
     const per = {};
     Object.keys(S.zooms || {}).filter((id) => S.zooms[id] > 0).sort().forEach((id) => (per[id] = S.zooms[id]));
-    return { default_levels: S.mags.slice(), steps: ZSTEPS.slice(), changes: Object.values(per).reduce((a, b) => a + b, 0), points_zoomed: Object.keys(per).length, per_point: per };
+    const lev = {};
+    Object.keys(S.labels || {}).sort().forEach((id) => { const z = S.labels[id].zoom; if (Array.isArray(z) && !sameLevels(z, S.mags)) lev[id] = z; });
+    return { default_levels: S.mags.slice(), steps: ZSTEPS.slice(), changes: Object.values(per).reduce((a, b) => a + b, 0), points_zoomed: Object.keys(per).length, per_point: per,
+      note: 'a level the interpreter changes stays for the next points until it is reset; levels_per_point lists the labels saved at other levels than default_levels', levels_per_point: lev };
   }
   const SEND = 'Now send the two files, labels and project record, to your coordinator.';     // an interpreter only, once both are saved
   const exportSaved = () => !!(S.order.length && S.P && SAVED.exp && SAVED.exp === labelsCsv() && SAVED.expKeys.has('csv') && SAVED.expKeys.has('json'));
@@ -1872,7 +1922,7 @@
       const hd = r.handles[k]; if (!hd || fileOk(k)) continue;
       try {
         let p = hd.queryPermission ? await hd.queryPermission({ mode: 'read' }) : 'granted';
-        if (p !== 'granted' && hd.requestPermission) p = await hd.requestPermission({ mode: 'read' });
+        if (p !== 'granted' && hd.requestPermission) p = await PV.workfolder.asking('files', () => hd.requestPermission({ mode: 'read' }));
         if (p !== 'granted') { r.msg = 'The browser did not allow reading ' + hd.name + '. Open it with Choose file, or press the button again.'; break; }
         const f = await hd.getFile();
         if (k === 'raster') { S.handles.raster = hd; await openRaster(f); } else { S.handles.points = hd; await openPoints(f); }
@@ -1911,7 +1961,7 @@
     const R = S.R, P = S.P;
     return Object.assign({
       kind: 'point-verification-setup', version: PV.VERSION,
-      raster: R ? Object.assign({ name: R.name, fingerprint: R.fingerprint, crs: S.rasterCrs, pixel: R.px }, R.source ? { content_sha256: R.contentSha, source: R.source } : {}, R.composite ? { composite: R.composite } : {}) : { name: '', fingerprint: null },
+      raster: R ? Object.assign({ name: R.name, fingerprint: R.fingerprint, crs: S.rasterCrs, pixel: R.px }, PV.raster.colourMark(R), R.source ? { content_sha256: R.contentSha, source: R.source } : {}, R.composite ? { composite: R.composite } : {}) : { name: '', fingerprint: null },
       points: P ? { name: P.name, format: P.format, sha256: P.sha256, layer: P.layer || null, idField: P.idField, csv: P.csv || null, crs: S.pointsCrs, swap: S.swap } : { name: '', sha256: null },
       roles: S.roles.slice(), views: S.views.slice(), mags: S.mags.slice(), chipPx: S.chipPx, lo: S.lo, hi: S.hi, stretch: S.stretch && S.stretchKey === stretchKey() ? PV.views.stretchOut(S.stretch, PV.views.valuesKey(R, S.roles)) : null,
       index_values: R ? indexValues() : S.typed ? { key: '', typed: S.typed } : { key: '' },
@@ -1949,7 +1999,7 @@
   /* this setup is done (labelling starts, or Finish with its project file saved): forgotten, and not kept again until a setting changes */
   function forgetSetup() { if (!SS) return; clearTimeout(SETUP.t); SS.forget(SPAGE, SETUP.id); SETUP.kept = false; SETUP.h = {}; SETUP.done = setupSig(); }
   /* another setup starts in this tab (a project file, a saved project): it is kept under a new id */
-  function newSetup() { if (!SS) return; clearTimeout(SETUP.t); SETUP.id = SS.newId(); SETUP.kept = false; SETUP.h = {}; SETUP.done = ''; }
+  function newSetup() { S.urlTry = ''; if (!SS) return; clearTimeout(SETUP.t); SETUP.id = SS.newId(); SETUP.kept = false; SETUP.h = {}; SETUP.done = ''; }
   const notSetupFile = (got, want, what) => got + ' is not the ' + what + ' of the saved setup' + (got === want ? ': it has the same name but other contents.' : '. Open ' + want + '.');
 
   /* "Continue setup" on the start page: the click is what lets the browser ask to read the remembered files */
@@ -2141,7 +2191,8 @@
       /* a coordinator without a project file gets a new random order on this computer; the record gives back the old one */
       const reseed = rec && S.role === 'coord' && Number.isFinite(+rec.seed) && +rec.seed !== S.seed;
       if (reseed) S.seed = +rec.seed;
-      const lab = rows.map((r) => ({ id: String(r.point_id), label: String(r.label).trim(), confidence: String(r.confidence || '').trim().toLowerCase(), note: String(r.note || ''), ts: String(r.timestamp_utc || ''), order: r.order === '' || r.order == null ? '' : +r.order || '', seen: PV.columns.fromCsv(r) }));
+      const lv = (rec && rec.zoom && rec.zoom.levels_per_point) || {}, levels = (id) => (Array.isArray(lv[id]) && lv[id].length <= 6 && lv[id].every((m) => m > 0 && m <= 128) ? { zoom: lv[id].slice() } : {});      // the zoom levels a label was saved at
+      const lab = rows.map((r) => ({ id: String(r.point_id), label: String(r.label).trim(), confidence: String(r.confidence || '').trim().toLowerCase(), note: String(r.note || ''), ts: String(r.timestamp_utc || ''), order: r.order === '' || r.order == null ? '' : +r.order || '', seen: Object.assign(PV.columns.fromCsv(r), levels(String(r.point_id))) }));
       /* the replacements by spare points: from the record when it is there, else from the replaces column */
       let log = [];
       if (rec && Array.isArray(rec.replacements)) {
@@ -2193,7 +2244,7 @@
     if ($('aboutSrc')) { $('aboutSrc').href = PV.REPO; $('aboutBug').href = $('issue').href; $('aboutIdea').href = PV.REPO + '/issues/new?template=feature_request.yml'; }
     $('brand').onclick = () => go('start');
     document.querySelectorAll('[data-go]').forEach((b) => (b.onclick = () => go(b.dataset.go)));
-    $('pathCoord').onclick = () => { if (S.role === 'interp' || S.resume) newSetup(); if (S.role === 'interp') Object.assign(S, PV.columns.read(null)); S.role = 'coord'; S.project = null; S.spares = null; S.resume = null; S.step = 0; go('setup'); };   // the two choices of step 5 are those of the project that was open, never of the next one
+    $('pathCoord').onclick = () => { if (S.role === 'interp' || S.resume) newSetup(); if (S.role === 'interp') Object.assign(S, PV.columns.read(null)); if (PV.raster.oldColours(S.R)) { Object.assign(S, { R: null, samples: null, stretch: null, stretchKey: '' }); invalidateCheck(); } S.role = 'coord'; S.project = null; S.spares = null; S.resume = null; S.step = 0; go('setup'); };   // an image kept in the colours of an old project (js/raster.js) is opened again for a new one; the two choices of step 5 are those of the project that was open, never of the next one
     $('projFile').onchange = async (e) => {
       const f = e.target.files[0]; if (!f) return;
       try { const pr = JSON.parse(await f.text()); openProjectFile(pr, !!(pr && pr.kind === 'point-verification-project' && ownProject(pr))); $('projErr').textContent = ''; }
@@ -2229,7 +2280,7 @@
      An AI interpreter labels as one more interpreter, with its own id, through the same labels, spare points and export
      code as a person. Its session fields live in a context object; withSession swaps them into S synchronously, so the
      labelling on screen is never touched. Its labels are saved under pv1:ai:<hash>:<id> (not a project of the start page). */
-  const AI_FIELDS = ['interp', 'order', 'labels', 'I', 'storeKey', 'pend', 'mainIds', 'mainSet', 'pools', 'repl', 'zooms', 'zoomPid', 'byId', 'projSnap', 'oldChecked'];
+  const AI_FIELDS = ['interp', 'order', 'labels', 'I', 'storeKey', 'pend', 'mainIds', 'mainSet', 'pools', 'repl', 'zooms', 'byId', 'projSnap', 'oldChecked'];
   function withSession(ctx, fn) {
     const mine = {};
     AI_FIELDS.forEach((k) => { mine[k] = S[k]; S[k] = ctx[k]; });
@@ -2249,7 +2300,7 @@
     },
     session: async (id) => {
       const k = await storeKeyOf(S.classes.map((c) => c.name.trim()).sort()), ids = labelSet().map((q) => q.id);
-      const ctx = { interp: id, I: 0, pend: null, zooms: {}, zoomPid: null, oldChecked: [], storeKey: 'pv1:ai:' + k.slice(4, 20) + ':' + id,
+      const ctx = { interp: id, I: 0, pend: null, zooms: {}, oldChecked: [], storeKey: 'pv1:ai:' + k.slice(4, 20) + ':' + id,
         mainIds: PV.shuffle(ids, S.seed), mainSet: new Set(ids), byId: new Map(S.check.inside.map((q) => [q.id, q])), pools: sparePools() };
       withSession(ctx, () => {
         S.labels = readJson(S.storeKey, {}) || {};

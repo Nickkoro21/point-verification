@@ -454,7 +454,7 @@ const AUDIT = () => {
     await step(p, 3); await W(p, 'PV.state.check.state === "done"', 120000);
     await step(p, 4); await waitOffer(p, 'cfile', 'classes_demo.json');
     const cf = await offers(p, 'cfile');
-    check(same(cf.files, ['classes_demo.json']), 'step 5 offers the class list only: ' + cf.files.join(', '));
+    check(cf.files[0] === 'classes_demo.json' && cf.files.slice(1).every((n) => /^sampling(_\d+)?\.json$/.test(n)) && cf.files.length <= 2, 'step 5 offers the class list first, then the sampling record for the names of its classes, and nothing else of "sample": ' + cf.files.join(', '));
     await p.click('#wfo-cfile [data-wf-open]'); await W(p, 'PV.state.classes.length >= 2'); await sleep(300);
     check((await E(p, 'PV.state.classes.length')) >= 2, 'one click loads the classes (a plain file button takes the file as a chosen one)');
     await step(p, 5); await W(p, 'PV.state.stretchState !== "running" && !!PV.state.stretch', 120000); await sleep(300);
@@ -616,7 +616,8 @@ const AUDIT = () => {
     await E(p, async () => { window.__pickName = 'wf_gone'; await PV.workfolder.choose('coord'); }); await W(p, 'PV.workfolder.name() === "wf_gone" && PV.workfolder.state() === "on"');
     const rm = await E(p, async () => { await (await window.__dirAt('wf_gone')).removeEntry('labels', { recursive: true }); const r = await PV.save(null, [{ name: 'q_interp-12_labels.csv', text: 'x\n' }]); return { w: r.where, l: await window.__ls('wf_gone/labels') }; });
     check(rm.w && rm.w[0] === 'labels/q_interp-12_labels.csv' && same(rm.l, ['q_interp-12_labels.csv']), 'a subfolder that was removed meanwhile is made again and the file is saved in it');
-    await E(p, async () => { await (await window.__root()).removeEntry('wf_gone', { recursive: true }); PV.save(null, [{ name: 'q_interp-13_labels.csv', text: 'y\n' }]); });
+    /* the browser refuses to remove a private folder for a moment after a file in it was written: tried again, for 5 s at most */
+    await E(p, async () => { for (let k = 0; ; k++) { try { await (await window.__root()).removeEntry('wf_gone', { recursive: true }); break; } catch (e) { if (k >= 50 || e.name !== 'InvalidModificationError') throw e; console.log('wf_gone is busy, try ' + (k + 1)); await new Promise((r) => setTimeout(r, 100)); } } PV.save(null, [{ name: 'q_interp-13_labels.csv', text: 'y\n' }]); });
     for (let i = 0; i < 100 && !lsDl().includes('q_interp-13_labels.csv'); i++) await sleep(100);
     const gn = await E(p, () => { document.getElementById('wfChip').click(); return { toast: document.getElementById('toast').textContent, panel: document.getElementById('wfPop').innerText.replace(/\s+/g, ' ').trim(), dot: !!document.querySelector('#wfChip .wfdot') }; });
     check(lsDl().includes('q_interp-13_labels.csv') && gn.toast === 'The work folder is not where it was. Saved to your downloads instead: q_interp-13_labels.csv' && gn.dot && /This folder is not where it was: moved, renamed, or on a drive that is not connected\. Choose it again/.test(gn.panel), 'a folder that is gone: "' + gn.toast + '", and the panel says what to do');

@@ -34,6 +34,7 @@
    PV.workfolder.take(dir, role, lent) use this folder from now on; lent: in this tab only, until giveBack() (js/share.js)
    PV.workfolder.giveBack()            the folder that made way for a lent one is the work folder again
    PV.workfolder.lost()                the folder was found missing: the panel offers to choose it again
+   PV.workfolder.asking(kind, fn)      fn asks the browser for a folder or a permission: a notice points to its question while it waits
    The event "pv-workfolder" on document says that the folder was set, connected or dropped. */
 (function () {
   'use strict';
@@ -103,23 +104,50 @@
   const allowed = async (h, ask) => {
     try {
       let p = h.queryPermission ? await h.queryPermission({ mode: 'readwrite' }) : 'granted';
-      if (p !== 'granted' && ask && h.requestPermission) p = await h.requestPermission({ mode: 'readwrite' });
+      if (p !== 'granted' && ask && h.requestPermission) p = await asking('allow', () => h.requestPermission({ mode: 'readwrite' }));
       return p === 'granted';
     } catch (e) { return false; }
   };
+  /* The question of the browser itself (may this page read and save there?) stands at the top of its window and is easy to
+     miss, and a page can neither move it nor see it. So while an answer is awaited the page darkens and says in the middle
+     where to look; the notice goes with the answer, whichever it is. kind: 'folder' (a window to choose the folder comes
+     first), 'allow' (the folder is known) or 'files' (files the browser remembers). fn runs at once, inside the click that
+     lets the browser ask; an answer that is there within a moment shows no notice. */
+  const ASKS = {
+    folder: ['First choose the folder, then press Allow at the top of the window', ['In the window that opened, choose the folder or make a new one.', 'The browser then asks at the top of this window if the page may save in it. Allow it, or the folder cannot be used.']],
+    allow: ['Press Allow at the top of the window', ['The browser asks there if the page may read and save in your folder. This page waits for your answer.']],
+    files: ['Press Allow at the top of the window', ['The browser asks there if the page may read your files again. This page waits for your answer.']]
+  };
+  let waiting = [];
+  function paintAsk() {
+    const w = waiting.filter((x) => x.due && !x.hidden).pop();
+    let el = $('wfAsk');
+    if (!w) { if (el) el.remove(); return; }
+    if (el && el._w === w) return;
+    if (!el) { el = document.createElement('div'); el.id = 'wfAsk'; document.body.appendChild(el); }
+    el._w = w;
+    const [t, l] = ASKS[w.kind];
+    el.innerHTML = '<div class="wfask-b" role="alert"><svg width="54" height="54" viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M12 21V4M5 11l7-7 7 7"/></svg><b>' + t + '</b>' +
+      (l.length > 1 ? '<ol>' + l.map((x) => '<li>' + x + '</li>').join('') + '</ol>' : '<p>' + l[0] + '</p>') + '<button type="button" class="lnk" data-wf-hide>Hide this message</button></div>';
+  }
+  async function asking(kind, fn) {
+    const w = { kind, due: false, hidden: false }, t = setTimeout(() => { w.due = true; paintAsk(); }, 200);
+    waiting.push(w);
+    try { return await fn(); } finally { clearTimeout(t); waiting = waiting.filter((x) => x !== w); paintAsk(); }
+  }
   /* the one question of a visit: asked inside the click that needs the folder. True when the page may read and save there */
-  let asking = null;
+  let unlocking = null;
   function unlock() {
     if (!ST.dir) return Promise.resolve(false);
-    if (asking) return asking;
-    asking = allowed(ST.dir, true).then((ok) => {
-      asking = null;
+    if (unlocking) return unlocking;
+    unlocking = allowed(ST.dir, true).then((ok) => {
+      unlocking = null;
       const was = ST.state; ST.state = ok ? 'on' : 'locked';
       if (!ok) ST.sub = {};
       if (was !== ST.state) { cache.clear(); fire(); topUp(); }
       return ok;
     });
-    return asking;
+    return unlocking;
   }
   async function subdir(key) {
     if (!key) return ST.dir;
@@ -239,7 +267,7 @@
     if (!CAN || UI.busy) return;
     let dir = null;
     UI.err = '';
-    try { dir = await window.showDirectoryPicker({ id: 'pv-work', mode: 'readwrite' }); }
+    try { dir = await asking('folder', () => window.showDirectoryPicker({ id: 'pv-work', mode: 'readwrite' })); }
     catch (e) { if (!(e && e.name === 'AbortError')) { console.warn('work folder', e); UI.err = 'The browser could not open the window that asks for a folder.'; paint(); } return; }
     UI.busy = true;
     try {
@@ -399,7 +427,7 @@
   /* ---------------- the files the folder offers ---------------- */
   const X = (s) => new RegExp('\\.(' + s + ')$', 'i');
   const POLY = { dirs: ['map'], ext: X('geojson|json|zip|gpkg'), first: /(^|_)aoi(_\d+)?\./i }, CLS = { dirs: ['project'], ext: X('json|csv|txt'), not: /(_(project|share)(_\d+)?\.json$|^points|sample)/i };
-  const PROJ = { dirs: ['project'], ext: /project(_\d+)?\.json$/i };
+  const PROJ = { dirs: ['project'], ext: /project(_\d+)?\.json$/i }, SAMPLING = /(^|_)sampling(_\d+)?\.json$/i;
   /* the files that belong with a file and open with it: the record of a labels file, the full points of a sampling record
      (the first name that is there) */
   const withRecord = (n) => (/labels.*\.csv$/i.test(n) ? [n.replace(/labels(?!.*labels)/i, 'record').replace(/\.csv$/i, '.json')] : []);
@@ -409,7 +437,10 @@
   const INPUTS = {
     rfile: { dirs: ['images'], ext: X('tif|tiff'), top: () => !!PV.state && !PV.state.R },
     pfile: { dirs: ['project'], ext: X('csv|txt|tsv|geojson|json|zip|gpkg'), not: /(_(project|share)(_\d+)?\.json$|class)/i, top: () => !!PV.state && !PV.state.P },
-    cfile: CLS, clfile: CLS, coordProj: PROJ,
+    /* the classes of a project also from the sampling record: the page takes the names of its classes and nothing else of it
+       (parseClasses in js/app.js). No other file of "sample", which names the map class of the points, is offered here */
+    cfile: { dirs: ['project', 'sample'], ext: CLS.ext, not: /(_(project|share)(_\d+)?\.json$|^points|(^|_)sample)/i, only: { sample: SAMPLING }, first: /^(?!.*sampling(_\d+)?\.json$)/i, tag: (x) => (x.key === 'sample' ? 'the classes of your sample' : '') },
+    clfile: CLS, coordProj: PROJ,
     projFile: { into: 'wfProj', lead: 'Project file in it:', dirs: ['project'], ext: /(project|share)(_\d+)?\.json$/i },
     limp: { dirs: ['labels'], ext: /_(labels|record)(_\d+)?\.(csv|json)$/i, mates: withRecord, main: /labels.*\.csv$/i },
     mfile: { dirs: ['map'], ext: X('tif|tiff|geojson|json|zip|gpkg'), not: /(^|_)aoi(_\d+)?\./i, top: () => (PV.smpState ? !PV.smpState.map : !!PV.cmpState && !PV.cmpState.map) },
@@ -444,7 +475,7 @@
   async function found(cfg) {
     let all = [];
     for (const k of cfg.dirs) if (ROLES[ST.role].includes(k)) all = all.concat(await list(k));
-    all = all.filter((x) => cfg.ext.test(x.name) && !(cfg.not && cfg.not.test(x.name)));
+    all = all.filter((x) => cfg.ext.test(x.name) && !(cfg.not && cfg.not.test(x.name)) && !(cfg.only && cfg.only[x.key] && !cfg.only[x.key].test(x.name)));
     const there = new Set(all.map((x) => x.key + '/' + x.name)), fam = new Map();
     for (const x of all) {
       const m = /^(.*)_(\d+)(\.[^.]+)$/.exec(x.name), v = m && +m[2] >= 2 && keyOf(x) && there.has(x.key + '/' + m[1] + m[3]);
@@ -468,14 +499,14 @@
   const whenText = (t) => new Date(t).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
   function offerHtml(id, cfg, l) {
     const dirs = cfg.dirs.filter((k) => ROLES[ST.role].includes(k)).join(', ');
-    if (ST.state === 'locked') return cfg.into ? '' : '<span class="muted">Your work folder ' + esc(ST.name) + ' is not connected in this visit.</span> <button type="button" class="lnk" data-wf-connect>Connect it</button>';
+    if (ST.state === 'locked') return cfg.into ? '' : '<span class="wflead">Your work folder ' + esc(ST.name) + ' is not connected in this visit.</span> <button type="button" class="btn sm wfbtn" data-wf-connect>Connect it</button>';
     if (!l.length) return '';
     const max = cfg.many ? SHOW_MANY : SHOW, more = l.length - max, shown = l.slice(0, max), older = shown.reduce((a, x) => a.concat(x.older), []), open = UI.older.has(id) && older.length > 0;
-    const one = (x) => '<span class="wfone"><button type="button" class="lnk" data-wf-open="' + esc(id) + '" data-wf-file="' + esc(pathsOf(x).join('\n')) + '" title="' + esc(x.key + ', ' + sizeText(x.size) + ', ' + whenText(x.t) + (x.mate ? ', with ' + x.mate.name : '')) + '">' + esc(x.name) + '</button>' +
-      (x.mate ? '<span class="muted wfplus">+ ' + (/\.json$/i.test(x.name) ? 'points' : 'record') + '</span>' : /_ovr(_\d+)?\.tiff?$/i.test(x.name) ? '<span class="muted wfplus">copy with overviews</span>' : '') + '</span>';
+    const one = (x) => '<span class="wfone"><button type="button" class="btn sm wfbtn" data-wf-open="' + esc(id) + '" data-wf-file="' + esc(pathsOf(x).join('\n')) + '" title="' + esc(x.key + ', ' + sizeText(x.size) + ', ' + whenText(x.t) + (x.mate ? ', with ' + x.mate.name : '')) + '">' + esc(x.name) + '</button>' +
+      (x.mate ? '<span class="muted wfplus">+ ' + (/\.json$/i.test(x.name) ? 'points' : 'record') + '</span>' : /_ovr(_\d+)?\.tiff?$/i.test(x.name) ? '<span class="muted wfplus">copy with overviews</span>' : cfg.tag && cfg.tag(x) ? '<span class="muted wfplus">' + cfg.tag(x) + '</span>' : '') + '</span>';
     const all = allOf(cfg, l);
-    return '<span class="muted">' + esc(cfg.lead || 'In your work folder (' + dirs + '):') + '</span> ' +
-      (cfg.many && all.length > 1 ? '<button type="button" class="lnk" data-wf-all="' + esc(id) + '">all ' + all.length + ' files</button> ' : '') +
+    return '<span class="wflead">' + esc(cfg.lead || 'In your work folder (' + dirs + '):') + '</span> ' +
+      (cfg.many && all.length > 1 ? '<button type="button" class="btn sm wfbtn" data-wf-all="' + esc(id) + '">all ' + all.length + ' files</button> ' : '') +
       shown.map(one).join(' ') + (open ? ' ' + older.map(one).join(' ') : '') +
       (more > 0 ? ' <span class="muted">and ' + more + ' more, newest first</span>' : '') +
       (older.length ? ' <button type="button" class="lnk wfold" data-wf-older="' + esc(id) + '" aria-expanded="' + open + '">' + (open ? 'hide the earlier ' + (older.length === 1 ? 'version' : 'versions') : older.length + ' earlier ' + (older.length === 1 ? 'version' : 'versions')) + '</button>' : '');
@@ -640,6 +671,7 @@
       else { UI.open = !UI.open; paint(); }
       return;
     }
+    if (hit('[data-wf-hide]')) { waiting.forEach((w) => { w.hidden = true; }); paintAsk(); return; }
     if (hit('[data-wf-setup]')) { UI.choose = true; paint(); const f = document.querySelector('#wfStart input[name=wfRole]'); if (f) f.focus(); return; }
     if (hit('[data-wf-pick]')) { const role = UI.ask ? UI.ask.role : roleNow(t.closest('.wfbody')); UI.ask = null; choose(role); return; }
     if (hit('[data-wf-yes]')) { const a = UI.ask; if (a) take(a.dir, a.was === 'coord' ? 'coord' : a.role).catch((x) => { console.warn('work folder', x); UI.ask = null; UI.err = 'The page could not make the folders there. Choose another folder.'; UI.choose = true; paint(); }); return; }
@@ -668,8 +700,8 @@
     if (typeof MutationObserver !== 'undefined') new MutationObserver((ms) => {
       if (ST.state === 'none') return;
       for (const m of ms) {
-        if (!m.addedNodes.length || (m.target.closest && m.target.closest('.wfoffer, #wfPop, #wfStart, #toast, #wfChip'))) continue;
-        if (Array.from(m.addedNodes).every((n) => n.nodeType !== 1 || /^(wfChip|wfPop|wfStart)$/.test(n.id) || (n.classList && n.classList.contains('wfoffer')))) continue;
+        if (!m.addedNodes.length || (m.target.closest && m.target.closest('.wfoffer, #wfPop, #wfStart, #toast, #wfChip, #wfAsk'))) continue;
+        if (Array.from(m.addedNodes).every((n) => n.nodeType !== 1 || /^(wfChip|wfPop|wfStart|wfAsk)$/.test(n.id) || (n.classList && n.classList.contains('wfoffer')))) continue;
         decorateSoon(); return;
       }
     }).observe(document.documentElement, { childList: true, subtree: true });
@@ -691,5 +723,5 @@
   })();
 
   PV.workfolder = { can: () => CAN, active: () => ST.state !== 'none', state: () => ST.state, name: () => ST.name, role: () => ST.role, ready: () => ST.ready,
-    save, writeBlob, writeNew, dirFor, fits, names, fresh, make, take, giveBack, lost: () => setGone(true), unlock, forget, choose, list, found, openOffer, fileAt, pathsOf, keyOf, nameIn, numbered, NAMES, DIRS, ROLES, ZIP, INPUTS, NOFOLDER, _ST: ST, _UI: UI, _decorate: decorate };
+    asking, save, writeBlob, writeNew, dirFor, fits, names, fresh, make, take, giveBack, lost: () => setGone(true), unlock, forget, choose, list, found, openOffer, fileAt, pathsOf, keyOf, nameIn, numbered, NAMES, DIRS, ROLES, ZIP, INPUTS, NOFOLDER, _ST: ST, _UI: UI, _decorate: decorate };
 })();

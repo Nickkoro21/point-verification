@@ -341,7 +341,8 @@
     let dir = null;
     if (srcHandle) o.startIn = srcHandle;
     for (;;) {
-      try { dir = await window.showDirectoryPicker(o); break; }
+      const ask = () => window.showDirectoryPicker(o);
+      try { dir = await (PV.workfolder ? PV.workfolder.asking('folder', ask) : ask()); break; }
       catch (e) {
         if (e && e.name === 'AbortError') return null;
         if (o.startIn) { delete o.startIn; continue; }       // a remembered handle the browser does not take any more

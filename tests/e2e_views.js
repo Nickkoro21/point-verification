@@ -6,7 +6,7 @@
 //         2. columns: ×, "+", the arrow, up to six, one image stays, the keyboard, Reset, the choice stays for the next points and for
 //            the next visit, what is kept with the labels, both layouts, the Esri column closed and added again, a double click on ×
 //         3. the project file (an interpreter, a file of before), the setup kept in the browser, a labels file read again
-//         4. the reference column: the right ground at the right scale, the dates, the zoom up to ×32, no closer imagery, no
+//         4. the reference column: the right ground at the right scale, the dates, the zoom up to ×128, no closer imagery, no
 //            connection, the record
 //         5. the AI interpreter gets the views of the project and no reference column; the assistant knows the columns on screen
 //         6. compare.html reads the longer labels file, and the report names both
@@ -145,7 +145,7 @@ async function handle(req) {
       await p.click('[data-help="views.open"]'); await sleep(120);
       check(await E(p, () => /what every interpreter sees first/.test(document.getElementById('pvHelp').innerText) && /× closes a column/.test(document.getElementById('pvHelp').innerText)), 'the info button explains × and +'); await p.keyboard.press('Escape');
       const zl = await E(p, () => [...document.querySelector('[data-m="0"]').options].map((o) => o.textContent).join(' '));
-      check(zl === '×32 ×16 ×8 ×4 ×2 ×1 ×1/2 ×1/4 ×1/8', 'the zoom levels of step 5: ' + zl);
+      check(zl === '×128 ×64 ×32 ×16 ×8 ×4 ×2 ×1 ×1/2 ×1/4 ×1/8', 'the zoom levels of step 5: ' + zl);
       mock.log.length = 0;
       await start(p, 'plain-01');
       const a = await E(p, () => ({ x: [...document.querySelectorAll('#rows .vx')].map((b) => b.getAttribute('aria-label')), t: document.querySelector('#rows .vx').title, plus: document.querySelectorAll('.addv [data-col="+"]').length, lab: document.querySelector('[data-col="+"]').getAttribute('aria-label'), opts: [...document.querySelector('[data-col="+"]').options].map((o) => o.value), ref: document.querySelectorAll('#rows .ref').length, cols: PV.state.cols.join(), views: PV.state.views.join(), corner: document.getElementById('zcorner').innerHTML }));
@@ -211,7 +211,7 @@ async function handle(req) {
       check((await E(p, 'document.getElementById("zcorner").innerText')) === 'Reset', 'with the zoom changed as well the corner says "Reset"');
       await label(p, '1');
       const next = await E(p, () => ({ id: PV.state.order[PV.state.I], cols: PV.state.cols.join(), corner: document.getElementById('zcorner').innerHTML }));
-      check(next.id !== pid && next.cols === 'rgb,cir,swir,ndwi,ndre' && /Reset views/.test(next.corner), 'the next point keeps the columns of the interpreter, and opens at the zoom levels of the project');
+      check(next.id !== pid && next.cols === 'rgb,cir,swir,ndwi,ndre' && />Reset</.test(next.corner), 'the next point keeps the columns and the zoom of the interpreter');
       await p.click('#zreset'); await sleep(200); await drawn(p);
       await pickIn(p, '[data-col="0"]', 'gndvi'); await p.click('#zreset'); await sleep(200); await drawn(p);
       check((await E(p, 'PV.state.cols.join()')) === 'rgb,cir,swir,ndvi', '"Reset views" brings the views of the project back, in their order');
@@ -223,7 +223,7 @@ async function handle(req) {
       const c = await csvOf(p), row = (id) => c.data.find((r) => r.point_id === id), rec = await record(p);
       check(c.meta.fields.indexOf('views_seen') === c.meta.fields.indexOf('used') + 1 && row(pid).views_seen === 'rgb cir swir ndvi ndre ndwi nbr' && row(pid2).views_seen === 'rgb cir swir ndvi ndre gndvi ndwi' && row(pid3).views_seen === 'rgb cir swir ndvi' && c.data.filter((r) => !r.label).every((r) => r.views_seen === ''),
         'the labels file keeps every view that was on screen at each point: ' + row(pid).views_seen + ' | ' + row(pid2).views_seen + ' | ' + row(pid3).views_seen);
-      check(row(pid4).views_seen === 'rgb cir swir ndvi' && few === 'rgb,ndvi' && row(pid5).views_seen === 'rgb ndvi' && rec.views_seen.per_point[pid5].join() === 'rgb,ndvi' && rec.views_seen.points_changed === 3 && Object.keys(rec.views_seen.per_point).sort().join() === [pid, pid2, pid5].sort().join() && rec.views_seen.project.join() === 'rgb,cir,swir,ndvi' && rec.project.views.join() === 'rgb,cir,swir,ndvi' && rec.zoom.points_zoomed === 1, 'the record lists the three points where the views were not those of the project (at one of them two columns were closed: ' + row(pid5).views_seen + '), beside the zoom');
+      check(row(pid4).views_seen === 'rgb cir swir ndvi' && few === 'rgb,ndvi' && row(pid5).views_seen === 'rgb ndvi' && rec.views_seen.per_point[pid5].join() === 'rgb,ndvi' && rec.views_seen.points_changed === 3 && Object.keys(rec.views_seen.per_point).sort().join() === [pid, pid2, pid5].sort().join() && rec.views_seen.project.join() === 'rgb,cir,swir,ndvi' && rec.project.views.join() === 'rgb,cir,swir,ndvi' && rec.zoom.points_zoomed === 2, 'the record lists the three points where the views were not those of the project (at one of them two columns were closed: ' + row(pid5).views_seen + '), beside the zoom');
       /* one image always stays, and × works with the keyboard */
       await p.focus('[data-vx="rgb"]'); await p.keyboard.press('Enter'); await sleep(150); await drawn(p);
       const one = await E(p, () => ({ cols: PV.state.cols.join(), dis: document.querySelector('[data-vx="ndvi"]').disabled, t: document.querySelector('[data-vx="ndvi"]').title, no: PV.columns.close(PV.state, 'ndvi') }));
@@ -396,9 +396,9 @@ async function handle(req) {
       const z0 = mock.log.filter((u) => /tile/.test(u)).length;
       await E(p, () => PV._test.zoomBy(0, 1)); await sleep(200); await drawn(p); await refDone(p); await sleep(150);
       check(mock.log.filter((u) => /tile/.test(u)).length > z0 && (await E(p, () => document.querySelector('canvas[data-ref="0"]').getAttribute('aria-label'))) === 'Esri World Imagery, ×8', 'the zoom of a level moves this column with the others');
-      /* ×16 and ×32: the image shows large pixels, the Esri column real detail, over the same ground */
+      /* ×16 and ×32: the image shows large pixels, the Esri column real detail, over the same ground (×64 and ×128: tests/e2e_label_setup.js) */
       const near = [];
-      for (const m of [16, 32]) {
+      for (const m of [16, 32, 64, 128]) {
         await p.click('[data-zj="0"][data-zd="1"]'); await sleep(200); await drawn(p); await refDone(p); await sleep(200);
         near.push(await E(p, async () => {
           const S = PV.state, cv = document.querySelector('canvas[data-ref="0"]'), im = document.querySelector('canvas[data-v="rgb"][data-j="0"]'), q = S.byId.get(S.order[S.I]), chip = await PV.raster.readChip(S.R, q.col, q.row, S.zoom[0], S.chipPx), n = cv.width, d = cv.getContext('2d').getImageData(0, 0, n, n).data, cx = chip.cx / chip.n * n, cy = chip.cy / chip.n * n;
@@ -406,11 +406,12 @@ async function handle(req) {
           return { m: S.zoom[0], px: im.width, ext: chip.extent, off: w ? Math.hypot(sx / w - cx, sy / w - cy) : 99, z: S.saw.get(S.order[S.I]).esri.levels['×' + S.zoom[0]].zoom, head: document.querySelector('[data-zh="0"]').innerText.replace(/\s+/g, ' '), plusOff: document.querySelector('[data-zj="0"][data-zd="1"]').disabled, enl: document.querySelectorAll('.chip.ref .enl').length, n };
         }));
       }
-      check(near[0].m === 16 && near[0].px === 10 && near[0].ext === 100 && near[1].m === 32 && near[1].px === 5 && near[1].ext === 50 && !near[0].plusOff && near[1].plusOff && /×32/.test(near[1].head), '+ goes on to ×16 and ×32 (' + near.map((x) => x.px + ' pixels of the image, ' + x.ext + ' m across').join('; ') + '), and ×32 is the closest');
-      check(near.every((x) => x.off < 2 && !x.enl) && near[1].z === 19, 'the point stays under the crosshair of the Esri column there (off by ' + near.map((x) => x.off.toFixed(2)).join(' and ') + ' px of ' + near[0].n + '), at the zoom level ' + near[1].z + ' of Esri');
-      await shot(p, '4_x32_1366');
+      check(near[0].m === 16 && near[0].px === 10 && near[0].ext === 100 && near[1].m === 32 && near[1].px === 5 && near[1].ext === 50 && !near[0].plusOff && !near[1].plusOff && /×32/.test(near[1].head), '+ goes on to ×16 and ×32 (' + near.map((x) => x.px + ' pixels of the image, ' + x.ext + ' m across').join('; ') + ')');
+      check(near[2].ext === 25 && near[3].ext === 12.5 && near[3].plusOff && near.slice(2).every((x) => x.off < 4 && x.z === 19), 'and to ×64 and ×128 (' + near.slice(2).map((x) => x.ext + ' m across, off by ' + x.off.toFixed(2) + ' px').join('; ') + '), the closest');
+      check(near.slice(0, 2).every((x) => x.off < 2 && !x.enl) && near[1].z === 19, 'the point stays under the crosshair of the Esri column there (off by ' + near.slice(0, 2).map((x) => x.off.toFixed(2)).join(' and ') + ' px of ' + near[0].n + '), at the zoom level ' + near[1].z + ' of Esri');
+      await shot(p, '4_x128_1366');
       check(mock.log.filter((u) => /4\/query/.test(u)).length <= 2, 'the date is asked once per point (' + mock.log.filter((u) => /4\/query/.test(u)).length + ')');
-      await label(p, '1'); await refDone(p);
+      await label(p, '1'); await refDone(p); await p.click('#zreset'); await sleep(200); await drawn(p); await refDone(p);      // the zoom stays at the next point until it is reset
       /* no answer from Esri: the label can be saved, and the record says it was not on screen */
       mock.tiles = 'fail'; mock.dates = 'fail'; await E(p, () => { PV.refImagery._metas.clear(); PV.refImagery._tiles.clear(); window.Image0 = window.Image; window.Image = function () { const o = {}; Object.defineProperty(o, 'src', { set: () => setTimeout(() => o.onerror && o.onerror(), 5) }); return o; }; }); await p.click('#lnext'); await drawn(p); await refDone(p); await sleep(200);   // a page keeps the images it has shown, whatever the network does: every tile fails here
       const no = await E(p, () => ({ id: PV.state.order[PV.state.I], t: [...document.querySelectorAll('.chip.ref')].map((c) => c.innerText.trim()), d: document.getElementById('refDate').textContent }));
@@ -438,12 +439,12 @@ async function handle(req) {
       check(en2.on[0] && !en2.blank && en2.z['×32'].zoom === 18 && !mock.log.some((u) => /tile\/(19|2\d)\//.test(u)), 'at ×32 where Esri says that its last level is 18: that level is drawn, enlarged, and none beyond it is asked for: "' + en2.t.replace(/^.*Vantor\. /, '') + '"');
       await shot(p, '4_enlarged_1366');
       /* the service with the dates and levels does not answer: the page stops at a level of its own, and does not say that Esri has nothing closer */
-      mock.dates = 'fail'; mock.deepest = 22; await E(p, () => { PV.refImagery._metas.clear(); PV.refImagery._tiles.clear(); }); await p.click('#lnext'); await sleep(150); mock.log.length = 0;
+      mock.dates = 'fail'; mock.deepest = 22; await E(p, () => { PV.refImagery._metas.clear(); PV.refImagery._tiles.clear(); }); await p.click('#lnext'); await sleep(150); await p.click('#zreset'); await sleep(150); mock.log.length = 0;
       for (let k = 0; k < 3; k++) await p.click('[data-zj="0"][data-zd="1"]'); await sleep(250); await drawn(p); await refDone(p); await sleep(250); const en3 = await enl();
       check(en3.on[0] && en3.z['×32'].zoom === 17 && !mock.log.some((u) => /tile\/(18|19|2\d)\//.test(u)) && !/no closer imagery/.test(en3.t) && /Esri did not say how close its imagery goes here, so its zoom level 17 is enlarged [\d.]+ times\.$/.test(en3.t), 'where Esri does not answer about its levels the image is enlarged from level 17, and the tooltip claims nothing about Esri: "' + en3.t + '"');
-      mock.dates = 'normal'; mock.deepest = 19; mock.max = 19; await E(p, () => { PV.refImagery._metas.clear(); PV.refImagery._tiles.clear(); }); await p.click('#lnext'); await sleep(200); await drawn(p); await refDone(p); await sleep(150);      // the next point: the browser may still hold the grey tiles of this one
+      mock.dates = 'normal'; mock.deepest = 19; mock.max = 19; await E(p, () => { PV.refImagery._metas.clear(); PV.refImagery._tiles.clear(); }); await p.click('#lnext'); await sleep(100); await p.click('#zreset'); await sleep(200); await drawn(p); await refDone(p); await sleep(150);      // the next point: the browser may still hold the grey tiles of this one
       check((await enl()).on.join() === 'false,false,false', 'and says nothing where the imagery is fine enough');
-      { const z = (await record(p)).zoom; check(z.steps.join() === '0.125,0.25,0.5,1,2,4,8,16,32' && z.per_point[pid] === 3, 'the record names the levels that can be chosen (up to ×' + z.steps[z.steps.length - 1] + ') and counts the changes at a point, as before'); }
+      { const z = (await record(p)).zoom; check(z.steps.join() === '0.125,0.25,0.5,1,2,4,8,16,32,64,128' && z.per_point[pid] === 5, 'the record names the levels that can be chosen (up to ×' + z.steps[z.steps.length - 1] + ') and counts the changes at a point, as before'); }
       const c = await csvOf(p), rec = await record(p), cell = (id) => c.data.find((r) => r.point_id === id).esri_imagery_date;
       check(c.meta.fields.includes('views_seen') && cell(pid) === '2024-05-06' && cell(no.id) === 'not shown' && cell(nd.id) === 'shown, date not known', 'the labels file: ' + [pid, no.id, nd.id].map((i) => cell(i)).join(' | '));
       const R = rec.reference_imagery;

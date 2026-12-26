@@ -101,7 +101,8 @@
   async function openHandles(hs) {
     if (PV.workfolder) hs = await PV.workfolder.fresh(hs);    // the files inside the work folder: one question for the whole folder (js/workfolder.js)
     const st = await Promise.all(hs.map((h) => (h.queryPermission ? h.queryPermission({ mode: 'read' }).catch(() => 'prompt') : 'granted')));
-    const ans = await Promise.all(hs.map((h, i) => (st[i] === 'granted' || !h.requestPermission ? st[i] : h.requestPermission({ mode: 'read' }).catch((e) => ({ err: e })))));
+    const put = () => Promise.all(hs.map((h, i) => (st[i] === 'granted' || !h.requestPermission ? st[i] : h.requestPermission({ mode: 'read' }).catch((e) => ({ err: e })))));
+    const ans = PV.workfolder && st.some((s) => s !== 'granted') ? await PV.workfolder.asking('files', put) : await put();   // the notice that points to the question of the browser
     const out = [];
     for (let i = 0; i < hs.length; i++) {
       const h = hs[i], a = ans[i];

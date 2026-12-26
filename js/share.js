@@ -192,7 +192,7 @@
     let data = false;
     for (let i = 0; i < 16; i++) {
       const x = Math.floor(((i % 4) + 0.5) * R.W / 4 - w / 2), y = Math.floor((Math.floor(i / 4) + 0.5) * R.H / 4 - h / 2), a = Math.max(0, Math.min(R.W - w, x)), b = Math.max(0, Math.min(R.H - h, y));
-      for (const d of Array.from(await R.img.readRasters({ window: [a, b, a + w, b + h], interleave: false }))) { if (!data) data = d.some((v) => !PV.raster.isND(R, v)); parts.push(d); }
+      for (const d of Array.from(await R.img.readRasters({ window: [a, b, a + w, b + h], interleave: false, stored: true }))) { if (!data) data = d.some((v) => !PV.raster.isND(R, v)); parts.push(d); }
     }
     const sum = data ? await PV.sha256(await new Blob(parts).arrayBuffer()) : '', out = /^[0-9a-f]{64}$/.test(sum) ? sum : '';
     seen.set(R, out);
@@ -217,7 +217,7 @@
     const bad = () => { throw fail(BAD, 'bad'); }, N = Number.isFinite, str = (v) => typeof v === 'string';
     if (!pr || pr.kind !== PROJECT || !pr.raster || !pr.points || typeof pr.raster !== 'object' || typeof pr.points !== 'object') bad();
     if (!['chipPx', 'lo', 'hi', 'seed'].every((k) => N(pr[k])) || !N(pr.raster.pixel) || !str(pr.raster.fingerprint) || !str(pr.raster.name) || !str(pr.points.name) || !/^[0-9a-f]{64}$/.test(pr.points.sha256)) bad();
-    if (!Array.isArray(pr.mags) || !pr.mags.length || !pr.mags.every((m) => N(m) && m > 0 && m <= 64)) bad();
+    if (!Array.isArray(pr.mags) || !pr.mags.length || !pr.mags.every((m) => N(m) && m > 0 && m <= 128)) bad();
     if (!Array.isArray(pr.roles) || !pr.roles.every(str) || !Array.isArray(pr.views) || !pr.views.length || !Array.isArray(pr.classes) || !pr.classes.length) bad();
     if (!pr.classes.every((c) => c && str(c.name) && str(c.key) && c.key.length <= 1 && (c.guide == null || str(c.guide)))) bad();
     if (!pr.raster.crs || !str(pr.raster.crs.def) || !pr.points.crs || !str(pr.points.crs.def)) bad();
@@ -386,7 +386,7 @@
     const W = PV.workfolder, file = ownFile(), withImg = !!(file && U.copy);
     U.msg = '';
     let top = null;
-    try { top = inFolder() ? await W.dirFor('') : null; if (!top) top = await window.showDirectoryPicker({ id: 'pv-share', mode: 'readwrite' }); }
+    try { top = inFolder() ? await W.dirFor('') : null; if (!top) top = await W.asking('folder', () => window.showDirectoryPicker({ id: 'pv-share', mode: 'readwrite' })); }
     catch (e) { if (!(e && e.name === 'AbortError')) { U.msg = 'The browser could not open the window that asks for a folder.'; paint(); } return; }
     const ac = (U.abort = new AbortController());
     U.busy = 'Checking the image…'; paint();
@@ -690,7 +690,7 @@
   async function openFolder() {
     if (!(PV.workfolder && PV.workfolder.can())) { $('shareDirIn').click(); return; }
     let d;
-    try { d = await window.showDirectoryPicker({ id: 'pv-share-in', mode: 'readwrite', startIn: 'downloads' }); }
+    try { d = await PV.workfolder.asking('folder', () => window.showDirectoryPicker({ id: 'pv-share-in', mode: 'readwrite', startIn: 'downloads' })); }
     catch (e) { if (!(e && e.name === 'AbortError')) refuse(fail('The browser could not open the window that asks for a folder.')); return; }
     try {
       let s = await scan(d);

@@ -178,10 +178,82 @@
   }
   const NOTHING = 'The network of this computer returned nothing';
 
+  /* ---------------- "or URL": what is wrong with an address, and what to do ----------------
+     The browser tells a page very little about a request that failed, so the page looks once more, only at the address the
+     user gave: the status and the first bytes, and, where the browser refused the answer, whether the server is there at
+     all (a request whose answer the page may not read). */
+  const DOWNLOAD = ' Download the file and open it with Choose file.';
+  /* before anything is asked of a server; '' when the text can be the address of a file */
+  function badAddress(u) {
+    if (/^([a-z]:[\\/]|\\\\|\/|file:)/i.test(u)) return 'This is a place on a computer, not an address on the web. Open the file with Choose file.';
+    if (!/^https?:\/\/[^/]/i.test(u)) return 'This is not the address of a file. It starts with https:// and ends, as a rule, in .tif.';
+    if (/^http:/i.test(u) && typeof location !== 'undefined' && location.protocol === 'https:' && !/^http:\/\/(localhost|127\.0\.0\.1)[:/]/i.test(u)) return 'The browser does not let this page read an address that starts with http://. Try it with https://.' + ' If the server has none, download the file and open it with Choose file.';
+    return '';
+  }
+  async function whyNotUrl(url, net) {
+    if (net.silent) return NOTHING + ' for this address. Try again in a minute.';
+    let r = null;
+    const ac = new AbortController(), t = setTimeout(() => ac.abort(), 15000), look = (o) => fetch(url, Object.assign({ signal: ac.signal, cache: 'no-store' }, o));
+    try {
+      try { r = await look({ headers: { Range: 'bytes=0-15' } }); } catch (e) {
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) return 'You are offline. A file on the web needs the internet.';
+        try { await look({ method: 'HEAD', mode: 'no-cors' }); } catch (x) { return 'No answer from this address. Check it, and your internet connection.'; }
+        return 'The server of this address does not let web pages read its files (it sends no CORS header).' + DOWNLOAD;
+      }
+      const s = r.status;
+      if (s === 404 || s === 410) return 'There is no file at this address (the server answers ' + s + '). Check it: capital and small letters count.';
+      if (s === 401 || s === 403) return 'The server does not give this file to the page (it answers ' + s + '): it needs a sign-in, a permission or a key, or the link has expired.';
+      if (s >= 400) return 'The server of this address answers with an error (' + s + '). Try again later.';
+      if (/text\/html/i.test(r.headers.get('content-type') || '')) return 'This is the address of a web page, not a file. Use the address of the download itself, which ends, as a rule, in .tif.';
+      if (s !== 206) return 'The server of this address only sends the whole file, and the page reads small parts of it (range requests).' + DOWNLOAD;
+      const b = new Uint8Array(await r.arrayBuffer()), at = (i, x) => x.every((v, k) => b[i + k] === v);
+      if (at(4, [0x6a, 0x50, 0x20, 0x20])) return 'This is a JPEG 2000 file, which the page cannot read. Use a GeoTIFF (.tif).';
+      if (b[0] === 0x3c) return 'This is the address of a web page, not a file. Use the address of the download itself, which ends, as a rule, in .tif.';
+      if (!at(0, [0x49, 0x49]) && !at(0, [0x4d, 0x4d])) return 'The file at this address is not a GeoTIFF. The page needs a .tif or .tiff file.';
+      return 'The GeoTIFF at this address could not be read.' + DOWNLOAD;
+    } catch (e) { return 'No answer from this address. Check it, and your internet connection.'; }
+    finally { clearTimeout(t); ac.abort(); }                 // a server that sends the whole file is stopped here
+  }
+
+  /* ---------------- JPEG with its colours as YCbCr ----------------
+     A GeoTIFF compressed as JPEG mostly keeps brightness and two colour differences (PhotometricInterpretation 6) in place
+     of red, green and blue, and geotiff.js hands them over as they are. Every read of such an image is turned into red,
+     green and blue here, with the numbers of the JPEG standard (JFIF), as GDAL does. Until 0.6.0 the page did not do it:
+     a project of that time holds a stretch, and perhaps labels, made from the other numbers. So a project says that its
+     colours were turned (raster.colours, colourMark), and for one that does not the image stays as it was then (off), with
+     a warning in the checks. stored: true in the options of a read gives the numbers of the file, for a checksum. */
+  const isYcc = (fd) => fd.PhotometricInterpretation === 6 && fd.Compression === 7;
+  function asRgb(read, ycc) {
+    return async (opts) => {
+      const o = Object.assign({}, opts), stored = o.stored; delete o.stored;
+      if (ycc.off || stored) return read(o);
+      const want = o.samples && o.samples.length ? o.samples : [0, 1, 2], fill = o.fillValue == null ? 0 : o.fillValue; delete o.samples;
+      /* past the edge of the image all three numbers are 0, which no colour gives (it would be far outside red, green and blue) */
+      const d = await read(Object.assign(o, { fillValue: 0, interleave: false })), Y = d[0], B = d[1], R = d[2], n = Y.length;
+      const rgb = [0, 1, 2].map(() => new Uint8ClampedArray(n));      // rounds, and keeps 0 to 255
+      for (let i = 0; i < n; i++) {
+        const y = Y[i], b = B[i] - 128, r = R[i] - 128;
+        if (!y && b === -128 && r === -128) { rgb[0][i] = rgb[1][i] = rgb[2][i] = fill; continue; }
+        rgb[0][i] = y + 1.402 * r; rgb[1][i] = y - 0.344136 * b - 0.714136 * r; rgb[2][i] = y + 1.772 * b;
+      }
+      const out = want.map((k) => new Uint8Array(rgb[k].buffer)); out.width = d.width; out.height = d.height;
+      return out;
+    };
+  }
+  const yccOf = (R) => { const b = R && R.composite ? R.base : R; return (b && b.ycc) || null; };      // satellite bands added to such an image: that of the image
+  /* before an image is used with a project: as the project was made */
+  function settleColours(R, pr) {
+    const r = pr && pr.raster, want = r && (r.composite ? r.composite.base : r);
+    if (R && R.ycc && want && want.fingerprint === R.fingerprint) R.ycc.off = r.colours !== 'rgb';
+  }
+  const colourMark = (R) => { const y = yccOf(R); return y && !y.off ? { colours: 'rgb' } : {}; };      // for the raster of a project file
+  const oldColours = (R) => { const y = yccOf(R); return !!(y && y.off); };
+
   async function open(source) {
     const isFile = typeof source !== 'string';
     if (isFile && !source.size) { const er = new Error(PV.EMPTY); er.notTiff = true; throw er; }   // see PV.emptyFile (js/util.js)
     /* a file that is not a TIFF fails here with a message of the library ("Invalid byte order value"); the pages say it plainly */
+    const wrong = isFile ? '' : badAddress(source); if (wrong) { const er = new Error(wrong); er.notTiff = true; throw er; }
     let tiff, img; const net = isFile ? null : remote(source);
     try {
       tiff = isFile ? await GeoTIFF.fromBlob(source) : await net.open();
@@ -190,7 +262,8 @@
       /* a file the browser can no longer read is not "not a GeoTIFF": a file that was just saved is often touched once
          more by other software, and the browser then refuses the copy it was handed. Choosing it again reads it. */
       if (isFile && !(await readable(source))) { const er = new Error(PV.UNREADABLE); er.unreadable = true; throw er; }
-      const err = new Error(isFile ? 'This is not a GeoTIFF. Use a .tif or .tiff file.' : net.silent ? NOTHING + ' for this address. Try again in a minute.' : 'This address does not give a GeoTIFF the page can read (' + ((e && e.message) || e) + '). It needs a .tif or .tiff file on a server that allows range requests and CORS.');
+      if (net) console.warn('raster from an address: ' + ((e && e.message) || e));
+      const err = new Error(isFile ? 'This is not a GeoTIFF. Use a .tif or .tiff file.' : await whyNotUrl(source, net));
       err.notTiff = true; throw err;
     }
     const fd = img.fileDirectory;
@@ -238,10 +311,46 @@
     R.fingerprint = [R.W, R.H, R.nb, R.dtype, tie[0].toFixed(4), tie[1].toFixed(4), R.px.toPrecision(8)].join('|');
     R.pixelIsPoint = isPoint(img);
     if (isFile) for (const o of [img, mask].concat(ovr.map((v) => v.img))) if (o) { const rr = o.readRasters.bind(o); o.readRasters = (opts) => told(() => rr(opts)); }   // every read of the file, whoever asks
+    if (dtype === 'UInt8' && nb === 3 && isYcc(fd)) {       // JPEG colours: every read gives red, green and blue
+      R.ycc = { off: false };
+      for (const o of [img].concat(ovr.map((v) => v.img))) if (isYcc(o.fileDirectory)) o.readRasters = asRgb(o.readRasters.bind(o), R.ycc);
+    }
     R.hasMask = hasMask;                                   // js/overviews.js carries the mask into its copy
     R.mask = mask;                                         // the mask of the full image as an image of one band, or null
     if (PV.water) await PV.water.fromFile(R);              // the provider's water mask inside a GeoTIFF copy (js/water.js)
     return R;
+  }
+
+  /* ---------------- a small picture of the whole image (step 1 of index.html) ----------------
+     From the smallest level that is large enough for it (an overview, or the image itself when it is small), else from one
+     pixel per tile where the file allows that; null when the file would have to be read whole. True colour where the band
+     roles give it, else the first band in grey; stretched 2 to 98 %, NoData left transparent. */
+  const PREVIEW_PX = 520, PREVIEW_MAX = 2.2e6;             // the limit of the map of step 4 (js/mapview.js)
+  const WEB_PX = 256, WEB_MAX = 8e6;                       // over the internet a smaller picture will do: at most 8 MB before compression
+  async function preview(R, roles) {
+    const rgb = ['Red', 'Green', 'Blue'].map((r) => roles.indexOf(r)), colour = rgb.every((i) => i >= 0 && i < R.nb), bands = colour ? rgb : [0];
+    const web = !R.isFile && !R.virtual && !R.composite, per = R.nb * ((parseInt(String(R.dtype).replace(/^\D+/, ''), 10) || 8) / 8);
+    const px = (l) => l.img.getWidth() * l.img.getHeight(), fit = [{ img: R.img, factor: 1 }].concat(R.ovr).filter((l) => (web ? px(l) * per <= WEB_MAX : px(l) <= PREVIEW_MAX)).sort((a, b) => px(a) - px(b));
+    let src = fit.find((l) => Math.max(l.img.getWidth(), l.img.getHeight()) >= (web ? WEB_PX : PREVIEW_PX)) || fit[fit.length - 1] || null;
+    if (!src && canCoarse(R)) src = await coarseLevel(R, bands, { budgetMs: 12000 });      // the time the map of step 4 gives it: the answer is kept for that map
+    if (!src) return null;
+    const d = await src.img.readRasters({ samples: bands, interleave: false }), sw = src.img.getWidth(), sh = src.img.getHeight(), len = sw * sh;
+    const st = bands.map((b, k) => {
+      const v = [], step = Math.max(1, Math.floor(len / 100000)); for (let i = 0; i < len; i += step) if (!isND(R, d[k][i])) v.push(d[k][i]);
+      const q = v.length ? PV.percentiles(v, [2, 98]) : [0, 1]; return [q[0], q[1] > q[0] ? q[1] : q[0] + 1e-6];
+    });
+    const f = Math.min(1, PREVIEW_PX / Math.max(sw, sh)), w = Math.max(1, Math.round(sw * f)), h = Math.max(1, Math.round(sh * f));
+    const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+    const ctx = cv.getContext('2d'), im = ctx.createImageData(w, h);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const i = Math.floor(((y + 0.5) * sh) / h) * sw + Math.floor(((x + 0.5) * sw) / w), o = 4 * (y * w + x);
+      if (bands.every((b, k) => isND(R, d[k][i]))) continue;
+      for (let k = 0; k < 3; k++) { const q = colour ? k : 0; im.data[o + k] = 255 * ((d[q][i] - st[q][0]) / (st[q][1] - st[q][0])); }      // clamped to 0..255 by the array itself, NaN as 0
+      im.data[o + 3] = 255;
+    }
+    ctx.putImageData(im, 0, 0);
+    /* a coarse picture stands for whole blocks of pixels, also past the edge of the image: its shape is that of the blocks */
+    return { url: cv.toDataURL('image/png'), w, h, ratio: ((src.W || R.W) * R.px) / ((src.H || R.H) * R.py), colour, coarse: !!src.how, how: src.how || (src.factor === 1 ? 'the full image' : 'overview 1/' + Math.round(src.factor)) + ' (' + sw + ' × ' + sh + ' px)' };
   }
 
   /* map coordinates (raster CRS) to fractional pixel coordinates of the full-resolution image */
@@ -259,9 +368,23 @@
   /* a pixel counts as NoData only when every band is NoData */
   const pixelIsNoData = (R, vals) => vals.every((v) => isND(R, v));
 
+  /* So close that fewer than four pixels of the file fill the chip (×64 and ×128): the chip is no longer a whole number of
+     pixels wide. It is drawn from chipPx × chipPx spots around the point, each with the value of the pixel it lies in, so
+     every pixel of the file has its true size and place and nothing is blurred. The point is in the middle. */
+  async function readClose(R, col, row, mag, chipPx) {
+    const w = chipPx / mag, x0 = col - w / 2, y0 = row - w / 2, c0 = Math.floor(x0), r0 = Math.floor(y0);
+    const window = [c0, r0, Math.floor(x0 + w) + 1, Math.floor(y0 + w) + 1], opts = { window, interleave: false, fillValue: R.fill };
+    const nx = window[2] - c0, n = chipPx, at = new Uint32Array(n * n);
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) at[y * n + x] = (Math.floor(y0 + ((y + 0.5) * w) / n) - r0) * nx + Math.floor(x0 + ((x + 0.5) * w) / n) - c0;
+    const spread = (a) => { const o = new a.constructor(n * n); for (let i = 0; i < o.length; i++) o[i] = a[at[i]]; return o; };
+    const [data, water] = await Promise.all([R.img.readRasters(opts), R.water ? R.water.read(-1, opts) : null]);
+    return { data: Array.from(data, spread), n, water: water && Array.from(water, spread), cx: n / 2, cy: n / 2, extent: w * R.px, source: 'full resolution' };
+  }
+
   /* One chip around (col,row): mag >= 1 reads native pixels, mag < 1 uses the best overview,
      or reads native pixels and keeps every k-th one when the file has no overviews. */
   async function readChip(R, col, row, mag, chipPx) {
+    if (chipPx / mag < 4) return readClose(R, col, row, mag, chipPx);
     const nNative = Math.max(4, Math.round(chipPx / mag));
     let src = { img: R.img, factor: 1 };
     if (mag < 1) for (const o of R.ovr) if (o.factor <= 1 / mag + 1e-6) src = o;
@@ -344,5 +467,5 @@
   /* the same command for the file that is open, its name in quotes (a name with spaces works in every shell) */
   const ovrCmd = (kind, name) => (name ? OVR_CMD[kind].replace(/ \S+\.tif$/, ' "' + String(name).replace(/"/g, '') + '"') : OVR_CMD[kind]);
 
-  PV.raster = { open, remote, NOTHING, toPixel, readPixel, pixelIsNoData, readChip, sampleImage, isND, nodataText, canCoarse, coarseLevel, originOf, isPoint, OVR_CMD, ovrCmd };
+  PV.raster = { open, remote, settleColours, colourMark, oldColours, NOTHING, toPixel, readPixel, pixelIsNoData, readChip, preview, sampleImage, isND, nodataText, canCoarse, coarseLevel, originOf, isPoint, OVR_CMD, ovrCmd };
 })();
