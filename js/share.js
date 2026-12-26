@@ -273,8 +273,9 @@
   const ANY = 'opens on any computer, whatever its size: the page reads it piece by piece';
   function memText() {
     const R = S.R; if (!R) return '';
-    if (!R.virtual || R.composite) return 'A GeoTIFF ' + ANY + '.';
-    const pc = PV.vraster.needs(R.bytes), mb = PV.vraster.mbText((R.bytes + (R.water ? R.W * R.H : 0)) * 1.33);
+    if (imageOf().kind !== 'catalogue') return 'A GeoTIFF ' + ANY + '.';
+    const n = R.bytes || R.W * R.H * R.nb * (parseInt(String(R.dtype).replace(/\D+/, ''), 10) || 16) / 8;      // no R.bytes: the coordinator has a GeoTIFF copy open, the interpreters read the catalogue
+    const pc = PV.vraster.needs(n), mb = PV.vraster.mbText((n + (R.water ? R.W * R.H : 0)) * 1.33);
     return 'The page of each interpreter loads the image into memory (' + mb + '). ' + (pc ? 'That needs a computer with ' + pc + ' of memory or more. For any other computer, press "Save a copy as GeoTIFF" in step 1 and send the copy too: it ' + ANY + '.' : 'That works on any computer.');
   }
   const memHtml = () => '<p class="muted" id="shMem">' + esc(memText()) + '</p>';
@@ -416,13 +417,14 @@
   const HALF = 'This folder is not finished: the copy of the image was stopped. Ask the coordinator to make it again.';
   const drop = async (d, n) => { try { await d.removeEntry(n); return true; } catch (e) { return !!(e && e.name === 'NotFoundError'); } };      // true: it is not there any more
   /* what a stopped copy of this image leaves in the folder "images": the file itself, empty until the copy is whole, and the
-     browser's own file beside it (<name>.crswap), which holds what was written. Nothing else is touched; false: something could not be removed */
+     browser's own file beside it (<name>.crswap), which holds what was written. Nothing else is touched. The image goes first:
+     while a copy into it still runs in another tab the browser refuses, and nothing is taken away. False: something is still there */
   async function sweep(images, name) {
-    let ok = true; const l = [];
+    const l = [];
     for await (const [n, h] of images.entries()) if (h.kind === 'file' && n.startsWith(name) && /^(\.\d+)?\.crswap$/i.test(n.slice(name.length))) l.push(n);
-    try { if ((await (await images.getFileHandle(name)).getFile()).size === 0) l.push(name); } catch (e) { /* it is not there */ }
-    for (const n of l) if (!(await drop(images, n))) ok = false;
-    return ok;
+    try { if ((await (await images.getFileHandle(name)).getFile()).size === 0) l.unshift(name); } catch (e) { /* it is not there */ }
+    for (const n of l) if (!(await drop(images, n))) return false;
+    return true;
   }
   /* Is this a folder that a stopped copy left, with nothing of anyone else in it? Then what the copy left goes and the
      folder is used again. The empty image is enough to know one that was left by 0.7.0 before the note */
@@ -441,7 +443,7 @@
       try {
         const images = await dirAt(made.dir, 'images');
         if (images && made.file) ok = await drop(images, image);
-        if (images && !(await sweep(images, image))) ok = false;
+        if (images && ok) ok = await sweep(images, image);
       } catch (e) { ok = false; }
       if (ok) break;
     }
@@ -523,9 +525,9 @@
     if (U.open && $('sharePanel')) look();                    // the setup may have changed while the image was copied
   }
   const stopErr = () => new DOMException('Stopped', 'AbortError');
-  /* The image goes over in pieces of 16 MB. The browser opens, writes and closes its file for every write, so what a write
-     costs is paid once a piece: with the small pieces of file.stream() (64 to 400 KB from a hard disk) a busy disk took
-     half an hour for a file of 4.6 GB. Cancel is answered at once, also while the disk is busy with a piece. When the last
+  /* The image goes over in pieces of 16 MB. A write has a cost of its own, however small it is (about 50 ms for a write that a
+     busy hard disk had to finish), and file.stream() gives pieces of 64 to 400 KB there: about 40,000 writes for a file of
+     4.6 GB, now about 280. Cancel is answered at once, also while the disk is busy with a piece. When the last
      byte is written the browser still checks the file and puts it in its place, which it does not let the page stop. */
   const PIECE = 16 * 1024 * 1024;
   async function copy(file, h, signal) {

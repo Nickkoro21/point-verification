@@ -609,6 +609,13 @@ const WORK = () => { const o = {}; for (let i = 0; i < localStorage.length; i++)
     p = await setup(X, { image: 'own image.tif', data: IMG, points: 'points.csv', csv: INT }); await W(p, 'PV.workfolder.state() === "on"'); await E(p, () => { PV.state.seed = 99; }); await step(p, 4); await step(p, 5); await share(p);
     if (!(await p.$eval('#shImg', (e) => e.checked))) await p.click('#shImg'); await p.click('#shDir'); await W(p, '!!document.getElementById("shMade")'); const t5 = await E(p, 'window.__dump("pv_slow")');
     check(/^Made pv_slow\/for_interpreters_5\./.test(await txt(p, '#shMade')) && keepIt.every((k) => ('for_interpreters_4/' + k) in t5) && sha(Buffer.from(t5['for_interpreters_4/images/own image.tif'], 'base64')) === sha(IMG), 'an image that someone put into such a folder stays: the next folder is made beside it');
+    /* a copy that runs in another tab: its folder is left alone */
+    const two = await E(p, async (d) => {
+      await window.__put('pv_slow/for_interpreters_6/NOT_FINISHED.txt', d); const dir = await window.__dirAt('pv_slow/for_interpreters_6/images', true), h = await dir.getFileHandle('own image.tif', { create: true }), w = await h.createWritable(); await w.write(new Uint8Array(1000)); window.__other = { w, h };
+      PV.state.seed = 100; const out = []; for await (const [n] of dir.entries()) out.push(n); return out.sort().join();
+    }, b64('copying')); await step(p, 4); await step(p, 5); await W(p, '!!document.getElementById("shDir")'); await sleep(500); await p.click('#shDir'); await W(p, '!!document.getElementById("shMade")');
+    const t6 = Object.keys(await E(p, 'window.__dump("pv_slow/for_interpreters_6")')).filter((k) => /own image/.test(k)).map((k) => k.split('/').pop()).sort().join(), sz6 = await E(p, async () => { await window.__other.w.close(); return (await window.__other.h.getFile()).size; });
+    check(/^Made pv_slow\/for_interpreters_7\./.test(await txt(p, '#shMade')) && t6 === two && sz6 === 1000, 'a copy that still runs in another tab is not disturbed: ' + t6 + ', and the next number is taken');
     await shut(p);
   }
 
@@ -635,7 +642,9 @@ const WORK = () => { const o = {}; for (let i = 0; i < localStorage.length; i++)
     p = await setup(X, { block: MOS, points: 'points.csv', csv: INT }); await share(p); const l2 = await E(p, 'document.getElementById("shLink").value'), o2 = unpack(l2), fp = await E(p, 'PV.state.R.contentSha');
     check(l2.includes('#share=2.') && o2.v === 2 && o2.project.raster.source.mosaic.tiles.length === 2, 'an image of two tiles is sent in format 2');
     await E(p, () => { PV.state.mags = [128, 1, 0.25]; }); await step(p, 4); await step(p, 5); await sleep(900); const o3 = await E(p, async () => { const o = await PV.share.read(document.getElementById('shLink').value); await PV.share.check(o); return { v: o.v, m: o.project.mags }; });
-    check(o3.v === 2 && o3.m[0] === 128 && (await E(p, () => PV.share.formatOf({ mags: [128, 1], raster: {} }) === 2 && PV.share.formatOf({ mags: [64, 1], raster: {} }) === 1)), 'a zoom level of ×128 is accepted, and asks for format 2 too'); await shut(p);
+    check(o3.v === 2 && o3.m[0] === 128 && (await E(p, () => PV.share.formatOf({ mags: [128, 1], raster: {} }) === 2 && PV.share.formatOf({ mags: [64, 1], raster: {} }) === 1)), 'a zoom level of ×128 is accepted, and asks for format 2 too');
+    const copyOpen = await E(p, async () => { const R = PV.state.R, b = R.bytes; delete R.bytes; R.virtual = false; const el = document.getElementById('pshare'); el.click(); el.click(); await new Promise((r) => setTimeout(r, 900)); const t = document.getElementById('shMem').textContent; R.bytes = b; R.virtual = true; return t; });
+    check(/^The page of each interpreter loads the image into memory \(\d+ MB\)\. That works on any computer\.$/.test(copyOpen), 'a coordinator who has a GeoTIFF copy open still sends a link to the catalogue: "' + copyOpen + '"'); await shut(p);
     p = await open(await person(), l2.split('#')[1]); await joined(p); check((await E(p, 'PV.state.R.contentSha')) === fp, 'this version opens it: the same pixels'); await setId(p, 'interp-21'); await p.click('#jStart'); await W(p, LABELLING); await shut(p);
     /* the public 0.6.0, from git */
     const BASE = process.env.PV_SHARE_BASE || '47bd3aa', OLD = ROOT + '/tests/_shots/share_v060'; let old = true;
