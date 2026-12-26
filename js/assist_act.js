@@ -227,6 +227,7 @@
       if (A.place() !== at) { const r = A.goTo(at, k); if (r.error || A.place() !== at) return ''; await nap(80); }
       const order = done.map((d) => d.id).reverse(), ids = Array.from(new Set(order.concat(Array.from(is.keys())))); let n = 0;
       if (ids.some((id) => { const f = get(id, k), a = was.get(id), z = is.get(id); return !f.error && a && z && a.v !== z.v && A.classOf(f.entry) === 'ask'; })) return 'Not undone: a later step uses these values.';
+      if (done.some((d) => { const f = get(d.id, k), a = was.get(d.id); return !f.error && a && f.els[0].type === 'radio' && !f.els.some((x) => x.value === a.v); })) return 'Not undone: nothing was chosen here before, and one of the choices has to stay. Choose another one on the page.';
       for (const id of ids) {
         const f = get(id, k), a = was.get(id), z = is.get(id); if (f.error || !a || !z || A.isOff(f)) continue;
         const auto = a.own && !z.own ? get(f.entry.auto, k) : null;

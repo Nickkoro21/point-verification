@@ -29,8 +29,9 @@
   const KIND = 'point-verification-share', PROJECT = 'point-verification-project';
   /* The format of what is shared. 1 is that of 0.4.x to 0.6.0; a project is sent as 2 only when it holds something those
      pages do not know, so that they say "shared by a newer version" and not that the image changed or the file is damaged:
-     an image of several tiles (they read the first tile alone), or a zoom level above ×64 (they refuse it). */
-  const V = 2, formatOf = (pr) => ((pr.raster && pr.raster.source && pr.raster.source.mosaic) || (Array.isArray(pr.mags) && pr.mags.some((m) => m > 64)) ? 2 : 1);
+     an image of several tiles (they read the first tile alone), a JPEG image whose colours are turned into red, green and
+     blue (they show other colours), or a zoom level above ×64 (they refuse it). */
+  const V = 2, formatOf = (pr) => ((pr.raster && (pr.raster.colours || (pr.raster.source && pr.raster.source.mosaic))) || (Array.isArray(pr.mags) && pr.mags.some((m) => m > 64)) ? 2 : 1);
   const SITE = 'https://nickkoro21.github.io/point-verification/';
   /* How long a link may be. Outlook for Windows keeps 8,192 characters of a link (2,084 before build 16116), Telegram
      splits a message after 4,096, and Windows starts a program with at most 32,767. */
