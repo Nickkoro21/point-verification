@@ -31,6 +31,8 @@ const HELP = () => {
   const step = async (p, i) => { await p.click('#stepList [data-step="' + i + '"]'); await sleep(300); };
   const put = (p, to, data) => E(p, ([a, b]) => window.__put(a, b), [to, (Buffer.isBuffer(data) ? data : fs.readFileSync(data)).toString('base64')]);
   const folder = (p, n, role) => E(p, ([a, r]) => { window.__pickName = a; return PV.workfolder.choose(r); }, [n, role]).then(() => W(p, 'PV.workfolder.state() === "on"'));
+  /* the step list is drawn again when a reading of the page ends: a click in that moment would meet a node that is gone */
+  const calm = (p) => E(p, () => new Promise((ok) => { let t = setTimeout(ok, 900); const see = new MutationObserver(() => { clearTimeout(t); t = setTimeout(ok, 900); }); see.observe(document.getElementById('stepList'), { childList: true }); }));
   const part = async (n, name, fn) => { if (ONLY.length && !ONLY.includes(String(n))) return; console.log(n + '. ' + name); try { await fn(); } catch (e) { check(false, 'this part ended early: ' + String((e && e.stack) || e).split('\n').slice(0, 3).join(' ')); m.plan.length = 0; m.route = null; } };
   const log = (p) => T.log(p), last = () => m.bodies[m.bodies.length - 1];
   const words = (b) => b.messages.filter((y) => y.role === 'user' && y.content[0].type === 'text').pop().content[0].text;
@@ -41,7 +43,7 @@ const HELP = () => {
   /* index.html, ready to start as its coordinator */
   async function ready(p) {
     await p.click('#pathCoord'); await sleep(200); await file(p, '#rfile', TIF); await W(p, 'PV.state.R'); await step(p, 2); await file(p, '#pfile', 'points_demo_wgs84.geojson'); await W(p, 'PV.state.built'); await step(p, 4); await file(p, '#cfile', 'classes_demo.json'); await sleep(300);
-    await step(p, 3); await W(p, 'PV.state.check.state === "done"'); await step(p, 5); await W(p, 'PV.state.stretch && PV.state.stretchState !== "running"'); await p.type('#iid', 'interp-01'); await p.keyboard.press('Tab'); await sleep(250);
+    await step(p, 3); await W(p, 'PV.state.check.state === "done"'); await step(p, 5); await W(p, 'PV.state.stretch && PV.state.stretchState !== "running"'); await p.type('#iid', 'interp-01'); await p.keyboard.press('Tab'); await calm(p);
   }
   let p, r, x, n;
 
@@ -141,7 +143,7 @@ const HELP = () => {
     r = await turn(p, m, [use('go_to', { place: 'label/1' }), use('find_files', { field: 'project.own' }), use('open_file', { field: 'project.own', name: 'a_project.json' })], [true, true], 'Open the project of the folder and take me to Share');
     check(r.cards.length === 2 && /as its coordinator/.test(r.cards[1].title) && await E(p, 'PV.state.role === "coord" && PV.assist.kind() === "project" && !!PV.state.resume'), 'the project opens for its coordinator, in the conversation of the project: ' + J(r.cards[1]));
     check(/only the coordinator has "Share"/.test(last().system[0].text) && /project\.own/.test(last().system[0].text), 'the fixed text says which way leads to Share');
-    await file(p, '#rfile', TIF); await W(p, 'PV.state.R'); await step(p, 2); await file(p, '#pfile', 'points_demo_wgs84.geojson'); await W(p, 'PV.state.built'); await step(p, 5); await W(p, 'PV.state.stretch && PV.state.stretchState !== "running"'); await sleep(300); check(await E(p, '!!document.getElementById("pshare")'), 'and Share is there in step 6');
+    await file(p, '#rfile', TIF); await W(p, 'PV.state.R'); await step(p, 2); await file(p, '#pfile', 'points_demo_wgs84.geojson'); await W(p, 'PV.state.built'); await step(p, 5); await calm(p); check(await E(p, '!!document.getElementById("pshare")'), 'and Share is there in step 6');
     x = await E(p, 'PV.assist.state("project").data.raster'); check(x.elevation === 'not to be proposed for this image', 'a file of the user: ' + x.elevation);
     x = await E(p, () => { const R0 = PV.state.R; PV.state.resume = null; PV.state.R = Object.assign(Object.create(Object.getPrototypeOf(R0)), R0, { virtual: true, crs: PV.state.rasterCrs, source: { kind: 'stac', provider: 'Test', collection: 'sentinel-2-c1-l2a', bands: [] } }); const a = PV.assist.state('project').data.raster.elevation; PV.state.R.source.elevation = { id: 'gem15', title: 'GEM' }; const b = PV.assist.state('project').data.raster.elevation; PV.state.R = R0; return [a, b]; });
     check(/can be added/.test(x[0]) && x[1] === 'added: GEM-15' && /GEM-15 first/.test(last().system[0].text) && /Never propose elevation for a file of the user, such as a drone image/.test(last().system[0].text), 'a satellite image of Find imagery: ' + J(x));
