@@ -19,9 +19,11 @@ const fs = require('fs');
 const path = require('path');
 const http = require('http');
 const zlib = require('zlib');
+const { execFileSync } = require('child_process');
 
 const ROOT = path.resolve(__dirname, '..').replace(/\\/g, '/'), DEMO = ROOT + '/demo', DIR = ROOT + '/tests/_shots/label_setup', FX = DIR + '/fixtures', DL = DIR + '/dl';
 const EDGE = process.env.PV_BROWSER || 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
+const PY = process.env.PV_PYTHON || 'C:/Program Files/ArcGIS/Pro/bin/Python/envs/arcgispro-py3/python.exe';      // GDAL, for one JPEG file of part 6
 const PARTS = process.env.PV_PARTS ? process.env.PV_PARTS.split(',').map(Number) : null, part = (k) => !PARTS || PARTS.includes(k);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let fails = 0, n = 0;
@@ -327,6 +329,12 @@ const HELP = () => {
     const ck2 = await E(p, () => document.getElementById('checkList').innerText), size = fs.statSync(FX + '/cog.tif').size, most = Math.max(...WEB.log.map((l) => { const m = /bytes=(\d+)-(\d+)/.exec(l); return m ? m[2] - m[1] + 1 : 0; }));
     check(g.R === 'cog.tif' && !g.err && g.url === '' && WEB.log.length > 0 && WEB.log.every((l) => /^GET .* bytes=/.test(l)) && most < size / 2, 'a Cloud-Optimised GeoTIFF opens with Enter, by range requests only (' + WEB.log.length + ', the largest ' + most + ' of ' + size + ' bytes)');
     check(!/Not a Cloud-Optimised GeoTIFF/.test(ck2), 'and nothing is said against it'); await prevDone(p); check((await E(p, PREV)).img, 'with its preview');
+    /* JPEG with YCbCr colours, written by GDAL: a red square. The page reads other numbers, and says so */
+    execFileSync(PY, ['-I', '-W', 'ignore', '-c', 'import sys\nfrom osgeo import gdal, osr\ngdal.UseExceptions()\nd=gdal.GetDriverByName("GTiff").Create(sys.argv[1],512,512,3,gdal.GDT_Byte,["COMPRESS=JPEG","PHOTOMETRIC=YCBCR","TILED=YES"])\ns=osr.SpatialReference();s.ImportFromEPSG(32635);d.SetProjection(s.ExportToWkt());d.SetGeoTransform([450000,10,0,4340000,0,-10])\nfor b,v in ((1,220),(2,30),(3,30)): d.GetRasterBand(b).Fill(v)\nd=None', FX + '/ycc.tif']);
+    const y = await go(SITE + '/ok/ycc.tif'), yk = await E(p, async () => ({ t: document.getElementById('checkList').innerText, v: Array.from(await PV.raster.readPixel(PV.state.R, 100, 100)) }));
+    check(y.R === 'ycc.tif' && Math.abs(yk.v[0] - 220) > 40 && /The colours of this file are not shown right/.test(yk.t) && /gdal_translate -co COMPRESS=DEFLATE -co TILED=YES "ycc\.tif" "ycc_rgb\.tif"/.test(yk.t), 'a JPEG file whose colours are stored in another form (red 220, 30, 30 is read as ' + yk.v.join(', ') + '): the checks say so, with the command that makes a right copy');
+    check(!/not shown right/.test(ck + ck2), 'and nothing of it for the other files');
+    check(/A URL to try, .*: https:\/\/\S+\/TCI\.tif/.test(await E(p, 'document.querySelector("#stepBody .gbox").textContent')) && (await E(p, 'document.documentElement.scrollWidth - innerWidth')) <= 0, '"What goes here" gives an address to try');
     await shut(p);
   }
 

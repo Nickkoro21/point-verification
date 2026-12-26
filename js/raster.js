@@ -429,5 +429,9 @@
   /* the same command for the file that is open, its name in quotes (a name with spaces works in every shell) */
   const ovrCmd = (kind, name) => (name ? OVR_CMD[kind].replace(/ \S+\.tif$/, ' "' + String(name).replace(/"/g, '') + '"') : OVR_CMD[kind]);
 
-  PV.raster = { open, remote, NOTHING, toPixel, readPixel, pixelIsNoData, readChip, preview, sampleImage, isND, nodataText, canCoarse, coarseLevel, originOf, isPoint, OVR_CMD, ovrCmd };
+  /* JPEG that keeps its colours as YCbCr (PhotometricInterpretation 6): the bands read are not red, green and blue */
+  const ycc = (R) => { const fd = R && !R.virtual && !R.composite && R.img && R.img.fileDirectory; return !!fd && fd.PhotometricInterpretation === 6 && fd.Compression === 7; };
+  const yccCmd = (R) => { const n = String(R.name).replace(/"/g, ''); return 'gdal_translate -co COMPRESS=DEFLATE -co TILED=YES "' + n + '" "' + n.replace(/\.[^.]+$/, '') + '_rgb.tif"'; };
+
+  PV.raster = { open, remote, ycc, yccCmd, NOTHING, toPixel, readPixel, pixelIsNoData, readChip, preview, sampleImage, isND, nodataText, canCoarse, coarseLevel, originOf, isPoint, OVR_CMD, ovrCmd };
 })();
