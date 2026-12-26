@@ -101,6 +101,12 @@ table.needs code,.gbox code{font:inherit;font-size:.95em;color:var(--ink)}
 .drop .fn{font-weight:650;color:var(--ink)}
 #rdrop>div{flex:1 1 220px;min-width:0}   /* a long line under the file name wraps inside, beside the button */
 .or{display:flex;gap:8px;align-items:center;margin-top:10px}
+/* step 1: the small picture of the image (js/raster.js, preview) */
+.rprev{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;margin:0 0 14px}
+.rprev .fn{color:var(--ink);overflow-wrap:anywhere}
+.rprev img{display:block;max-width:100%;border:1px solid var(--mist);border-radius:var(--r);background:var(--haze);image-rendering:pixelated}
+.rprev figcaption{flex:1 1 200px;min-width:0}
+.rprev-w{display:grid;place-items:center;width:240px;height:160px;border:1px dashed #b9c6d2;border-radius:var(--r);background:var(--haze)}
 table.kv{border-collapse:collapse;width:100%;margin-top:14px;background:var(--white);border:1px solid var(--mist)}
 table.kv td,table.kv th{padding:7px 12px;border-bottom:1px solid var(--mist);text-align:left;vertical-align:middle}
 table.kv th{font-weight:600;color:var(--ink);background:var(--haze);font-size:13.5px}

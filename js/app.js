@@ -85,6 +85,9 @@
     if (!R) add('Raster', S.rasterErr ? 'fail' : 'pend', S.rasterErr ? 'Raster not readable' : 'Open a raster', S.rasterErr);
     else {
       add('Raster', 'pass', R.virtual ? 'Image ready' : 'GeoTIFF readable', R.W + ' × ' + R.H + ' px, ' + R.nb + ' bands, ' + R.dtype + (R.size ? ', ' + (R.size / 1e9).toFixed(2) + ' GB' : ''));
+      /* a file on a server that is not made for reading in parts: every image comes through many requests, or large ones */
+      const web = !R.isFile && !R.virtual && !R.composite, slow = web ? [R.tiled ? '' : 'tiles', R.ovr.length || Math.max(R.W, R.H) <= 1024 ? '' : 'overviews'].filter(Boolean).join(' and no ') : '';
+      if (slow) add('Raster', 'warn', 'Not a Cloud-Optimised GeoTIFF', 'It has no ' + slow + ' inside, so it opens and draws slowly over the internet. Better: download it and open it with Choose file.');
       if (!R.virtual) add('Raster', R.tiled ? 'pass' : (R.size > 3e8 ? 'warn' : 'pass'), R.tiled ? 'Tiled ' + R.tileW + ' × ' + R.tileH : 'Stripped (not tiled)', R.tiled ? 'Only the windows around each point are read.' : 'Works, but large stripped files are slow. Tiled or COG is better.');
       if (R.rotated) add('Raster', 'fail', 'Rotated grid', 'Rotated or sheared rasters are not supported. Warp it to a north-up grid first.');
       if (!S.rasterCrs) add('Raster', 'fail', 'No coordinate system', 'Set it in step 1 (EPSG code, WKT or PROJ).');
@@ -357,7 +360,7 @@
         todo: interp ? (S.project && S.project.raster.source && !S.project.raster.composite ? 'Press Load it. The image of this project comes from the internet.' : 'Open the image the coordinator sent with the project file.') : '',
         needs: interp ? '' : ['georeferencing on a north-up grid (rotated or sheared grids are not supported)', 'a coordinate system; if the file has none you can set it here (EPSG code, WKT or PROJ text)', 'bands the app can show: red, green and blue, or one thermal, nDSM or DEM band'],
         tryWith: interp ? '' : [{ file: 'sentinel2_l2a_lesvos_demo.tif', note: '7 bands, 10 m' }, { file: 'landsat9_c2l2_lesvos_demo.tif', note: '7 bands, 30 m' }],
-        limits: interp ? '' : ['Large files should be tiled inside (a Cloud-Optimised GeoTIFF is). Stripped files work but get slow above about 300 MB.', 'The preview on the map of step 4 needs overviews inside the file, unless the image is small (about 2 million pixels); a tiled, uncompressed file without them gets a coarse preview. For a file without them, "Build overviews" here saves a copy that has them; for a file too large for that, see "Prepare your files" on the start page.', 'A URL works only if the server allows range requests and CORS.', 'A satellite image found here is read once into the page. Where one tile of the satellite does not cover your area, tiles of the same day are put together, and a part no tile of that day covers comes from the nearest date, which the list says. With the 10 Sentinel-2 bands at 10 m about 800 km² fit, or 2,000 km² on a computer with 8 GB of memory or more; fewer bands, 20 m pixels or Landsat fit more, and the panel offers what fits.','Band names in the file let the app suggest the band roles in step 2.'] },
+        limits: interp ? '' : ['Large files should be tiled inside (a Cloud-Optimised GeoTIFF is). Stripped files work but get slow above about 300 MB.', 'The preview on the map of step 4 needs overviews inside the file, unless the image is small (about 2 million pixels); a tiled, uncompressed file without them gets a coarse preview. For a file without them, "Build overviews" here saves a copy that has them; for a file too large for that, see "Prepare your files" on the start page.', 'A URL is the address of the file itself (https://, as a rule ending in .tif), not of the page around it. The server has to let web pages read parts of its files (range requests and CORS); if it does not, the page says so: download the file and open it with Choose file.', 'A satellite image found here is read once into the page. Where one tile of the satellite does not cover your area, tiles of the same day are put together, and a part no tile of that day covers comes from the nearest date, which the list says. With the 10 Sentinel-2 bands at 10 m about 800 km² fit, or 2,000 km² on a computer with 8 GB of memory or more; fewer bands, 20 m pixels or Landsat fit more, and the panel offers what fits.','Band names in the file let the app suggest the band roles in step 2.'] },
       { status: 'check',
         purpose: interp ? 'What each band is. This comes from the project file and is locked.' : 'What each band is, so the app can offer the right views.',
         todo: interp ? 'Nothing to change. Look at it if you want to know which band feeds which view.' : ['The roles are suggested from the band names in the file. Correct any that is wrong.', 'Each role can be used once. Give "Other" to bands you only want as values, "Ignore" to bands you do not want at all.'],
@@ -379,7 +382,7 @@
         needs: interp ? '' : ['JSON: {"classes": [{"name": "Tree", "key": "1"}]} or a plain list of names', 'CSV: one class per line, the key in a second column if you want', 'at least two classes'],
         todo: interp ? 'Nothing to change.' : ['Type at least two classes or load a list: every class that can occur in the area, also one that was left out of the sample. Each class gets a one-character key.', 'The views, zoom levels and stretch are filled in from the band roles and the pixel size. Change them if you need to.'],
         tryWith: interp ? '' : ['classes_demo.json'],
-        limits: interp ? '' : ['Keys L, M, H and Z are taken; 9 (or 0) is taken by "Unclear" while it is offered.', 'At most six views at once.'] },
+        limits: interp ? '' : ['The sampling record of "Design a sample" (*_sampling.json) works as a class list too: only the names and descriptions of its classes are taken.', 'Keys L, M, H and Z are taken; 9 (or 0) is taken by "Unclear" while it is offered.', 'At most six views at once.'] },
       { status: 'required',
         purpose: interp ? 'Your interpreter id. Then you can start.' : 'Who is labelling, the random order of the points, and the project file for other interpreters.',
         todo: interp ? 'Type your interpreter id: a pseudonym such as interp-02, never a name.' : ['Type an interpreter id: a pseudonym such as interp-01, never a name.', 'If others will label the same points, press Share: it makes a link, a small file or a folder to send. Or save the project file and give it to them with the same raster and points files.'],
@@ -481,12 +484,12 @@
       h += '<div class="drop" id="rdrop"><svg width="30" height="30" viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="#3A4F66" stroke-width="1.6" d="M4 5h16v14H4zM4 15l5-5 4 4 3-3 4 4"/></svg>' +
         '<div>' + (R ? '<div class="fn">' + esc(R.name) + '</div><div class="muted">' + (R.composite ? esc(R.where) : R.virtual ? 'from ' + esc(R.source.provider) + ', held in this tab; the project file loads it again' : R.builtFrom ? esc(PV.overviews.copyLine(R)) : R.isFile ? (R.size / 1e6).toFixed(1) + ' MB, read from disk, not uploaded' : 'read from the web with range requests') + '</div>' : '<div class="fn">Drop a GeoTIFF here</div><div class="muted">.tif or .tiff, any size</div>') + '</div>' +
         '<label class="btn" style="margin-left:auto">Choose file<input type="file" id="rfile" accept=".tif,.tiff,image/tiff" hidden></label></div>' +
-        '<div class="or"><span class="muted">or URL</span><input class="inp" style="flex:1" id="rurl" aria-label="URL of a Cloud-Optimised GeoTIFF" placeholder="https://…/image.tif (server must allow range requests and CORS)"><button class="btn sm" id="rurlgo">Open</button></div>' +
+        '<div class="or"><span class="muted">or URL</span><input class="inp" style="flex:1" id="rurl" aria-label="URL of a Cloud-Optimised GeoTIFF" placeholder="https://…/image.tif, a Cloud-Optimised GeoTIFF" value="' + esc(S.urlTry || '') + '"><button class="btn sm" id="rurlgo">Open</button></div>' +
         (PV.stacpanel ? PV.stacpanel.entry(S) : '') +
         (S.role === 'coord' && !S.R && !S.resume ? '<p class="muted ownproj">Changing a project you saved? <label class="lnk" for="coordProj">Open its project file</label><input type="file" id="coordProj" class="free" accept=".json,application/json" hidden></p>' : '') +
         '<div id="rstat" class="muted" style="margin-top:6px"></div>' + (S.rasterErr ? '<div class="note fail">' + esc(S.rasterErr) + '</div>' : '');
       if (R) {
-        h += '<table class="kv num"><tr><td class="k">Size</td><td>' + R.W + ' × ' + R.H + ' pixels, ' + R.nb + ' bands, ' + R.dtype + '</td></tr>' +
+        h += '<figure class="rprev" id="rprev">' + previewHtml() + '</figure><table class="kv num"><tr><td class="k">Size</td><td>' + R.W + ' × ' + R.H + ' pixels, ' + R.nb + ' bands, ' + R.dtype + '</td></tr>' +
           '<tr><td class="k">Layout</td><td>' + (R.tiled ? 'Tiled ' + R.tileW + ' × ' + R.tileH : 'Stripped') + ', ' + R.compression + ', ' + (R.ovr.length ? R.ovr.length + ' overviews (' + R.ovr.map((o) => '1/' + Math.round(o.factor)).join(', ') + ')' : 'no overviews') + '</td></tr>' +
           '<tr><td class="k">Pixel size</td><td>' + PV.fmt(R.px) + ' × ' + PV.fmt(R.py) + '</td></tr>' +
           '<tr><td class="k">NoData</td><td>' + PV.raster.nodataText(R.nodata, R.dtype) + '</td></tr>' +
@@ -609,7 +612,14 @@
   const WIRE = [
     () => {
       dropZone('rdrop', 'rfile', (f, h) => { S.handles.raster = h; openRaster(f); }, 'raster');
-      $('rurlgo').onclick = () => { const u = $('rurl').value.trim(); if (u) { S.handles.raster = null; openRaster(u); } };
+      const url = $('rurl');
+      /* in memory only: a redraw of the step, or an address that does not open, keeps it in its field to be corrected; not one with a key in it (urlSecret), as the assistant reads the fields of the page */
+      const keepUrl = (u) => { S.urlTry = urlKept(u.trim()) ? u : ''; };
+      url.oninput = () => keepUrl(url.value);
+      $('rurlgo').onclick = () => { const u = url.value.trim(); if (!u) return; keepUrl(u); S.handles.raster = null; openRaster(u).then(() => { if (S.R && S.rasterUrl === u && S.urlTry === u) { S.urlTry = ''; if ($('rurl')) $('rurl').value = ''; } }); };
+      url.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); $('rurlgo').click(); } };
+      const pv = $('rprev'), gb = pv && $('stepBody').querySelector('.gbox'); if (gb) gb.insertAdjacentElement('beforebegin', pv);      // at the head of the step, where it is seen: the open "What goes here" fills a laptop screen
+      makePreview();
       wireCrs('r', (c) => { S.rasterCrs = c; });
       if (PV.stacpanel) PV.stacpanel.wire({ S, open: (R) => { S.handles.raster = null; return openRaster(R); }, rerender, fitViews });
     },
@@ -824,6 +834,28 @@
       S.R = null; S.rasterErr = (e && e.message) || String(e);
     } finally { S.reading--; }
     rerender();
+  }
+
+  /* the small picture of the image in step 1 (js/raster.js, preview): made once per image and choice of colours, after the
+     step is drawn, and put into its place without drawing the step again. A file that would have to be read whole gets a
+     line that says how to have one */
+  const PREV = new WeakMap();                               // image -> { key: the bands it is made of, state, p }
+  const prevKey = () => ['Red', 'Green', 'Blue'].map((r) => S.roles.indexOf(r)).join();
+  function previewHtml() {
+    const R = S.R, e = R && PREV.get(R), v = e && e.key === prevKey() ? e : null;
+    if (!v || v.state === 'busy') return '<div class="rprev-w muted" data-busy role="status">Making a preview…</div>';
+    if (v.p) return '<img src="' + v.p.url + '" alt="Preview of ' + esc(R.name) + '" style="width:' + Math.round(Math.max(40, Math.min(420, 200 * v.p.ratio))) + 'px;aspect-ratio:' + v.p.ratio.toFixed(4) + '"><figcaption class="muted"><b class="fn">' + esc(R.name) + '</b><br>' + (v.p.colour ? 'True colour' : 'Band 1 in grey') + ', from ' + esc(v.p.how) + '.' +
+      (v.p.coarse ? ' The file has no overviews: Build overviews below saves a copy that shows more.' : !v.p.colour && R.nb > 2 ? ' Set the band roles in step 2 to see it in colour.' : '') + '</figcaption>';
+    if (v.state === 'error') return '<figcaption class="muted">The preview could not be made.</figcaption>';
+    return '<figcaption class="note">No preview: this file has no overviews' + (R.ovr.length ? ' small enough' : '') + ', so the page would have to read all of it. ' + (PV.overviews && PV.overviews.can(R) ? 'Build overviews below saves a copy that has them, and shows it here.' : 'See "Prepare your files" on the start page.') + ' Labelling works without one.</figcaption>';
+  }
+  function makePreview() {
+    const R = S.R, key = prevKey(); if (!R) return;
+    const old = PREV.get(R); if (old && old.key === key) return;
+    const e = { key, state: 'busy', p: null }; PREV.set(R, e);
+    const show = () => { if (S.R === R && PREV.get(R) === e && $('rprev')) $('rprev').innerHTML = previewHtml(); };
+    show();
+    PV.raster.preview(R, S.roles).then((p) => { e.p = p; e.state = 'done'; }, (err) => { console.warn('preview', err); e.state = 'error'; }).then(show);
   }
 
   /* "Build overviews": the page goes on with the copy in place of the file */
@@ -1887,7 +1919,7 @@
       const hd = r.handles[k]; if (!hd || fileOk(k)) continue;
       try {
         let p = hd.queryPermission ? await hd.queryPermission({ mode: 'read' }) : 'granted';
-        if (p !== 'granted' && hd.requestPermission) p = await hd.requestPermission({ mode: 'read' });
+        if (p !== 'granted' && hd.requestPermission) p = await PV.workfolder.asking('files', () => hd.requestPermission({ mode: 'read' }));
         if (p !== 'granted') { r.msg = 'The browser did not allow reading ' + hd.name + '. Open it with Choose file, or press the button again.'; break; }
         const f = await hd.getFile();
         if (k === 'raster') { S.handles.raster = hd; await openRaster(f); } else { S.handles.points = hd; await openPoints(f); }

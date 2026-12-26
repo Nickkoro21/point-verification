@@ -386,7 +386,7 @@
     const W = PV.workfolder, file = ownFile(), withImg = !!(file && U.copy);
     U.msg = '';
     let top = null;
-    try { top = inFolder() ? await W.dirFor('') : null; if (!top) top = await window.showDirectoryPicker({ id: 'pv-share', mode: 'readwrite' }); }
+    try { top = inFolder() ? await W.dirFor('') : null; if (!top) top = await W.asking('folder', () => window.showDirectoryPicker({ id: 'pv-share', mode: 'readwrite' })); }
     catch (e) { if (!(e && e.name === 'AbortError')) { U.msg = 'The browser could not open the window that asks for a folder.'; paint(); } return; }
     const ac = (U.abort = new AbortController());
     U.busy = 'Checking the image…'; paint();
@@ -690,7 +690,7 @@
   async function openFolder() {
     if (!(PV.workfolder && PV.workfolder.can())) { $('shareDirIn').click(); return; }
     let d;
-    try { d = await window.showDirectoryPicker({ id: 'pv-share-in', mode: 'readwrite', startIn: 'downloads' }); }
+    try { d = await PV.workfolder.asking('folder', () => window.showDirectoryPicker({ id: 'pv-share-in', mode: 'readwrite', startIn: 'downloads' })); }
     catch (e) { if (!(e && e.name === 'AbortError')) refuse(fail('The browser could not open the window that asks for a folder.')); return; }
     try {
       let s = await scan(d);

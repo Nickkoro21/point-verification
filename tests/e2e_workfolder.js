@@ -454,7 +454,7 @@ const AUDIT = () => {
     await step(p, 3); await W(p, 'PV.state.check.state === "done"', 120000);
     await step(p, 4); await waitOffer(p, 'cfile', 'classes_demo.json');
     const cf = await offers(p, 'cfile');
-    check(same(cf.files, ['classes_demo.json']), 'step 5 offers the class list only: ' + cf.files.join(', '));
+    check(cf.files[0] === 'classes_demo.json' && cf.files.slice(1).every((n) => /^sampling(_\d+)?\.json$/.test(n)) && cf.files.length <= 2, 'step 5 offers the class list first, then the sampling record for the names of its classes, and nothing else of "sample": ' + cf.files.join(', '));
     await p.click('#wfo-cfile [data-wf-open]'); await W(p, 'PV.state.classes.length >= 2'); await sleep(300);
     check((await E(p, 'PV.state.classes.length')) >= 2, 'one click loads the classes (a plain file button takes the file as a chosen one)');
     await step(p, 5); await W(p, 'PV.state.stretchState !== "running" && !!PV.state.stretch', 120000); await sleep(300);
