@@ -198,15 +198,15 @@ const CLOCK = () => {
   const rstem = await E(p, 'PV.cmpState.model.meta.stem');
   const btns = () => E(p, '[...document.querySelectorAll("#stepBody .rbar button")].map((b) => b.id + ": " + b.textContent + (b.getAttribute("aria-label") ? " [" + b.getAttribute("aria-label") + "]" : ""))');
   let b = await btns();
-  check(await E(p, 'PV._cmp.isDraft()') && same(b, ['rall: Download all (3 draft files)', 'rprint: Print or save the draft as PDF', 'rhtml: Draft report (HTML) [Download the draft report (HTML)]', 'rcsv: Draft tables (CSV) [Download the draft tables (CSV)]', 'rdis: Draft disagreements (CSV) [Download the draft disagreements (CSV)]']) && (await pri(p)).length === 0,
+  check(await E(p, 'PV._cmp.isDraft()') && same(b, ['rall: Download all (4 draft files)', 'rprint: Print or save the draft as PDF', 'rhtml: Draft report (HTML) [Download the draft report (HTML)]', 'rmd: Draft report (Markdown) [Download the draft report (Markdown)]', 'rcsv: Draft tables (CSV) [Download the draft tables (CSV)]', 'rdis: Draft disagreements (CSV) [Download the draft disagreements (CSV)]']) && (await pri(p)).length === 0,
     'warnings not accepted: every button says draft, and none is the primary button: ' + b.map((x) => x.replace(/^\w+: /, '').replace(/ \[.*$/, '')).join(' | '));
   await E(p, 'document.getElementById("rall").scrollIntoView({ block: "center" })'); await sleep(200);
   await p.screenshot({ path: DIR + '/2_compare_draft.png' });
   d = await into(p, 'compare_draft');
   await p.click('#rall');
-  got = await files(d, 3);
-  const draft3 = [rstem + '_ACCURACY_REPORT_DRAFT.html', rstem + '_TABLES_DRAFT.csv', rstem + '_DISAGREEMENTS_DRAFT.csv'];
-  check(same(got, draft3) && started(d, draft3) && await toast(p) === 'Saved 3 draft files' + TO + SEVERAL && /class="wm"/.test(fs.readFileSync(d + '/' + draft3[0], 'utf8')), 'Download all saves the three draft files, named _DRAFT: ' + got.join(', '));
+  got = await files(d, 4);
+  const draft3 = [rstem + '_ACCURACY_REPORT_DRAFT.html', rstem + '_TABLES_DRAFT.csv', rstem + '_DISAGREEMENTS_DRAFT.csv', rstem + '_ACCURACY_REPORT_DRAFT.md'];
+  check(same(got, draft3) && started(d, draft3) && await toast(p) === 'Saved 4 draft files' + TO + SEVERAL && /class="wm"/.test(fs.readFileSync(d + '/' + draft3[0], 'utf8')), 'Download all saves the four draft files, named _DRAFT: ' + got.join(', '));
   pt = await printTitle(p, 'rframe', 'rprint');
   check(pt.during === rstem + '_ACCURACY_REPORT_DRAFT' && /Accuracy report, /.test(pt.before) && pt.after === pt.before, 'printing the draft: the document is titled "' + pt.during + '", then "' + pt.after + '" again');
   await p.click('#rall'); await sleep(300);                 // a toast about the draft files is up ("Already saved") when the warnings are accepted
@@ -216,16 +216,26 @@ const CLOCK = () => {
   check(upBefore !== '' && upAfter === '', 'accepting the warnings takes a toast about the draft files away ("' + upBefore + '" before, nothing after)');
   await W(p, 'PV.cmpState.html && !PV._cmp.isDraft()'); await sleep(600);
   b = await btns();
-  check(same(b, ['rall: Download all (3 files)', 'rprint: Print or save as PDF', 'rhtml: Report (HTML) [Download the report (HTML)]', 'rcsv: Tables (CSV) [Download the tables (CSV)]', 'rdis: Disagreements (CSV) [Download the disagreements (CSV)]']) && same(await pri(p), ['Download all (3 files)']),
-    'warnings accepted: the normal names, and "Download all (3 files)" is the one primary button');
+  check(same(b, ['rall: Download all (4 files)', 'rprint: Print or save as PDF', 'rhtml: Report (HTML) [Download the report (HTML)]', 'rmd: Report (Markdown) [Download the report (Markdown)]', 'rcsv: Tables (CSV) [Download the tables (CSV)]', 'rdis: Disagreements (CSV) [Download the disagreements (CSV)]']) && same(await pri(p), ['Download all (4 files)']),
+    'warnings accepted: the normal names, and "Download all (4 files)" is the one primary button');
   await E(p, 'document.getElementById("rall").scrollIntoView({ block: "center" })'); await sleep(200);
   await p.screenshot({ path: DIR + '/2_compare_final.png' });
   d = await into(p, 'compare_final');
   await p.click('#rall');
-  got = await files(d, 3);
-  const final3 = [rstem + '_ACCURACY_REPORT.html', rstem + '_TABLES.csv', rstem + '_DISAGREEMENTS.csv'];
+  got = await files(d, 4);
+  const final3 = [rstem + '_ACCURACY_REPORT.html', rstem + '_TABLES.csv', rstem + '_DISAGREEMENTS.csv', rstem + '_ACCURACY_REPORT.md'];
   check(same(got, final3) && /^meta,,report,draft,no\r?$/m.test(fs.readFileSync(d + '/' + final3[1], 'utf8')) && /^meta,,report,draft,yes\r?$/m.test(fs.readFileSync(DIR + '/compare_draft/' + draft3[1], 'utf8')) && /^SYNTHETIC_worldcover_2021_v200_lesvos_demo_\d{4}-\d\d-\d\d$/.test(rstem),
-    'Download all saves the three final files, and the tables say which report is the draft: ' + got.join(', '));
+    'Download all saves the four final files, and the tables say which report is the draft: ' + got.join(', '));
+  /* the report as Markdown: the same words and numbers as the HTML, and none of its pictures, fonts or marks */
+  const mdF = fs.readFileSync(d + '/' + final3[3], 'utf8'), mdD = fs.readFileSync(DIR + '/compare_draft/' + draft3[3], 'utf8'), htF = fs.readFileSync(d + '/' + final3[0], 'utf8');
+  const want = await E(p, (h) => { const x = new DOMParser().parseFromString(h, 'text/html'), t = (e) => e.textContent.replace(/[\s\u00a0]+/g, ' ').trim();
+    return { heads: [...x.querySelectorAll('h1,h2,h3')].map(t), tables: [...x.querySelectorAll('table')].filter((e) => e.tHead).map((e) => e.tBodies[0].rows.length), cells: [...x.querySelectorAll('table td')].map(t), h2: x.querySelectorAll('h2').length, oa: [...x.querySelectorAll('.verdict p')].map(t) }; }, htF);
+  const flatMd = mdF.replace(/\\([\\`*<|])/g, '$1').replace(/\*\*/g, ''), mdHeads = (flatMd.match(/^#{1,3} .+$/gm) || []).map((x) => x.replace(/^#+ /, '')), mdTables = (flatMd.match(/^\|( --- \|)+\n(\|.*\n?)*/gm) || []).map((x) => x.trim().split('\n').length - 1);
+  const lostCells = want.cells.filter((c) => c && !flatMd.includes(c));
+  check(same(mdHeads, want.heads) && mdTables.join() === want.tables.join() && !lostCells.length && want.oa.every((x) => flatMd.includes(x)),
+    'the Markdown report has every heading (' + mdHeads.length + '), every table with every row (' + mdTables.join(', ') + ') and every cell of the HTML report' + (lostCells.length ? '; missing: ' + lostCells.slice(0, 5).join(' / ') : ''));
+  check(!/data:|<\/?[a-z]|undefined|\[object/i.test(mdF) && mdF.length < htF.length / 4 && (mdF.match(/^\*Synthetic labels, for testing\./gm) || []).length === want.h2, 'it holds no picture, font or HTML (' + mdF.length + ' characters, the HTML ' + htF.length + '), and says under each main heading that the labels are synthetic');
+  check(/Draft: warnings of the checks|Incomplete: the labelling/.test(mdD) && !/Draft: warnings of the checks/.test(mdF), 'the draft says that it is one, the final report does not');
   await p.click('#rhtml'); await sleep(1200);
   check(same(ls(d), final3) && started(d, final3) && await toast(p) === 'Already saved: ' + final3[0], 'a single button right after Download all starts no second download: "' + (await toast(p)) + '"');
   pt = await printTitle(p, 'rframe', 'rprint');
@@ -250,7 +260,7 @@ const CLOCK = () => {
   check(ls(d).length === 2 && began[d].length === 2 && /^Already saved: .*_decisions\.json$/.test(await toast(p)), 'the decisions button right after: no second download ("' + (await toast(p)) + '")');
   await p.click('#rsBack'); await sleep(300);
 
-  /* one interpreter: two files */
+  /* one interpreter: three files */
   await p.click('[data-rm="1"]'); await sleep(400);
   await step(p, 2); await W(p, 'PV._cmp.S.sample.state === "done"'); await step(p, 3); await sleep(200);
   if (await E(p, '!PV._cmp.S.mappingConfirmed')) { await p.click('#confirmMap'); await sleep(200); }
@@ -258,8 +268,8 @@ const CLOCK = () => {
   const one = await E(p, '({ all: document.getElementById("rall").textContent, dis: !!document.getElementById("rdis"), files: Object.values(PV._cmp.reportFiles()).map((f) => f.name) })');
   d = await into(p, 'compare_one');
   await p.click('#rall');
-  got = await files(d, 2);
-  check(/^Download all \(2 (draft )?files\)$/.test(one.all) && !one.dis && same(got, one.files) && got.length === 2, 'one interpreter: "' + one.all + '" saves the report and the tables, no disagreements file: ' + got.join(', '));
+  got = await files(d, 3);
+  check(/^Download all \(3 (draft )?files\)$/.test(one.all) && !one.dis && same(got, one.files) && got.length === 3, 'one interpreter: "' + one.all + '" saves the report (HTML and Markdown) and the tables, no disagreements file: ' + got.join(', '));
   await p.close();
 
   /* ======================= 4. compare.html, step 2: a message belongs to its selection ======================= */

@@ -890,7 +890,7 @@
   const reportSig = () => (S.model && S.html ? RP.tablesCsv(S.model).replace(/^meta,,report,generated_utc,.*$/m, '') + (people().length > 1 ? RP.disagreementsCsv(S.model) : '') : '');
   function reportSaved() {
     if (!S.model || !S.html || isDraft() || !DONE.sig || DONE.sig !== reportSig()) return false;
-    return ['html', 'csv'].concat(people().length > 1 ? ['dis'] : []).every((k) => DONE.keys.has(k));
+    return ['html', 'md', 'csv'].concat(people().length > 1 ? ['dis'] : []).every((k) => DONE.keys.has(k));
   }
 
   /* "Continue": the session e comes back. The click is what lets the browser ask to read the remembered files. */
@@ -1393,7 +1393,7 @@
         if (!S.model.meta.draft) { const g = reportSig(); if (DONE.sig !== g) { DONE.sig = g; DONE.keys = new Set(); } keys.forEach((k) => DONE.keys.add(k)); }
         if (PV.layout) PV.layout.markFinish(reportSaved());
       }; };
-      dl('rall', ['html', 'csv', 'dis']); dl('rhtml', ['html']); dl('rcsv', ['csv']); dl('rdis', ['dis']);
+      dl('rall', ['html', 'md', 'csv', 'dis']); dl('rhtml', ['html']); dl('rmd', ['md']); dl('rcsv', ['csv']); dl('rdis', ['dis']);
       if (PV.layout) PV.layout.markFinish(reportSaved());
     }
   ];
@@ -1528,15 +1528,15 @@
      in _DRAFT, so a draft is never taken for the final report. One primary button: Download all, once the report is
      final; none while it is a draft, so that the tick above is what the eye meets first. */
   function exportBar() {
-    const dr = isDraft(), n = people().length > 1 ? 3 : 2, w = dr ? 'draft ' : '';
+    const dr = isDraft(), n = people().length > 1 ? 4 : 3, w = dr ? 'draft ' : '';
     const one = (id, what) => { const t = (dr ? 'Draft ' + what : what.charAt(0).toUpperCase() + what.slice(1)); return '<button class="btn sm" id="' + id + '" aria-label="Download the ' + w + what + '">' + t + '</button>'; };
     return '<div class="rbar"><button class="btn' + (dr ? '' : ' pri') + '" id="rall">Download all (' + n + ' ' + w + 'files)</button><button class="btn" id="rprint">' + (dr ? 'Print or save the draft as PDF' : 'Print or save as PDF') + '</button><span class="muted" id="rpdf" style="align-self:center">' + PV.PDF_HINT + '</span>' + (RP.marginBoxes() ? '' : '<span class="muted" id="rheads" style="align-self:center">To print, leave the browser\'s headers and footers on: they number the pages.</span>') + '</div>' +
-      '<div class="rbar one"><span class="muted">Single files:</span>' + one('rhtml', 'report (HTML)') + one('rcsv', 'tables (CSV)') + (people().length > 1 ? one('rdis', 'disagreements (CSV)') : '') + '</div>' +
-      '<p class="muted" id="rwhat">"Download all" saves the report as HTML and the tables as CSV. It holds no PDF: the PDF comes from "' + (dr ? 'Print or save the draft as PDF' : 'Print or save as PDF') + '".</p>';
+      '<div class="rbar one"><span class="muted">Single files:</span>' + one('rhtml', 'report (HTML)') + one('rmd', 'report (Markdown)') + one('rcsv', 'tables (CSV)') + (people().length > 1 ? one('rdis', 'disagreements (CSV)') : '') + '</div>' +
+      '<p class="muted" id="rwhat">"Download all" saves the report as HTML and as Markdown, and the tables as CSV. The Markdown file is the same report as plain text, for a language model. The PDF comes from "' + (dr ? 'Print or save the draft as PDF' : 'Print or save as PDF') + '".</p>';
   }
   function reportFiles() {
     const st = S.model.meta.stem, d = S.model.meta.draft ? '_DRAFT' : '';
-    const F = { html: { name: st + '_ACCURACY_REPORT' + d + '.html', text: S.html, mime: 'text/html;charset=utf-8' }, csv: { name: st + '_TABLES' + d + '.csv', text: RP.tablesCsv(S.model), mime: 'text/csv;charset=utf-8' } };
+    const F = { html: { name: st + '_ACCURACY_REPORT' + d + '.html', text: S.html, mime: 'text/html;charset=utf-8' }, md: { name: st + '_ACCURACY_REPORT' + d + '.md', text: PV.reportMd(S.html, S.model.meta), mime: 'text/markdown;charset=utf-8' }, csv: { name: st + '_TABLES' + d + '.csv', text: RP.tablesCsv(S.model), mime: 'text/csv;charset=utf-8' } };
     if (people().length > 1) F.dis = { name: st + '_DISAGREEMENTS' + d + '.csv', text: RP.disagreementsCsv(S.model), mime: 'text/csv;charset=utf-8' };
     return F;
   }
@@ -1602,7 +1602,7 @@
       { status: 'check',
         purpose: 'The accuracy assessment as it will print. It is built by the page; read it before you use it.',
         todo: ['Read the warnings in the checks and accept them. Until then every page carries a "Draft" watermark.', 'To print or save a PDF: choose A4' + (RP.marginBoxes() ? ' and switch the browser\'s own headers and footers off.' : '.')],
-        gives: ['*_ACCURACY_REPORT.html: the whole report in one file, with the logo and the map figure inside', '*_TABLES.csv: every number of the report', '*_DISAGREEMENTS.csv: the points where two interpreters differ (with two or more interpreters)'],
+        gives: ['*_ACCURACY_REPORT.html: the whole report in one file, with the logo and the map figure inside', '*_ACCURACY_REPORT.md: the same report as plain text (Markdown), for a language model', '*_TABLES.csv: every number of the report', '*_DISAGREEMENTS.csv: the points where two interpreters differ (with two or more interpreters)'],
         limits: ['The report opens when no check is marked ✕ or ·.', 'While an interpreter has points without a label, every page is marked "Incomplete"; accepting the warnings does not remove it.', 'The map figure is drawn from your map file only. No web map tiles are used, and nothing is uploaded.'] }
     ];
   }

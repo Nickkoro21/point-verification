@@ -5,6 +5,7 @@ The result of the assessment. You put nothing here.
 ## The page saves here
 
 - `accuracy_report.html`: the whole report in one file. It opens in any browser, also without the internet.
+- `accuracy_report.md`: the same report as plain text (Markdown), without the pictures. Use it when you want to give the report to a language model.
 - `tables.csv`: every number of the report.
 - `disagreements.csv`: the points where two interpreters differ, when there are two or more.
 

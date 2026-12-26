@@ -482,9 +482,9 @@ const AUDIT = () => {
     await E(p, "PV.go('setup')"); await sleep(300); await step(p, 5);
     /* every kind of result in its subfolder */
     const where = await E(p, async () => (await PV.save(null, ['m_s_interp-01_labels.csv', 'm_s_interp-01_record.json', 'm_s_ai-opus-5-5_trace.jsonl', 'point-verification_assistant_trace.jsonl', 'm_decided-x_decisions.json', 'm_2026-12-23_ACCURACY_REPORT.html', 'm_2026-12-23_TABLES_DRAFT.csv', 'm_2026-12-23_DISAGREEMENTS.csv',
-      'm_aoi.gpkg', 'm_2026-12-23_ACCURACY_REPORT_DRAFT.html', 'm_sample_interpreters.csv', 'm_sample.csv', 'm_sample.geojson', 'm_sampling.json', 'notes.txt'].map((name) => ({ name, text: 'test ' + name })))).where);
+      'm_2026-12-23_ACCURACY_REPORT.md', 'm_aoi.gpkg', 'm_2026-12-23_ACCURACY_REPORT_DRAFT.html', 'm_sample_interpreters.csv', 'm_sample.csv', 'm_sample.geojson', 'm_sampling.json', 'notes.txt'].map((name) => ({ name, text: 'test ' + name })))).where);
     check(same(where, ['labels/m_s_interp-01_labels.csv', 'labels/m_s_interp-01_record.json', 'labels/m_s_ai-opus-5-5_trace.jsonl', 'labels/point-verification_assistant_trace.jsonl', 'labels/decided-x_decisions.json', 'report/accuracy_report.html', 'report/tables_draft.csv',
-      'report/disagreements.csv', 'map/aoi.gpkg', 'report/accuracy_report_draft.html', 'project/m_sample_interpreters.csv', 'sample/m_sample.csv', 'sample/m_sample.geojson', 'sample/m_sampling.json', 'notes.txt']), 'every kind of result goes to its subfolder, a report, an area and decisions under a short name (15 names)');
+      'report/disagreements.csv', 'report/accuracy_report.md', 'map/aoi.gpkg', 'report/accuracy_report_draft.html', 'project/m_sample_interpreters.csv', 'sample/m_sample.csv', 'sample/m_sample.geojson', 'sample/m_sampling.json', 'notes.txt']), 'every kind of result goes to its subfolder, a report, an area and decisions under a short name (16 names)');
     /* step 6, labels from another computer: one click brings the labels of an interpreter with their record */
     await E(p, async () => { for (const n of ['points_interp-07_labels.csv', 'points_interp-07_labels_2.csv', 'points_interp-07_record.json', 'points_interp-07_record_2.json']) await window.__put('wf_coord/labels/' + n, btoa('x')); });
     await E(p, () => { const l = document.querySelector('#s-setup details.imp, #s-setup details:not([open]) #limp'); const d = l && l.closest('details'); if (d) d.open = true; window.dispatchEvent(new Event('focus')); });
@@ -650,7 +650,7 @@ const AUDIT = () => {
     const names = await E(p, 'Object.values(PV._cmp.reportFiles()).map((f) => f.name)');
     await p.click('#rall'); await W(p, '/work folder/.test(document.getElementById("toast").textContent)');
     const tr = await toast(p), rep = await E(p, 'window.__ls("wf_cmp/report")');
-    check(same(NOGUIDE(rep), ['accuracy_report.html', 'disagreements.csv', 'tables.csv'].map((n) => (/_DRAFT/.test(names[0]) ? n.replace('.', '_draft.') : n))) && names.length === 3 && new RegExp('^Saved 3 (draft )?files in your work folder \\(report\\)\\.$').test(tr), 'Download all of the report writes its ' + names.length + ' files into "report" under short names (' + rep.join(', ') + '): "' + tr + '"');
+    check(same(NOGUIDE(rep), ['accuracy_report.html', 'accuracy_report.md', 'disagreements.csv', 'tables.csv'].map((n) => (/_DRAFT/.test(names[0]) ? n.replace('.', '_draft.') : n))) && names.length === 4 && new RegExp('^Saved 4 (draft )?files in your work folder \\(report\\)\\.$').test(tr), 'Download all of the report writes its ' + names.length + ' files into "report" under short names (' + rep.join(', ') + '): "' + tr + '"');
     /* Resolve disagreements: the image is offered, the decided labels and the decisions go to "labels" */
     await E(p, (a) => window.__put('wf_cmp/images/landsat9_c2l2_lesvos_demo.tif', a), b64(DEMO + '/landsat9_c2l2_lesvos_demo.tif'));
     await step(p, 1); await sleep(300); await p.click('[data-resolve]'); await W(p, 'document.querySelector("#s-resolve.on") && document.querySelectorAll(".rscard").length > 0');

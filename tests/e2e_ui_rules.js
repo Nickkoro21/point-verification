@@ -115,7 +115,7 @@ const AUDIT = () => {
   await step(p, 5); await W(p, 'PV.cmpState.html', 120000); await sleep(600);
   await screen(p, 'step 6, report, warnings not accepted', null);                    // since 0.4.5: no primary button on a draft, the tick comes first
   await p.click('#wack'); await W(p, 'PV.cmpState.html && !PV._cmp.isDraft()', 120000); await sleep(600);
-  await screen(p, 'step 6, report, warnings accepted', 'Download all (3 files)');
+  await screen(p, 'step 6, report, warnings accepted', 'Download all (4 files)');
   await p.close();
 
   /* ---------- index.html ---------- */

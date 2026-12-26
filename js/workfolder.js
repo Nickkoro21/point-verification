@@ -73,9 +73,9 @@
     [/(^|_)sample(_\d+)?\.(csv|geojson)$|(^|_)sampling(_\d+)?\.json$/i, 'sample'],
     [/(^|_)aoi(_\d+)?\.(geojson|gpkg)$/i, 'map'],
     [/_(labels|record|trace|decisions)(_\d+)?\.(csv|json|jsonl)$/i, 'labels'],
-    [/(^|_)(accuracy_report|tables|disagreements)(_draft)?(_\d+)?\.(html|csv)$/i, 'report']
+    [/(^|_)(accuracy_report|tables|disagreements)(_draft)?(_\d+)?\.(html|md|csv)$/i, 'report']
   ];
-  const SHORT = /^.+_(aoi\.(?:geojson|gpkg)|ACCURACY_REPORT(?:_DRAFT)?\.html|(?:TABLES|DISAGREEMENTS)(?:_DRAFT)?\.csv)$/;
+  const SHORT = /^.+_(aoi\.(?:geojson|gpkg)|ACCURACY_REPORT(?:_DRAFT)?\.(?:html|md)|(?:TABLES|DISAGREEMENTS)(?:_DRAFT)?\.csv)$/;
   const keyOf = (f) => { if (f.dir != null) return f.dir; for (const [re, k] of ROUTE) if (re.test(f.name)) return k; return ''; };
   const DECIDED = /^.+_(decided-.+_(?:labels\.csv|decisions\.json))$/;      // of Resolve disagreements: the id of the person stays as typed
   const nameIn = (f) => { const m = SHORT.exec(f.name), d = !m && DECIDED.exec(f.name); return m ? m[1].toLowerCase() : d ? d[1] : f.name; };

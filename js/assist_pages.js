@@ -263,7 +263,7 @@
     press('design.measure', 'compare/5', '#areasBtn', 'Measure the class areas', { when: 'the areas come from the map' }),
     field('design.area', 'compare/5', by('data-area'), 'Area of a map class', { keys: attrs('data-area'), when: 'the areas are typed', says: set('the area') }),
     field('report.accept', 'compare/6', '#wack', 'I have read the warnings in the checks and accept them for this report', { cls: 'person', when: 'the report has warnings' }),
-    ...[['all', 'rall', 'Download all'], ['print', 'rprint', 'Print or save as PDF'], ['html', 'rhtml', 'Report (HTML)'], ['tables', 'rcsv', 'Tables (CSV)'], ['disagreements', 'rdis', 'Disagreements (CSV)']]
+    ...[['all', 'rall', 'Download all'], ['print', 'rprint', 'Print or save as PDF'], ['html', 'rhtml', 'Report (HTML)'], ['markdown', 'rmd', 'Report (Markdown)'], ['tables', 'rcsv', 'Tables (CSV)'], ['disagreements', 'rdis', 'Disagreements (CSV)']]
       .map(([k, id, t]) => press('report.' + k, 'compare/6', '#' + id, t, { cls: 'ask', when: 'the report is built', says: saves(id, t, k === 'all' && (() => namesIn(PV._cmp.reportFiles()))) })),
     /* Resolve disagreements (js/ai_judge.js), in the conversation of the labelling. The decision and its note are not here: the person alone */
     press('resolve.back', RESOLVE, '#rsBack', 'Back to the comparison', { see: 'blind', cls: 'ask', says: () => ['Go back to the comparison', 'The decisions made so far stay in this browser.'] }),
