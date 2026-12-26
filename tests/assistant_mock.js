@@ -8,6 +8,7 @@
 //   status: an answer with this HTTP status in place of the stream; error: its body
 //   cut:    the stream ends after this many events (a lost connection)
 //   hold:   a promise; the answer waits for it
+// T.imagery(m, scenes) answers the search of Find imagery (Earth Search) with made-up Sentinel-2 scenes; m.searches keeps what was asked.
 const fs = require('fs');
 const path = require('path');
 
@@ -41,6 +42,7 @@ function mock(o) {
   m.answer = async (req) => {
     const u = req.url();
     if (/^(file|data|blob|about):/.test(u)) return req.continue();
+    if (m.route && m.route(req, u)) return undefined;
     if (!u.startsWith('https://api.anthropic.com/')) { m.other.push(u); return req.abort('blockedbyclient'); }
     if (req.method() === 'OPTIONS') return req.respond({ status: 204, headers: CORS, body: '' });
     m.heads.push(req.headers());
@@ -64,6 +66,21 @@ function mock(o) {
     return page;
   };
   return m;
+}
+
+/* the catalogue of Find imagery: scenes [{ day, west, south, east, north }], one tile each. Only the list is answered, never a pixel */
+function imagery(m, scenes) {
+  const BANDS = [['blue', 10], ['green', 10], ['red', 10], ['nir', 10], ['rededge1', 20], ['rededge2', 20], ['rededge3', 20], ['nir08', 20], ['swir16', 20], ['swir22', 20]];
+  const feat = (q, i) => ({ type: 'Feature', stac_version: '1.0.0', id: 'S2A_T35SMD_' + q.day.replace(/-/g, '') + '_' + i, collection: 'sentinel-2-c1-l2a', bbox: [q.west, q.south, q.east, q.north], links: [],
+    geometry: { type: 'Polygon', coordinates: [[[q.west, q.south], [q.east, q.south], [q.east, q.north], [q.west, q.north], [q.west, q.south]]] }, properties: { datetime: q.day + 'T09:09:46.785Z', platform: 'sentinel-2a', 'eo:cloud_cover': 5 + i, 'proj:epsg': 32635 },
+    assets: Object.fromEntries(BANDS.map(([k, px]) => [k, { href: 'https://e84-mock.s3.us-west-2.amazonaws.com/' + i + '/' + k + '.tif', type: 'image/tiff', 'raster:bands': [{ nodata: 0, data_type: 'uint16', spatial_resolution: px, scale: 0.0001, offset: -0.1 }], 'proj:transform': [px, 0, 399960, 0, -px, 4400040] }])) });
+  m.searches = [];
+  m.route = (req, u) => {
+    if (!u.startsWith('https://earth-search.aws.element84.com/v1/search')) return false;
+    if (req.method() === 'OPTIONS') { req.respond({ status: 204, headers: CORS, body: '' }); return true; }
+    const b = JSON.parse(req.postData() || '{}'); m.searches.push(b.bbox || b.intersects);
+    req.respond({ status: 200, headers: Object.assign({}, CORS, { 'content-type': 'application/json' }), body: JSON.stringify({ type: 'FeatureCollection', features: scenes.map(feat), links: [] }) }); return true;
+  };
 }
 
 /* a GeoTIFF of 16-bit bands: uncompressed, one strip, EPSG:32635 */
@@ -140,7 +157,7 @@ async function turn(p, m, uses, yes, q) {
   const n = m.bodies.length, cards = [], a = (yes || []).slice(); m.plan.push({ blocks: uses }, { blocks: [text('Done.')] });
   await ask(p, q || 'Please go on.', false); await sleep(80);
   for (let i = 0; i < 2400 && !(await E(p, '!PV.aiChat.busy()')); i++) {
-    if (await p.$('#acLog [data-acok]')) { cards.push(await E(p, () => { const c = document.querySelector('#acLog .aicard.acc'); return { title: c.querySelector('b').innerText, text: Array.from(c.querySelectorAll('p')).map((x) => x.innerText).join(' '), lines: Array.from(c.querySelectorAll('li')).map((x) => x.innerText), ok: c.querySelector('[data-acok]').innerText }; })); const y = a.shift(); if (y) await agree(p); else await p.click('#acLog [data-acno]'); await sleep(60); }
+    if (await p.$('#acLog [data-acok]')) { cards.push(await E(p, () => { const c = document.querySelector('#acLog .aicard.acc:not(.acoffer)'); return { title: c.querySelector('b').innerText, text: Array.from(c.querySelectorAll('p')).map((x) => x.innerText).join(' '), lines: Array.from(c.querySelectorAll('li')).map((x) => x.innerText), ok: c.querySelector('[data-acok]').innerText }; })); const y = a.shift(); if (y) await agree(p); else await p.click('#acLog [data-acno]'); await sleep(60); }
     await sleep(40);
   }
   await idle(p); await sleep(60);
@@ -149,4 +166,4 @@ async function turn(p, m, uses, yes, q) {
   return { res, cards, went, n: m.bodies.length - n };
 }
 
-module.exports = { turn, yes: agree, ROOT, DEMO: ROOT + '/demo', KEY, CORS, MODELS, sleep, text, think, use, sse, tif, mock, pairs, extendsBody, E, W, idle, launch, url, connect, ask, log, counter, dir };
+module.exports = { turn, yes: agree, ROOT, DEMO: ROOT + '/demo', KEY, CORS, MODELS, sleep, text, think, use, sse, tif, mock, imagery, pairs, extendsBody, E, W, idle, launch, url, connect, ask, log, counter, dir };
