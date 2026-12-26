@@ -217,7 +217,7 @@
     const bad = () => { throw fail(BAD, 'bad'); }, N = Number.isFinite, str = (v) => typeof v === 'string';
     if (!pr || pr.kind !== PROJECT || !pr.raster || !pr.points || typeof pr.raster !== 'object' || typeof pr.points !== 'object') bad();
     if (!['chipPx', 'lo', 'hi', 'seed'].every((k) => N(pr[k])) || !N(pr.raster.pixel) || !str(pr.raster.fingerprint) || !str(pr.raster.name) || !str(pr.points.name) || !/^[0-9a-f]{64}$/.test(pr.points.sha256)) bad();
-    if (!Array.isArray(pr.mags) || !pr.mags.length || !pr.mags.every((m) => N(m) && m > 0 && m <= 64)) bad();
+    if (!Array.isArray(pr.mags) || !pr.mags.length || !pr.mags.every((m) => N(m) && m > 0 && m <= 128)) bad();
     if (!Array.isArray(pr.roles) || !pr.roles.every(str) || !Array.isArray(pr.views) || !pr.views.length || !Array.isArray(pr.classes) || !pr.classes.length) bad();
     if (!pr.classes.every((c) => c && str(c.name) && str(c.key) && c.key.length <= 1 && (c.guide == null || str(c.guide)))) bad();
     if (!pr.raster.crs || !str(pr.raster.crs.def) || !pr.points.crs || !str(pr.points.crs.def)) bad();

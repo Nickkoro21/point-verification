@@ -259,9 +259,23 @@
   /* a pixel counts as NoData only when every band is NoData */
   const pixelIsNoData = (R, vals) => vals.every((v) => isND(R, v));
 
+  /* So close that fewer than four pixels of the file fill the chip (×64 and ×128): the chip is no longer a whole number of
+     pixels wide. It is drawn from chipPx × chipPx spots around the point, each with the value of the pixel it lies in, so
+     every pixel of the file has its true size and place and nothing is blurred. The point is in the middle. */
+  async function readClose(R, col, row, mag, chipPx) {
+    const w = chipPx / mag, x0 = col - w / 2, y0 = row - w / 2, c0 = Math.floor(x0), r0 = Math.floor(y0);
+    const window = [c0, r0, Math.floor(x0 + w) + 1, Math.floor(y0 + w) + 1], opts = { window, interleave: false, fillValue: R.fill };
+    const nx = window[2] - c0, n = chipPx, at = new Uint32Array(n * n);
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) at[y * n + x] = (Math.floor(y0 + ((y + 0.5) * w) / n) - r0) * nx + Math.floor(x0 + ((x + 0.5) * w) / n) - c0;
+    const spread = (a) => { const o = new a.constructor(n * n); for (let i = 0; i < o.length; i++) o[i] = a[at[i]]; return o; };
+    const [data, water] = await Promise.all([R.img.readRasters(opts), R.water ? R.water.read(-1, opts) : null]);
+    return { data: Array.from(data, spread), n, water: water && Array.from(water, spread), cx: n / 2, cy: n / 2, extent: w * R.px, source: 'full resolution' };
+  }
+
   /* One chip around (col,row): mag >= 1 reads native pixels, mag < 1 uses the best overview,
      or reads native pixels and keeps every k-th one when the file has no overviews. */
   async function readChip(R, col, row, mag, chipPx) {
+    if (chipPx / mag < 4) return readClose(R, col, row, mag, chipPx);
     const nNative = Math.max(4, Math.round(chipPx / mag));
     let src = { img: R.img, factor: 1 };
     if (mag < 1) for (const o of R.ovr) if (o.factor <= 1 / mag + 1e-6) src = o;

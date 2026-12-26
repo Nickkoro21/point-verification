@@ -17,7 +17,7 @@
     project: null, projectErr: '',
     order: [], labels: {}, I: 0, storeKey: '', pend: null,
     mainIds: [], mainSet: new Set(), pools: new Map(), repl: { log: [] },
-    zoom: [], zoomPid: null, zooms: {},                 // zoom levels of the point on screen, and zoom changes per point
+    zoom: [], zooms: {},                                // zoom levels on screen, and zoom changes per point
     esri: false, esriTouched: false, cols: [], saw: new Map(),   // js/columns.js: the Esri World Imagery column of the project, the columns on screen, what was seen
     resume: null, handles: { raster: null, points: null }, rasterUrl: null,
     importLab: null, importErr: '', importMsg: '', importErrWho: '', importFiles: null, importAdded: 0
@@ -1127,8 +1127,10 @@
     const moved = await migrateOldLabels();
     S.zooms = readJson(S.storeKey + ':zoom', {}) || {};
     const imp = mergeImport();
-    S.zoomPid = null; S.saw = new Map();
-    PV.columns.start(S, (readIndex()[S.storeKey] || {}).columns);      // the columns of the project, or those this interpreter chose before
+    S.saw = new Map();
+    const kept = readIndex()[S.storeKey] || {};
+    PV.columns.start(S, kept.columns);                       // the columns of the project, or those this interpreter chose before
+    startZoom(kept.zoom);                                   // and so the zoom levels
     if (S.draftKey !== S.storeKey) { S.drafts = new Map(); S.draftKey = S.storeKey; }     // another project or interpreter
     S.shownId = null;
     reconcile();
@@ -1355,10 +1357,20 @@
   }
   const loadPoint = (i, mags) => Promise.all((mags || S.mags).map((m) => loadChip(S.order[i], m)));   // by point id: the list grows when a spare point comes in
   /* ---------------- zoom on the chips ----------------
-     Every point opens at the zoom levels of the project, the same for every interpreter. The interpreter can change
-     each level with − and + (or the mouse wheel on a chip, also with Ctrl) in steps of two, from ×32 to ×1/8; the
-     number of changes per point goes into the record (zoom.per_point), so the record says where the views differed. */
-  const ZSTEPS = [0.125, 0.25, 0.5, 1, 2, 4, 8, 16, 32];
+     Labelling starts at the zoom levels of the project, the same for every interpreter. The interpreter can change each
+     level with − and + (or the mouse wheel on a chip, also with Ctrl) in steps of two, from ×128 to ×1/8. The choice stays
+     from point to point, and when the project is continued in this browser, until Reset or until the coordinator changes
+     the levels of the project, as the columns do (js/columns.js). The record says where the images differed: the number of
+     changes per point (zoom.per_point) and the levels of every label saved at others than those of the project
+     (zoom.levels_per_point). */
+  const ZSTEPS = [0.125, 0.25, 0.5, 1, 2, 4, 8, 16, 32, 64, 128];
+  const sameLevels = (a, b) => a.length === b.length && a.every((m, j) => m === b[j]);
+  /* the levels of the project, or those kept from an earlier visit (zoomKept) while the project still has the same ones */
+  function startZoom(k) {
+    S.zoom = S.mags.slice();
+    if (k && Array.isArray(k.now) && Array.isArray(k.project) && sameLevels(k.project, S.mags) && k.now.length === S.mags.length && k.now.every((m, j) => ZSTEPS.includes(m) || m === S.mags[j])) S.zoom = k.now.slice();
+  }
+  const zoomKept = () => (zoomed() ? { now: S.zoom.slice(), project: S.mags.slice() } : undefined);
   const zoomed = () => S.zoom.some((m, j) => m !== S.mags[j]);
   function zoomHead(j, byView) {
     const m = S.zoom[j], units = S.rasterCrs.units, k = ZSTEPS.indexOf(m), chg = m !== S.mags[j];
@@ -1388,6 +1400,7 @@
     S.zoom[j] = m;
     S.zooms[id] = (S.zooms[id] || 0) + 1;
     try { localStorage.setItem(S.storeKey + ':zoom', JSON.stringify(S.zooms)); } catch (e) { /* the record is written from memory */ }
+    touchIndex({ zoom: zoomKept() });                       // kept with the project in this browser
     drawLevel(j);
   }
   function zoomBy(j, dir) {
@@ -1423,7 +1436,6 @@
   async function showPoint() {
     const tok = ++showToken, i = S.I, id = S.order[i], q = S.byId.get(id);
     keepDraft(); S.shownId = id;
-    if (S.zoomPid !== id) { S.zoom = S.mags.slice(); S.zoomPid = id; }      // a new point opens at the project's zoom levels
     PV.columns.sawViews(S, id);
     const n = S.order.filter((k) => S.labels[k]).length;
     $('lpos').textContent = 'Point ' + (i + 1) + ' of ' + S.order.length;
@@ -1492,7 +1504,7 @@
       console.error(e);
       document.querySelectorAll('#rows .chip:not(.ref) .ld').forEach((l) => (l.textContent = 'Read error'));
     }
-    if (i + 1 < S.order.length) loadPoint(i + 1).catch(() => {});
+    if (i + 1 < S.order.length) loadPoint(i + 1, S.zoom.slice()).catch(() => {});
   }
   /* ---------------- the reference column (js/refimagery.js): never waited for, and never in the way of a label ---------------- */
   function refLab() {
@@ -1560,7 +1572,7 @@
   function saveLabel() {
     if (!S.pend || (!S.pend.c && !isUnclearLabel(S.pend.l))) return;
     const id = S.order[S.I]; S.drafts.delete(id); S.shownId = null;
-    S.labels[id] = { label: S.pend.l, confidence: isUnclearLabel(S.pend.l) ? '' : S.pend.c, note: S.note ? $('lnote').value.slice(0, 500) : '', ts: new Date().toISOString(), order: S.I + 1, ...PV.columns.labelFields(S, id, S.labels[id]) };   // the views on screen (js/columns.js)
+    S.labels[id] = { label: S.pend.l, confidence: isUnclearLabel(S.pend.l) ? '' : S.pend.c, note: S.note ? $('lnote').value.slice(0, 500) : '', ts: new Date().toISOString(), order: S.I + 1, ...PV.columns.labelFields(S, id, S.labels[id]), ...(zoomed() ? { zoom: S.zoom.slice() } : {}) };   // the views on screen (js/columns.js), and the zoom levels where they are not those of the project
     if (persist()) { $('lsaved').textContent = 'Saved in this browser'; setTimeout(() => ($('lsaved').textContent = ''), 1500); }
     const ev = reconcile();
     if (ev.length) { rebuildOrder(); S.I = Math.max(0, S.order.indexOf(id)); }
@@ -1704,12 +1716,15 @@
       cite: PV.APP + ' ' + PV.VERSION + ', Remote Sensing & GIS research group, University of the Aegean. ' + PV.REPO
     }), null, 2);
   }
-  /* zoom in the record: the levels every point opened at, the steps allowed, and the points where the interpreter
-     changed a level (number of changes per point) */
+  /* zoom in the record: the levels of the project, the steps allowed, the points where the interpreter changed a level
+     (number of changes per point), and the levels of each label that was saved at others than those of the project */
   function zoomRecord() {
     const per = {};
     Object.keys(S.zooms || {}).filter((id) => S.zooms[id] > 0).sort().forEach((id) => (per[id] = S.zooms[id]));
-    return { default_levels: S.mags.slice(), steps: ZSTEPS.slice(), changes: Object.values(per).reduce((a, b) => a + b, 0), points_zoomed: Object.keys(per).length, per_point: per };
+    const lev = {};
+    Object.keys(S.labels || {}).sort().forEach((id) => { const z = S.labels[id].zoom; if (Array.isArray(z) && !sameLevels(z, S.mags)) lev[id] = z; });
+    return { default_levels: S.mags.slice(), steps: ZSTEPS.slice(), changes: Object.values(per).reduce((a, b) => a + b, 0), points_zoomed: Object.keys(per).length, per_point: per,
+      note: 'a level the interpreter changes stays for the next points until it is reset; levels_per_point lists the labels saved at other levels than default_levels', levels_per_point: lev };
   }
   const SEND = 'Now send the two files, labels and project record, to your coordinator.';     // an interpreter only, once both are saved
   const exportSaved = () => !!(S.order.length && S.P && SAVED.exp && SAVED.exp === labelsCsv() && SAVED.expKeys.has('csv') && SAVED.expKeys.has('json'));
@@ -2141,7 +2156,8 @@
       /* a coordinator without a project file gets a new random order on this computer; the record gives back the old one */
       const reseed = rec && S.role === 'coord' && Number.isFinite(+rec.seed) && +rec.seed !== S.seed;
       if (reseed) S.seed = +rec.seed;
-      const lab = rows.map((r) => ({ id: String(r.point_id), label: String(r.label).trim(), confidence: String(r.confidence || '').trim().toLowerCase(), note: String(r.note || ''), ts: String(r.timestamp_utc || ''), order: r.order === '' || r.order == null ? '' : +r.order || '', seen: PV.columns.fromCsv(r) }));
+      const lv = (rec && rec.zoom && rec.zoom.levels_per_point) || {}, levels = (id) => (Array.isArray(lv[id]) && lv[id].length <= 6 && lv[id].every((m) => m > 0 && m <= 128) ? { zoom: lv[id].slice() } : {});      // the zoom levels a label was saved at
+      const lab = rows.map((r) => ({ id: String(r.point_id), label: String(r.label).trim(), confidence: String(r.confidence || '').trim().toLowerCase(), note: String(r.note || ''), ts: String(r.timestamp_utc || ''), order: r.order === '' || r.order == null ? '' : +r.order || '', seen: Object.assign(PV.columns.fromCsv(r), levels(String(r.point_id))) }));
       /* the replacements by spare points: from the record when it is there, else from the replaces column */
       let log = [];
       if (rec && Array.isArray(rec.replacements)) {
@@ -2229,7 +2245,7 @@
      An AI interpreter labels as one more interpreter, with its own id, through the same labels, spare points and export
      code as a person. Its session fields live in a context object; withSession swaps them into S synchronously, so the
      labelling on screen is never touched. Its labels are saved under pv1:ai:<hash>:<id> (not a project of the start page). */
-  const AI_FIELDS = ['interp', 'order', 'labels', 'I', 'storeKey', 'pend', 'mainIds', 'mainSet', 'pools', 'repl', 'zooms', 'zoomPid', 'byId', 'projSnap', 'oldChecked'];
+  const AI_FIELDS = ['interp', 'order', 'labels', 'I', 'storeKey', 'pend', 'mainIds', 'mainSet', 'pools', 'repl', 'zooms', 'byId', 'projSnap', 'oldChecked'];
   function withSession(ctx, fn) {
     const mine = {};
     AI_FIELDS.forEach((k) => { mine[k] = S[k]; S[k] = ctx[k]; });
@@ -2249,7 +2265,7 @@
     },
     session: async (id) => {
       const k = await storeKeyOf(S.classes.map((c) => c.name.trim()).sort()), ids = labelSet().map((q) => q.id);
-      const ctx = { interp: id, I: 0, pend: null, zooms: {}, zoomPid: null, oldChecked: [], storeKey: 'pv1:ai:' + k.slice(4, 20) + ':' + id,
+      const ctx = { interp: id, I: 0, pend: null, zooms: {}, oldChecked: [], storeKey: 'pv1:ai:' + k.slice(4, 20) + ':' + id,
         mainIds: PV.shuffle(ids, S.seed), mainSet: new Set(ids), byId: new Map(S.check.inside.map((q) => [q.id, q])), pools: sparePools() };
       withSession(ctx, () => {
         S.labels = readJson(S.storeKey, {}) || {};
