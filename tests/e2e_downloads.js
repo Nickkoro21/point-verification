@@ -234,7 +234,7 @@ const CLOCK = () => {
   const lostCells = want.cells.filter((c) => c && !flatMd.includes(c));
   check(same(mdHeads, want.heads) && mdTables.join() === want.tables.join() && !lostCells.length && want.oa.every((x) => flatMd.includes(x)),
     'the Markdown report has every heading (' + mdHeads.length + '), every table with every row (' + mdTables.join(', ') + ') and every cell of the HTML report' + (lostCells.length ? '; missing: ' + lostCells.slice(0, 5).join(' / ') : ''));
-  check(!/data:|<\/?[a-z]|undefined|\[object/i.test(mdF) && mdF.length < htF.length / 4 && (mdF.match(/^\*Synthetic labels, for testing\./gm) || []).length === want.h2, 'it holds no picture, font or HTML (' + mdF.length + ' characters, the HTML ' + htF.length + '), and says under each main heading that the labels are synthetic');
+  check(!/data:[a-z]+\/|base64|<\/?[a-z]|undefined|\[object/i.test(mdF) && mdF.length < htF.length / 4 && (mdF.match(/^\*Synthetic labels, for testing\./gm) || []).length === want.h2, 'it holds no picture, font or HTML (' + mdF.length + ' characters, the HTML ' + htF.length + '), and says under each main heading that the labels are synthetic');
   check(/Draft: warnings of the checks|Incomplete: the labelling/.test(mdD) && !/Draft: warnings of the checks/.test(mdF), 'the draft says that it is one, the final report does not');
   await p.click('#rhtml'); await sleep(1200);
   check(same(ls(d), final3) && started(d, final3) && await toast(p) === 'Already saved: ' + final3[0], 'a single button right after Download all starts no second download: "' + (await toast(p)) + '"');

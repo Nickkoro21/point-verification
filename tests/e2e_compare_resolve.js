@@ -182,9 +182,9 @@ const where = (p, q) => p.$eval(q, (e) => { const r = e.getBoundingClientRect();
 
   console.log('6. what step 6 says about its files');
   p = await open(b, m); await toStep5(p); await p.click('#dsrs'); await sleep(150); await report(p); await sleep(300);
-  const what = await E(p, 'document.getElementById("rwhat").innerText'); check(what === '"Download all" saves the report as HTML and the tables as CSV. It holds no PDF: the PDF comes from "Print or save the draft as PDF".', 'step 6: ' + what);
+  const what = await E(p, 'document.getElementById("rwhat").innerText'); check(what === '"Download all" saves the report as HTML and as Markdown, and the tables as CSV. The Markdown file is the same report as plain text, for a language model. The PDF comes from "Print or save the draft as PDF".', 'step 6: ' + what);
   await p.screenshot({ path: DIR + '/step6.png' });
-  await p.click('#wack'); await W(p, 'PV.cmpState.html', 60000); await sleep(300); check(/the PDF comes from "Print or save as PDF"\.$/.test(await E(p, 'document.getElementById("rwhat").innerText')), 'the name of the button follows the one on the page');
+  await p.click('#wack'); await W(p, 'PV.cmpState.html', 60000); await sleep(300); check(/The PDF comes from "Print or save as PDF"\.$/.test(await E(p, 'document.getElementById("rwhat").innerText')), 'the name of the button follows the one on the page');
   check(!/[\u2013\u2014]/.test(await E(p, 'document.getElementById("stepBody").innerText')), 'no dash used as a pause');
   await p.close();
   check(!m.errs.length, 'no errors on the page' + (m.errs.length ? ': ' + m.errs.join(' | ') : ''));
