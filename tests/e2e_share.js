@@ -1,5 +1,5 @@
 // Point Verification: sharing a labelling project (js/share.js). AGPL-3.0-or-later
-// Usage: node tests/e2e_share.js                 parts 1 to 8, no network: the catalogue and Anthropic are answered here
+// Usage: node tests/e2e_share.js                 parts 1 to 10, no network: the catalogue and Anthropic are answered here
 //        PV_SHARE_PARTS=1,3 node tests/e2e_share.js     only some of them (part 1 always runs: it makes the link)
 //        node tests/e2e_share.js live            the real catalogue: a project file saved by the page (PV_SHARE_PROJECT)
 //                                                with its points for interpreters (PV_SHARE_POINTS), sent as a link
@@ -18,6 +18,11 @@
 //      also an image from a public address (a link), from an address with a key in it (never shared), and an image of
 //      the coordinator with satellite bands added; an image that was replaced at its address, or in the small file, is
 //      refused by its pixels; which addresses are never shared; columns "group" and "order" that may name the map class
+//   9  the copy of a large image, on a disk made slow: the progress and the time left, "Finishing" after the last byte,
+//      labels loaded and removed under it, Cancel in the middle and at the end, a full disk, a page that was closed, and
+//      a folder left by a copy that was stopped
+//  10  the clipboard (the whole link, and a short phrase that is the link); an image of two tiles, which 0.6.0 (from git,
+//      PV_SHARE_BASE) says is of a newer version; what an image needs on the interpreter's computer; the join screen in the middle
 //   7  the key file: in no storage, link, file, folder or log, and gone after a reload
 //   8  the interface at 1366 x 768 and 1920 x 1080
 // NOT PROVEN HERE: the folder window (answered by the browser's private file system, as in e2e_workfolder.js), how a mail
@@ -60,6 +65,9 @@ function tif(w, h, bands, x0, y0, px) {
 const X0 = 455000, Y0 = 4337000, HOST = 'https://e84-mock.s3.us-west-2.amazonaws.com/A/', BANDS = [['Blue', 'blue'], ['Green', 'green'], ['Red', 'red'], ['NIR', 'nir']];
 const bandFile = (k, changed) => tif(400, 360, [(c, r) => 1000 + 300 * k + ((c * 7 + r * 3) % 900) + (changed && c === 200 && r === 200 ? 1 : 0)], X0, Y0, 10);
 const FILES = {}, CHANGED = {};
+/* two tiles of one image: the first has no data in its left part, which the second fills */
+const MHOST = 'https://e84-mock.s3.us-west-2.amazonaws.com/', MFILES = {};
+BANDS.forEach(([, a], k) => { MFILES['M1' + a] = tif(400, 360, [(c, r) => (c < 120 ? 0 : 1000 + 300 * k + ((c * 7 + r * 3) % 900))], X0, Y0, 10); MFILES['M2' + a] = tif(400, 360, [(c, r) => 5000 + 300 * k + ((c * 5 + r) % 900)], X0, Y0, 10); });
 BANDS.forEach(([, a], k) => { FILES[a] = bandFile(k, false); CHANGED[a] = bandFile(k, true); });
 const BLOCK = { kind: 'stac', api: 'https://earth-search.aws.element84.com/v1', provider: 'Earth Search (Element 84)', collection: 'sentinel-2-c1-l2a', title: 'Sentinel-2 L2A Collection 1', item: 'S2A_T35SMD_20251010T090719_L2A',
   datetime: '2025-10-10T09:09:46.785Z', platform: 'Sentinel-2A', cloud_cover: 5.2, signing: null, grid: { crs: 'EPSG:32635', origin: [X0, Y0], pixel: 10, width: 400, height: 360 }, pixel_is_point: 'as-gdal', area_lonlat: [26.48, 39.15, 26.53, 39.18],
@@ -74,6 +82,8 @@ async function answer(r) {
   if (r.method() === 'OPTIONS') return r.respond({ status: 204, headers: CORS, body: '' });
   if (u.startsWith('https://api.anthropic.com/v1/models')) { net.auth.push(r.headers().authorization || ''); return r.respond({ status: 200, headers: Object.assign({ 'Content-Type': 'application/json' }, CORS), body: JSON.stringify({ data: [{ id: 'claude-sonnet-5-6' }, { id: 'claude-haiku-5-5' }] }) }); }
   if (u.startsWith('https://img.example.org/')) { if (net.down) return r.abort('failed'); return bytes(r, own(net.other || 0)); }
+  const M = u.startsWith(MHOST) && /\/M([12])\/([a-z]+)\.tif/.exec(u);
+  if (M) return bytes(r, MFILES['M' + M[1] + M[2]]);
   const a = u.startsWith(HOST) && (/\/([a-z]+)\.tif/.exec(u) || [])[1], f = a && (net.changed ? CHANGED : FILES)[a];
   if (!f || net.down) return r.abort('failed');
   if (net.delay) await sleep(net.delay);
@@ -109,7 +119,8 @@ const HELP = () => {
     });
     return out;
   };
-  Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (t) => { window.__clip = t; } }, configurable: true });
+  Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (t) => { window.__clip = t; window.__clipHtml = null; },
+    write: async (l) => { if (window.__noRich) throw new DOMException('test', 'NotAllowedError'); const t = async (k) => (await l[0].getType(k)).text(); window.__clipHtml = await t('text/html'); window.__clip = await t('text/plain'); } }, configurable: true });
   if (window.__noPicker) { window.showDirectoryPicker = undefined; window.showOpenFilePicker = undefined; return; }
   window.__picks = [];
   window.showDirectoryPicker = async (o) => { window.__picks.push(o && o.mode); if (!window.__pickName) throw new DOMException('The user aborted a request.', 'AbortError'); return window.__dirAt(window.__pickName, true); };
@@ -135,7 +146,7 @@ const WORK = () => { const o = {}; for (let i = 0; i < localStorage.length; i++)
     if (o && o.noPicker) await p.evaluateOnNewDocument(() => { window.__noPicker = true; });
     await p.evaluateOnNewDocument(HELP);
     await p.setRequestInterception(true); p.on('request', (r) => answer(r).catch(() => {}));
-    await p.goto('file:///' + ROOT + '/' + ((o && o.file) || 'index.html') + (hash ? '#' + hash : ''), { timeout: 120000 });
+    await p.goto('file:///' + ((o && o.root) || ROOT) + '/' + ((o && o.file) || 'index.html') + (hash ? '#' + hash : ''), { timeout: 120000 });
     await p.evaluate(() => { try { localStorage.setItem('pv1:basemap', 'none'); } catch (e) { /* none */ } });
     await sleep(300);
     return p;
@@ -297,7 +308,7 @@ const WORK = () => { const o = {}; for (let i = 0; i < localStorage.length; i++)
       ['cut by a mail program', HASH.slice(0, 1800), /^The shared project was not opened\. This link is not complete\. A mail or chat program may have cut it\. Copy the whole link/],
       ['cut in its last characters', HASH.slice(0, -3), /This link is not complete/],
       ['with one character changed', HASH.slice(0, 900) + (HASH[900] === 'A' ? 'B' : 'A') + HASH.slice(901), /This link is not complete/],
-      ['of a newer version', HASH.replace('share=1.', 'share=2.'), /shared by a newer version of the app\. Reload this page to get the newest version/],
+      ['of a newer version', HASH.replace('share=1.', 'share=3.'), /shared by a newer version of the app\. Reload this page to get the newest version/],
       ['with a view this version does not know', pack(mod((c) => { c.version = '9.9.0'; c.project.version = '9.9.0'; c.project.views = ['rgb', 'nextyear']; })), /newer version of the app \(9\.9\.0\)/],
       ['with a column that names the map class', pack(mod((c) => points(c, FULL))), /hold more than an interpreter may see \(stratum_code, stratum_name, order\)\. Ask the coordinator to press Share again\./],
       ['with code where a number belongs', pack(mod((c) => { c.project.seed = IMGX; })), /This shared project is damaged/],
@@ -365,7 +376,7 @@ const WORK = () => { const o = {}; for (let i = 0; i < localStorage.length; i++)
     const l4 = await txt(p, '#shLen'); check(/^[4-7],\d{3} characters: send it by mail\. Some chats split a message this long\.$/.test(l4), '250 points: "' + l4 + '"'); await shut(p);
     p = await setup(X, { block: BLOCK, points: 'many.csv', csv: many }); await share(p);
     const t = await txt(p, '#sharePanel');
-    check(/With 1,500 points the link would be [\d,]+ characters long, too long for some mail programs\. Send a small file instead\. Save the file to send The interpreter opens it with "Open project file" on https:\/\/nickkoro21\.github\.io\/point-verification\/$/.test(t) && !(await p.$('#shLink')), '1,500 points: "' + t.slice(21, 170) + '"');
+    check(/With 1,500 points the link would be [\d,]+ characters long, too long for some mail programs\. Send a small file instead\. Save the file to send The interpreter opens it with "Open project file" on https:\/\/nickkoro21\.github\.io\/point-verification\/ The page of each interpreter loads the image into memory \(2 MB\)\. That works on any computer\.$/.test(t) && !(await p.$('#shLink')), '1,500 points: "' + t.slice(21, 170) + '"');
     await shot(p, '5_long_1366');
     await p.click('#shFile'); const f = await waitDl('many_share.json');
     check(!!f && !leaks(f).length && JSON.parse(f).points.text === many, 'the file holds the project and the points (' + Math.round((f || '').length / 1000) + ' KB), nothing that names the map class');
@@ -390,7 +401,7 @@ const WORK = () => { const o = {}; for (let i = 0; i < localStorage.length; i++)
     await E(p, async (d) => { window.__pickName = 'pv_coord'; await PV.workfolder.choose('coord'); await window.__put('pv_coord/sample/sample.csv', d); }, Buffer.from(FULL).toString('base64')); await W(p, 'PV.workfolder.state() === "on"');
     await share(p);
     const t = await txt(p, '#sharePanel');
-    check(/The image own image\.tif is your own file, so the project is shared as a folder: for_interpreters\. Put a copy of the image in it \(1 MB\) Make the folder In your work folder pv_coord\. Or save one small file, and send it with the image$/.test(t) && !(await p.$eval('#shImg', (e) => e.checked)), 'the image is copied only when asked: "' + t.slice(21) + '"');
+    check(/The image own image\.tif is your own file, so the project is shared as a folder: for_interpreters\. A GeoTIFF opens on any computer, whatever its size: the page reads it piece by piece\. Put a copy of the image in it \(1 MB\) Make the folder In your work folder pv_coord\. Or save one small file, and send it with the image$/.test(t) && !(await p.$eval('#shImg', (e) => e.checked)), 'the image is copied only when asked: "' + t.slice(21) + '"');
     await shot(p, '6_folder_1366');
     const n0 = await E(p, 'window.__picks.length'), before6 = await E(p, 'window.__dump("pv_coord")'); await quiet(p);
     await p.click('#shDir'); await W(p, '!!document.getElementById("shMade")');
@@ -416,8 +427,8 @@ const WORK = () => { const o = {}; for (let i = 0; i < localStorage.length; i++)
     await step(p, 4); await step(p, 5); await W(p, '!!document.getElementById("shDir")'); await sleep(800);
     await p.click('#shDir'); await W(p, 'window.__slow && !!document.getElementById("shCancel")'); await p.click('#shCancel'); await W(p, '/Stopped/.test(document.getElementById("sharePanel").innerText)');
     const a3 = await E(p, 'window.__dump("pv_coord")');
-    check(/Stopped\. The folder is not ready to send\./.test(await txt(p, '#sharePanel')) && !Object.keys(a3).some((k) => /^for_interpreters_3\/.*\.(json|tif|csv)$/.test(k)) && Object.keys(a2).every((k) => a3[k] === a2[k]), 'Cancel while the image is copied: the part is removed, and the folder holds no project');
-    await E(p, () => { FileSystemFileHandle.prototype.createWritable = window.__cw; }); await p.click('#shDir'); await W(p, '/^Made pv_coord\\/for_interpreters_3\\./.test((document.getElementById("shMade") || {}).innerText || "")'); check(true, 'made again, it takes the same empty folder');
+    check(/Stopped\. The folder was not made\./.test(await txt(p, '#sharePanel')) && !Object.keys(a3).some((k) => /^for_interpreters_3\/.*\.(json|tif|csv)$/.test(k)) && Object.keys(a2).every((k) => a3[k] === a2[k]), 'Cancel while the image is copied: the part is removed, and the folder holds no project');
+    await E(p, () => { FileSystemFileHandle.prototype.createWritable = window.__cw; }); await p.click('#shDir'); await W(p, '/^Made pv_coord\\/for_interpreters_3\\./.test((document.getElementById("shMade") || {}).innerText || "")'); check(true, 'made again, it takes the same number');
     await p.click('#shFile'); await W(p, '/_share\\.json/.test(document.getElementById("toast").textContent)');
     const sf = await E(p, 'window.__dump("pv_coord/project")'), one = Object.keys(sf).find((k) => /_share\.json$/.test(k));
     check(one === 'points_share.json' && !leaks(dec(one, sf)).length && JSON.parse(dec(one, sf)).project.raster.file.sha256 === sha(IMG), 'or one small file, saved in "project", with the SHA-256 of the image: ' + one);
@@ -523,6 +534,127 @@ const WORK = () => { const o = {}; for (let i = 0; i < localStorage.length; i++)
     await p.click('#shareFolder'); await W(p, '!!document.getElementById("jMsg")'); const mc = await txt(p, '#jMsg'); net.down = false; await p.click('#jAgain'); await joined(p);
     check(/^Satellite band NIR could not be read\. Try again\. Try again$/.test(mc) && (await E(p, 'PV.state.R.fingerprint')) === cs.fp, 'the interpreter: the image from the folder, the band from the catalogue; a connection that fails: "' + mc + '"');
     await setId(p, 'interp-18'); await p.click('#jStart'); await W(p, LABELLING); check(true, 'and labelling starts'); await shut(p);
+  }
+
+  /* ======================= 9. the copy of the image ======================= */
+  if (RUN(9)) {
+    console.log('--- 9. the copy of the image: progress, Cancel, a redraw of the step under it, a folder that was not finished');
+    const X = await person(), LAB = 'point_id,x,y,label,confidence,interpreter_id\n' + INT.split('\n').slice(1, 4).map((l) => l.split(',')).map((c) => [c[0], c[1], c[2], 'Alpha', 'high', 'interp-01'].join(',')).join('\n') + '\n', b64 = (s) => Buffer.from(s).toString('base64');
+    let p = await setup(X, { image: 'own image.tif', data: IMG, points: 'points.csv', csv: INT });
+    await E(p, async (d) => { window.__pickName = 'pv_slow'; await PV.workfolder.choose('coord'); await window.__put('pv_slow/labels/points_interp-01_labels.csv', d); }, b64(LAB)); await W(p, 'PV.workfolder.state() === "on"');
+    /* a slow disk: every write of the image takes __slow.write ms and its closing (the check of the browser) __slow.close ms */
+    const SLOW = () => {
+      const make = FileSystemFileHandle.prototype.createWritable; window.__slow = { write: 0, close: 0, n: 0, sizes: [], closing: 0, closed: 0, aborted: 0, fail: 0 };
+      FileSystemFileHandle.prototype.createWritable = async function (...a) {
+        const w = await make.apply(this, a), s = window.__slow, nap = (ms) => new Promise((r) => setTimeout(r, ms)); if (!/\.tif$/.test(this.name)) return w;
+        const o = new WritableStream({
+          write: async (d) => { s.n++; s.sizes.push(d.byteLength != null ? d.byteLength : d.size); await nap(s.write); if (s.fail && s.n >= s.fail) { await w.abort(); throw new DOMException('test: the disk is full', 'QuotaExceededError'); } await w.write(d); },
+          close: async () => { s.closing++; await nap(s.close); await w.close(); s.closed++; }, abort: async () => { s.aborted++; await w.abort(); } });
+        o.write = (d) => { const q = o.getWriter(), r = q.write(d); q.releaseLock(); return r; };      // as the browser's own: the stream is free again at once
+        return o;
+      };
+      window.__bar = () => { const e = document.getElementById('shPmsg'), b = document.getElementById('shPbar'); return e ? { t: e.textContent, w: b ? b.style.width : '', cancel: !!document.getElementById('shCancel') } : null; };
+    };
+    await E(p, SLOW); await share(p); if (!(await p.$eval('#shImg', (e) => e.checked))) await p.click('#shImg');
+    const slow = (o) => E(p, (x) => Object.assign(window.__slow, { n: 0, sizes: [], closing: 0, closed: 0, aborted: 0, fail: 0 }, x, window.PV.share._piece = x.piece || 65536), o), bar = () => E(p, 'window.__bar()'), tree = () => E(p, 'window.__dump("pv_slow")').then((t) => Object.keys(t).filter((k) => /^for_interpreters/.test(k)));
+    await slow({ write: 40, close: 6000 });
+    await p.click('#shDir'); await W(p, 'window.__slow.n > 0'); const b1 = await bar(); await W(p, 'window.__slow.closing > 0'); await sleep(400);
+    const b2 = await bar(); console.log('       ' + JSON.stringify([b1, b2]));
+    check(/^Copying the image: /.test(b1.t) && b1.cancel, 'while it copies: "' + b1.t + '", with Cancel');
+    check(/^Finishing/.test(b2.t) && b2.w === '100%', 'after the last byte, while the browser still closes the file: "' + b2.t + '"');
+    /* the user loads the labels the page offers, and takes them away again (scenario of 25/12) */
+    await W(p, '!!document.querySelector("#wfo-limp [data-wf-open]")'); await p.click('#wfo-limp [data-wf-open]'); await W(p, '!!document.getElementById("limpx")'); const b3 = await bar();
+    await p.click('#limpx'); await W(p, '!document.getElementById("limpx")'); const b4 = await bar();
+    check([b3, b4].every((b) => b && b.t === b2.t && b.w === '100%'), 'labels loaded and removed meanwhile: the progress stays as it was ("' + (b4 || {}).t + '", ' + (b4 || {}).w + ')');
+    await p.click('#shCancel'); await sleep(300); const b5 = await bar();
+    check(!!b5 && /^Stopping/.test(b5.t) && !b5.cancel, 'Cancel answers at once: "' + (b5 || {}).t + '"');
+    await W(p, '!window.__bar()', 60000); const s1 = await txt(p, '#sharePanel .note.fail'), t1 = await tree();
+    check(/^Stopped\. The folder was not made\.$/.test(s1) && !t1.length, 'and then: "' + s1 + '", nothing of it on the disk' + (t1.length ? ': ' + t1.join(' ') : ''));
+    /* Cancel in the middle, while the disk is busy with a piece */
+    await slow({ write: 2500 }); await p.click('#shDir'); await W(p, 'window.__slow.n > 0'); const tc = Date.now(); await p.click('#shCancel'); const b6 = await bar(), ms6 = Date.now() - tc;
+    await W(p, '!window.__bar()', 60000); const t2 = await tree(), n6 = await E(p, 'window.__slow');
+    check(b6.t === 'Stopping…' && ms6 < 1500 && !t2.length && n6.aborted === 1 && !n6.closed && n6.n <= 2, 'Cancel in the middle: "' + b6.t + '" in ' + ms6 + ' ms, nothing more is written, and nothing is left');
+    /* the disk is full: said, and nothing half made stays */
+    await slow({ write: 5, fail: 4 }); await p.click('#shDir'); await W(p, '/not enough room/.test((document.querySelector("#sharePanel .note.fail") || {}).innerText || "")'); const t3 = await tree();
+    check(!t3.length, 'a disk that is full: "' + (await txt(p, '#sharePanel .note.fail')) + '", and nothing is left');
+    /* the folder of 25/12: an empty image, the browser's file beside it, no project; the page was loaded again meanwhile */
+    await slow({}); await E(p, async (d) => { await window.__put('pv_slow/for_interpreters/images/own image.tif', ''); await window.__put('pv_slow/for_interpreters/images/own image.tif.crswap', d); }, b64('half of the image'));
+    await slow({ write: 60, close: 1500 }); await p.click('#shDir'); await W(p, 'window.__slow.n > 1'); const half = await tree();
+    check(half.includes('for_interpreters/NOT_FINISHED.txt') && !half.some((k) => /for_interpreters_2|\.\d\.crswap|project/.test(k)), 'a folder left by a copy that was stopped is cleaned and used again, and says that it is not finished: ' + half.join(' '));
+    /* closed and opened again, and another step: the copy goes on and its progress is there */
+    await p.click('#pshare'); await sleep(150); check(!(await p.$('#sharePanel')), 'the panel closes while it copies'); await p.click('#pshare'); const b7 = await bar();
+    await step(p, 4); await step(p, 5); const b8 = await bar(); await shot(p, '9_copying_1366');
+    check([b7, b8].every((b) => b && /^(Copying|Finishing)/.test(b.t) && parseInt(b.w, 10) > 0 && b.cancel), 'opened again, and after another step, it shows where the copy is: ' + JSON.stringify([b7, b8]));
+    await step(p, 4); await W(p, '/^Made pv_slow\\/for_interpreters\\./.test(document.getElementById("toast").textContent)'); check(true, 'done while another step is open: a message says so');
+    await step(p, 5); await W(p, '!!document.getElementById("shMade")'); const T9 = await E(p, 'window.__dump("pv_slow/for_interpreters")');
+    check(sha(Buffer.from(T9['images/own image.tif'], 'base64')) === sha(IMG) && !!T9['project/points_project.json'] && !Object.keys(T9).some((k) => /NOT_FINISHED|crswap/.test(k)), 'the finished folder: the image byte for byte, the project, and the note gone');
+    /* the pieces, and the time that is left */
+    await E(p, () => { PV.state.note = false; }); await step(p, 4); await step(p, 5); await W(p, '!!document.getElementById("shDir")'); await sleep(500);
+    await E(p, () => { window.__now = PV.timeLeft.now; const t0 = performance.now(); PV.timeLeft.now = () => t0 + 200 * (performance.now() - t0); }); await slow({ write: 150 }); await p.click('#shDir');
+    await W(p, '/ left$/.test((window.__bar() || {}).t || "")', 20000); const b9 = await bar(); await shot(p, '9_left_1366');
+    check(/^Copying the image: \d+ KB of 1 MB, (about \d+ minutes?|less than a minute) left$/.test(b9.t), 'the time that is left stands beside the progress: "' + b9.t + '"'); await W(p, '!!document.getElementById("shMade")'); await E(p, () => { PV.timeLeft.now = window.__now; });
+    await E(p, () => { PV.state.note = true; PV.state.unclear = false; }); await step(p, 4); await step(p, 5); await W(p, '!!document.getElementById("shDir")'); await sleep(500);
+    await slow({}); await E(p, () => { window.PV.share._piece = 0; }); await p.click('#shDir'); await W(p, '!!document.getElementById("shMade")'); const sz = await E(p, '({ s: window.__slow.sizes, p: PV.share.PIECE })');
+    check(sz.p === 16 * 1024 * 1024 && sz.s.length === 1 && sz.s[0] === IMG.length, 'the image goes over in pieces of 16 MB (one for this image), not in those of 64 KB the browser reads');
+    const words = await E(p, () => { const real = PV.timeLeft.now, out = []; let t = 0; PV.timeLeft.now = () => t; const run = (total, at, text) => { const l = PV.timeLeft(); let s = ''; for (t = 0; t <= at; t += 1000) s = l(t / total, text || 'Reading band 1 of 10'); return s; };
+      out.push(run(1200e3, 5e3), run(1200e3, 60e3), run(5400e3, 60e3), run(4 * 3600e3, 60e3), run(120e3, 60e3), run(100e3, 70e3), run(24e3, 12e3), run(1200e3, 60e3, 'Opening band 3 of 10')); PV.timeLeft.now = real; return out; });
+    check(JSON.stringify(words) === JSON.stringify(['', ', about 20 minutes left', ', about 90 minutes left', ', about 4 hours left', ', about 1 minute left', ', less than a minute left', '', '']), 'its words: ' + JSON.stringify(words));
+    /* the page is closed in the middle: the note stays, the folder does not open as a project, and an image someone put there is not touched */
+    await E(p, () => { PV.state.seed = 99; }); await step(p, 4); await step(p, 5); await W(p, '!!document.getElementById("shDir")'); await sleep(500); await slow({ write: 400 }); await p.click('#shDir'); await W(p, 'window.__slow.n > 1');
+    await p.reload({ timeout: 120000 }); await sleep(500); const left = (await tree()).filter((k) => /^for_interpreters_4\//.test(k));
+    check(left.includes('for_interpreters_4/NOT_FINISHED.txt') && !left.some((k) => /project\.json/.test(k)), 'the page closed in the middle of a copy: ' + left.join(' '));
+    await E(p, () => { window.__pickName = 'pv_slow/for_interpreters_4'; PV.go('start'); }); await p.click('#shareFolder'); await W(p, '!!document.querySelector("#shareCard .note")');
+    check(/This folder is not finished: the copy of the image was stopped\. Ask the coordinator to make it again\./.test(await txt(p, '#shareCard')), 'opened as a shared folder it says so: "' + (await txt(p, '#shareCard')).slice(35, 140) + '…"');
+    const keepIt = await E(p, async (d) => { await window.__put('pv_slow/for_interpreters_4/images/own image.tif', d); return Object.keys(await window.__dump('pv_slow/for_interpreters_4')); }, IMG.toString('base64')); await shut(p);
+    p = await setup(X, { image: 'own image.tif', data: IMG, points: 'points.csv', csv: INT }); await W(p, 'PV.workfolder.state() === "on"'); await E(p, () => { PV.state.seed = 99; }); await step(p, 4); await step(p, 5); await share(p);
+    if (!(await p.$eval('#shImg', (e) => e.checked))) await p.click('#shImg'); await p.click('#shDir'); await W(p, '!!document.getElementById("shMade")'); const t5 = await E(p, 'window.__dump("pv_slow")');
+    check(/^Made pv_slow\/for_interpreters_5\./.test(await txt(p, '#shMade')) && keepIt.every((k) => ('for_interpreters_4/' + k) in t5) && sha(Buffer.from(t5['for_interpreters_4/images/own image.tif'], 'base64')) === sha(IMG), 'an image that someone put into such a folder stays: the next folder is made beside it');
+    await shut(p);
+  }
+
+  /* ======================= 10. the clipboard, the format of a share, the memory of the interpreter ======================= */
+  if (RUN(10)) {
+    console.log('--- 10. the link as a short phrase, a project an older page does not know, what an image needs');
+    const X = await person(); let p = await setup(X, { block: BLOCK, points: 'points.csv', csv: INT }); await share(p); await quiet(p);
+    const link = await E(p, 'document.getElementById("shLink").value'); await p.click('#shCopy'); await sleep(200);
+    const c1 = await E(p, '({ t: window.__clip, h: window.__clipHtml })'), look = (h) => E(p, (x) => { const d = new DOMParser().parseFromString(x, 'text/html'), a = d.querySelectorAll('a'); return { n: a.length, href: a[0].href, words: d.body.textContent }; }, h), h1 = await look(c1.h);
+    check(c1.t === link && h1.n === 1 && h1.href === link && h1.words === 'Open the labelling project: 24 points on Sentinel-2A 2025-10-10 (4 bands)', 'Copy the link: as text the whole link, as HTML the phrase "' + h1.words + '" that is the same link');
+    check(/Pasted in a mail or a document it is one short line that is a link\. Pasted as plain text it is the whole link\./.test(await txt(p, '#shHow')), 'and the panel says so: "' + (await txt(p, '#shHow')) + '"');
+    /* a browser that refuses the two forms: the copy command takes both. The event is stopped here, before the clipboard of the computer */
+    const c2 = await E(p, async () => { window.__noRich = true; const got = {}, real = document.execCommand; document.execCommand = (k) => { const e = new Event('copy', { bubbles: true, cancelable: true }); e.clipboardData = { setData: (t, v) => { got[t] = v; } }; document.activeElement.dispatchEvent(e); return k === 'copy' && e.defaultPrevented; }; document.getElementById('shCopy').click(); await new Promise((r) => setTimeout(r, 300)); document.execCommand = real; window.__noRich = false; return got; });
+    check(c2['text/plain'] === link && (await look(c2['text/html'] || '<a>')).href === link && /Copied/.test(await txt(p, '#shCopy')), 'a browser that refuses this way: the copy command gives the same two forms');
+    check((await E(p, (l) => PV.share.read(l), link)).v === 1 && link.includes('#share=1.'), 'an image of one tile is still sent in the format that 0.6.0 reads');
+    check(/^The page of each interpreter loads the image into memory \(2 MB\)\. That works on any computer\.$/.test(await txt(p, '#shMem')), 'what the interpreter needs: "' + (await txt(p, '#shMem')) + '"');
+    const big = await E(p, () => { const R = PV.state.R, b = R.bytes, out = []; for (const n of [160e6, 161e6, 401e6]) { R.bytes = n; PV.share._U.state && document.getElementById('pshare').click(); document.getElementById('pshare').click(); out.push(n); } R.bytes = 500e6; return out; }); await share(p); const mem = await txt(p, '#shMem'); await shot(p, '10_memory_1366');
+    check(big.length === 3 && /^The page of each interpreter loads the image into memory \(665 MB\)\. That needs a computer with 16 GB of memory or more\. For any other computer, press "Save a copy as GeoTIFF" in step 1 and send the copy too: it opens on any computer, whatever its size: the page reads it piece by piece\.$/.test(mem), 'a large one: "' + mem + '"');
+    await shut(p);
+
+    /* an image of two tiles: the second fills what the first does not have */
+    const tile = (k, other) => Object.assign({ item: 'S2A_T35SM' + 'DE'[k - 1] + '_20251010T090719_L2A', datetime: BLOCK.datetime, platform: 'Sentinel-2A', cloud_cover: 5, crs: 'EPSG:32635', hrefs: BANDS.map(([, a]) => MHOST + 'M' + k + '/' + a + '.tif') }, other ? { other_date: true } : {});
+    const MOS = Object.assign({}, JSON.parse(JSON.stringify(BLOCK)), { mosaic: { rule: 'pv-mosaic-1', decided_by: 'Blue', tiles: [tile(1), tile(2, true)] } }); MOS.bands.forEach((b, i) => { b.href = MOS.mosaic.tiles[0].hrefs[i]; });
+    p = await setup(X, { block: MOS, points: 'points.csv', csv: INT }); await share(p); const l2 = await E(p, 'document.getElementById("shLink").value'), o2 = unpack(l2), fp = await E(p, 'PV.state.R.contentSha');
+    check(l2.includes('#share=2.') && o2.v === 2 && o2.project.raster.source.mosaic.tiles.length === 2, 'an image of two tiles is sent in format 2');
+    await E(p, () => { PV.state.mags = [128, 1, 0.25]; }); await step(p, 4); await step(p, 5); await sleep(900); const o3 = await E(p, async () => { const o = await PV.share.read(document.getElementById('shLink').value); await PV.share.check(o); return { v: o.v, m: o.project.mags }; });
+    check(o3.v === 2 && o3.m[0] === 128 && (await E(p, () => PV.share.formatOf({ mags: [128, 1], raster: {} }) === 2 && PV.share.formatOf({ mags: [64, 1], raster: {} }) === 1)), 'a zoom level of ×128 is accepted, and asks for format 2 too'); await shut(p);
+    p = await open(await person(), l2.split('#')[1]); await joined(p); check((await E(p, 'PV.state.R.contentSha')) === fp, 'this version opens it: the same pixels'); await setId(p, 'interp-21'); await p.click('#jStart'); await W(p, LABELLING); await shut(p);
+    /* the public 0.6.0, from git */
+    const BASE = process.env.PV_SHARE_BASE || '47bd3aa', OLD = ROOT + '/tests/_shots/share_v060'; let old = true;
+    try { fs.rmSync(OLD, { recursive: true, force: true }); fs.mkdirSync(OLD, { recursive: true }); const tar = OLD + '/code.tar', { execFileSync } = require('child_process'); execFileSync('git', ['-C', ROOT, 'archive', '-o', tar, BASE, 'index.html', 'js', 'css', 'vendor', 'assets']); const b = fs.readFileSync(tar);
+      for (let at = 0; at + 512 <= b.length && b[at];) { const str = (a, n) => b.toString('utf8', at + a, at + a + n).replace(/\0.*$/s, ''), name = (str(345, 155) ? str(345, 155) + '/' : '') + str(0, 100), size = parseInt(str(124, 12), 8) || 0, type = String.fromCharCode(b[at + 156]); if (type === '5') fs.mkdirSync(OLD + '/' + name, { recursive: true }); else if (type === '0') { fs.mkdirSync(path.dirname(OLD + '/' + name), { recursive: true }); fs.writeFileSync(OLD + '/' + name, b.subarray(at + 512, at + 512 + size)); } at += 512 + Math.ceil(size / 512) * 512; }
+    } catch (e) { old = false; console.log('       skipped, the code of ' + BASE + ' is not in this copy of the repository: ' + e.message.split('\n')[0]); }
+    if (old) {
+      p = await open(await person(), l2.split('#')[1], { root: OLD }); await W(p, '!!document.querySelector("#shareCard .note") || !!document.getElementById("jMsg")'); const v = await E(p, 'PV.VERSION'), m = await txt(p, '#shareCard');
+      check(v === '0.6.0' && /This project was shared by a newer version of the app\. Reload this page to get the newest version, then open it again\./.test(m), 'the page of 0.6.0 says of the image of two tiles: "' + m.slice(35, 160) + '…"'); await shut(p);
+      const as1 = JSON.parse(JSON.stringify(o2)); as1.v = 1; p = await open(await person(), pack(as1), { root: OLD }); await W(p, '!!document.getElementById("jMsg")'); console.log('       in format 1 it would have said: "' + (await txt(p, '#jMsg')) + '"'); await shut(p);
+      p = await open(await person(), '', { root: OLD }); await input(p, '#projFile', 'two_tiles_share.json', JSON.stringify(o2)); await W(p, '!!document.querySelector("#shareCard .note")'); check(/newer version of the app \(0\.7\.0\)/.test(await txt(p, '#shareCard')), 'and of the small file: "' + (await txt(p, '#shareCard')).slice(35, 130) + '…"'); await shut(p);
+      /* a link of 0.6.0 opens here: its project is made by the old page itself */
+      const pr6 = Object.assign(unpack(link), { version: '0.6.0' }); pr6.project.version = '0.6.0'; p = await open(await person(), pack(pr6)); await joined(p); check(true, 'a link of 0.6.0 opens here as before'); await shut(p);
+      p = await open(await person(), HASH, { root: OLD }); await joined(p); check((await E(p, 'PV.VERSION')) === '0.6.0', 'and a link of today with an image of one tile opens in 0.6.0'); await shut(p);
+    }
+    /* the screen of the interpreter stands in the middle of the window */
+    p = await open(await person(), HASH); await joined(p); const mid = [];
+    for (const w of [1366, 1880, 2560]) { await p.setViewport({ width: w, height: 900 }); await sleep(200); mid.push(await E(p, () => { const r = document.getElementById('joinBody').getBoundingClientRect(); return [Math.round(r.left), Math.round(document.documentElement.clientWidth - r.right)]; })); }
+    check(mid.every(([a, b]) => a > 0 && Math.abs(a - b) <= 1), 'the join screen has the same margin on the left and on the right at 1366, 1880 and 2560 px: ' + mid.map((q) => q.join(' and ')).join('; ')); await shut(p);
   }
 
   /* ======================= 7. the key file ======================= */
