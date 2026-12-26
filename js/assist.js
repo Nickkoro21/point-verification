@@ -205,7 +205,7 @@
   const flags = { folderAsked: false, folderClosed: false };
   function folderNow() {
     const W = PV.workfolder; if (!W || !W.state) return undefined;
-    const st = W.state(); return st === 'on' ? 'chosen' : st === 'locked' ? 'chosen, not connected in this visit' : W.can && W.can() && flags.folderClosed ? 'none: the user closed the window without a folder, which is no "no". Asked again, or given a path: propose_work_folder' : W.can && W.can() && !flags.folderAsked ? 'none yet. When the user wants something done, call propose_work_folder first' + (place() === 'start' ? '; purpose "labelling" if they only label' : '') : undefined;
+    const st = W.state(); return st === 'on' ? 'chosen' : st === 'locked' ? 'chosen, not connected in this visit' : W.can && W.can() && flags.folderClosed ? 'none: the user closed the window without a folder, which is no "no". Asked again, or given a path: propose_work_folder' : W.can && W.can() && !flags.folderAsked ? 'none yet. When the user wants something done, call propose_work_folder now' + (place() === 'start' ? '; purpose "labelling" if they only label' : '') : undefined;
   }
   /* two states of the same page as objects: only what is new or different, because the assistant has the first one in its
      conversation already and every repeat is paid again. The data is the same on every step of a page: of it the parts that
