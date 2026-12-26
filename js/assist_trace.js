@@ -1,7 +1,7 @@
 /* Point Verification: what the user does on the page, kept for the assistant. AGPL-3.0-or-later
 
    While a key is in the tab, the page keeps a short list of what the user does: a button pressed, a field changed, a file
-   chosen or dropped, an area drawn, a step or a page opened, a page loaded again, and what the page answered (an error, a
+   chosen or dropped, an area drawn, the map of a panel moved to another place (one line when it has come to rest), a step or a page opened, a page loaded again, and what the page answered (an error, a
    warning or a short message that came up, a loading that ended). What the assistant does itself is not in it (hush, mine).
    The entries that are new go with the next question (js/ai_chat.js), so the assistant knows what happened without asking.
 
@@ -39,13 +39,15 @@
   /* e: { do, id, t (for the assistant), say (for the line that the user sees) } */
   function add(k, e) {
     if (!active()) return;
+    if (k === 'project' && /^(pressed|set|file|opened)$/.test(e.do)) mapRests();      // the map was moved before this
     const L = lists[k], last = L.l[L.l.length - 1]; let x = Object.assign({ c: 1 }, e);
     /* the same thing again: one entry with a count, or with the last value */
-    if (last && last.do === e.do && last.id === e.id && (e.id || last.t === e.t) && last.s > L.told) { L.l.pop(); x.c = last.c + (e.do === 'set' ? 0 : 1); }
+    if (last && last.do === e.do && last.id === e.id && (e.id || last.t === e.t) && last.s > L.told) { L.l.pop(); x.c = last.c + (/^(set|moved)$/.test(e.do) ? 0 : 1); }
     x.s = ++L.n; L.l.push(x); while (L.l.length > MAX) L.l.shift();
     keep(k); if (k === 'project') subs.forEach((fn) => { try { fn(x); } catch (er) { console.error(er); } });
   }
   function news(k) {
+    if (k === 'project') mapRests();
     const L = lists[k], out = [], now = new Set(k === 'project' ? A.says().map((x) => x.text) : []); let n = 0;      // what the page still says stands in its state
     for (const e of L.l.filter((x) => x.s > L.told && !(x.raw && now.has(x.raw))).slice(-TELL).reverse()) { const t = e.t + (e.c > 1 ? ' (' + e.c + ' times)' : ''); if (n + t.length > TELL_CHARS) break; n += t.length; out.unshift(t); }
     return k === 'blind' ? A.blind({ user_did: out }).user_did : out.map((t) => A.clean(t, 200));
@@ -60,7 +62,7 @@
     return f || null;
   }
   /* the words of a control: in the labelling conversation those of the table only */
-  const nameOf = (f, k) => (k === 'blind' ? f.entry.label : (f.key !== '' && f.els[0].getAttribute('aria-label')) || (f.entry.kind === 'press' && A.words(f.els[0], 80)) || f.entry.label);
+  const nameOf = (f, k) => (k === 'blind' ? f.entry.label : A.ownName(f) || (f.entry.kind === 'press' && !f.entry.full && A.words(f.els[0], 80)) || f.entry.label);
   const q = (t) => '"' + A.clean(t, 80) + '"', you = (t) => '“' + A.clean(t, 80) + '”';
   /* a value that the user chose or a number; text that was typed stays out */
   function shownValue(f) {
@@ -141,6 +143,32 @@
   let drawing = false; window.addEventListener('mousedown', (e) => { drawing = e.isTrusted && !!(e.target.closest && e.target.closest('.leaflet-container')); }, true);
   if (typeof MutationObserver === 'function' && main()) { const see = new MutationObserver(later); see.observe(main(), { childList: true, subtree: true }); const t = document.getElementById('toast'); if (t) see.observe(t, { childList: true, attributes: true, attributeFilter: ['class'] }); }
   A.onPlace(later);
+
+  /* ---------------- the map of a panel ---------------- */
+  /* The ready maps, the drawing of the area and Find imagery have a map (js/assist_act.js, openMap). A drag, the wheel, a key or
+     a button on it by the user starts a watch; when the map has been still for a moment and shows another place than before,
+     that is one line. A map that the page or the assistant moves is not told */
+  const STILL = 900; let mv = null;
+  const viewOf = (m) => { const c = m.getCenter(); return [c.lat, c.lng, m.getZoom()].map((v) => v.toFixed(5)).join(); };
+  function mapTouched(e) {
+    if (!e.isTrusted || !active() || !(e.target.closest && e.target.closest('.leaflet-container'))) return;
+    let m = null; try { m = A.kind() === 'project' && PV.assistAct ? PV.assistAct.openMap() : null; } catch (x) { m = null; }
+    if (!m || !m.getContainer().contains(e.target)) return;
+    if (!mv || mv.m !== m) { mapRests(); mv = { m, was: viewOf(m), is: '', t: 0 }; }
+    if (e.type === 'mousedown') down = true;
+    clearTimeout(mv.t); mv.is = ''; mv.t = setTimeout(still, STILL);
+  }
+  let down = false; window.addEventListener('mouseup', () => { down = false; }, true);
+  function still() { if (!mv) return; if (down) { mv.t = setTimeout(still, 300); return; } const v = viewOf(mv.m); if (v !== mv.is) { mv.is = v; mv.t = setTimeout(still, 300); } else mapRests(); }
+  function mapRests() {
+    const x = mv; if (!x) return; mv = null; clearTimeout(x.t);
+    try {
+      if (viewOf(x.m) === x.was || !x.m.getContainer().getClientRects().length) return;
+      const c = x.m.getCenter(), b = x.m.getBounds(), lon = ((c.lng + 180) % 360 + 360) % 360 - 180, wide = Math.min(360, b.getEast() - b.getWest()) * 111.32 * Math.cos(c.lat * Math.PI / 180);
+      add('project', { do: 'moved', id: 'map.view', t: 'moved the map (now around ' + c.lat.toFixed(2) + ', ' + lon.toFixed(2) + ', about ' + (wide < 10 ? wide.toFixed(1) : Math.round(wide)) + ' km wide)', say: 'moved the map' });
+    } catch (e) { /* the map was taken away */ }
+  }
+  for (const n of ['mousedown', 'wheel', 'keydown', 'touchstart']) window.addEventListener(n, mapTouched, { capture: true, passive: true });
   function hush(on) {
     if (on) { look(); quiet++; } else if (quiet && !--quiet) { look(true); }
   }

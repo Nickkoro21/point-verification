@@ -71,8 +71,12 @@ body.ai-dragging{cursor:col-resize;user-select:none}
 .aiaset select{flex:1;min-width:0}
 .aiaset .aiw{min-width:44px}
 .aclog>*+*{margin-top:8px}
-.acq{margin-left:36px;padding:7px 10px;background:var(--haze);border-radius:var(--r);color:var(--ink);white-space:pre-wrap;overflow-wrap:anywhere}
-.aca{color:var(--ink);overflow-wrap:anywhere}
+/* who speaks: a face beside the words of the user, a robot beside those of the assistant. They are not part of the text */
+.acq{position:relative;margin-left:36px;padding:7px 10px;background:var(--haze);border-radius:var(--r);color:var(--ink);white-space:pre-wrap;overflow-wrap:anywhere}
+.acq::before,.aca::before{position:absolute;font-size:17px;line-height:1.3}
+.acq::before{content:"\1F642";content:"\1F642" / "You:";left:-28px;top:6px}
+.aca{position:relative;padding-left:28px;min-height:24px;color:var(--ink);overflow-wrap:anywhere}
+.aca::before{content:"\1F916";content:"\1F916" / "Assistant:";left:0;top:-1px}
 .aca p{margin:0 0 6px}
 .aca ul,.aca ol{margin:0 0 6px;padding-left:18px}
 .aca ol{padding-left:22px}
@@ -94,6 +98,9 @@ details.act .act{border:0}
 .acintro{margin:0 0 8px;color:var(--ink)}
 .acc{margin:0}
 .acc p{margin:4px 0 0}
+/* a card asks for a yes or a no: the frame of its buttons says which is which, beside the words on them */
+.acc .acyes{border:2px solid var(--pass)}
+.acc .acno{border:2px solid var(--fail)}
 .acsugg{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 8px}
 .acsugg[hidden]{display:none}
 .acform{display:flex;gap:8px;align-items:flex-end}

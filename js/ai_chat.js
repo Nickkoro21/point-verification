@@ -18,7 +18,15 @@
    page (js/assist_trace.js) shows that it happened, one more turn starts, with a line that says so. Only in the project
    conversation, once for each wait; Stop, "Do not wait" or anything typed ends it. With the panel closed nothing is sent: in a
    narrow window the user must close it to reach the page, so the turn starts when the panel is opened again (opened). A page
-   that is loaded again has lost its files, so that ends the wait too, and a line says so. */
+   that is loaded again has lost its files, so that ends the wait too, and a line says so.
+   A question in between does not end it: when the answer is there and the thing is still open, the wait goes on (c.asked), and
+   the assistant is told that it asked for it already, so it does not say it again.
+
+   The next step as a button. The assistant may put one button into the conversation (js/assist_act.js, offer). It holds nothing
+   up. A real click of the user does it (take), and in the project conversation the next turn starts with what came of it. The
+   button stays under the last answer while its step is on screen, and goes with a new button and when the page is left.
+
+   After MAX_ROUNDS steps the assistant is asked once for a short summary, without tools, and a button "Continue" goes on. */
 (function () {
   'use strict';
   const PV = (window.PV = window.PV || {});
@@ -39,8 +47,9 @@
   const SEPARATE = 'This is a separate conversation. While points are labelled, the assistant does not know the map or the sampling plan.';
   const MOVED = 'The user moved to a place with a conversation of its own. Nothing about that place is known here.';
   const RELOADED = 'The page changed before this ran.';
+  const LAST_STEP = '(Written by the app: ' + MAX_ROUNDS + ' steps are done, the most for one question. Call no tool now. Write a short summary in the language of the user, at most four short lines: what is done, what is not done, and what comes next. Under it the app shows a button "Continue".)';
 
-  const fresh = (kind) => ({ kind, system: null, tools: null, model: '', messages: [], log: [], spent: 0, keep: { allowNames: false, pictures: 0, folder: false }, wait: null, at: 0, ctx: 0, seen: 0, lastState: '', earlier: null, pending: null, goOn: false });
+  const fresh = (kind) => ({ kind, system: null, tools: null, model: '', messages: [], log: [], spent: 0, keep: { allowNames: false, pictures: 0, folder: false }, wait: null, asked: null, at: 0, ctx: 0, seen: 0, lastState: '', earlier: null, pending: null, goOn: false });
   const chats = { project: fresh('project'), blind: fresh('blind') };
   const cur = () => chats[A.kind()], TR = () => PV.assistTrace;
   const files = { project: {}, blind: {} };                  // the names find_files gave, by control; only for as long as the page is open
@@ -49,7 +58,7 @@
   /* ---------------- the slots of the tab ---------------- */
   function save(c) {
     try {
-      const log = c.log.filter((e) => (e.k !== 'card' || e.state !== 'open') && !e.wait).map((e) => ({ k: e.k, t: e.t, set: e.set, lines: e.lines, title: e.title, state: e.state, done: e.done, no: e.no }));
+      const log = c.log.filter((e) => ((e.k !== 'card' && e.k !== 'offer') || e.state !== 'open') && !e.wait).map((e) => ({ k: e.k, t: e.t, set: e.set, lines: e.lines, title: e.title, state: e.state, done: e.done, no: e.no, act: e.act }));
       sessionStorage.setItem(SLOT[c.kind], JSON.stringify({ v: V, system: c.system, tools: c.tools, model: c.model, messages: c.messages, log, spent: c.spent, keep: c.keep, at: c.at, ctx: c.ctx, seen: c.seen, lastState: c.lastState, earlier: c.earlier, pending: c.pending, goOn: c.goOn, waits: !!c.wait }));
     } catch (e) {
       try { sessionStorage.removeItem(SLOT[c.kind]); } catch (x) { /* blocked */ }      // an older state would come back with less spent
@@ -60,7 +69,7 @@
     let o = null;
     try { o = JSON.parse(sessionStorage.getItem(SLOT[kind]) || 'null'); } catch (e) { o = null; }
     if (!o || o.v !== V || !Array.isArray(o.messages) || !Array.isArray(o.log)) return;
-    const c = Object.assign(chats[kind], o); delete c.v; c.kind = kind; if (kind === 'project') A.flags.folderAsked = !!(c.keep && c.keep.folder);
+    const c = Object.assign(chats[kind], o); delete c.v; c.kind = kind; if (kind === 'project') { A.flags.folderAsked = !!(c.keep && c.keep.folder); A.flags.folderClosed = !!c.keep && c.keep.folder === 'closed'; }
     /* a call that has no result: the page was left while it ran */
     const last = c.messages[c.messages.length - 1], open = last && last.role === 'assistant' ? last.content.filter((b) => b.type === 'tool_use') : [];
     if (c.waits && !c.pending) { c.log.push({ k: 'note', t: 'The page was left or loaded again, so the assistant no longer waits for this. Write to it to go on.' }); delete c.waits; save(c); }
@@ -107,12 +116,13 @@
   function acting(name) {
     return (c, i) => side(c, async (io) => {
       const r = await PV.assistAct[name](c.kind, i, io);
+      if (r.offer) putOffer(c, r.offer);
       try { const p = r.text && JSON.parse(r.text); if (p && p.page) { p.page = slim(c, p.page); r.text = JSON.stringify(p); } } catch (e) { /* a plain text */ }
       return r;
     });
   }
   const RUN = {
-    set_fields: acting('setFields'), press: acting('press'), find_files: acting('findFiles'), open_file: acting('openFile'), set_class_list: acting('setClassList'), read_image: acting('readImage'), wait_for_user: acting('waitForUser'), show_on_map: acting('showOnMap'), propose_work_folder: acting('workFolder'),
+    set_fields: acting('setFields'), press: acting('press'), find_files: acting('findFiles'), open_file: acting('openFile'), set_class_list: acting('setClassList'), read_image: acting('readImage'), wait_for_user: acting('waitForUser'), show_on_map: acting('showOnMap'), propose_work_folder: acting('workFolder'), offer_button: acting('offer'),
     /* a page that is at work is read when it is done: a half-made page would be read again and again */
     read_page: async (c, i) => {
       if (PV.assistAct.busy()) await side(c, (io) => PV.assistAct.settle(io));
@@ -157,8 +167,8 @@
   }
   /* the app's own lines: fields that were set, cards that the user approved. An address loses what follows a question mark: it can hold a password */
   function doneLines(c) {
-    const l = c.log.filter((e) => (e.k === 'tool' && e.set) || (e.k === 'card' && e.state === 'ok' && e.done !== PV.assistAct.WINDOW))
-      .map((e) => ((e.k === 'card' ? 'Approved: ' + e.title : e.t) + (e.lines ? ' ' + e.lines.join('; ') : '')).replace(/(https?:\/\/[^\s?#]+)[?#][^\s;]*/g, '$1')).map((t) => (t.length > APP_CHARS ? t.slice(0, APP_CHARS - 1) + '…' : t));
+    const l = c.log.filter((e) => (e.k === 'tool' && e.set) || (/^(card|offer)$/.test(e.k) && e.state === 'ok' && e.act !== 'more' && e.done !== PV.assistAct.WINDOW))
+      .map((e) => ((e.k !== 'tool' ? 'Approved: ' + e.title : e.t) + (e.lines ? ' ' + e.lines.join('; ') : '')).replace(/(https?:\/\/[^\s?#]+)[?#][^\s;]*/g, '$1')).map((t) => (t.length > APP_CHARS ? t.slice(0, APP_CHARS - 1) + '…' : t));
     let n = 0, i = l.length; while (i > 0 && n + l[i - 1].length <= APP_ALL) n += l[--i].length;
     return l.slice(i);
   }
@@ -186,7 +196,7 @@
     if (!AI().connected()) { hint('Connect your Anthropic API key first.'); return; }
     if (/sk-ant-[A-Za-z0-9_-]{8,}/.test(text)) { hint('This looks like an API key. Do not put it in a question.'); return; }
     const c = cur(); hint('');
-    c.goOn = false; c.wait = null;
+    c.goOn = false; if (c.wait) c.asked = c.wait; c.wait = null; clearOffers(c, (e) => e.act === 'more');
     const q = question(c, text);
     q.line = say(c, { k: 'user', t: text });
     if ($('acIn')) { $('acIn').value = ''; fit(); }
@@ -203,8 +213,11 @@
        with its result. Of a page that it has seen, only what changed */
     const t = pageText(c); if (t == null) return q;
     const now = JSON.parse(t), was = c.lastState && !c.earlier ? JSON.parse(c.lastState) : null, same = !!was && t === c.lastState;
+    const b = c.kind === 'project' && openOffer(c), open = c.asked && stillOpen(c) ? { asked_already: 'You asked for this in an earlier answer and it is still open: the assistant goes on when ' + c.asked.what + '. Do not say it again.' }
+      : b ? { asked_already: 'Your button "' + b.btn + '" is still in the conversation. Do not offer it or speak of it again, unless the user asks about it.' } : null;
     const o = withDid(c, same ? { place: now.place, page: 'as before' } : was && c.kind === 'project' ? A.changes(was, now) : now);
-    if (!same || c.earlier || o.user_did) {
+    if (open) Object.assign(o, open);
+    if (!same || c.earlier || o.user_did || open) {
       const id = 'toolu_app_' + Math.random().toString(36).slice(2, 12) + (++seq), did = o.user_did; if (c.earlier) delete o.user_did;
       c.messages.push({ role: 'assistant', content: [{ type: 'tool_use', id, name: 'read_page', input: { part: 'now' } }] },
         { role: 'user', content: [result(id, JSON.stringify(c.earlier ? Object.assign({ earlier_messages: c.earlier }, did ? { user_did: did } : {}, { page: o }) : o))] });
@@ -215,24 +228,37 @@
 
   /* ---------------- going on by itself ---------------- */
   /* an entry of the trace, and what the assistant waits for */
-  function happened(e) {
-    const c = chats.project, w = c.wait; if (!w || w.hit || e.s <= w.from) return;
+  function fits(e, w) {
+    if (!w || e.s <= w.from || e.id !== w.id) return false;
     const T = (PV.assistPages.TABLE[A.page()] || []).find((x) => x.id === w.id || (x.keys && w.id.startsWith(x.id + '.')));
-    if (e.id !== w.id || (T && T.drawn ? e.do !== 'drew' : T && T.kind === 'file' ? e.do !== 'file' : false)) return;
+    return !(T && T.drawn ? e.do !== 'drew' : T && T.kind === 'file' ? e.do !== 'file' : false);
+  }
+  function happened(e) {
+    const c = chats.project, w = c.wait;
+    if (fits(e, c.asked)) c.asked = null;
+    /* an offered button that the user pressed on the page itself is done */
+    const o = c.log.find((x) => x.k === 'offer' && x.state === 'open' && x.act === 'press' && x.ctl === e.id && e.do !== 'set');
+    if (o) { o.state = 'ok'; o.done = 'Done on the page.'; paintEntry(c, o); }
+    if (!w || w.hit || !fits(e, w)) return;
     w.hit = e; if (!busy) after(c);
   }
+  /* what the assistant asked for before the last question, while it is still there to be done: its control is on the step on screen */
+  const stillOpen = (c) => c.kind === 'project' && A.kind() === 'project' && A.find(A.place()).some((f) => f.id === c.asked.id);
+  /* the answer is there and nothing new was asked for: the wait goes on */
+  function waitOn(c) { if (c.asked && !c.wait && !stopped && !openOffer(c) && stillOpen(c)) c.wait = c.asked; c.asked = null; }
   async function after(c) {
     const w = c.wait; if (!w || !w.hit) return;
     /* the click is still on its way through the page, and may start work there */
     await nap(150); await PV.assistAct.settle({ stopped: () => c.wait !== w, wait: () => {} }, true);
     if (c.wait !== w || busy || !PV.aiUi || !PV.aiUi.isOpen()) return;
-    c.wait = null; save(c); refresh();
+    c.wait = null; c.asked = null; save(c); refresh();
     if (A.kind() !== 'project' || !AI().connected() || ($('acIn') && $('acIn').value.trim())) return;
     const t = 'You ' + w.hit.say + '.', q = question(c, '(Written by the app: the user did what you asked for, ' + w.hit.t + '. Go on from here.)');
     q.auto = true; q.line = say(c, { k: 'note', t, go: true });
     await turn(c, q);
   }
-  function noWait() { const c = chats.project; if (c.wait) { c.wait = null; save(c); refresh(); } }
+  /* typed: the user is writing, and the wait may go on after the answer. Not typed: "Do not wait" */
+  function noWait(typed) { const c = chats.project; if (typed !== true) c.asked = null; if (c.wait) { if (typed === true) c.asked = c.wait; c.wait = null; save(c); refresh(); } }
   /* the panel was opened (js/ai_ui.js): what the user did while it was closed may be what the assistant waits for */
   function opened() { if (!busy) after(chats.project); }
   /* the rounds of one question. q: the question, which is taken back when its first round fails; null when a turn goes on
@@ -243,14 +269,15 @@
     const takeBack = () => { if (!q) return; c.messages.length = q.start; c.lastState = q.state; if (TR()) TR().mark(c.kind, q.told); if (!q.auto && $('acIn') && cur() === c && !$('acIn').value) { $('acIn').value = q.text; fit(); } };
     const end = (t, first) => { unqueue(); if (first) takeBack(); say(c, { k: 'err', t }); };
     const left = (first) => { unqueue(); if (first) takeBack(); say(c, { k: 'note', t: 'Stopped: you moved to another part of the app.' }); };
-    let again = false;
+    let again = false, more = false;
     try {
-      for (let round = 0; round < MAX_ROUNDS; round++) {
-        const first = round === 0;
+      for (let round = 0; round <= MAX_ROUNDS; round++) {
+        const first = round === 0, sum = round === MAX_ROUNDS;                       // sum: the steps are used up, and the assistant only says how far it came
         if (A.kind() !== c.kind) return left(first);
         const model = AI().assistModel(), cap = AI().assist.cap;
         const body = { model, max_tokens: MAX_TOKENS, system: [{ type: 'text', text: c.system, cache_control: TTL }], tools: c.tools, tool_choice: { type: 'auto' }, messages: c.messages, output_config: { effort: EFFORT }, cache_control: TTL };
-        if (c.spent + AI().worstCost(model, nextTokens(c), MAX_TOKENS, true) > cap) return end('The next answer could pass your limit of ' + AI().money(cap) + '. Raise the limit under Change, or start a new conversation.', first);
+        if (sum) { more = true; c.messages.push({ role: 'user', content: [{ type: 'text', text: LAST_STEP }] }); }
+        if (c.spent + AI().worstCost(model, nextTokens(c), MAX_TOKENS, true) > cap) { more = false; return end('The next answer could pass your limit of ' + AI().money(cap) + '. Raise the limit under Change, or start a new conversation.', first); }
         const bot = say(c, { k: 'bot', t: '' }), t0 = Date.now();
         const r = await AI().stream(body, { signal: abort.signal, onWait: (s, m) => { bot.wait = m + ' Retrying in ' + s + ' s…'; paintEntry(c, bot); } }, (t) => { bot.wait = ''; bot.t += t; paintEntry(c, bot); });
         if (over()) return;
@@ -266,6 +293,7 @@
         const content = r.message.content, uses = content.filter((b) => b.type === 'tool_use'), stop = r.stop;
         if (stop === 'schema_enforcement_failed' && !again) { again = true; trace(); unsay(c, bot); round--; continue; }   // the answer is thrown away and asked for once more
         if (stop === 'refusal') return drop('The model declined to answer this. Ask in another way.');
+        if (sum && uses.length) return drop('Stopped after ' + MAX_ROUNDS + ' steps.');      // it wanted to go on: the button does that
         const cut = stop === 'max_tokens' || stop === 'model_context_window_exceeded';
         /* calls run only when the answer ended to make them. Any other end with calls, or without text, is thrown away */
         if (stop === 'tool_use' ? !uses.length : uses.length || !bot.t.trim() || stop === 'schema_enforcement_failed') return drop(cut ? 'The answer was cut off. Ask a narrower question.' : 'No complete answer came. Ask again.');
@@ -309,21 +337,26 @@
         if (moved) return;
         if (stopped) return end('Stopped.');
       }
-      say(c, { k: 'err', t: 'Stopped after ' + MAX_ROUNDS + ' steps. Ask again to go on.' });
     } finally {
       if (!over()) {
         busy = null; abort = null;
-        closeCards(c); if (stopped) c.wait = null; save(c);
+        closeCards(c); if (stopped) { c.wait = null; c.asked = null; }
+        if (more && !stopped && A.kind() === c.kind) putOffer(c, { act: 'more', btn: 'Continue', card: { title: 'Go on from here?', text: MAX_ROUNDS + ' steps are done, the most for one question.' } });
+        clearOffers(c, (e) => e.act !== 'more' && e.act !== 'folder' && e.at !== A.place());
+        const o = openOffer(c); if (o) c.log = c.log.filter((e) => e !== o).concat(o);      // the button stands under the last words
+        waitOn(c); save(c);
         paint(); refresh();
         if (c.wait && c.wait.hit) setTimeout(() => after(c), 0);                     // it happened while the assistant was still writing
-        if (queued) { unqueue(); if (!stopped && cur() === c && $('acIn') && $('acIn').value.trim()) setTimeout(() => ask($('acIn').value), 0); }
+        sendQueued(c);
       }
     }
   }
-  function stop() { stopped = true; chats.project.wait = null; if (abort) abort.abort(); Object.values(chats).forEach(closeCards); }
+  /* the text that was entered while the assistant was busy */
+  function sendQueued(c) { if (queued) { unqueue(); if (!stopped && cur() === c && $('acIn') && $('acIn').value.trim()) setTimeout(() => ask($('acIn').value), 0); } }
+  function stop() { stopped = true; chats.project.wait = chats.project.asked = null; if (abort) abort.abort(); Object.values(chats).forEach(closeCards); }
   function reset() {
     if (busy) return;
-    const k = A.kind(); chats[k] = fresh(k); files[k] = {}; if (TR()) TR().clear(k); if (k === 'project') A.flags.folderAsked = false;
+    const k = A.kind(); chats[k] = fresh(k); files[k] = {}; if (TR()) TR().clear(k); if (k === 'project') A.flags.folderAsked = A.flags.folderClosed = false;
     try { sessionStorage.removeItem(SLOT[k]); } catch (e) { /* blocked */ }
     paint(); refresh(); hint('');
   }
@@ -366,6 +399,81 @@
     paint(); refresh();
   }
   window.addEventListener('pagehide', hidden); window.addEventListener('pageshow', back);
+
+  /* ---------------- the next step as a button ---------------- */
+  const openOffer = (c) => c.log.find((e) => e.k === 'offer' && e.state === 'open');
+  function putOffer(c, o) {
+    clearOffers(c);
+    const file = o.btn === 'Choose file' || o.act === 'folder';
+    say(c, { k: 'offer', state: 'open', at: A.place(), shown: Date.now(), act: o.act, ctl: o.id, name: o.name, place: o.place, purpose: o.purpose, btn: o.btn, title: o.card.title, text: o.card.text || '', lines: o.card.lines,
+      done: o.act === 'more' ? 'Going on.' : o.place ? 'Opened.' : file ? PV.assistAct.WINDOW : 'Done.' });
+  }
+  /* one button at a time: its line goes. which: only these */
+  function clearOffers(c, which) { c.log.filter((e) => e.k === 'offer' && e.state === 'open' && (!which || which(e))).forEach((e) => unsay(c, e)); }
+  /* the click on an offered button. Everything up to the press runs inside it, so that the browser may open a window of its own,
+     and the page must still say what the button said */
+  async function take(c, e) {
+    const near = e.act === 'more' || e.act === 'folder' || A.place() === e.at; let changed = false, out = null;
+    e.state = 'ok';
+    const no = (t) => { e.state = 'no'; e.no = t || 'The page changed, so nothing was done.'; paintEntry(c, e); save(c); refresh(); };
+    if (A.kind() !== c.kind || !near) return no();
+    if (e.act === 'leave') return leaveBlind(c, e);
+    if (e.act === 'more') { paintEntry(c, e); return go(c, 'the user pressed Continue. Go on with what is not done yet.', 'You pressed “Continue”.'); }
+    if (e.act === 'go' && A.isAway(e.place)) { paintEntry(c, e); return away(c, e); }
+    c.wait = c.asked = null; busy = c; stopped = false; runs++; const mine = runs; if (TR()) TR().hush(true);
+    try {
+      if (e.act === 'go') { const r = A.goTo(e.place, c.kind); if (r.go) r.go(); out = r.error ? { error: r.error } : {}; }
+      else {
+        const run = side(c, (io) => {
+          io.given = true;
+          io.ask = (o) => { const same = e.act !== 'press' || (o.title === e.title && (o.text || '') === e.text && String(o.lines || '') === String(e.lines || '')), ok = same && !(o.onOk && o.onOk() === false); changed = !ok; return Promise.resolve(ok); };
+          return e.act === 'folder' ? PV.assistAct.workFolder(c.kind, { purpose: e.purpose }, io) : PV.assistAct.press(c.kind, { id: e.ctl }, io);
+        });
+        paint(); refresh(); out = await run;
+      }
+      await PV.assistAct.settle({ stopped: () => stopped, wait: () => {} }, true);
+    } catch (x) { console.error(x); out = { error: 'The page could not do it.' }; }
+    finally { if (TR()) TR().hush(false); if (mine === runs) busy = null; }
+    if (mine !== runs) return;                                  // the page was left meanwhile
+    if (changed) return no();
+    if (out.error) return no(out.error);
+    const said = e.act === 'press' ? 'the user pressed the button that you offered, ' + e.ctl + ' "' + e.name + '"' : e.act === 'folder' ? 'the user pressed the button that you offered and the window for the work folder was opened' : 'the user pressed the button that you offered and ' + e.place + ' is open';
+    paintEntry(c, e); if (out.offer && c.kind === 'project') putOffer(c, out.offer);
+    /* the labelling conversation does not go on by itself, and one that is not on screen now cannot: it is told for later */
+    if (stopped || c.kind === 'blind' || A.kind() !== c.kind) { c.messages.push({ role: 'user', content: [{ type: 'text', text: '(Written by the app: ' + said + '.)' }] }); save(c); paint(); refresh(); sendQueued(c); return; }
+    let note = ''; if (e.act !== 'go') { try { const j = JSON.parse(out.text); delete j.page; note = Object.keys(j).length ? ' ' + JSON.stringify(j) : ''; } catch (x) { note = out.text ? ' ' + out.text : ''; } }
+    return go(c, said + '.' + note + ' Go on from here.', '');
+  }
+  /* a turn that the app starts because the user pressed something */
+  async function go(c, text, t) {
+    if (!AI().connected()) { hint('Connect your Anthropic API key first.'); return; }
+    const q = question(c, '(Written by the app: ' + text + ')'); q.auto = true; if (t) q.line = say(c, { k: 'note', t, go: true });
+    await turn(c, q);
+  }
+  /* leaves the page with the panel open on the next one. True: still here, because the user chose to stay when the browser asked */
+  async function gone(c, url) {
+    busy = c; const mine = ++runs; paint(); refresh();
+    window.dispatchEvent(new Event('pv:assist-leave')); location.href = url;
+    await nap(4000); if (mine !== runs) return false;
+    busy = null; refresh(); return true;
+  }
+  /* another page of the project conversation: as if go_to was called and allowed, so arrive() goes on there */
+  async function away(c, e) {
+    const n = c.messages.length, r = A.goTo(e.place, c.kind); if (!r.leave) { e.state = 'no'; e.no = r.error || 'Not opened.'; paintEntry(c, e); return; }
+    const id = 'toolu_app_' + Math.random().toString(36).slice(2, 12) + (++seq);
+    c.messages.push({ role: 'user', content: [{ type: 'text', text: '(Written by the app: the user pressed the button that you offered.)' }] }, { role: 'assistant', content: [{ type: 'tool_use', id, name: 'go_to', input: { place: e.place } }] });
+    c.pending = { id, place: e.place, done: [], rest: [] }; save(c);
+    if (!(await gone(c, r.leave))) return;
+    c.pending = null; c.messages.length = n; e.state = 'no'; e.no = 'Not opened.'; save(c); paint();
+  }
+  /* from the export screen to the comparison: the conversation of the project is on screen there, with one line of the app and
+     nothing of this conversation */
+  async function leaveBlind(c, e) {
+    const p = chats.project, line = { k: 'note', t: 'You opened Compare and report. Ask here to set up the comparison.' };
+    paintEntry(c, e); save(c); p.log.push(line); save(p);
+    if (!(await gone(c, A.FILES.compare))) return;
+    p.log = p.log.filter((x) => x !== line); save(p); e.state = 'no'; e.no = 'Not opened.'; save(c); paint();
+  }
 
   /* ---------------- a card that waits for the user ---------------- */
   /* its texts are written by the app. It counts only at the place where it was made, only for a real click, and not in the
@@ -413,12 +521,14 @@
     }
     if (e.k === 'note') return '<div class="acn muted">' + esc(e.t) + '</div>';
     if (e.k === 'err') return '<div class="note warn" role="alert">' + esc(e.t) + '</div>';
-    if (e.k === 'card' && e.state !== 'open') {                   // answered: one quiet line, with what was approved behind it
+    if ((e.k === 'card' || e.k === 'offer') && e.state !== 'open') {                   // answered: one quiet line, with what was approved behind it
       const t = esc(/[.?]$/.test(e.title) ? e.title : e.title + '.') + ' ' + esc(e.state === 'ok' ? e.done : e.no);
-      return e.lines && e.state === 'ok' ? more(t, e.lines) : '<div class="act muted">' + t + '</div>';
+      return e.lines && e.lines.length && e.state === 'ok' ? more(t, e.lines) : '<div class="act muted">' + t + '</div>';
     }
+    if (e.k === 'offer') return '<div class="aicard acc acoffer">' + (e.title.replace(/[?.]$/, '') === e.btn ? '' : '<b>' + esc(e.title) + '</b>') + (e.text ? '<p class="muted">' + esc(e.text) + '</p>' : '') + (e.lines && e.lines.length ? '<ul class="aclist">' + e.lines.map((t) => '<li>' + esc(t) + '</li>').join('') + '</ul>' : '') +
+        '<div class="airow"><button class="btn acyes" type="button" data-acgo' + (busy ? ' disabled' : '') + '>' + esc(e.btn) + '</button></div></div>';
     if (e.k === 'card') return '<div class="aicard acc"><b>' + esc(e.title) + '</b>' + (e.text ? '<p class="muted">' + esc(e.text) + '</p>' : '') + (e.lines ? '<ul class="aclist">' + e.lines.map((t) => '<li>' + esc(t) + '</li>').join('') + '</ul>' : '') +
-        '<div class="airow"><button class="btn" type="button" data-acok>' + esc(e.ok) + '</button><button class="btn" type="button" data-acno>Cancel</button></div></div>';
+        '<div class="airow"><button class="btn acyes" type="button" data-acok>' + esc(e.ok) + '</button><button class="btn acno" type="button" data-acno>Cancel</button></div></div>';
     return '';
   }
   function wireEntry(c, e, el) {
@@ -430,6 +540,10 @@
       if (t === 'Undone.') { e.t = 'Undone: ' + e.t.replace(/^Set /, ''); } else e.t += '. ' + (t || 'Not undone: this is another part of the app.');
       paintEntry(c, e); save(c); refresh();
     };
+    if (e.k === 'offer' && e.state === 'open') {
+      const b = el.querySelector('[data-acgo]'); b.onclick = (ev) => { if (!ev.isTrusted || busy || e.state !== 'open' || Date.now() - e.shown < CARD_MS) return; take(c, e); };
+      return;
+    }
     if (e.k !== 'card' || e.state !== 'open') return;
     el.querySelector('[data-acok]').onclick = (ev) => {
       if (!ev.isTrusted || e.state !== 'open') return;
@@ -474,8 +588,8 @@
       '<div class="acline muted"><span id="acCost"></span><button class="lnk" type="button" id="acChange" aria-expanded="false" aria-controls="aiMore">Change</button></div>';
     $('acSend').onclick = () => (busy ? stop() : ask($('acIn').value));
     $('acIn').onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (busy) later(); else ask($('acIn').value); } };
-    $('acNoWait').onclick = noWait;
-    $('acIn').oninput = () => { unqueue(); noWait(); fit(); };   // still being written: Enter again
+    $('acNoWait').onclick = () => noWait();
+    $('acIn').oninput = () => { unqueue(); noWait(true); fit(); };   // still being written: Enter again
     window.addEventListener('resize', fit);     // the panel opens, or the window changes
     $('acWhy').onclick = () => { redSeen = red().join('|'); ask('What blocks this step, and how do I fix it?'); };
     paint(); refresh();
@@ -535,7 +649,7 @@
       if (e.k === 'user') return 'You: ' + e.t;
       if (e.k === 'bot') return e.t ? 'Assistant: ' + e.t : '';
       if (e.k === 'tool') return e.wait ? '' : '[' + e.t + ']' + more;
-      if (e.k === 'card') return '[Card: ' + (/[.?]$/.test(e.title) ? e.title : e.title + '.') + (e.text ? ' ' + e.text : '') + ' ' + (e.state === 'open' ? 'Not answered yet.' : e.state === 'ok' ? e.done : e.no) + ']' + more;
+      if (e.k === 'card' || e.k === 'offer') return '[' + (e.k === 'offer' ? 'Button' : 'Card') + ': ' + (/[.?]$/.test(e.title) ? e.title : e.title + '.') + (e.text ? ' ' + e.text : '') + ' ' + (e.state === 'open' ? (e.k === 'offer' ? 'Not pressed yet.' : 'Not answered yet.') : e.state === 'ok' ? e.done : e.no) + ']' + more;
       return '[' + e.t + ']';
     }).filter(Boolean);
     const m = AI().ASSIST.find((x) => x.id === (c.model || AI().assistModel()));
