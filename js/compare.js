@@ -7,6 +7,8 @@
   const SYNTHETIC_PREFIX = /^synthetic[_-]/i;      // a labels or record file with this prefix marks the whole report as synthetic
   const WC_PRESET = 'ESA WorldCover preset';
   const STEPS = ['Classified map', 'Reference labels', 'Map class at the points', 'Class mapping', 'Sampling design', 'Report'];
+  const STEP_OF = { Map: 0, Labels: 1, 'Sampling record': 1, 'Points on the map': 2, 'Class mapping': 3, 'Sampling design': 4 };   // the step that settles a line of the checks, by its group
+  const DESIGN_NAME = { srs: 'Simple random, or unknown', strat: 'Stratified random by map class' };
   const GPAGE = 'compare';                         // page id for the step guidance (js/guide.js)
   const SAMPLING_KIND = 'point-verification-sampling';
   const DESIGN_OF = { 'simple-random': 'srs', 'stratified-random': 'strat', systematic: 'srs' };   // design of a sampling record -> estimators of this page
@@ -32,7 +34,7 @@
      text of labels made here (Resolve disagreements), and a session that is being continued (resume) */
   const SS = PV.session, PAGE = 'compare';
   const SES = { id: SS.newId(), handles: { map: null, files: {} }, made: {}, hDirty: false, hKeys: '', resume: null, t: 0 };
-  let token = 0;
+  let token = 0, drawn = 0;                                 // drawn: how many times a step was drawn
 
   /* ---------------------------------------------- derived ---------------------------------------------- */
   const numLike = (a) => a.every((c) => /^-?\d+(\.\d+)?$/.test(c));
@@ -218,8 +220,27 @@
     S.pointsCrs = S.pointsCrsUser || c;
     invalidateSample();
   }
+  /* A change of the label files draws the points again (derive). What was read for them and what the user confirmed does not
+     depend on the files but on the map, the two coordinate systems, the points and the classes: where these are the same, as
+     with labels decided in Resolve, both stay. With other points the map is read again by itself, and the confirmation of
+     the class mapping stays only when every row is as it was confirmed. Any other change (another map, another coordinate
+     system) goes through invalidateSample and drops it for good. */
+  const sampleKey = () => JSON.stringify([S.mapSeq, (S.map && S.map.classField) || '', S.mapCrs && S.mapCrs.def, S.pointsCrs && S.pointsCrs.def, S.swap, S.pts.map((p) => [p.id, p.x, p.y])]);
+  let confirmed = null;                                     // the mapping that was confirmed, while the map is read again
+  function rederive() {
+    const st = S.sample.state, was = st === 'done' ? { sample: S.sample, key: sampleKey() } : null;
+    const c = !was ? confirmed : S.mappingConfirmed ? { refs: S.refClasses.join('\n'), mapping: Object.assign({}, S.mapping), names: Object.assign({}, S.codeNames) } : null;
+    derive();
+    if ((!was && st !== 'running') || !S.labels.length) return;      // running: more files came while the map was still being read for the ones before
+    confirmed = c;
+    if (was && sampleKey() === was.key) { S.sample = was.sample; refreshMapping(); keepConfirmed(); } else runSample();
+  }
+  function keepConfirmed() {
+    const c = confirmed, at = codesAtPoints(); confirmed = null;
+    if (c && S.refClasses.join('\n') === c.refs && allCodes().every((k) => (S.mapping[k] || '') === (c.mapping[k] || '') && (!at[k] || (S.mapping[k] && S.reviewed[k])) && (S.codeNames[k] || '') === (c.names[k] || ''))) S.mappingConfirmed = true;
+  }
   const isUnclear = (label) => String(label).trim().toLowerCase() === UNCLEAR.toLowerCase() && !(S.recordClasses || []).includes(label);
-  function invalidateSample() { token++; S.sample = { state: 'idle' }; S.mappingConfirmed = false; S.model = null; S.html = ''; }
+  function invalidateSample() { token++; confirmed = null; S.sample = { state: 'idle' }; S.mappingConfirmed = false; S.model = null; S.html = ''; }
   function invalidateAreas() { S.areas = null; S.areasState = 'idle'; S.areasMsg = ''; S.model = null; S.html = ''; }
 
   /* ---------------------------------------------- loading ---------------------------------------------- */
@@ -431,7 +452,7 @@
       e.interp + ': this is the points file for interpreters, which leaves out the map class. Add the full points file of the sample here (*_sample.csv or *_sample.geojson).')).filter(Boolean);
     S.labelsErr = said.join(' '); S.labelsNote = notes.join(' ');
     S.labelsSel = { n: list.length, bad: said.length, extra };
-    if (labelsChanged) derive();
+    if (labelsChanged) rederive();
     else if (samplingSet) rematch();
     rerender();
     if (samplingSet) ensureContentSha();                // a record of a ready land cover map: check the pixels of the map opened here
@@ -555,7 +576,7 @@
     return out;
   }
 
-  function removeLabels(i) { const L = S.labels[i]; selGone(); S.labels.splice(i, 1); if (L.record && !S.labels.some((X) => X.fileInterp === L.fileInterp && ofProject(L.record.obj, X) != null)) S.records = S.records.filter((r) => r !== L.record); derive(); rerender(); }
+  function removeLabels(i) { const L = S.labels[i]; selGone(); S.labels.splice(i, 1); if (L.record && !S.labels.some((X) => X.fileInterp === L.fileInterp && ofProject(L.record.obj, X) != null)) S.records = S.records.filter((r) => r !== L.record); rederive(); rerender(); }
 
   async function runSample() {
     if (!S.map || !S.mapCrs || S.mapCrs.missingDef || !S.pointsCrs || S.pointsCrs.missingDef || !S.pts.length) return;
@@ -570,7 +591,7 @@
       else overlaps = MC.sampleVector(S.map, pts).overlaps;
       if (my !== token) return;
       S.sample = { state: 'done', pts, overlaps };
-      refreshMapping();
+      refreshMapping(); keepConfirmed();
     } catch (e) { if (my !== token) return; S.sample = { state: 'error', msg: e.message || String(e) }; }
     rerender();
   }
@@ -1041,7 +1062,7 @@
 
   /* ---------------------------------------------- rendering ---------------------------------------------- */
   function renderStep() {
-    S.visited.add(S.step);
+    S.visited.add(S.step); drawn++;
     const G = guideSpecs();
     $('stepList').innerHTML = STEPS.map((n, i) => {
       const sk = PV.guide.isSkipped(GPAGE, i);
@@ -1187,6 +1208,8 @@
       let h = '<h2>Class mapping</h2><p class="sub muted">Say which reference class each map class stands for. The page suggests a match when the names agree; check every row, because a wrong match here makes every number in the report wrong. Several map classes may share one reference class (they are merged). A map class can also be kept apart or excluded.</p>';
       if (S.sample.state !== 'done') return h + '<div class="note">The map class at the points is not read yet (step 3).</div>';
       const at = codesAtPoints(), codes = allCodes();
+      const late = S.mappingConfirmed ? codes.filter((c) => !S.reviewed[c] && !at[c]) : [];     // map classes without points, found when the areas were measured after the confirmation
+      if (S.mappingConfirmed) h += '<div class="note ok" id="mapOk"><b>✓ You have confirmed this mapping.</b> ' + (late.length ? 'Since then the class areas were measured, which added ' + (late.length === 1 ? 'map class ' : 'map classes ') + esc(late.map(showCode).join(', ')) + ' to the table. No point lies there, so no figure changes.' : 'Nothing in it has changed since, so there is nothing to press here.') + ' Go on with Continue.</div>';
       const isWc = codes.every((c) => MC.WORLDCOVER[c]);
       const recN = codes.some((c) => S.nameSrc[c] === 'record'), rn = recordNames(), canRec = !recN && codes.some((c) => rn[c]);
       h += '<div class="row" style="margin-bottom:10px"><span class="muted">Names of the map classes: ' + (recN ? 'from the sampling record ' + esc(S.sampling.name) + '. Check them and edit any that is wrong.' : S.presetOn ? 'taken from the ESA WorldCover preset (an assumption, the file does not hold them); edit them below if they are wrong.' : S.namesFrom ? esc(S.namesFrom) + ', edit them below if they are wrong.' : 'if the map stores codes, type their names below; a class is matched by its name.') + '</span>' + (canRec ? '<button class="btn sm" id="recnames">Use the names of the sampling record</button>' : '') + (isWc ? '<button class="btn sm" id="wcpreset">Use ESA WorldCover names</button>' : '') + '</div>';
@@ -1194,12 +1217,12 @@
         '<option value="' + KEEP + '"' + (cur === KEEP ? ' selected' : '') + '>keep as its own class</option><option value="' + EXCLUDE + '"' + (cur === EXCLUDE ? ' selected' : '') + '>exclude these points</option>';
       h += '<table class="kv maptab"><thead><tr><th>Map class</th><th>Name on the map</th><th class="r">Points</th><th>Reference class</th><th>How it was matched</th></tr></thead><tbody>' +
         codes.map((c) => {
-          const how = S.mapHow[c], t = S.mapping[c];
+          const how = S.mapHow[c], t = S.mapping[c], ok = S.mappingConfirmed && !late.includes(c), cf = ok ? 'confirmed' : late.includes(c) ? 'not reviewed' : 'confirm', tg = ok ? 'pass' : 'warn';
           const msg = !t ? (at[c] ? '<span class="tag fail">choose a class</span>' : '<span class="muted">no points here, optional</span>')
             : how === 'name' ? '<span class="tag pass">same name</span>'
             : how === 'record' ? '<span class="tag pass">same name</span> <span class="src">from the sampling record</span>'
-            : how === 'preset' ? '<span class="tag warn">name from the preset, confirm</span><div class="muted">Map class ' + esc(c) + ' is named ' + esc(S.codeNames[c]) + ' by the ESA WorldCover preset, not by the file. Labels you named ' + esc(t) + ': matched by suggestion, confirm.</div>'
-            : how === 'suggested' ? '<span class="tag warn">suggested, names differ</span><div class="muted">Labels you named ' + esc(t) + ' and map class ' + esc(showCode(c)) + ': matched by suggestion, confirm.</div>'
+            : how === 'preset' ? '<span class="tag ' + tg + '">name from the preset, ' + cf + '</span><div class="muted">Map class ' + esc(c) + ' is named ' + esc(S.codeNames[c]) + ' by the ESA WorldCover preset, not by the file. Labels you named ' + esc(t) + ': matched by suggestion, ' + cf + '.</div>'
+            : how === 'suggested' ? '<span class="tag ' + tg + '">suggested, names differ</span><div class="muted">Labels you named ' + esc(t) + ' and map class ' + esc(showCode(c)) + ': matched by suggestion, ' + cf + '.</div>'
             : '<span class="tag">chosen by you</span>';
           return '<tr' + (at[c] ? '' : ' class="nop"') + '><td>' + swatch(c) + '<b>' + esc(c) + '</b></td><td><input class="inp w" data-nm="' + esc(c) + '" aria-label="Name of map class ' + esc(c) + '" value="' + esc(S.codeNames[c] || '') + '" placeholder="' + (/^-?\d+$/.test(c) ? 'name' : 'same as the class') + '"></td>' +
             '<td class="r num">' + (at[c] || 0) + '</td><td><select class="inp" data-map="' + esc(c) + '" aria-label="Reference class for map class ' + esc(c) + '">' + opts(t) + '</select></td><td>' + msg + '</td></tr>';
@@ -1256,9 +1279,10 @@
     () => {
       let h = '<h2>Report</h2>';
       const bad = checks().filter((c) => c.st === 'fail' || c.st === 'pend');
-      if (bad.length) return h + '<p class="sub muted">The report opens when every check is settled.</p><div class="note warn"><b>Still open:</b><ul class="open">' + bad.map((c) => '<li>' + esc(c.g) + ': ' + esc(c.t) + '</li>').join('') + '</ul></div>';
+      if (bad.length) return h + '<p class="sub muted">The report opens when every check is settled.</p><div class="note warn"><b>Still open:</b><ul class="open">' + bad.map((c) => '<li>' + esc(c.g) + ': ' + esc(c.t) + (STEP_OF[c.g] != null ? ' <button class="lnk" type="button" data-step="' + STEP_OF[c.g] + '">Open step ' + (STEP_OF[c.g] + 1) + '</button>' : '') + '</li>').join('') + '</ul></div>';
       h += '<p class="sub muted">What you see below is what prints. In the print window choose A4 and "Save as PDF" to keep it as a file' + (RP.marginBoxes() ? '; switch the browser\'s own headers and footers off, the report has its own' : '') + '.</p>' +
         incompleteNote() + warnRow() + exportBar() +
+        '<p class="muted" id="rdesign">Sampling design of this report: <b>' + DESIGN_NAME[S.design] + '</b>, ' + (S.designFrom === 'record' ? 'set from the sampling record' : 'as chosen') + ' in step 5.</p>' +
         '<div class="note" id="rwait">Drawing the map figure…</div><iframe id="rframe" class="rframe" title="Report preview"></iframe>';
       return h;
     }
@@ -1285,6 +1309,30 @@
       K.pts.filter((p) => Number.isFinite(p.mx) && Number.isFinite(p.my)).map((p) => '<circle cx="' + X(Math.min(Math.max(p.mx, x0 + pad / 2), x1 - pad / 2)) + '" cy="' + Y(Math.min(Math.max(p.my, y0 + pad / 2), y1 - pad / 2)) + '" r="3.2" fill="' + (p.status === 'ok' ? '#2872fa' : '#b3261e') + '" stroke="#fff" stroke-width=".8"/>').join('') + '</svg>';
   }
 
+  /* The buttons of a choice that changes the numbers of the report (design, source of the areas). Pressing the one that is
+     already chosen left the focus on it, and the arrow keys, meant for going down the page, then chose the next one without
+     a word. A click leaves no focus here. With the keyboard the arrow keys move between the buttons and Space chooses. */
+  function radios(name, set) {
+    const l = Array.from(document.querySelectorAll('[name="' + name + '"]')); let key = false;
+    l.forEach((r, i) => {
+      r.closest('label').addEventListener('click', (e) => { if (e.detail > 0) setTimeout(() => r.blur(), 0); });
+      r.onkeydown = (e) => {
+        if (e.key === ' ') { key = true; return; }
+        const d = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key]; if (!d) return;
+        e.preventDefault(); l[(i + d + l.length) % l.length].focus();
+      };
+      r.onchange = () => { const k = key; key = false; set(r); if (k && $(r.id)) $(r.id).focus({ preventScroll: true }); };
+    });
+  }
+  /* The first click of a double click can draw a step (the next one, or the same one again) from its top. The second falls on
+     what is under the pointer now: it could choose the other sampling design, confirm the mapping or skip a step. It does
+     nothing. */
+  const placeNow = () => drawn + ($('s-setup').classList.contains('on') ? '' : ' resolve'); let clickedAt = '';
+  window.addEventListener('click', (e) => {
+    if (e.detail < 2) clickedAt = placeNow();
+    else if (e.isTrusted && clickedAt !== placeNow() && e.target.closest && e.target.closest('main')) { e.preventDefault(); e.stopImmediatePropagation(); }
+  }, true);
+
   const WIRE = [
     () => {
       SS.wireFiles($('mdrop'), $('mfile'), (f) => openMap(f[0].file, { handle: f[0].handle }), { types: SS.TYPES.map, id: 'pv-map' });
@@ -1310,12 +1358,15 @@
       if ($('confirmMap')) $('confirmMap').onclick = () => { S.mappingConfirmed = true; S.reviewed = {}; allCodes().forEach((c) => { S.reviewed[c] = true; }); S.model = null; rerender(); };
     },
     () => {
-      document.querySelectorAll('[name="design"]').forEach((r) => (r.onchange = () => { S.design = r.value; S.designFrom = 'user'; S.model = null; rerender(); if (S.design === 'strat' && S.areaSource === 'computed' && !S.areas && S.areasState === 'idle') computeAreas(); }));
-      document.querySelectorAll('[name="asrc"]').forEach((r) => (r.onchange = () => { S.areaSource = r.value; S.model = null; rerender(); }));
+      radios('design', (r) => { const was = S.design; S.design = r.value; S.designFrom = 'user'; S.model = null; rerender();
+        if (was && was !== S.design) PV.toast('The sampling design is now "' + DESIGN_NAME[S.design] + '". It was "' + DESIGN_NAME[was] + '".', 6000);
+        if (S.design === 'strat' && S.areaSource === 'computed' && !S.areas && S.areasState === 'idle') computeAreas(); });
+      radios('asrc', (r) => { S.areaSource = r.value; S.model = null; rerender(); });
       if ($('areasBtn')) $('areasBtn').onclick = computeAreas;
       document.querySelectorAll('[data-area]').forEach((i) => (i.onchange = () => { S.typed[i.dataset.area] = i.value; S.model = null; renderChecks(); }));
     },
     async () => {
+      $('stepBody').querySelectorAll('ul.open [data-step]').forEach((b) => (b.onclick = () => { S.step = +b.dataset.step; renderStep(); }));
       if (!$('rframe')) return;
       if ($('wack')) $('wack').onchange = (e) => { S.warnAck = e.target.checked ? warnSig() : ''; S.model = null; PV.toastOff(); rerender(); };   // a toast about draft files does not stay over the final report
       const my = ++reportToken;
@@ -1480,7 +1531,8 @@
     const dr = isDraft(), n = people().length > 1 ? 3 : 2, w = dr ? 'draft ' : '';
     const one = (id, what) => { const t = (dr ? 'Draft ' + what : what.charAt(0).toUpperCase() + what.slice(1)); return '<button class="btn sm" id="' + id + '" aria-label="Download the ' + w + what + '">' + t + '</button>'; };
     return '<div class="rbar"><button class="btn' + (dr ? '' : ' pri') + '" id="rall">Download all (' + n + ' ' + w + 'files)</button><button class="btn" id="rprint">' + (dr ? 'Print or save the draft as PDF' : 'Print or save as PDF') + '</button><span class="muted" id="rpdf" style="align-self:center">' + PV.PDF_HINT + '</span>' + (RP.marginBoxes() ? '' : '<span class="muted" id="rheads" style="align-self:center">To print, leave the browser\'s headers and footers on: they number the pages.</span>') + '</div>' +
-      '<div class="rbar one"><span class="muted">Single files:</span>' + one('rhtml', 'report (HTML)') + one('rcsv', 'tables (CSV)') + (people().length > 1 ? one('rdis', 'disagreements (CSV)') : '') + '</div>';
+      '<div class="rbar one"><span class="muted">Single files:</span>' + one('rhtml', 'report (HTML)') + one('rcsv', 'tables (CSV)') + (people().length > 1 ? one('rdis', 'disagreements (CSV)') : '') + '</div>' +
+      '<p class="muted" id="rwhat">"Download all" saves the report as HTML and the tables as CSV. It holds no PDF: the PDF comes from "' + (dr ? 'Print or save the draft as PDF' : 'Print or save as PDF') + '".</p>';
   }
   function reportFiles() {
     const st = S.model.meta.stem, d = S.model.meta.draft ? '_DRAFT' : '';

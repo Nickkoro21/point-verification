@@ -1,7 +1,7 @@
 {
   "kind": "point-verification-record",
   "app": "Point Verification",
-  "version": "0.1.0",
+  "version": "0.7.0",
   "synthetic": true,
   "synthetic_note": "Written by tools/fetch_demo_data.py for testing. Not a real labelling session.",
   "exported": "2026-12-14T12:00:00.000Z",
@@ -10,10 +10,19 @@
   "project": {
     "kind": "point-verification-project",
     "app": "Point Verification",
-    "version": "0.1.0",
+    "version": "0.7.0",
+    "created": "2026-12-14T09:00:00.000Z",
     "raster": {
       "name": "sentinel2_l2a_lesvos_demo.tif",
-      "pixel": 10
+      "fingerprint": "800|800|7|Float32|455070.0000|4338210.0000|10.000000",
+      "crs": {
+        "code": "32635",
+        "def": "+proj=utm +zone=35 +datum=WGS84 +units=m +no_defs",
+        "name": "WGS 84 / UTM zone 35N",
+        "source": "from the file",
+        "units": "m"
+      },
+      "pixel": 10.0
     },
     "points": {
       "name": "points_demo_utm.csv",
@@ -34,7 +43,93 @@
         "units": "m"
       },
       "swap": false,
-      "count": 61
+      "count": 61,
+      "spares": null
+    },
+    "roles": [
+      "Blue",
+      "Green",
+      "Red",
+      "RedEdge",
+      "NIR",
+      "SWIR1",
+      "SWIR2"
+    ],
+    "views": [
+      "rgb",
+      "cir",
+      "ndvi",
+      "swir",
+      "ndre"
+    ],
+    "mags": [
+      4,
+      1,
+      0.25
+    ],
+    "chipPx": 160,
+    "lo": 2,
+    "hi": 98,
+    "stretch": {
+      "band": [
+        [
+          0.002625,
+          0.1374
+        ],
+        [
+          0.000875,
+          0.1824
+        ],
+        [
+          0.0001,
+          0.2466
+        ],
+        [
+          0.0001,
+          0.27495
+        ],
+        [
+          0.0001,
+          0.3806
+        ],
+        [
+          0.00605,
+          0.36235
+        ],
+        [
+          0.006399,
+          0.2606
+        ]
+      ],
+      "view": {
+        "ndvi": [
+          -0.410689,
+          0.726376
+        ],
+        "ndre": [
+          -0.24,
+          0.504812
+        ],
+        "gndvi": [
+          -0.972973,
+          0.694436
+        ],
+        "ndwi": [
+          -0.694436,
+          0.972973
+        ],
+        "nbr": [
+          -0.980815,
+          0.449241
+        ]
+      },
+      "lo": 2,
+      "hi": 98,
+      "how": "from overview 1/2, 160,000 pixels, by tools/fetch_demo_data.py"
+    },
+    "index_values": {
+      "key": "",
+      "summary": "from the values in the file"
     },
     "classes": [
       {

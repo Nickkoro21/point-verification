@@ -13,7 +13,7 @@
 
   /* ---------------- state ---------------- */
   const blank = () => ({ requests: 0, retries: 0, tokens: { input: 0, output: 0, thinking: 0, cache_read: 0, cache_write: 0 }, cost_usd: 0, served_models: [], started_utc: null, finished_utc: null, model: '', effort: '' });
-  const J = { open: false, key: '', adj: '', decisions: {}, second: {}, stats: blank(), project: null, projFrom: '', projName: '', R: null, fileErr: '', loading: false, imgs: {}, pics: {}, imgBusy: false, P: null, run: null };
+  const J = { open: false, key: '', adj: '', decisions: {}, second: {}, stats: blank(), project: null, projFrom: '', projName: '', made: '', madeOther: false, noViews: null, R: null, fileErr: '', loading: false, imgs: {}, pics: {}, imgBusy: false, P: null, run: null };
   const listeners = [];
   const changed = () => listeners.forEach((fn) => { try { fn(); } catch (e) { console.error(e); } });
 
@@ -51,11 +51,42 @@
   function save() { if (!J.key) return; try { localStorage.setItem(J.key, JSON.stringify({ adj: J.adj, decisions: J.decisions, second: J.second, stats: J.stats })); } catch (e) { /* storage full: the downloads are what count */ } }
 
   /* the project settings (views, zoom levels, stretch, classes): from a project record of step 2, or a project file */
+  const list = (a) => Array.isArray(a) && a.length > 0;
+  const whole = (pr) => !!(pr && pr.raster && list(pr.roles) && list(pr.views) && list(pr.mags) && pr.stretch);
+  const records = () => (CS() ? CS().records : []).filter((r) => r.obj && r.obj.project);
+  const whose = (r) => 'the record of ' + (r.id || r.obj.interpreter_id);
   function projectFromRecords() {
-    for (const r of (CS() ? CS().records : [])) { const pr = r.obj && r.obj.project; if (pr && pr.raster && pr.views && pr.mags && pr.stretch) return { pr, from: 'the record of ' + (r.id || r.obj.interpreter_id) }; }
+    for (const r of records()) if (whole(r.obj.project)) return { pr: r.obj.project, from: whose(r) };
     return null;
   }
+  /* A record that names its image but holds no views of it (the first versions of the app wrote none): the page draws the
+     points with the views the setup of index.html would propose for the bands of the image, and says so. An image read from
+     a catalogue, or one with satellite bands added to it, needs its whole project. */
+  const bare = () => { const r = projectFromRecords() ? null : records().find((x) => { const pr = x.obj.project; return pr.raster && pr.raster.name && !pr.raster.source && !pr.raster.composite; }); return r && J.noViews !== J.R ? r : null; };
+  async function defaultViews(r) {
+    const R = J.R, pr = r.obj.project, made = { roles: R.names.map((n) => PV.views.suggestRole(n) || 'Other'), mags: [4, 1, 0.25], chipPx: 160, lo: 2, hi: 98 };
+    made.views = PV.views.defaults(made.roles);
+    if (pr.raster.fingerprint && pr.raster.fingerprint !== R.fingerprint) { J.fileErr = 'This is not the raster of the project. Open ' + pr.raster.name + '.'; return; }
+    if (!made.views.length || !(pr.raster.crs || R.crs)) { J.noViews = R; return; }
+    J.loading = true; J.loadMsg = 'Preparing the views of the image…'; render();
+    let smp; try { smp = await PV.raster.sampleImage(R); } catch (e) { console.warn('default views', e); if (J.R === R) J.fileErr = 'The pixels of ' + R.name + ' cannot be read. The file may be damaged or not complete. Open it again, or another copy.'; return; }
+    if (J.R !== R || projectFromRecords()) return;
+    made.stretch = PV.views.stretchOut(PV.views.stretch(smp.samples, made.roles, made.lo, made.hi, (x) => PV.raster.isND(R, x), R), PV.views.valuesKey(R, made.roles));
+    made.index_values = { key: PV.views.valuesKey(R, made.roles) };
+    J.project = Object.assign({}, pr, made, { raster: Object.assign({}, pr.raster, { fingerprint: R.fingerprint, crs: pr.raster.crs || R.crs }) });
+    J.projFrom = 'the default views for the bands of ' + R.name;
+    J.madeOther = !pr.raster.fingerprint && pr.raster.name !== R.name;     // said as a warning: the image may be another one
+    J.made = 'No project record of step 2 holds the views of the image, so these are the default views for its bands. The interpreters may have seen others.' +
+      (pr.raster.fingerprint ? '' : ' The record holds no checksum of the image' + (pr.raster.name === R.name ? ', only its name, which fits.' : ' and names another file, ' + pr.raster.name + '. Check that this is the image they used.'));
+  }
+  /* why no point can be drawn, in words that name what is missing */
+  function noProject() {
+    const n = records().length;
+    if (!n) return 'Add a project record in step 2, or drop the project file here, to draw the points.';
+    return (n === 1 ? 'The project record of step 2 does' : 'The project records of step 2 do') + ' not hold the views of the image' + (J.noViews === J.R ? ', and the page has no default views for the bands of ' + J.R.name : '') + '. Drop the project file (*_project.json) here to draw the points.';
+  }
   function project() {
+    if (J.made && projectFromRecords()) { J.project = null; J.made = ''; }     // a whole record came later: its views are the ones the interpreters saw
     if (J.project) return J.project;
     const x = projectFromRecords();
     if (x) { J.project = x.pr; J.projFrom = x.from; }
@@ -79,11 +110,12 @@
         if (/\.json$/i.test(f.name)) {
           const o = PV.json(await f.text());
           const pr = o && o.kind === 'point-verification-project' ? o : o && o.kind === 'point-verification-record' && o.project ? o.project : null;
-          if (!pr || !pr.raster || !pr.views || !pr.stretch) throw new Error('this is not a Point Verification project file');
-          J.project = pr; J.projFrom = f.name; J.imgs = {}; J.pics = {}; J.P = null;
+          if (!pr || !pr.raster) throw new Error('this is not a Point Verification project file');
+          if (!whole(pr)) throw new Error('this file does not hold the views of the image. Use the project file (*_project.json)');
+          J.project = pr; J.made = ''; J.projFrom = f.name; J.imgs = {}; J.pics = {}; J.P = null;
         } else if (/\.tiff?$/i.test(f.name)) {
           J.loading = true; render();
-          J.R = await PV.raster.open(f); J.imgs = {}; J.pics = {}; J.P = null;
+          J.R = await PV.raster.open(f); J.imgs = {}; J.pics = {}; J.P = null; if (J.made) { J.project = null; J.made = ''; }     // default views are of the raster they were made for
         } else throw new Error('use the project file (.json) or the raster (.tif)');
       } catch (e) { J.fileErr = f.name + ': ' + ((e && e.message) || e).replace(/\.$/, '') + '.'; }
       J.loading = false;
@@ -105,12 +137,13 @@
     } });
   /* the raster against the project, in whichever order they came: after files are opened here, and again when the
      project arrives later (a project record added in step 2 after the raster was opened; sync() calls checkLater) */
-  const unchecked = () => { const pr = project(); return !!(pr && J.R && !J.fileErr && !J.verifying && (J.okR !== J.R || J.okPr !== pr)); };
+  const unchecked = () => { const pr = project() || bare(); return !!(pr && J.R && !J.fileErr && !J.verifying && (J.okR !== J.R || J.okPr !== pr)); };
   async function verify() {
-    const pr = project();
-    if (!pr || !J.R || J.fileErr || J.verifying) return;
+    let pr = project(); const b = !pr && J.R ? bare() : null;
+    if ((!pr && !b) || !J.R || J.fileErr || J.verifying) return;
     J.verifying = true;
     try {
+      if (b) { await defaultViews(b); pr = project(); if (!pr || J.fileErr) return; }
       if (pr.raster.composite && PV.composite && J.R.fingerprint !== pr.raster.fingerprint) await addBands(pr);   // satellite bands added to the user's image (js/composite.js)
       if (!J.fileErr && J.R && J.R.fingerprint !== pr.raster.fingerprint) J.fileErr = 'This is not the raster of the project. ' + (fromCatalogue() ? 'Press Load the project image.' : 'Open ' + pr.raster.name + '.');
       /* a GeoTIFF copy of a catalogue image ("Save a copy as GeoTIFF", js/tiffwrite.js): the same pixels make it the project image */
@@ -470,7 +503,8 @@
     return PV.guide.box({ page: GPAGE, step: 'resolve', name: 'Resolve disagreements', status: 'check',
       purpose: 'Decide the label of each point where the interpreters disagree. The decided labels can be the reference of the report.',
       accepts: ['optional: the raster the interpreters used (.tif), to see each point as they did', 'optional: the project file (*_project.json), when no project record was added in step 2'],
-      todo: ['Type your id: a pseudonym, never a name.', 'For each point, read the labels and choose the class you decide on. A second click takes the choice back.', 'Optional: open the AI panel for a blind second look by Claude.', 'Press "Use the decided labels in this comparison", or download them.'],
+      todo: ['Type your id: a pseudonym, never a name.', 'For each point, read the labels and choose the class you decide on. A second click takes the choice back.', 'Optional: press "AI second look (blind)" and Claude labels the same points again without seeing any label.', 'Press "Use the decided labels in this comparison", or download them.'],
+      tryWith: { file: 'sentinel2_l2a_lesvos_demo.tif', note: 'the image of the synthetic demo records' },
       gives: ['*_decided-<id>_labels.csv: one label per point, in the labels format', '*_decided-<id>_decisions.json: every label, the AI second look and your decision'],
       limits: ['You see every label, so the decision is not blind. The report says so.', 'The AI second look never sees the labels, the point ids or the map class.', 'Decisions stay in this browser until you download them.'] });
   }
@@ -486,10 +520,11 @@
           (PV.tiffwrite ? '<label class="lnk" for="rsFiles" id="rsCopy">or open a GeoTIFF copy</label>' : '') + '</div>'
         : '<div class="drop" id="rsDrop"><label class="btn" for="rsFiles">' + (J.R ? 'Change the raster' : 'Open the raster') + '</label><input type="file" id="rsFiles" accept=".json,.tif,.tiff" multiple hidden>' +
           (J.R ? '<span class="fn">' + esc(J.R.name) + '</span>' : '<span class="muted">to see each point as the interpreters did (optional)</span>') + '</div>') +
-      (J.R && !pr ? '<div class="note warn">Add a project record in step 2, or drop the project file here, to draw the points.</div>' : '') +
-      (pr && J.R && !J.fileErr ? '<div class="muted rsfrom">Views, zoom levels and stretch from ' + esc(J.projFrom) + '.' + esc(J.st && J.st.R === J.R && J.st.pr === pr ? J.st.note : '') + (showsEsri() ? ' Esri World Imagery, as in the project, sends the place of each point to Esri.' : '') + '</div>' : '') +
+      (J.R && !pr && !J.loading && !J.fileErr ? '<div class="note warn" id="rsNoProj">' + esc(noProject()) + '</div>' : '') +
+      (pr && J.R && !J.fileErr ? '<div class="' + (J.made ? 'note' + (J.madeOther ? ' warn' : '') : 'muted') + ' rsfrom">' + (J.made ? esc(J.made) : 'Views, zoom levels and stretch from ' + esc(J.projFrom) + '.') + esc(J.st && J.st.R === J.R && J.st.pr === pr ? J.st.note : '') + (showsEsri() ? ' Esri World Imagery, as in the project, sends the place of each point to Esri.' : '') + '</div>' : '') +
       (J.R && !J.loading && PV.overviews && PV.overviews.can(J.R) ? '<div class="muted" id="rsOvr">This raster has no overviews, so the wide views read more data. ' + PV.overviews.linkHtml('resolve', true) + '</div>' : '') +
       (J.loading ? '<div class="note" id="rsLoadMsg">' + esc(J.loadMsg || 'Reading the raster…') + '</div>' : '') + (J.fileErr ? '<div class="err" role="alert">' + esc(J.fileErr) + '</div>' : '') + '</div>';
+    if (d.length) h += '<div class="row rsai2"><button class="btn" type="button" id="rsAi" data-ai-open>AI second look (blind)</button><span class="muted">Optional. Claude labels these points again without seeing anyone\'s labels, with your own API key. The panel shows the cost before it starts, and you still make every decision.</span></div>';
     h += '<div id="rsProg"></div><div id="rsCards">' + d.map((p) => '<div class="rscard" id="rc-' + esc(p.id) + '"></div>').join('') + '</div>';
     if (d.length) h += '<div class="foot"><button class="btn pri" id="rsUse">Use the decided labels in this comparison</button><button class="btn" id="rsDlA">Download all (2 files)</button><button class="btn sm" id="rsDlL">Download decided labels</button><button class="btn sm" id="rsDlD">Download decisions</button></div><div id="rsLeft"></div>';
     $('rsBody').innerHTML = h;

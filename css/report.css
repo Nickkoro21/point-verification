@@ -16,6 +16,7 @@ td.rec .tag{white-space:nowrap}
 .tag.pass{background:var(--passbg);border-color:#9fd3b9;color:var(--pass)}
 .tag.warn{background:var(--warnbg);border-color:#f0c87a;color:var(--warn)}
 .tag.fail{background:var(--failbg);border-color:#f0b4af;color:var(--fail)}
+.note.ok{background:var(--passbg);color:var(--pass)}
 .confirmrow{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:16px;padding:12px 14px;background:var(--white);border:1px solid var(--mist);border-left:3px solid var(--aegean);border-radius:var(--r)}
 .dopt{display:flex;gap:12px;align-items:flex-start;padding:14px 16px;margin-bottom:10px;background:var(--white);border:1px solid var(--mist);border-radius:var(--r);cursor:pointer}
 .dopt:hover{border-color:var(--aegean)}
