@@ -486,29 +486,34 @@
     const keyOf = (b) => [b.href, b.index || 0, b.nodata, JSON.stringify(g), blk.resampling, blk.downsampling, blk.pixel_is_point || ''].join('|');
     const mine = new Set(blk.bands.map(keyOf));
     for (const k of Array.from(kept.keys())) if (!mine.has(k)) kept.delete(k);   // bands kept for another choice of area, bands or pixel size
-    let done = 0;
-    return pool(blk.bands, async (b) => {
+    let done = 0, read = 0;
+    const part1 = shares(blk), tick = (q, k) => { read += q; if (o.onProgress) o.onProgress('Reading band ' + Math.min(nb, k) + ' of ' + nb, 0.25 + 0.65 * Math.min(1, read)); };
+    return pool(blk.bands, async (b, i) => {
       const kk = keyOf(b);
-      if (kept.has(kk)) { done++; return kept.get(kk); }
+      if (kept.has(kk)) { done++; read += part1[i]; return kept.get(kk); }
       stop(o.signal);
       const h = await openBand(b.href, b.name, blk.signing, o.signal);
       stop(o.signal);
       const r = Math.abs(h.res[0]);
       if (b.native_pixel && Math.abs(r - b.native_pixel) > 1e-6 * r) throw fail('The image differs from the one the project was set up with (the provider changed the file). Ask the coordinator.', 'changed');
-      let a = null;
+      let a = null, left = part1[i];
       for (const part of stripsOf(G, h, b, blk, all)) {
         const d = await readOnGrid(G, h, b, blk, part, o.signal);
         if (part[1] === 0 && part[3] === H) { a = d; break; }               // a band read in one piece is the band
         if (!a) a = new d.constructor(W * H);
         a.set(d, part[1] * W);                                              // a strip is whole rows of the grid
+        if (part[3] < H) { const q = part1[i] * (part[3] - part[1]) / H; left -= q; tick(q, done + 1); }
         await new Promise((ok) => setTimeout(ok, 0)); stop(o.signal);
       }
       opened.delete(b.href);                                                // the file is done: what the reader keeps of it goes
       kept.set(kk, a);
-      done++; if (o.onProgress) o.onProgress('Reading band ' + done + ' of ' + nb, 0.25 + 0.65 * done / nb);
+      done++; tick(left, done);
       return a;
     }, blk.resampling === 'bilinear' ? lanesFor(W * H, 2) : PARALLEL);     // strips are small, so four bands at a time; with bilinear the coarser bands are read in one piece
   }
+  /* the share of the reading that each band is: the pixels it has on the ground of the image. The progress goes by it, and
+     by the strips read of a band, so the time that is left can be told from it (js/stacpanel.js) */
+  const shares = (blk) => { const w = blk.bands.map((b) => (b.native_pixel ? (blk.grid.pixel / b.native_pixel) ** 2 : 1)), sum = w.reduce((a, c) => a + c, 0); return w.map((v) => v / sum); };
   /* what makes the pixels of an image of several tiles: the tiles read for one such image are kept only for the same */
   const tilesKey = (blk) => JSON.stringify([blk.grid, blk.resampling, blk.downsampling, blk.pixel_is_point || '', blk.bands.map((b) => [b.index || 0, b.nodata]), blk.mosaic.tiles.map((t) => [t.crs || '', t.hrefs])]);
   /* The bands of a block of several tiles, and which tile every pixel came from (the rule at the top of this file).
@@ -529,12 +534,15 @@
     try {
       if (!idx) idx = new Uint8Array(W * H).fill(NONE);
       let left = W * H - counts.reduce((a, c) => a + c, 0), steps = cur * nb;
-      const total = tiles.length * nb, tick = (k) => { steps++; prog('Reading tile ' + (k + 1) + ' of ' + tiles.length + ', band ' + (((steps - 1) % nb) + 1) + ' of ' + nb, 0.25 + 0.65 * steps / total); };
+      const part1 = shares(blk);
+      let read = cur;
+      const say = (k, n, q) => { read += q; prog('Reading tile ' + (k + 1) + ' of ' + tiles.length + ', band ' + n + ' of ' + nb, 0.25 + 0.65 * Math.min(1, read / tiles.length)); return q; };
+      const tick = (k, q) => { steps++; say(k, ((steps - 1) % nb) + 1, q); }, bit = (k, q) => say(k, (steps % nb) + 1, q);      // a band that is read; a strip of one
       const band = (i, d) => { if (!arrays[i]) { const a = new d.constructor(W * H), put = putOf(a); if (put !== 0) a.fill(put); arrays[i] = a; } return arrays[i]; };
       for (let k = cur; k < tiles.length; k++) {
         const T = tiles[k];
         cur = k;
-        if (!left) { steps += nb; continue; }                  // every pixel has its tile: the rest is not read
+        if (!left) { steps += nb; read++; continue; }                  // every pixel has its tile: the rest is not read
         stop(o.signal);
         const tcrs = PV.stac.crsFor(+String(T.crs || g.crs).replace(/^EPSG:/i, ''), 'from the catalogue');
         if (!tcrs) throw fail('A tile of this image uses a coordinate system the page does not know (' + T.crs + ').', 'crs');
@@ -547,9 +555,9 @@
         };
         /* 1. the first band decides which pixels are of this tile */
         const h0 = await open(0), rect = rectOf(G, h0);
-        if (!rect) { steps += nb; continue; }
+        if (!rect) { steps += nb; read++; continue; }
         const nd0 = outNd != null ? outNd : blk.bands[0].nodata != null ? blk.bands[0].nodata : h0.nodata;
-        let n = 0, bi0 = W, bj0 = H, bi1 = -1, bj1 = -1, a0 = arrays[0];
+        let n = 0, bi0 = W, bj0 = H, bi1 = -1, bj1 = -1, a0 = arrays[0], rest = part1[0];
         for (const part of stripsOf(G, h0, blk.bands[0], blk, rect)) {
           const d0 = await readOnGrid(G, h0, blk.bands[0], blk, part, o.signal);
           if (!d0) continue;
@@ -566,24 +574,27 @@
             }
           }
           await new Promise((ok) => setTimeout(ok, 0)); stop(o.signal);
+          if (part[3] < rect[3]) rest -= bit(k, part1[0] * (part[3] - part[1]) / (rect[3] - rect[1]));
         }
         opened.delete(T.hrefs[0]);                             // the file is done: what the reader keeps of it goes
-        tick(k);
-        if (!n) { steps += nb - 1; continue; }
+        tick(k, rest);
+        if (!n) { steps += nb - 1; read += 1 - part1[0]; continue; }
         counts[k] = n; left -= n;
         const box = (boxes[k] = [bi0, bj0, bi1 + 1, bj1 + 1]);
         /* 2. its other bands, for the box around those pixels */
         await pool(blk.bands.slice(1), async (b, q) => {
           const i = q + 1, h = await open(i);
+          let rest1 = part1[i];
           for (const part of stripsOf(G, h, b, blk, box)) {
             const d = await readOnGrid(G, h, b, blk, part, o.signal);
             if (!d) continue;
             const a = band(i, d), pw = part[2] - part[0];
             for (let j = part[1]; j < part[3]; j++) { const o1 = j * W, o2 = (j - part[1]) * pw - part[0]; for (let c = part[0]; c < part[2]; c++) if (idx[o1 + c] === k) a[o1 + c] = d[o2 + c]; }
             await new Promise((ok) => setTimeout(ok, 0)); stop(o.signal);
+            if (part[3] < box[3]) rest1 -= bit(k, part1[i] * (part[3] - part[1]) / (box[3] - box[1]));
           }
           opened.delete(T.hrefs[i]);
-          tick(k);
+          tick(k, rest1);
         }, G.same && blk.resampling !== 'bilinear' ? PARALLEL : 1);   // strips are small, so four bands at a time; a band read in one piece (another system, bilinear) goes alone
         G.maps.clear();
         await new Promise((ok) => setTimeout(ok, 0));

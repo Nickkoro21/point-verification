@@ -439,11 +439,11 @@ async function main() {
     'a file above the size limit keeps the gdaladdo command, in the note and in the checks, and gets no link');
   await E(p, () => { PV.tiffwrite.LIMIT = window.__lim; PV.tiffwrite.canPick = window.__pick; PV._smp.goStep(0); });
   /* Cancel in the middle, then the build */
-  await E(p, () => { PV.overviews._UI.last = null; document.querySelector('[data-pv-ovr="map"]').click(); });
+  await E(p, () => { window.__now = PV.timeLeft.now; PV.timeLeft.now = () => 200 * performance.now(); PV.overviews._UI.last = null; document.querySelector('[data-pv-ovr="map"]').click(); });   // a clock that runs 200 times as fast: a build of several minutes
   await W(p, 'PV.overviews._UI.f > 0.15', 120000);
   const mid = await E(p, () => { const s = document.querySelector('.pv-ovr [role=status]').textContent; document.querySelector('[data-pv-ovrstop]').click(); return s; });
-  await W(p, '!PV.overviews._UI.busy', 60000); await sleep(300);
-  check(/^Building overviews… \d+ %$/.test(mid) && !(await UI(p)).last && !(await UI(p)).err && (await E(p, 'PV.smpState.areaState')) === 'toolarge' && !fs.readdirSync(DL + '/sample').length, 'Cancel at "' + mid + '": nothing saved, the note and the link are back');
+  await W(p, '!PV.overviews._UI.busy', 60000); await sleep(300); await E(p, () => { PV.timeLeft.now = window.__now; });
+  check(/^Building overviews… \d+ %, (about \d+ (minutes?|hours)|less than a minute) left$/.test(mid) && !(await UI(p)).last && !(await UI(p)).err && (await E(p, 'PV.smpState.areaState')) === 'toolarge' && !fs.readdirSync(DL + '/sample').length, 'Cancel at "' + mid + '": nothing saved, the note and the link are back');
   await E(p, () => { window.__beat = []; let last = performance.now(); window.__iv = setInterval(() => { const t = performance.now(); window.__beat.push(t - last); last = t; }, 20); });
   const b3 = await buildWith(p, 'map', 'sample', 600000);
   const beat3 = await E(p, () => { clearInterval(window.__iv); const b = window.__beat.slice().sort((x, y) => x - y); return { n: b.length, max: b[b.length - 1], p99: b[Math.floor(b.length * 0.99)] }; });

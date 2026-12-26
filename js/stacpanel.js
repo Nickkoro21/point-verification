@@ -115,6 +115,7 @@
       recText: s.short + ' with ' + bands(nb) + ' at ' + PV.vraster.fmtPx(s.px) + ' fits up to about ' + PV.stac.km2Text(rec),
       big: 'Your area is ' + what + '. With ' + bands(few) + ' at ' + PV.vraster.fmtPx(pc) + ', the least this panel offers, the page can hold about ' + PV.stac.km2Text(least) + '. Draw a smaller area.' };
   }
+  const FAR = 2;                                              // so many times what fits is "far too large" (#stacMsg after a search that covers nothing whole)
   function setMsg(m, ok) { U.msg = m || ''; U.msgOk = !!ok; const el = $('stacMsg'); if (el) { el.className = msgClass(); el.textContent = U.msg; } }
   const msgClass = () => (U.msg ? (U.msgOk ? 'note' : 'note fail') : 'hidden');
   const msgBox = () => '<div id="stacMsg" class="' + msgClass() + '" role="status">' + esc(U.msg) + '</div>';
@@ -176,11 +177,14 @@
   /* the clouds of an image: of its one scene, or from the least to the most cloudy of its tiles */
   const cloudText = (it) => (it.cloud == null ? '' : it.tiles && Math.round(it.cloudMin) !== Math.round(it.cloudMax) ? 'clouds ' + Math.round(it.cloudMin) + ' to ' + Math.round(it.cloudMax) + ' %' : 'clouds ' + Math.round(it.cloud) + ' %');
   /* the tiles of an image of several, in a few words; '' for a single scene. Each other date is named with its share */
-  const fillText = (it, f) => Math.max(1, Math.round(100 * f.share)) + ' % of your area from ' + (f.date === it.date ? f.platform + ' of the same day' : fmtDate(f.date));
+  const shareText = (f) => Math.max(1, Math.round(100 * f.share)) + ' % of your area', whenText = (it, f) => (f.date === it.date ? f.platform + ' of the same day' : fmtDate(f.date));
+  const fillText = (it, f) => shareText(f) + ' from ' + whenText(it, f);
+  /* the same number of tiles as the size line, the progress and the name of the image say, and where each comes from */
   function tilesLine(it) {
     if (!it.tiles) return '';
-    const day = it.parts.filter((q) => !q.fill).length;
-    return (day === 1 ? '1 tile of this day' : day + ' tiles of this day') + it.fills.map((f) => ', ' + fillText(it, f)).join('');
+    const day = it.parts.filter((q) => !q.fill).length, of = (f) => it.parts.filter((q) => q.fill && q.it.date === f.date && q.it.platform === f.platform).length;
+    if (!it.fills.length) return day === 1 ? '1 tile of this day' : day + ' tiles of this day';
+    return it.tiles.length + ' tiles: ' + day + ' of this day' + it.fills.map((f) => ', ' + of(f) + ' of ' + whenText(it, f) + ' (' + shareText(f) + ')').join('');
   }
   const otherDay = (it) => !!(it.tiles && it.fills.some((f) => f.date !== it.date));
   const itemLine = (it) => [fmtDate(it.date), it.platform, cloudText(it), tilesLine(it)].filter(Boolean).join(' · ');
@@ -317,10 +321,16 @@
     }
     return out;
   }
+  /* what every computer opens, not only this one: the limits are those of js/vraster.js (budget), for the recommended bands */
+  function everyText() {
+    const s = src(), V = PV.vraster, nb = s.bands.filter((b) => b.rec).length, km = (b) => { const v = b / (nb * s.bytes) * s.px * s.px / 1e6; return PV.stac.km2Text(v >= 100 ? Math.floor(v / 10) * 10 : v); };
+    return 'For the interpreters: with ' + nb + (nb === 1 ? ' band' : ' bands') + ' at ' + V.fmtPx(s.px) + ' any computer opens about ' + km(V.BUDGET) + ', one with 8 GB of memory about ' + km(V.BUDGET_8GB) + ', one with 16 GB about ' + km(V.BUDGET_16GB) + ' (the last two in Edge or Chrome). ' +
+      'A GeoTIFF copy of the image ("Save a copy as GeoTIFF" in step 1) opens on any computer, whatever its size: the page reads it piece by piece.';
+  }
   function fitHtml(list) {
     const c = list || fitChoices();
     U.fitList = c;
-    return c.length ? '<div class="note" id="stacFitBox"><b>What fits</b><div class="row">' + c.map((x, k) => '<button type="button" class="btn sm" data-fit="' + k + '">' + esc(x.text) + '</button>').join('') + '</div></div>'
+    return c.length ? '<div class="note" id="stacFitBox"><b>What fits</b><div class="row">' + c.map((x, k) => '<button type="button" class="btn sm" data-fit="' + k + '">' + esc(x.text) + '</button>').join('') + '</div><div class="muted" id="stacFitAll">' + esc(everyText()) + '</div></div>'
       : '<div class="note fail" id="stacFitBox">Nothing of this source fits an area of this size. Go back and draw a smaller area.</div>';
   }
   function checkEstimate() {
@@ -448,7 +458,11 @@
       const full = items.filter((it) => it.cover >= 0.99).length, part = items.filter((it) => it.cover < 0.99 && it.cover > 0).length;
       if (!items.length || (!full && !part)) { U.stage = 1; paint(); setMsg(s.clouds && U.maxCloud < 100 ? 'No images for this area and dates with clouds at most ' + U.maxCloud + ' %. Widen the dates or allow more clouds.' : s.dates ? 'No images for this area and dates. Widen the dates.' : 'No images for this area. ' + (s.id === 'naip' ? 'NAIP covers the USA only.' : 'Draw another area.')); return; }
       U.stage = 2; paint();
-      if (!full && !U.partial) setMsg('No image covers all of your area. Draw a smaller area, or show the images that cover part of it.');
+      if (!full && !U.partial) {
+        const f = roughFit(a.box);                            // an area far over the limit: its size is what to say first
+        setMsg(U.areaMode !== 'image' && f.km2 > f.rec * FAR ? 'Your area is far too large: ' + f.what + '. ' + f.recText + '. Draw a smaller area' + (part ? ', or show the images that cover part of it.' : '.')
+          : 'No image covers all of your area. Draw a smaller area, or show the images that cover part of it.');
+      }
     } catch (e) {
       U.busy = false; paint();
       setMsg((e && e.userMsg) || 'The search failed: ' + ((e && e.message) || e));
@@ -469,7 +483,8 @@
     U.busy = true; U.msg = ''; U.prog = { msg: 'Opening the band files…', f: 0 };
     const ac = new AbortController(); U.abort = ac;
     paint();
-    const prog = (m, f) => { U.prog = { msg: m, f }; const t = $('stacUPmsg'), b = $('stacUPbar'); if (t) t.textContent = m; if (b) b.style.width = Math.round(100 * f) + '%'; };
+    const left = PV.timeLeft();
+    const prog = (m, f) => { m += left(f, m); U.prog = { msg: m, f }; const t = $('stacUPmsg'), b = $('stacUPbar'); if (t) t.textContent = m; if (b) b.style.width = Math.round(100 * f) + '%'; };
     try {
       const blk = await PV.vraster.plan(s, it, sel, U.res.area, { pixel: U.pixel, resampling: U.resampling, signal: ac.signal, onProgress: prog });
       const R = await PV.vraster.build(blk, { signal: ac.signal, onProgress: prog });
@@ -494,7 +509,8 @@
     const ac = new AbortController();
     U.load = { busy: true, prog: { msg: 'Opening the band files…', f: 0 }, msg: '', abort: ac };
     U.ctx.rerender();
-    const prog = (m, f) => { U.load.prog = { msg: m, f }; const t = $('stacLPmsg'), b = $('stacLPbar'); if (t) t.textContent = m; if (b) b.style.width = Math.round(100 * f) + '%'; };
+    const left = PV.timeLeft();
+    const prog = (m, f) => { m += left(f, m); U.load.prog = { msg: m, f }; const t = $('stacLPmsg'), b = $('stacLPbar'); if (t) t.textContent = m; if (b) b.style.width = Math.round(100 * f) + '%'; };
     try {
       const R = await PV.vraster.build(blk, { signal: ac.signal, onProgress: prog });
       U.load = { busy: false, prog: null, msg: '' };

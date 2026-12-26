@@ -80,6 +80,29 @@
     t.classList.add('up');
     if (under() >= down) t.classList.remove('up');
   };
+  /* How long a job still takes, in words that go after its progress: ', about 4 minutes left', or '' while it is not known
+     (the first seconds) and for a job that is over in a moment. One reader for one job: const left = PV.timeLeft(), then
+     left(f, text) at every step, f from 0 to 1. The speed is that of the last minute, and it is measured again when the
+     words of the progress change (their numbers aside), because another part of a job has another speed. */
+  PV.timeLeft = function () {
+    const T = PV.timeLeft;
+    let l = [], kind = null, said = '', at = 0;
+    return (f, text) => {
+      const t = T.now(), k = String(text || '').replace(/[\d.,]+/g, '');
+      if (k !== kind) { l = []; kind = k; said = ''; at = 0; }
+      if (l.length && f < l[l.length - 1][1]) l = [];
+      l.push([t, f]);
+      while (l.length > 2 && l[1][0] <= t - 60000) l.shift();
+      const ms = t - l[0][0], df = f - l[0][1];
+      if (/^Opening/.test(k) || ms < T.AFTER || !(df > 0) || f >= 1) return f >= 1 ? '' : said;
+      if (said && t - at < 3000) return said;                 // the words do not change with every step
+      at = t;
+      const s = ((1 - f) / df) * ms / 1000, m = Math.ceil(s / 60);
+      if (!said && s < 20) return '';
+      return (said = ', ' + (s < 45 ? 'less than a minute' : s < 90 ? 'about 1 minute' : m < 20 ? 'about ' + m + ' minutes' : m < 105 ? 'about ' + 5 * Math.round(m / 5) + ' minutes' : 'about ' + Math.round(m / 60) + ' hours') + ' left');
+    };
+  };
+  PV.timeLeft.AFTER = 8000; PV.timeLeft.now = () => performance.now();      // the tests set them
   PV.toastOff = function () { const t = PV.$('toast'); if (t) t.classList.remove('on'); clearTimeout(PV._tt); };   // what the toast said no longer holds
 
   /* Every download button saves through PV.save: a toast names the file, the button shows a check mark for a few
