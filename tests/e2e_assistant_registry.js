@@ -29,7 +29,8 @@ const C = T.counter(), check = C.check;
       const odd = found.filter((f) => PV.assist.shown(f) && f.els[0].type !== 'radio').map((f) => { const e = f.els[0], l = e.closest('label') || (e.id && document.querySelector('label[for="' + e.id + '"]')), says = (f.entry.kind === 'press' ? [textOf(e), e.getAttribute('aria-label')] : [l && textOf(l), l && l.textContent, e.getAttribute('aria-label')]).map(flat).filter((w) => w.length), L = flat((f.key !== '' && e.getAttribute('aria-label')) || f.entry.label); return { id: f.entry.id, ok: !says.length || says.some((s) => sub(s, L) || sub(L, s)), t: f.entry.step + ' ' + f.entry.id + ' "' + f.entry.label + '" / "' + says.map((s) => s.join(' ').slice(0, 60)).join('" / "') + '"' }; });
       return { odd, pl, ids: [...new Set(found.map((f) => f.entry.id))], bad, both, n: ctl.length, st: !!(PV.assist.state('project') || PV.assist.state('blind')) };
     });
-    r.ids.forEach((i) => { seen[i] = 1; }); r.odd.forEach((o) => { if (o.ok) names[o.id] = ''; else if (names[o.id] !== '') names[o.id] = o.t; });      // a button may say something else later (Draw again) r.bad.forEach((b) => { (unknown[b] = unknown[b] || []).push(what); }); if (r.both.length) off.push(what + ': ' + r.both.join(', '));
+    r.ids.forEach((i) => { seen[i] = 1; }); r.odd.forEach((o) => { if (o.ok) names[o.id] = ''; else if (names[o.id] !== '') names[o.id] = o.t; });      // a button may say something else later (Draw again)
+    r.bad.forEach((b) => { (unknown[b] = unknown[b] || []).push(what); }); if (r.both.length) off.push(what + ': ' + r.both.join(', '));
     if (!r.st) off.push(what + ': no state');
     console.log('   --   ' + what + ' (' + r.pl + '): ' + r.n + ' controls, ' + r.ids.length + ' entries' + (r.bad.length ? ', NOT KNOWN: ' + r.bad.join(' | ') : ''));
   }
@@ -51,7 +52,11 @@ const C = T.counter(), check = C.check;
 
   /* ---------- Label points ---------- */
   p = await open('index.html'); await look(p, 'start page'); await press(p, '#pathCoord'); await all(p, 'label, empty');
-  await step(p, 0); if (await press(p, '#stacOpen')) { await look(p, 'label, Find imagery'); await press(p, '#stacClose'); }
+  await step(p, 0); if (await press(p, '#stacOpen')) {
+    await look(p, 'label, Find imagery'); T.imagery(m, [{ day: '2025-10-10', west: 25.8, south: 38.7, east: 27.2, north: 39.8 }, { day: '2025-10-05', west: 25.8, south: 38.7, east: 26.53, north: 39.8 }, { day: '2025-10-03', west: 25.8, south: 38.7, east: 26.6, north: 39.8 }]);
+    await E(p, 'PV.stacState.box = [26.4, 39.0, 26.7, 39.2]; PV.stacpanel._paint()'); await press(p, '#stacFind'); await W(p, 'PV.stacState.stage === 2'); await look(p, 'label, the images found'); await press(p, '#stacPart'); await look(p, 'label, also those of a part');
+    await press(p, '.scard'); await look(p, 'label, one image'); m.route = null; await press(p, '#stacClose');
+  }
   await file(p, '#rfile', 'sentinel2_l2a_lesvos_demo.tif'); await W(p, 'PV.state.R'); await step(p, 0); await look(p, 'label, raster open');
   if (await press(p, '[data-chg="r"]')) await look(p, 'label, change of the system'); if (await press(p, '#elvOpen')) { await look(p, 'label, Add elevation'); await press(p, '#elvClose'); }
   await step(p, 2); await file(p, '#pfile', 'points_demo_wgs84.geojson'); await W(p, 'PV.state.built'); await step(p, 4); await file(p, '#cfile', 'classes_demo.json'); await sleep(300);
@@ -75,12 +80,12 @@ const C = T.counter(), check = C.check;
   const bad = Object.entries(unknown).map(([k, v]) => k + ' (' + v[0] + ')');
   check(!bad.length, 'every control on ' + 'the three pages is in a table or on the list of those not for the assistant' + (bad.length ? ': ' + bad.length + ' are not. ' + bad.slice(0, 40).join(' | ') : ''));
   check(!off.length, 'no control is in both, and every place has a state' + (off.length ? ': ' + off.join(' | ') : ''));
-  const later = { 'design.measure': 'it says Measure again here, because the areas are measured by then' }, named = Object.keys(names).filter((id) => names[id] && !later[id]).map((id) => names[id]); check(!named.length, 'the label of every entry on screen holds the words that the page shows there' + (named.length ? ': ' + named.length + ' do not. ' + named.join(' | ') : ''));
+  const later = { 'design.measure': 'it says Measure again here, because the areas are measured by then', 'image.pick': 'the words are the date and the clouds of an image', 'image.band': 'the words are the name of a band, which the assistant gets too' }, named = Object.keys(names).filter((id) => names[id] && !later[id]).map((id) => names[id]); check(!named.length, 'the label of every entry on screen holds the words that the page shows there' + (named.length ? ': ' + named.length + ' do not. ' + named.join(' | ') : ''));
   const never = t.all.filter((e) => !seen[e.id]), noWhen = never.filter((e) => !e.when);
   check(!noWhen.length, (t.all.length - never.length) + ' of ' + t.all.length + ' entries were on screen; the others say when they are' + (noWhen.length ? '. WITHOUT: ' + noWhen.map((e) => e.id).join(', ') : ''));
   console.log('   --   never on screen here: ' + never.map((e) => e.id + ' (' + e.when + ')').join(', '));
   const ids = t.all.map((e) => e.pg + ':' + e.id), dup = ids.filter((x, i) => ids.indexOf(x) !== i);
-  const odd = t.all.filter((e) => !(e.label && (/^((sample|label|compare)\/[1-6]|label\/export)$/.test(e.step) && e.step.startsWith(e.pg) || (e.step === 'start' && e.pg === 'label')) && /^(field|press|file)$/.test(e.kind) && /^(now|ask|person|fn)$/.test(e.cls) && /^(project|blind|both)$/.test(e.see) && e.help)).map((e) => JSON.stringify(e));
+  const odd = t.all.filter((e) => !(e.label && (/^((sample|label|compare)\/[1-6]|label\/export|compare\/disagreements)$/.test(e.step) && e.step.startsWith(e.pg) || (e.step === 'start' && e.pg === 'label')) && /^(field|press|file)$/.test(e.kind) && /^(now|ask|person|fn)$/.test(e.cls) && /^(project|blind|both)$/.test(e.see) && e.help)).map((e) => JSON.stringify(e));
   check(!dup.length && !odd.length, 'every entry has one id, a step, a kind, a label, who acts, who may see it, and a help text that exists' + (dup.length ? ': twice ' + dup.join(', ') : '') + (odd.length ? ': ' + odd.slice(0, 5).join(' ') : ''));
   check(t.all.filter((e) => e.cls === 'ask').every((e) => e.says === 'function'), 'every entry that asks first can say what it will do' + ': ' + t.all.filter((e) => e.cls === 'ask' && e.says !== 'function').map((e) => e.id).join(', '));
   check(!/[\u2013\u2014]/.test(t.text) && t.not.every((x) => x.length === 2 && x[1]), 'no dash is used as a pause in the texts for the model, and every control left out has its reason');
