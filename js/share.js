@@ -274,7 +274,8 @@
      whether it is being stopped, and the state of the panel it began with. The panel is drawn from them, so a redraw of the step under it changes nothing */
   /* made: the folder that is ready { sig, img, wf, name, head, inside, tail, warn }; ask: a folder with the same project that was found, { sig, img, name, top, wf, when, keep },
      while the page asks whether to make it again. git.there: what GitHub said about a repository, by its name; git.wait: the repository whose page was opened to make it */
-  const U = { open: false, busy: '', f: 0, state: null, sig: '', copy: false, abort: null, ending: false, closing: false, run: null, made: null, ask: null, msg: '', token: 0, git: { open: false, text: '', made: null, ask: null, msg: '', seen: '', busy: false, there: {}, wait: '' } };
+  const newGit = () => ({ open: false, text: '', made: null, ask: null, msg: '', seen: '', busy: false, there: {}, wait: '' });
+  const U = { open: false, busy: '', f: 0, state: null, sig: '', copy: false, abort: null, ending: false, closing: false, run: null, made: null, ask: null, msg: '', token: 0, git: newGit() };
   const say = (m, f) => { U.busy = m; if (f != null) U.f = f; const b = $('shPbar'), t = $('shPmsg'); if (b) b.style.width = Math.round(100 * U.f) + '%'; if (t) t.textContent = m; };
   /* what an interpreter's computer needs for the image. A file and an address are read window by window; an image of a catalogue is loaded into memory */
   const ANY = 'opens on any computer, whatever its size: the page reads it piece by piece';
@@ -1118,6 +1119,6 @@
     J.away = false; J.prev = before(J.project); paintJoin();
   }
   /* the page starts clean with another work folder (js/app.js): the panel forgets the project it was open for */
-  const clean = () => Object.assign(U, { open: false, state: null, sig: '', copy: false, made: null, msg: '', token: U.token + 1, git: { open: false, text: '', made: null, msg: '', seen: '', busy: false } });
+  const clean = () => Object.assign(U, { open: false, state: null, sig: '', copy: false, made: null, ask: null, msg: '', token: U.token + 1, git: newGit() });
   PV.share = { clean, KIND, V, formatOf, PIECE, UNDONE, LINK_MAX, LINK_CHAT, SITE, PACK, code, read, check, typed, told, toldHtml, wireTold, extraOf, pointsFor, stamp, pixels, forAll, open, again, openFolder, button, html, wire, boot, show, startCard, waiting, hash, pending, can: () => !!J, site, _U: U, _J: () => J };
 })();
