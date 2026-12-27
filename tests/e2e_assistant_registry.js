@@ -62,8 +62,9 @@ const C = T.counter(), check = C.check;
   await step(p, 2); await file(p, '#pfile', 'points_demo_wgs84.geojson'); await W(p, 'PV.state.built'); await step(p, 4); await file(p, '#cfile', 'classes_demo.json'); await sleep(300);
   await step(p, 3); await W(p, 'PV.state.check.state === "done"'); await all(p, 'label, all open'); await step(p, 5); await W(p, 'PV.state.stretch && PV.state.stretchState !== "running"'); await look(p, 'label, ready');
   if (await press(p, '#pshare')) { await sleep(500); await look(p, 'label, Share'); }
-  await E(p, 'PV.state.interp = "interp-01"'); await step(p, 4); await step(p, 5); await p.click('#startBtn'); await W(p, 'document.querySelector("#s-label.on") && document.querySelectorAll("#rows canvas").length'); await sleep(300); await look(p, 'labelling');
-  await E(p, 'PV.go("done")'); await sleep(200); await look(p, 'export'); await p.close();
+  await E(p, 'PV.state.interp = "interp-01"'); await step(p, 4); await step(p, 5); await p.click('#startBtn'); await W(p, 'document.querySelector("#s-label.on") && document.querySelectorAll("#rows canvas").length'); await sleep(300); await look(p, 'labelling'); await p.keyboard.press('1'); await sleep(400);
+  await E(p, 'PV.go("done")'); await sleep(200); await look(p, 'export');
+  await p.reload(); await W(p, 'document.querySelector("#resume .rcard [data-resume]")'); await sleep(200); await look(p, 'start page, with saved labels'); await press(p, '#resume .rcard [data-resume]'); await look(p, 'label, saved labels continued'); await p.close();
 
   /* ---------- Compare and report ---------- */
   p = await open('compare.html'); await all(p, 'compare, empty'); await step(p, 0); await file(p, '#mfile', 'worldcover_2021_v200_lesvos_demo.tif'); await W(p, 'PV.cmpState.map');

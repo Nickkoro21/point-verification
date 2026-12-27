@@ -25,14 +25,17 @@
    The next step as a button. The assistant may put one button into the conversation (js/assist_act.js, offer). It holds nothing
    up. A real click of the user does it (take), and in the project conversation the next turn starts with what came of it. The
    button stays under the last answer, is shown while its step is on screen, and goes with a new button and when the page is left.
+   It says what the page says: when the words there change ("3 draft files", then "3 files") it takes the new ones, and a click that
+   comes in that moment does nothing, so the user has read what is done (renew).
 
-   After MAX_ROUNDS steps the assistant is asked once for a short summary, without tools, and a button "Continue" goes on. */
+   After MAX_ROUNDS steps the assistant is asked once for a short summary, without tools, and a button "Continue" goes on. The same
+   call with the same result SAME times in a row is a circle: the turn ends there. */
 (function () {
   'use strict';
   const PV = (window.PV = window.PV || {});
   const $ = (id) => document.getElementById(id), esc = (s) => PV.esc(s);
   const AI = () => PV.ai, A = PV.assist;
-  const MAX_TOKENS = 4000, MAX_ROUNDS = 12, EFFORT = 'low', V = 5, CARD_MS = 600;
+  const MAX_TOKENS = 4000, MAX_ROUNDS = 30, SAME = 3, EFFORT = 'low', V = 5, CARD_MS = 600;
   const SLOT = { project: 'pv1:chat:project', blind: 'pv1:chat:blind' };
   const BESIDE = 1100;                                       // px: in a narrower window the panel lies over the page (css/ai.css)
   const PICTURE = 1600;                                      // tokens of one picture of at most 1000 x 1000 px, rounded up
@@ -44,6 +47,8 @@
   const OLD_NOTE = 'This conversation was shortened. The answers before the last ' + LAST + ' exchanges were cut; of what came before only the messages of the user are here. When the user asks about something that is not here, say so: do not say that it was never said.';
   const APP_CHARS = 240, APP_ALL = 3000;                     // and in the project conversation the app's own lines of what was set or approved: of each, and of all together
   const APP_NOTE = ' done_in_the_app lists what was set or approved, the newest last. Take numbers from there or from the page; the page may have changed since.';
+  const CIRCLE = 'Stopped: the assistant did the same step three times in a row, and nothing changed. Say what it should do instead, or do this step on the page.';
+  const NEWWORDS = 'The page has changed, and this button with it. Read it and press it again.', ATWORK = 'The page is still at work. Press the button again in a moment.';
   const SEPARATE = 'This is a separate conversation. While points are labelled, the assistant does not know the map or the sampling plan.';
   const MOVED = 'The user moved to a place with a conversation of its own. Nothing about that place is known here.';
   const RELOADED = 'The page changed before this ran.';
@@ -52,6 +57,7 @@
   const fresh = (kind) => ({ kind, system: null, tools: null, model: '', messages: [], log: [], spent: 0, keep: { allowNames: false, pictures: 0, folder: false }, wait: null, asked: null, at: 0, ctx: 0, seen: 0, lastState: '', earlier: null, pending: null, goOn: false });
   const chats = { project: fresh('project'), blind: fresh('blind') };
   const cur = () => chats[A.kind()], TR = () => PV.assistTrace;
+  const said = { project: {}, blind: {} };                    // what the user answered in this turn (js/assist_act.js, io.said)
   const files = { project: {}, blind: {} };                  // the names find_files gave, by control; only for as long as the page is open
   let busy = null, abort = null, stopped = false, queued = false, runs = 0, seq = 0, noStore = false, root = null, form = null, redSeen = '';
 
@@ -110,7 +116,7 @@
   /* this conversation's side of an action (js/assist_act.js). A quiet line tells the user when the page needs a while */
   async function side(c, fn) {
     let w = null;
-    const io = { keep: c.keep, files: files[c.kind], stopped: () => stopped, ask: (o) => card(c, o), expect: (id, what) => { c.wait = { id, what, from: TR() ? TR().seq('project') : 0 }; }, wait: () => { if (!w) w = say(c, { k: 'tool', t: 'Waiting for the page…', wait: true }); } };
+    const io = { keep: c.keep, files: files[c.kind], said: said[c.kind], tell: (t) => say(c, { k: 'tool', t }), stopped: () => stopped, ask: (o) => card(c, o), expect: (id, what) => { c.wait = { id, what, from: TR() ? TR().seq('project') : 0 }; }, wait: () => { if (!w) w = say(c, { k: 'tool', t: 'Waiting for the page…', wait: true }); } };
     try { return await fn(io); } finally { if (w) unsay(c, w); }
   }
   function acting(name) {
@@ -148,8 +154,20 @@
     const why = invalid(tool, u.input);
     if (why) return { error: 'Invalid input: ' + why + '.' };
     if (TR()) TR().hush(true);
-    try { return await RUN[u.name](c, u.input); } catch (e) { console.error(e); return { error: c.kind === 'blind' ? 'The tool failed.' : 'The tool failed: ' + A.clean((e && e.message) || e) }; }
+    try {
+      /* an image of Find imagery that the user loaded: the question about elevation comes before the next steps */
+      const first = c.kind === 'project' && PV.assistAct.elevationFirst(u.name, u.input) ? await side(c, (io) => PV.assistAct.elevation(c.kind, io)) : '';
+      if (stopped) return { error: 'The user pressed Stop before this ran.' }; if (A.kind() !== c.kind) return { moved: true };
+      const r = await RUN[u.name](c, u.input); return first ? withFirst(r, first) : r;
+    } catch (e) { console.error(e); return { error: c.kind === 'blind' ? 'The tool failed.' : 'The tool failed: ' + A.clean((e && e.message) || e) }; }
     finally { if (TR()) TR().hush(false); }
+  }
+
+  /* a result with what came of the elevation in front */
+  function withFirst(r, t) {
+    if (r.error) return Object.assign(r, { error: t + ' ' + r.error });
+    if (r.text != null) try { r.text = JSON.stringify(Object.assign({ elevation: t }, JSON.parse(r.text))); } catch (e) { r.text = t + ' ' + r.text; }
+    return r;
   }
 
   /* ---------------- a question and its rounds ---------------- */
@@ -273,7 +291,7 @@
     const takeBack = () => { if (!q) return; c.messages.length = q.start; c.lastState = q.state; if (TR()) TR().mark(c.kind, q.told); if (!q.auto && $('acIn') && cur() === c && !$('acIn').value) { $('acIn').value = q.text; fit(); } };
     const end = (t, first) => { unqueue(); if (first) takeBack(); say(c, { k: 'err', t }); };
     const left = (first) => { unqueue(); if (first) takeBack(); say(c, { k: 'note', t: 'Stopped: you moved to another part of the app.' }); };
-    let again = false, more = false;
+    let again = false, more = false, sig = '', times = 0; if (q && !q.auto) said[c.kind] = {};                        // a no lasts until the user writes again
     try {
       for (let round = 0; round <= MAX_ROUNDS; round++) {
         const first = round === 0, sum = round === MAX_ROUNDS;                       // sum: the steps are used up, and the assistant only says how far it came
@@ -318,10 +336,10 @@
           if (cut) { if (stop !== 'max_tokens') c.ctx = Math.max(c.ctx, foldAt + 1); say(c, { k: 'err', t: 'The answer was cut off. Ask a narrower question.' }); }
           return;
         }
-        const results = []; let moved = false;
+        const results = []; let moved = false, circle = false;
         for (let i = 0; i < uses.length; i++) {
           const u = uses[i];
-          if (moved || stopped) { results.push(result(u.id, moved ? MOVED : 'The user pressed Stop before this ran.', true)); calls.push({ name: u.name, ok: false }); continue; }
+          if (moved || stopped || circle) { results.push(result(u.id, moved ? MOVED : circle ? 'Not done: the turn ended, because the same step was repeated.' : 'The user pressed Stop before this ran.', true)); calls.push({ name: u.name, ok: false }); continue; }
           let out = await runTool(c, u, bad[u.id]); if (over()) return;
           if (out.leave) {
             c.pending = { id: u.id, place: out.place, done: results.slice(), rest: uses.slice(i + 1).map((x) => x.id) };
@@ -338,10 +356,12 @@
           calls.push({ name: u.name, ok: !out.error });
           if (out.did) say(c, Object.assign({ k: 'tool', undo: out.undo, set: !!out.undo }, typeof out.did === 'string' ? { t: out.did } : { t: out.did.title, lines: out.did.lines }));
           results.push(moved ? result(u.id, MOVED) : result(u.id, out.error || out.content || out.text, !!out.error));
+          const is = JSON.stringify([u.name, u.input, out.error || out.content || out.text]); times = is === sig ? times + 1 : 1; sig = is; circle = times >= SAME;
         }
         trace(); keep(results);
         if (moved) return;
         if (stopped) return end('Stopped.');
+        if (circle) return end(CIRCLE);
       }
     } finally {
       if (!over()) {
@@ -419,11 +439,25 @@
   }
   /* one button at a time: its line goes. which: only these */
   function clearOffers(c, which) { c.log.filter((e) => e.k === 'offer' && e.state === 'open' && (!which || which(e))).forEach((e) => unsay(c, e)); }
+  /* the words of an offered button against the page as it is now. '': the same; 'new': it has the new ones; 'gone': it cannot be pressed now */
+  function renew(c, e) {
+    if (!/^(press|leave)$/.test(e.act)) return '';
+    let n = null; try { n = A.kind() === c.kind && inPlace(e) ? PV.assistAct.offerNow(c.kind, { act: e.act, id: e.ctl, btn: e.btn, name: e.name }) : null; } catch (x) { console.error(x); }
+    if (!n) return 'gone';
+    const now = { btn: n.btn, name: n.name, title: n.card.title, text: n.card.text || '', lines: n.card.lines }; if (Object.keys(now).every((q) => String(now[q] || '') === String(e[q] || ''))) return '';
+    Object.assign(e, now, { shown: Date.now(), fresh: true }); paintEntry(c, e); save(c); return 'new';
+  }
+  /* the page changed: the open button follows it, once the page is calm */
+  let tRenew = 0;
+  const follow = () => { if (!tRenew) tRenew = setTimeout(() => { tRenew = 0; const c = cur(), e = !busy && openOffer(c); if (!e || !inPlace(e)) return; if (PV.assistAct.busy()) follow(); else renew(c, e); }, 300); };
   /* the click on an offered button. Everything up to the press runs inside it, so that the browser may open a window of its own,
      and the page must still say what the button said */
   async function take(c, e) {
     if (!AI().connected()) { hint('Connect your Anthropic API key first.'); return; }
-    const near = inPlace(e) && (e.act !== 'press' || A.find(A.place()).some((f) => f.id === e.ctl && A.shown(f))); let changed = false, out = null;
+    const now = renew(c, e); if (now === 'new') { hint(NEWWORDS); return; }
+    if (now === 'gone' && A.kind() === c.kind && inPlace(e) && PV.assistAct.busy()) { hint(ATWORK); return; }
+    hint(''); e.fresh = false;
+    const near = inPlace(e) && (e.act !== 'press' || A.find(A.place()).some((f) => f.id === e.ctl && A.shown(f))); let changed = false, out = null, el = '';
     e.state = 'ok';
     const no = (t) => { e.state = 'no'; e.no = t || 'The page changed, so nothing was done.'; paintEntry(c, e); save(c); refresh(); };
     if (A.kind() !== c.kind || !near) return no();
@@ -440,6 +474,8 @@
           return e.act === 'folder' ? PV.assistAct.workFolder(c.kind, { purpose: e.purpose }, io) : PV.assistAct.press(c.kind, { id: e.ctl }, io);
         });
         paint(); refresh(); out = await run;
+        /* an image was loaded with this click: elevation is a question of its own, with its own card */
+        if (!changed && !out.error && !stopped && mine === runs && A.kind() === c.kind) el = await side(c, (io) => PV.assistAct.elevation(c.kind, io));
       }
       await PV.assistAct.settle({ stopped: () => stopped, wait: () => {} }, true);
     } catch (x) { console.error(x); out = { error: 'The page could not do it.' }; }
@@ -447,6 +483,7 @@
     if (mine !== runs) return;                                  // the page was left meanwhile
     if (changed) return no();
     if (out.error) return no(out.error);
+    if (el) out = withFirst(out, el);
     const said = e.act === 'press' ? 'the user pressed the button that you offered, ' + e.ctl + ' "' + e.name + '"' : e.act === 'folder' ? 'the user pressed the button that you offered and the window for the work folder was opened' : 'the user pressed the button that you offered and ' + e.place + ' is open';
     paintEntry(c, e); if (out.offer && c.kind === 'project') putOffer(c, out.offer);
     /* the labelling conversation does not go on by itself, and one that is not on screen now cannot: it is told for later */
@@ -491,10 +528,10 @@
      assistant again, and what onOk does is its doing */
   function card(c, o) {
     if (TR()) TR().hush(false);
-    return new Promise((resolve) => { say(c, { k: 'card', title: o.title, text: o.text || '', lines: o.lines, ok: o.ok || 'OK', done: o.done || 'Done.', no: o.no || 'Cancelled.', onOk: o.onOk, at: A.place(), shown: Date.now(), resolve, state: 'open' }); });
+    return new Promise((resolve) => { say(c, { k: 'card', title: o.title, text: o.text || '', lines: o.lines, ok: o.ok || 'OK', done: o.done || 'Done.', no: o.no || 'Cancelled.', cancel: o.cancel || 'Cancel', onOk: o.onOk, at: o.anywhere ? '' : A.place(), shown: Date.now(), resolve, state: 'open' }); });
   }
-  function answer(c, e, ok) { e.state = ok ? 'ok' : 'no'; paintEntry(c, e); e.resolve(ok); }
-  function closeCards(c) { c.log.filter((e) => e.k === 'card' && e.state === 'open').forEach((e) => { if (TR()) TR().hush(true); answer(c, e, false); }); }
+  function answer(c, e, ok) { e.state = ok ? 'ok' : 'no'; if (ok == null) e.no = 'Not answered.'; paintEntry(c, e); e.resolve(ok); }      // null: closed without an answer
+  function closeCards(c) { c.log.filter((e) => e.k === 'card' && e.state === 'open').forEach((e) => { if (TR()) TR().hush(true); answer(c, e, null); }); }
 
   /* ---------------- drawing ---------------- */
   /* simple text: paragraphs, lists (a numbered one keeps its numbers), tables, bold, slanted and code. No links and no images, so an answer cannot open or load an address */
@@ -538,7 +575,7 @@
     if (e.k === 'offer') return '<div class="aicard acc acoffer">' + (e.title.replace(/[?.]$/, '') === e.btn ? '' : '<b>' + esc(e.title) + '</b>') + (e.text ? '<p class="muted">' + esc(e.text) + '</p>' : '') + (e.lines && e.lines.length ? '<ul class="aclist">' + e.lines.map((t) => '<li>' + esc(t) + '</li>').join('') + '</ul>' : '') +
         '<div class="airow"><button class="btn acyes" type="button" data-acgo' + (busy ? ' disabled' : '') + '>' + esc(e.btn) + '</button></div></div>';
     if (e.k === 'card') return '<div class="aicard acc"><b>' + esc(e.title) + '</b>' + (e.text ? '<p class="muted">' + esc(e.text) + '</p>' : '') + (e.lines ? '<ul class="aclist">' + e.lines.map((t) => '<li>' + esc(t) + '</li>').join('') + '</ul>' : '') +
-        '<div class="airow"><button class="btn acyes" type="button" data-acok>' + esc(e.ok) + '</button><button class="btn acno" type="button" data-acno>Cancel</button></div></div>';
+        '<div class="airow"><button class="btn acyes" type="button" data-acok>' + esc(e.ok) + '</button><button class="btn acno" type="button" data-acno>' + esc(e.cancel) + '</button></div></div>';
     return '';
   }
   function wireEntry(c, e, el) {
@@ -551,7 +588,7 @@
       paintEntry(c, e); save(c); refresh();
     };
     if (e.k === 'offer' && e.state === 'open') {
-      const b = el.querySelector('[data-acgo]'); b.onclick = (ev) => { if (!ev.isTrusted || busy || e.state !== 'open' || Date.now() - e.shown < CARD_MS) return; take(c, e); };
+      const b = el.querySelector('[data-acgo]'); b.onclick = (ev) => { if (!ev.isTrusted || busy || e.state !== 'open') return; if (Date.now() - e.shown < CARD_MS) { if (e.fresh) hint(NEWWORDS); return; } take(c, e); };
       return;
     }
     if (e.k !== 'card' || e.state !== 'open') return;
@@ -559,7 +596,7 @@
       if (!ev.isTrusted || e.state !== 'open') return;
       if (Date.now() - e.shown < CARD_MS) return;             // the second half of a double click on the card before it
       if (TR()) TR().hush(true);
-      const here = A.place() === e.at, ok = here && !(e.onOk && e.onOk() === false);      // inside the click, so the browser may open a window of its own
+      const here = !e.at || A.place() === e.at, ok = here && !(e.onOk && e.onOk() === false);      // inside the click, so the browser may open a window of its own
       if (!ok) e.no = 'The page changed, so nothing was done.';      // the card no longer says what would happen
       answer(c, e, ok);
     };
@@ -603,6 +640,7 @@
     window.addEventListener('resize', fit);     // the panel opens, or the window changes
     $('acWhy').onclick = () => { redSeen = red().join('|'); ask('What blocks this step, and how do I fix it?'); };
     paint(); refresh();
+    const main = document.querySelector('main'); if (main && window.MutationObserver) new MutationObserver(follow).observe(main, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['disabled', 'hidden', 'class'] });
   }
   /* the question box grows with its text, up to a third of the window; a longer text scrolls in it */
   function fit() {
