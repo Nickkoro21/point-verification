@@ -68,11 +68,12 @@
     return out;
   }
 
-  /* the finest level that is small enough to read whole: an overview, or the image itself when it is small */
+  /* the finest level that is small enough to read whole: an overview, or the image itself when it is small. The small
+     versions the page makes of a file without overviews (js/levels.js) are all small enough: the finest one is taken */
   function pickSource(R) {
     const cap = R.isFile ? MAX_PX_FILE : MAX_PX_URL;
-    const levels = [{ img: R.img, factor: 1 }].concat(R.ovr);
-    for (const l of levels) if (l.img.getWidth() * l.img.getHeight() <= cap) return l;
+    const levels = [{ img: R.img, factor: 1 }].concat(PV.raster && PV.raster.levelsOf ? PV.raster.levelsOf(R) : R.ovr);
+    for (const l of levels) if (l.own || l.img.getWidth() * l.img.getHeight() <= cap) return l;
     return null;
   }
 
@@ -83,7 +84,7 @@
     const colour = rgb.every((i) => i >= 0 && i < R.nb), bands = colour ? rgb : [0];
     /* no overview small enough: a coarse preview from one pixel per tile, when the file allows it (null when too slow) */
     let src = pickSource(R);
-    if (!src && PV.raster.canCoarse && PV.raster.canCoarse(R)) src = await PV.raster.coarseLevel(R, bands, { budgetMs: COARSE_BUDGET_MS });
+    if (!src && PV.raster.canCoarse && PV.raster.canCoarse(R)) src = await PV.raster.coarseLevel(R, bands, { budgetMs: PV.raster.levelsSoon(R) ? 4000 : COARSE_BUDGET_MS });
     if (!src) return null;
     const d = await src.img.readRasters({ samples: bands, interleave: false });
     const sw = d.width, sh = d.height, n = sw * sh, nd = (v) => PV.raster.isND(R, v);
@@ -136,7 +137,7 @@
     ctx.putImageData(im, 0, 0);
     return {
       url: cv.toDataURL('image/png'), bounds: [[la0, lo0], [la1, lo1]], width: W, height: H, colour, useGlobal,
-      how: src.how || ((src.factor === 1 ? 'the full image' : 'overview 1/' + Math.round(src.factor)) + ' (' + sw + ' × ' + sh + ' px)'), coarse: !!src.how
+      how: src.how || ((src.factor === 1 ? 'the full image' : (src.own ? 'a small version 1/' : 'overview 1/') + Math.round(src.factor)) + ' (' + sw + ' × ' + sh + ' px)'), coarse: !!src.how
     };
   }
 
@@ -250,13 +251,15 @@
       }
       if (!st.geoKey) { st.msg = R ? 'Set the raster coordinate system in step 1 to see it on the map.' : ''; syncControls(); note(); return; }
       const sk = o.stretch ? o.stretch.band.map((b) => b.join(':')).join(',') : 'own';
-      const prevKey = geoKey + '|' + o.roles.join(',') + '|' + sk;
+      const soon = () => !!(R && PV.raster.levelsSoon && PV.raster.levelsSoon(R));      // small versions are being made (js/levels.js): the page calls again when they are there
+      const prevKey = geoKey + '|' + o.roles.join(',') + '|' + sk + '|' + (R.own && !soon() ? R.own.state : '');
       if (prevKey === st.prevKey && st.prevR === R) { syncControls(); return; }   // the same file opened again is drawn again: it may have failed before
       st.prevKey = prevKey; st.prevR = R;
       const token = ++st.token;
       const coarse = !pickSource(R) && !!(PV.raster.canCoarse && PV.raster.canCoarse(R));
       const outlineOnly = (slow) => {
         dropOverlay();
+        if (soon()) { st.msg = 'Only the outline of your raster is shown for now: its picture comes when the page has read the file.'; st.cmd = ''; note(); return; }
         st.msg = R.ovr.length
           ? 'Only the outline of your raster is shown: the smallest overview in the file is still too large for a preview.'
           : 'Only the outline of your raster is shown: a preview on the map needs overviews in the file' + (slow ? ', and reading a coarse preview without them took too long.' : '.');
@@ -273,8 +276,8 @@
         if (overlay) map.removeLayer(overlay);
         overlay = L.imageOverlay(p.url, p.bounds, { opacity: op, pane: 'pvraster', className: 'pvmap-ovl', interactive: false });
         if (q('show').checked) overlay.addTo(map);
-        st.overlay = 'ready'; st.overlayHow = p.how; st.cmd = p.coarse && PV.raster.OVR_CMD ? PV.raster.ovrCmd('image', R.name) : '';
-        st.msg = 'Your raster: ' + (p.colour ? 'true colour' : 'band 1 in grey') + ' from ' + p.how + ', ' + (p.useGlobal ? 'with the stretch of the whole image' : 'stretched 2 to 98 %') + ', reprojected in your browser.';
+        st.overlay = 'ready'; st.overlayHow = p.how; st.cmd = p.coarse && !soon() && PV.raster.OVR_CMD ? PV.raster.ovrCmd('image', R.name) : '';
+        st.msg = 'Your raster: ' + (p.colour ? 'true colour' : 'band 1 in grey') + ' from ' + p.how + ', ' + (p.useGlobal ? 'with the stretch of the whole image' : 'stretched 2 to 98 %') + ', reprojected in your browser.' + (p.coarse && soon() ? ' A sharper one is on its way.' : '');
         syncControls(); note();
       }).catch((e) => {
         if (token !== st.token) return;
@@ -323,5 +326,5 @@
   /* true when the map can show more than the outline: an overview small enough, or a coarse preview from the tiles */
   const canPreview = (R) => !!pickSource(R) || !!(PV.raster.canCoarse && PV.raster.canCoarse(R));
 
-  PV.mapview = { BASEMAPS, off: false, ok: () => !!window.L && !PV.mapview.off, create, footprint, pickSource, canPreview, buildPreview, isPlaceholder, KEY_RASTER };
+  PV.mapview = { MAX_PX_FILE, BASEMAPS, off: false, ok: () => !!window.L && !PV.mapview.off, create, footprint, pickSource, canPreview, buildPreview, isPlaceholder, KEY_RASTER };
 })();

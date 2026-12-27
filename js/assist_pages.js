@@ -291,6 +291,7 @@
     ['#shareFolder, #shareDirIn, .sharecard, #shAgain', 'opening a shared project changes the role: the person alone'],
     ['#resume, [data-resume], [data-del], [data-sess-go], [data-sess-del], #sessDelAll, #sessOpen, #sessRetry, #sessStop, #sessGo, #delAll, #rsmOpen, #rsmInterp, [data-yes], [data-no]', 'saved work of this browser: continuing or deleting it is for the person'],
     ['#sharePanel', 'the parts of a shared project: the person chooses what to send'],
+    ['[data-pv-levdel]', 'removing what the page keeps in this browser: the person alone'],
     ['[data-pv-ovr], [data-pv-ovrstop], [data-pv-save], [id^="tw"], .tiffsave', 'writing a copy of a large file: it needs the window of the browser'],
     ['#adClose, [data-adsel], [data-addel], #adDelYes, #adKeep, #adRepl, #adKeepD', 'drawing on the map'],
     ['#cmpLoadGo, #cmpLCancel, [name="cmpRs"], #stacLoadGo, #stacLCancel, #stacUCancel, [name="stacRs"], #lcUCancel, #lcCCancel, #lcRecFile, #elvCancel', 'parts of the image and map panels that the table covers with its main controls'],

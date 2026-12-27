@@ -425,6 +425,7 @@
       satellite_sha256: px.sha,
       built_utc: (extra && extra.built_utc) || new Date().toISOString()
     };
+    let ownOf = null, ownLv = null;
     const where = (base.isFile ? (base.size / 1e6).toFixed(1) + ' MB, read from disk, not uploaded' : 'read from the web with range requests') +
       '. Plus ' + plural(nS, short + ' band') + ' held in this tab; the project file loads them again';
     const R = {
@@ -434,6 +435,12 @@
       tiled: base.tiled, tileW: base.tileW, tileH: base.tileH, compression: base.compression, origin: base.origin, res: base.res, rotated: base.rotated, px: base.px, py: base.py,
       crs, bbox: base.bbox, blob: null, nodataText: base.nodataText, fill: base.fill, fingerprint, where,
       coarse: { can: () => PV.raster.canCoarse(base), level: coarse },
+      /* the small versions the page made of the user's image (js/levels.js), with the satellite bands at the same pixels */
+      get own() {
+        const o = base.own; if (!o || !o.levels) return o;
+        if (ownOf !== o) { ownOf = o; ownLv = Object.assign({}, o, { levels: o.levels.map((l) => ({ own: true, factor: l.factor, img: level(l.img, base.W / l.img.getWidth(), base.H / l.img.getHeight(), 'own' + l.factor) })) }); }
+        return ownLv;
+      },
       _satAt: satAt, _mesh: same ? null : meshXY, _scales: scales, _sat: SB
     };
     if (PV.water) R.water = waterOf(R);
