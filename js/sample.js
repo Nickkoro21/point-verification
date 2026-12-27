@@ -1480,7 +1480,7 @@
     }
   });
   SS.onFolder({
-    wf: () => SES.wf, set: (wf) => { SES.wf = wf; saveSoon(); },
+    wf: () => SES.wf, set: (wf) => { SES.wf = S.map || SES.resume ? wf : null; saveSoon(); },
     aside: () => { clearTimeout(SES.t); const m = SES.resume ? SES.resume.data.map : S.map; saveSession(); return m ? 'The sample of ' + m.name : ''; },
     clean: cleanPage
   });

@@ -625,7 +625,7 @@
   document.addEventListener('click', (e) => { const t = e.target.closest && e.target.closest('[data-resolve]'); if (t) { e.preventDefault(); open(); } });
 
   PV.aiJudge = {
-    active: () => true, line, open, close, clean, card, wire, sig, effort, reportData, files, onChange: (fn) => listeners.push(fn),
+    active: () => true, busy: () => !!(J.loading || J.verifying), line, open, close, clean, card, wire, sig, effort, reportData, files, onChange: (fn) => listeners.push(fn),
     state: () => ({ phase: J.run ? J.run.phase : 'idle', done: split().dis.filter((p) => J.second[p.id]).length, total: split().dis.length, cost: J.stats.cost_usd }),
     traceName: () => stem() + '_ai-second-look_trace.jsonl',
     /* for the assistant (js/assist.js): no labels, no coordinates */

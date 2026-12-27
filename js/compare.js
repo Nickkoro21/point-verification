@@ -1058,14 +1058,14 @@
     S.step = 0; rerender();
   }
   PV.workfolder.page({
-    busy: () => (S.mapBusy || filesBusy || S.sample.state === 'running' || (SES.resume && SES.resume.busy) ? 'a file is still being read' : PV.aiJudge && PV.aiJudge.state().phase === 'running' ? 'the second look of the AI is still running' : ''),
+    busy: () => (S.mapBusy || filesBusy || S.sample.state === 'running' || (PV.aiJudge && PV.aiJudge.busy()) || (SES.resume && SES.resume.busy) ? 'a file is still being read' : PV.aiJudge && PV.aiJudge.state().phase === 'running' ? 'the second look of the AI is still running' : ''),
     lost: () => {
       if (!SES.resume && sessionFiles().some((x) => x.made)) return 'The labels you decided in Resolve are too long for this browser to keep. If you change the folder now, open the file you downloaded again when you come back.';
       return saveSession() === false ? 'This browser cannot keep the comparison that is open (its storage is full or blocked). If you change the folder now, it is lost. Save its files first.' : '';
     }
   });
   SS.onFolder({
-    wf: () => SES.wf, set: (wf) => { SES.wf = wf; saveSoon(); },
+    wf: () => SES.wf, set: (wf) => { SES.wf = S.map || SES.resume || sessionFiles().length ? wf : null; saveSoon(); },
     aside: () => { clearTimeout(SES.t); const d = SES.resume && SES.resume.data, f = d ? d.map || d.files[0] : S.map || sessionFiles()[0]; saveSession(); return f ? 'The comparison of ' + f.name : ''; },
     clean: cleanPage
   });

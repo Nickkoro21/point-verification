@@ -166,6 +166,7 @@ async function handle(req) {
     check(L1.filter((l) => /\/search$/.test(l)).length === 1 && files1.size === 4 && !L1.some((l) => /e84-mock/.test(l)), 'one search, four files, and the image itself is not downloaded again (' + L1.length + ' requests)');
     check(c1.some((t) => t === 'pass Elevation from Copernicus DEM A surface model, 30 m: trees and buildings are part of the height.'), 'the checks name it as a surface model');
     check(c1.some((t) => /^pass Indices: from reflectance/.test(t)), 'the index views still come from reflectance');
+    check(!(await p.$('#carried')), 'the page does not take it for another image: nothing is asked about the points');
     check(B.el.items.length === 4 && B.el.image.dtype === 'UInt16' && B.el.image.nodata === 0 && B.el.image_sha256 === A.sha && /EGM2008/.test(B.el.height) && B.el.resampling === 'bilinear' && !!B.el.licence, 'the source record keeps the files, the method, the height reference, the licence and the checksum of the image alone');
     await step(p, 3); await W(p, 'PV.state.check.state === "done"');
     const in1 = await pin();

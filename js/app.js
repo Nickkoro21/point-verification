@@ -801,8 +801,10 @@
      with "Start clean" and "Keep them", until one is pressed or the user has replaced both. The setup of the image before
      stays as it is on the start page (it was written over before); "Keep them" goes on with it on the new image instead. */
   const classNames = () => S.classes.map((c) => c.name).join('\n');
+  /* a satellite scene on the same pixels is the same image with elevation or other bands added to it, or taken away */
+  const sceneOf = (R) => (R.virtual && R.source && R.source.item ? [R.source.collection, R.source.item, R.W, R.H].concat(R.origin, R.px).join('|') : '');
   function newImage(now, own) {
-    const was = S.img, same = (a, b) => a.fp === b.fp || (!!a.sha && a.sha === b.sha);
+    const was = S.img, same = (a, b) => a.fp === b.fp || (!!a.sha && a.sha === b.sha) || (!!a.scene && a.scene === b.scene);
     S.img = now;
     if (S.carried && same(S.carried.img, now)) { dropCarried(true); return; }        // back to the image they were set on
     if (!own || S.role !== 'coord' || S.carried || !was || same(was, now) || (S.resume && !S.resume.ready) || !(S.classes.length || S.P)) return;
@@ -821,7 +823,7 @@
     if (!cls && !pts) { S.carried = null; return ''; }                                // the user replaced them
     return '<div class="note warn" id="carried" role="status"><b>' + (cls && pts ? 'The classes and the points' : cls ? 'The classes' : 'The points') + ' of this setup come from another image.</b> You set ' +
       [cls ? l.length + (l.length === 1 ? ' class (' : ' classes (') + esc(l.slice(0, 6).join(', ')) + (l.length > 6 ? ' and ' + (l.length - 6) + ' more' : '') + ')' : '', pts ? 'the points file ' + esc(S.P.name) : ''].filter(Boolean).join(' and ') +
-      ' with ' + esc(c.img.name) + ', and the image is now ' + esc(S.R.name) + '.<div class="row" style="margin-top:8px"><button type="button" class="btn sm" id="cleanSet">Start clean</button><button type="button" class="btn sm" id="keepSet">Keep them</button></div></div>';
+      ' with ' + esc(c.img.name) + ', and the image is now ' + esc(S.R.name) + '. Start clean leaves only the image here' + (c.old ? ', and the setup on ' + esc(c.img.name) + ' stays on the start page. Keep them goes on with this setup in its place' : '') + '.<div class="row" style="margin-top:8px"><button type="button" class="btn sm" id="cleanSet">Start clean</button><button type="button" class="btn sm" id="keepSet">Keep them</button></div></div>';
   }
   function keepCarried() { dropCarried(true); rerender(); }
   function startClean() {
@@ -855,7 +857,7 @@
       const baseFp = (x) => (x ? (x.composite && x.base ? x.base.fingerprint : x.fingerprint) : '');
       if (pr) { const iv = pr.index_values || {}; S.typed = iv.typed || null; S.idxEarlier = iv.earlier || null; }   // as the project has them, also when another file was opened first
       else if (baseFp(R) !== baseFp(S.R)) { S.typed = null; S.typedOpen = false; S.idxEarlier = null; }   // they belong to another file
-      newImage({ name: R.name, fp: baseFp(R), sha: R.contentSha || '' }, !pr && !keep);
+      newImage({ name: R.name, fp: baseFp(R), sha: R.contentSha || '', scene: sceneOf(R) }, !pr && !keep);
       S.R = R; S.urlTry = ''; S.rasterUrl = typeof src === 'string' ? src : null; S.samples = null; S.thumb = null; S.stretch = pr ? PV.views.stretchIn(pr.stretch) : null; S.stretchKey = pr ? stretchKeyFor(pr) : ''; S.idxUp = null;
       if (pr) {
         S.rasterCrs = pr.raster.crs;
@@ -1439,7 +1441,7 @@
   const loadPoint = (i, mags) => Promise.all((mags || S.mags).map((m) => loadChip(S.order[i], m)));   // by point id: the list grows when a spare point comes in
   /* ---------------- zoom on the chips ----------------
      Labelling starts at the zoom levels of the project, the same for every interpreter. The interpreter can change each
-     level with − and + (or the mouse wheel on a chip, also with Ctrl) in steps of two, from ×32 in smaller ones, from ×128 to ×1/8. The choice stays
+     level with − and + (or the mouse wheel on a chip, also with Ctrl) from ×1/8 to ×128: in steps of two up to ×32, in smaller ones above it. The choice stays
      from point to point, and when the project is continued in this browser, until Reset or until the coordinator changes
      the levels of the project, as the columns do (js/columns.js). The record says where the images differed: the number of
      changes per point (zoom.per_point) and the levels of every label saved at others than those of the project
@@ -2195,7 +2197,7 @@
   });
   if (SS) SS.onFolder({
     wf: () => (joining() ? PV.workfolder.tag() : S.wf),
-    set: (wf) => { if (!joining()) { S.wf = wf; saveSetupSoon(); } },
+    set: (wf) => { if (!joining()) { S.wf = S.R || S.P || S.classes.length || S.storeKey ? wf : null; saveSetupSoon(); } },      // an empty page belongs to no folder yet
     aside: putAside,
     /* the start page offers the saved work of the new folder. With an empty setup, and nothing saved there, step 1 stays */
     clean: (what) => {

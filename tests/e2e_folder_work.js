@@ -169,12 +169,15 @@ function plainTif() {
     await choose(p, 'n2', true); await p.click('#setupCard [data-setup-go]'); await sleep(600); const c = await seen(p);
     check(c.n === 7 && c.screen === 's-setup' && (await E(p, 'PV.state.resume === null')), 'and comes back with n2');
     /* no folder any more: the work stays open and keeps its folder */
-    await home(p); await p.click('#wfStart [data-wf-stop]'); await sleep(400); check((await seen(p)).n === 7, 'Stop using it leaves the open work as it is'); await choose(p, 'n1', true); check((await seen(p)).n === 0, 'and the next folder still starts clean'); await shut(p);
+    await home(p); await p.click('#wfStart [data-wf-stop]'); await sleep(400); check((await seen(p)).n === 7, 'Stop using it leaves the open work as it is'); await choose(p, 'n1', true); check((await seen(p)).n === 0, 'and the next folder still starts clean');
+    /* a folder that was dropped while nothing was open has no part in the work that starts after it */
+    await p.click('#wfStart [data-wf-stop]'); await sleep(400); await p.click('#pathCoord'); await step(p, 0); await (await p.$('#rfile')).uploadFile(DEMO + '/sentinel2_l2a_lesvos_demo.tif'); await W(p, 'PV.state.R'); await sleep(700);
+    check((await seen(p)).saved[0] === 'sentinel2_l2a_lesvos_demo.tif @', 'work started after Stop using it belongs to no folder: ' + (await seen(p)).saved[0]); await shut(p);
   });
 
   /* ======================= 2. labelling ======================= */
   await part(2, 'labelling in progress', async () => {
-    const p = await open('index.html'); await put(p, [['fA/images/landsat.tif', TIF], ['fA/project/points.geojson', PTS], ['fA/project/classes.json', CLS]]);
+    const p = await open('index.html'); await put(p, [['fA/images/landsat.tif', TIF], ['fA/project/points.geojson', PTS], ['fA/project/classes.json', CLS], ['fB/images/other.tif', OTHER]]);
     await choose(p, 'fA'); await setup(p, 5); await p.type('#iid', 'interp-01'); await W(p, '!document.getElementById("startBtn").disabled'); await p.click('#startBtn'); await W(p, LABELLING);
     for (let i = 0; i < 2; i++) { await p.keyboard.press('1'); await sleep(80); await p.keyboard.press('h'); await sleep(80); await p.keyboard.press('Enter'); await sleep(300); await W(p, LABELLING); }
     await p.keyboard.press('2'); await sleep(200); const key = await E(p, 'PV.state.storeKey'), kept = await E(p, (k) => localStorage.getItem(k), key), I = await E(p, 'PV.state.I');
@@ -186,7 +189,11 @@ function plainTif() {
     check((await E(p, (k) => localStorage.getItem(k), key)) === kept && !(await p.$('#resume .rcard')) && /work folder fA/.test(await E(p, 'document.getElementById("resume").textContent')), 'the labels are kept as they were, in the list, with their folder'); await shot(p, '2_fB_1366');
     await choose(p, 'fA'); check(await p.$('#resume .rcard [data-resume]'), 'fA again: "Continue where you left off" is offered'); await p.click('#resume .rcard [data-resume]'); await sleep(900);
     await p.click('#rsmOpen'); await W(p, 'document.getElementById("startBtn") && !document.getElementById("startBtn").disabled'); await p.click('#startBtn'); await W(p, LABELLING);
-    check((await E(p, 'Object.keys(PV.state.labels).length')) === 2 && (await E(p, 'PV.state.storeKey')) === key, 'and the labelling goes on with its 2 labels'); await shut(p);
+    check((await E(p, 'Object.keys(PV.state.labels).length')) === 2 && (await E(p, 'PV.state.storeKey')) === key, 'and the labelling goes on with its 2 labels');
+    /* a class that is not saved, and Continue on work of another folder: said first, done when pressed again */
+    await choose(p, 'fB', true); await p.click('#pathCoord'); await take(p, 'rfile', 'PV.state.R'); await home(p); await choose(p, 'fA'); await p.click('#resume .rcard [data-resume]'); await sleep(900); await p.click('#rsmOpen'); await W(p, 'document.getElementById("startBtn") && !document.getElementById("startBtn").disabled'); await p.click('#startBtn'); await W(p, LABELLING);
+    await p.keyboard.press('2'); await sleep(200); await home(p); await p.click('#setupList summary'); await sleep(100); await p.click('#setupList [data-setup-go]'); await sleep(500); const f1 = await seen(p), t1 = await toast(p);
+    check(f1.folder === 'fA' && f1.screen === 's-start' && /^One point has a class or a note that is not saved yet\. .* Press Continue again to go on without it\.$/.test(t1), 'Continue on the setup of fB with a class that is not saved: said first'); await p.click('#setupList [data-setup-go]'); await sleep(900); check((await seen(p)).folder === 'fB', 'pressed again, it goes on in fB'); await shut(p);
   });
 
   /* ======================= 3. the sample ======================= */
@@ -228,6 +235,12 @@ function plainTif() {
     await E(p, () => { PV.state.reading = 1; }); await p.click('#wfStart [data-wf-change]'); await sleep(100); await E(p, () => { window.__pickName = 'fB'; }); const n0 = await E(p, 'window.__picks.length'); await p.click('#wfStart [data-wf-pick]'); await sleep(300);
     const no = await text(p, '#wfStart .err'); check(/^The folder was not changed, because a file is still being opened\. Wait until it is ready/.test(no) && (await E(p, 'window.__picks.length')) === n0 && (await seen(p)).folder === 'fA', 'while a file is read the folder stays, and the page says why: "' + no + '"');
     await E(p, () => { PV.state.reading = 0; }); await p.click('#wfStart [data-wf-back]'); await sleep(200);
+    /* each piece of work that would come into the clean page late holds the folder */
+    const holds = await E(p, async () => {
+      const flags = { share: PV.share._U, overviews: PV.overviews._UI, copy: PV.tiffwrite._UI, imagery: PV.stacState, project_image: PV.stacState.load, elevation: PV.elevation._U, bands: PV.composite._L }, out = []; window.__pickName = 'fB';
+      for (const k of Object.keys(flags)) { const o = flags[k], was = o.busy, n = window.__picks.length; o.busy = true; await PV.workfolder.choose('coord'); if (window.__picks.length !== n || PV.workfolder.name() !== 'fA' || !/^The folder was not changed, because/.test(PV.workfolder._UI.err)) out.push(k); o.busy = was; }
+      return out; });
+    check(!holds.length, 'the same while Share, a copy, imagery, elevation or satellite bands are at work' + (holds.length ? ': not for ' + holds.join(', ') : '')); await p.click('#wfStart [data-wf-back]'); await sleep(200);
     /* the folder was moved or renamed: chosen again from the line that says so, it is the same work */
     const g = await open('index.html'); await choose(g, 'm1'); await g.click('#pathCoord'); await (await g.$('#rfile')).uploadFile(DEMO + '/landsat9_c2l2_lesvos_demo.tif'); await W(g, 'PV.state.R'); await sleep(500);
     const moved = async () => { await E(g, async () => { const d = await window.__root(), n = PV.workfolder.name(); for (let k = 0; ; k++) { try { await d.removeEntry(n, { recursive: true }); break; } catch (e) { if (k >= 50) throw e; await new Promise((r) => setTimeout(r, 100)); } } PV.workfolder.lost(); }); await g.click('#brand'); await sleep(400); };
@@ -252,7 +265,7 @@ function plainTif() {
     const image = async (f) => { await step(p, 0); await (await p.$('#rfile')).uploadFile(f); await sleep(200); await W(p, '!PV.state.reading'); await sleep(700); };
     await start(); const a = await seen(p); check(!(await p.$('#carried')), 'nothing is said about the first image'); await image(DEMO + '/landsat9_c2l2_lesvos_demo.tif'); check(!(await p.$('#carried')), 'nor about the same image again');
     await image(other); const t = await text(p, '#carried');
-    check(/^The classes and the points of this setup come from another image\. You set 7 classes \(Tree cover, .*\) and the points file points_demo_wgs84\.geojson with landsat9_c2l2_lesvos_demo\.tif, and the image is now other_image\.tif\. Start clean Keep them$/.test(t), 'another image: "' + t + '"'); await shot(p, '6_carried_1366');
+    check(/^The classes and the points of this setup come from another image\. You set 7 classes \(Tree cover, .*\) and the points file points_demo_wgs84\.geojson with landsat9_c2l2_lesvos_demo\.tif, and the image is now other_image\.tif\. Start clean leaves only the image here, and the setup on landsat9_c2l2_lesvos_demo\.tif stays on the start page\. Keep them goes on with this setup in its place\. Start clean Keep them$/.test(t), 'another image: "' + t + '"'); await shot(p, '6_carried_1366');
     const pri = await E(p, () => [...document.querySelectorAll('#s-setup .btn.pri')].filter((b) => b.getClientRects().length && !b.disabled).length); check(pri <= 1, 'one blue button at most (' + pri + ')');
     await step(p, 4); check(await p.$('#carried'), 'the line is on every step until it is answered');
     await p.click('#keepSet'); await sleep(700); const k = await seen(p); check(!(await p.$('#carried')) && k.n === 7 && k.P && k.saved.length === 1, 'Keep them: the line goes, classes and points stay, one saved setup');

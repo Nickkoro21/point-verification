@@ -138,7 +138,7 @@
     const on = (o) => !!(o && o.busy), P = PV;
     if (P.share && on(P.share._U)) return 'Share is still at work';
     if ((P.overviews && on(P.overviews._UI)) || (P.tiffwrite && on(P.tiffwrite._UI))) return 'a copy of a file is still being saved';
-    if (on(P.stacState) || (P.stacState && on(P.stacState.load)) || (P.elevation && on(P.elevation._U)) || (P.lcState && (on(P.lcState) || on(P.lcState.c)))) return 'an image or a map is still being read';
+    if (on(P.stacState) || (P.stacState && on(P.stacState.load)) || (P.elevation && on(P.elevation._U)) || (P.composite && on(P.composite._L)) || (P.lcState && (on(P.lcState) || on(P.lcState.c)))) return 'an image or a map is still being read';
     return HOST.busy() || '';
   }
   const stay = () => { const r = running(); return r ? 'The folder was not changed, because ' + r + '. Wait until it is ready, or cancel it, and try again.' : ''; };
@@ -309,15 +309,18 @@
   const keptText = () => UI.kept.what + ' is kept with the folder ' + UI.kept.name + '. Choose that folder again to go on with it.';
   /* a folder that was used before, by its id: the work the user goes on with belongs to it. Nothing is made in it now; what
      is missing (a subfolder, a guide) comes with the first use, so that the questions about files follow inside the click */
+  let told = '';                                              // the work whose Continue said already what would be lost
   async function use(id) {
     const now = tag();
     if (!CAN || !id || !now || now.id === id) return true;                          // no folder is used: the work goes on without one, as before
     const no = stay(); if (no) { PV.toast(no, 7000); return false; }
+    const lost = HOST.lost();
+    if (lost && told !== id) { told = id; PV.toast(lost + ' Press Continue again to go on without it.', 12000); return false; }
     const k = (await known()).find((x) => x.id === id);
     if (!k) return 'gone';
     if (!(await allowed(k.dir, true))) { PV.toast('This work belongs to the folder ' + k.name + ', and the browser did not allow it. Press Continue again to be asked again.', 7000); return false; }
     try { await k.dir.entries().next(); } catch (e) { console.warn('work folder', e); PV.toast('The folder ' + k.name + ' of this work is not where it was. The work goes on in ' + ST.name + '.', 7000); return 'gone'; }
-    OWN = null;
+    OWN = null; told = '';
     Object.assign(ST, { dir: k.dir, id: k.id, name: k.name, role: k.role === 'interp' ? 'interp' : 'coord', state: 'on', gone: false, sub: {}, keep: k.sub || {}, guides: k.guides || 0 });
     cache.clear(); wrote.clear(); UI.older.clear();
     Object.assign(UI, { choose: false, ask: null, tree: false, err: '', role: ST.role });
