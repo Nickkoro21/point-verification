@@ -73,6 +73,7 @@
   const projFile = (k) => { const f = S.project[k]; return f.composite ? f.composite.base.name : f.name; };
   /* the first line of steps 1 and 3 for an interpreter with a project file; an image of "Find imagery" has its own button */
   const openLine = (k, what) => (S.role === 'interp' && S.project && projFile(k) && !(S.project[k].source && !S.project[k].composite) ? 'Open <b>' + esc(projFile(k)) + '</b>, the ' + what + ' of this project. ' : '');
+  PV.clickGuard(() => { const s = document.querySelector('.screen.on'); return (s ? s.id : '') + S.step; });
 
   /* ---------------- checks ledger ---------------- */
   function checks() {

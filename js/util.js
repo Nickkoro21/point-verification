@@ -266,6 +266,35 @@
     }, true);
   }
 
+  /* The buttons of a choice that changes numbers (the sampling design, the source of the areas, spare points). Pressing the
+     one that is already chosen left the focus on it, and the arrow keys, meant for going down the page, then chose the next
+     one without a word. A click leaves no focus here. With the keyboard the arrow keys move between the buttons and Space chooses. */
+  PV.radios = function (name, set) {
+    const l = Array.from(document.querySelectorAll('[name="' + name + '"]')); let key = false;
+    const find = (r) => (r.id ? document.getElementById(r.id) : Array.from(document.querySelectorAll('[name="' + name + '"]')).find((x) => x.value === r.value));
+    l.forEach((r, i) => {
+      r.closest('label').addEventListener('click', (e) => { if (e.detail > 0 && !e.target.closest('input:not([type="radio"])')) setTimeout(() => r.blur(), 0); });
+      r.onkeydown = (e) => {
+        if (e.key === ' ') { key = true; return; }
+        const d = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key]; if (!d) return;
+        e.preventDefault(); l[(i + d + l.length) % l.length].focus();
+      };
+      r.onchange = () => { const k = key; key = false; set(r); if (k) { const x = find(r); if (x) x.focus({ preventScroll: true }); } };
+    });
+  };
+  /* The first click of a double click can draw a step (the next one, or the same one again) from its top. The second falls on
+     what is under the pointer now: it could choose another sampling design, confirm the mapping or skip a step. It does
+     nothing when place(), the step on screen, has changed, or when another control has come under the pointer. */
+  PV.clickGuard = function (place) {
+    const what = (e) => { const t = e.target.closest ? e.target : null, c = t && (t.closest('label') || t.closest('button,input,select,summary,a')); return c ? c.tagName + (c.id || Object.values(c.dataset).join('|') || (c.control && c.control.id) || c.textContent) : ''; };
+    let at = '', on = '';
+    window.addEventListener('click', (e) => {
+      if (e.detail < 2) { at = place(); on = what(e); return; }
+      if (!e.isTrusted || !e.target.closest || !e.target.closest('main') || (at === place() && (on === what(e) || e.target.closest('#s-label')))) return;      // on the labelling screen a second click may be meant for the next point
+      e.preventDefault(); e.stopImmediatePropagation();
+    }, true);
+  };
+
   PV.readFileText = (file) => file.text();
   /* The text of a table that a person wrote. Excel can save a CSV in the code page of its Windows, not in UTF-8, and the
      names then came out as broken characters. Bytes that are not UTF-8 are read as Windows-1253 when that gives Greek

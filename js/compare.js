@@ -1309,29 +1309,8 @@
       K.pts.filter((p) => Number.isFinite(p.mx) && Number.isFinite(p.my)).map((p) => '<circle cx="' + X(Math.min(Math.max(p.mx, x0 + pad / 2), x1 - pad / 2)) + '" cy="' + Y(Math.min(Math.max(p.my, y0 + pad / 2), y1 - pad / 2)) + '" r="3.2" fill="' + (p.status === 'ok' ? '#2872fa' : '#b3261e') + '" stroke="#fff" stroke-width=".8"/>').join('') + '</svg>';
   }
 
-  /* The buttons of a choice that changes the numbers of the report (design, source of the areas). Pressing the one that is
-     already chosen left the focus on it, and the arrow keys, meant for going down the page, then chose the next one without
-     a word. A click leaves no focus here. With the keyboard the arrow keys move between the buttons and Space chooses. */
-  function radios(name, set) {
-    const l = Array.from(document.querySelectorAll('[name="' + name + '"]')); let key = false;
-    l.forEach((r, i) => {
-      r.closest('label').addEventListener('click', (e) => { if (e.detail > 0) setTimeout(() => r.blur(), 0); });
-      r.onkeydown = (e) => {
-        if (e.key === ' ') { key = true; return; }
-        const d = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key]; if (!d) return;
-        e.preventDefault(); l[(i + d + l.length) % l.length].focus();
-      };
-      r.onchange = () => { const k = key; key = false; set(r); if (k && $(r.id)) $(r.id).focus({ preventScroll: true }); };
-    });
-  }
-  /* The first click of a double click can draw a step (the next one, or the same one again) from its top. The second falls on
-     what is under the pointer now: it could choose the other sampling design, confirm the mapping or skip a step. It does
-     nothing. */
-  const placeNow = () => drawn + ($('s-setup').classList.contains('on') ? '' : ' resolve'); let clickedAt = '';
-  window.addEventListener('click', (e) => {
-    if (e.detail < 2) clickedAt = placeNow();
-    else if (e.isTrusted && clickedAt !== placeNow() && e.target.closest && e.target.closest('main')) { e.preventDefault(); e.stopImmediatePropagation(); }
-  }, true);
+  const radios = PV.radios;                                  // the design and the source of the areas (js/util.js)
+  PV.clickGuard(() => drawn + ($('s-setup').classList.contains('on') ? '' : ' resolve'));      // also a step that was drawn again
 
   const WIRE = [
     () => {

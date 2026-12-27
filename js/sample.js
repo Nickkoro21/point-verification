@@ -1847,7 +1847,7 @@
       const D = S.design;
       /* every change of the step goes through tweak: the line under the fields then says what the page changed by itself */
       const tweak = (what, fn, typed) => { const a = designSnap(); fn(); autoLine = autoText(a, designSnap(), what, typed); userChange(); rerender(); };
-      document.querySelectorAll('input[name="dtype"]').forEach((e) => (e.onchange = () => tweak('dtype', () => { D.type = e.value; D.nUser = null; })));
+      PV.radios('dtype', (e) => tweak('dtype', () => { D.type = e.value; D.nUser = null; }));
       if ($('alloc')) $('alloc').onchange = (e) => tweak('alloc', () => {
         if (e.target.value === 'custom') { const P = plan(); D.custom = {}; P.C.forEach((c, i) => { D.custom[c.code] = P.nh[i]; }); }
         D.alloc = e.target.value;
@@ -1871,7 +1871,7 @@
       if ($('cedge')) $('cedge').onchange = () => { c.edge = pos('cedge'); userChange(); rerender(); };
       if ($('cbak')) $('cbak').onchange = () => { c.backups = Math.round(pos('cbak')); c.spareMode = 'number'; userChange(); rerender(); };
       if ($('cpct') && !$('cpct').disabled) $('cpct').onchange = () => { c.sparePct = Math.min(100, pos('cpct')); c.spareMode = 'percent'; userChange(); rerender(); };
-      document.querySelectorAll('input[name="cspm"]').forEach((e) => (e.onchange = () => { c.spareMode = e.value === 'number' ? 'number' : 'percent'; userChange(); rerender(); }));
+      PV.radios('cspm', (e) => { c.spareMode = e.value === 'number' ? 'number' : 'percent'; userChange(); rerender(); });
       if ($('cpx')) $('cpx').onclick = () => { const m = /\(([\d.]+) m\)/.exec($('cpx').textContent); c.minDist = m ? +m[1] : c.minDist; userChange(); rerender(); };
       if ($('fdist')) $('fdist').onclick = () => { const P = plan(), nd = easierDistance(P); S.carry = ['The minimum distance was lowered from ' + metres(c.minDist) + ' to ' + metres(nd) + ' so that every class can reach its number of points.']; c.minDist = nd; invalidateDraw(); rerender(); };
       if ($('ffew')) $('ffew').onclick = () => {
@@ -1931,7 +1931,8 @@
     if (on && S.aoi) { removeAoi(); return; }
     rerender();
   });
-  document.addEventListener('pv-workfolder', () => { syncOut(); });
+  document.addEventListener('pv-workfolder', () => { syncOut(); if (S.step === 0 && !S.map && !S.mapBusy && !SES.resume) rerender(); });      // the saved sample of this folder first
+  PV.clickGuard(() => String(S.step));
   $('vtag').textContent = 'v' + PV.VERSION;
   $('src').href = PV.REPO; $('issue').href = PV.REPO + '/issues/new';
   renderStep();
