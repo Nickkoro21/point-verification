@@ -497,7 +497,7 @@
   /* a pixel counts as NoData only when every band is NoData */
   const pixelIsNoData = (R, vals) => vals.every((v) => isND(R, v));
 
-  /* So close that fewer than four pixels of the file fill the chip (×64 and ×128): the chip is no longer a whole number of
+  /* So close that fewer than four pixels of the file fill the chip (the levels above ×32): the chip is no longer a whole number of
      pixels wide. It is drawn from chipPx × chipPx spots around the point, each with the value of the pixel it lies in, so
      every pixel of the file has its true size and place and nothing is blurred. The point is in the middle. */
   async function readClose(R, col, row, mag, chipPx) {
