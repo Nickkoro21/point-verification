@@ -85,6 +85,12 @@ function lsfile(i) { const d = new Uint16Array(FL.w * FL.h); for (let r = 0; r <
 const FN = { x0: 456900, y0: 4337100, w: 1800, h: 1800 }, valN = (b, c, r) => 10 + 50 * b + ((c + 2 * r) % 50);
 function naipfile() { const d = new Uint8Array(FN.w * FN.h * 4); let i = 0; for (let r = 0; r < FN.h; r++) for (let c = 0; c < FN.w; c++) for (let b = 0; b < 4; b++) d[i++] = valN(b, c, r); return tiff({ w: FN.w, h: FN.h, data: d, x0: FN.x0, y0: FN.y0, px: 3, epsg: 32635, nb: 4 }); }
 
+/* 65 KB with its directory behind the pixels, in the last kilobyte of the file and of the first 64 KB: the reader asks for more than there is */
+function tailfile() {
+  const t = tiff({ w: 160, h: 203, data: new Uint16Array(160 * 203).fill(700), x0: 460000, y0: 4330000, px: 10, epsg: 32635 }), at = t.readUInt32LE(4), n = t.readUInt16LE(at), out = Buffer.concat([t, t.subarray(at, at + 2 + n * 12 + 4)]);
+  out.writeUInt32LE(t.length, 4); return out;
+}
+
 const poly = (w, s, e, n) => ({ type: 'Polygon', coordinates: [[[w, s], [e, s], [e, n], [w, n], [w, s]]] });
 const ES_FILES = 'https://e84-mock.s3.us-west-2.amazonaws.com/';
 function s2item(id, day, platform, cloud, geom, folder) {
@@ -122,6 +128,7 @@ const fileFor = (url) => {
     return mock.files.get(key);
   }
   if (/\/NAIP_image\.tif$/.test(u)) { if (!mock.files.has('naip')) mock.files.set('naip', naipfile()); return mock.files.get('naip'); }
+  if (/\/tail\.tif$/.test(u)) { if (!mock.files.has('tail')) mock.files.set('tail', tailfile()); return mock.files.get('tail'); }
   const l = /\/LC09_([a-z0-9]+)\.TIF$/.exec(u);
   if (l) { const key = 'ls|' + l[1]; if (!mock.files.has(key)) mock.files.set(key, lsfile(LS_ASSETS.indexOf(l[1]))); return mock.files.get(key); }
   return null;
@@ -159,10 +166,10 @@ async function handle(req) {
     if (mock.failBand && url.includes('/' + mock.failBand + '.')) return req.abort('failed');
     /* failData: the header of the file reads, its pixels do not (a connection lost during the read) */
     if (mock.failData && url.includes('/' + mock.failData + '.') && +((/bytes=(\d+)/.exec(req.headers().range || '') || [])[1] || 0) > 0) return req.abort('failed');
-    /* lose: {after, ms}: the requests for pixels after so many are lost for so long (Infinity: from then on); refuse: so many of them are refused (a token that ran out) */
+    /* lose: {after, ms}: the requests for pixels after so many are lost for so long (Infinity: from then on); refuse: they are refused until a new token was asked for (one that ran out) */
     if (+((/bytes=(\d+)/.exec(req.headers().range || '') || [])[1] || 0) > 0) {
-      if (mock.refuse > 0) { mock.refuse--; return req.respond({ status: 403, headers: CORS, body: 'AuthenticationFailed' }); }
-      if (mock.lose && mock.lose.after-- <= 0) { mock.lose.t0 = mock.lose.t0 || Date.now(); if (Date.now() - mock.lose.t0 < mock.lose.ms) { mock.lose.n = (mock.lose.n || 0) + 1; return req.abort('failed'); } }
+      if (mock.refuse && !mock.tokenCount) { mock.refused = (mock.refused || 0) + 1; await sleep(150 * mock.refused); return req.respond({ status: 403, headers: CORS, body: 'AuthenticationFailed' }); }
+      if (mock.lose && mock.lose.after-- <= 0) { mock.lose.t0 = mock.lose.t0 || Date.now(); if (Date.now() - mock.lose.t0 < mock.lose.ms) { mock.lose.n = (mock.lose.n || 0) + 1; await sleep((mock.lose.step || 0) * mock.lose.n); return req.abort('failed'); } }
     }
     /* nothing: a web filter on the computer answers a range of this file with no bytes, so many times (Infinity: always).
        at 'head': status 204 for any range; 'pixels': an empty 206 for the pixels only */
@@ -174,6 +181,7 @@ async function handle(req) {
     const rg = /bytes=(\d+)-(\d*)/.exec(req.headers().range || '');
     if (!rg) return req.respond({ status: 200, headers: Object.assign({ 'Content-Type': 'image/tiff', 'Accept-Ranges': 'bytes' }, CORS), body: f });
     const a = +rg[1], b = Math.min(rg[2] ? +rg[2] : f.length - 1, f.length - 1);
+    if (a >= f.length) return req.respond({ status: 416, headers: CORS, body: '' });
     const fk = (/\/([A-Za-z0-9_]+)\.(tif|TIF)$/.exec(url.split('?')[0]) || [])[1]; mock.bytes[fk] = (mock.bytes[fk] || 0) + (b - a + 1);
     return req.respond({ status: 206, headers: Object.assign({ 'Content-Type': 'image/tiff', 'Accept-Ranges': 'bytes', 'Content-Range': 'bytes ' + a + '-' + b + '/' + f.length }, CORS), body: f.subarray(a, b + 1) });
   }
@@ -529,17 +537,19 @@ async function handle(req) {
     check(mock.bytes.NAIP_image < size10 * rows10 * 1.05 + 400000, 'and its bytes are fetched once, not once for every band: ' + (mock.bytes.NAIP_image / 1e6).toFixed(1) + ' MB for the ' + (size10 * rows10 / 1e6).toFixed(1) + ' MB of the file that hold the area');
     check(said10.some((m) => /^Reading bands 1 to 4 of 4/.test(m)), 'the progress line: ' + said10.filter((m) => /Reading/.test(m)).join(' | '));
     /* the connection drops for a second and a half: the page tries again by itself and says so */
-    await again10(); await E(p, 'PV.raster.LONGER.ms = [400, 800, 1600]; window.__said = []; PV.vraster._strip = 400000;');
-    mock.lose = { after: 3, ms: 1500 }; await useImage(p);
-    const l10 = await got10(), s10 = await E(p, 'window.__said'), m10 = await msg(p);
+    await again10(); await E(p, 'PV.raster.LONGER.ms = [400, 800, 1600]; window.__said = [];');      // in one piece: several requests at once
+    mock.lose = { after: 3, ms: 1500, step: 60 }; mock.delay = 60; await useImage(p);
+    mock.delay = 0; const l10 = await got10(), s10 = await E(p, 'window.__said'), m10 = await msg(p);
     check(!!l10 && l10.sha === n10.sha && !m10 && mock.lose.n > 0, 'a connection that drops for 1.5 s while the pixels are read (' + mock.lose.n + ' requests lost): the image opens without a message, with the same pixels ' + m10);
     check(s10.some((m) => /^No answer from the server\. Trying again in 1 s \(\d of 3\)$/.test(m)) && /^(Reading|Checking)/.test(s10[s10.length - 1]), 'and the progress line says that it tries again: ' + s10.filter((m) => /answer/.test(m)).slice(0, 2).join(' | '));
+    { const k = s10.map((m) => +(/\((\d) of 3\)$/.exec(m) || [])[1] || 0).filter(Boolean); check(k.every((v, i) => !i || v > k[i - 1]), 'several requests wait at once, and the count goes only up: ' + k.join(', ')); }
+    { const t = fileFor('/tail.tif'); check(t.length < 65536 && t.readUInt32LE(4) + 1024 > 65536 && (await E(p, 'PV.raster.open("https://naipeuwest.blob.core.windows.net/naip/mock/tail.tif?sig=x").then((R) => R.W + " x " + R.H, (e) => e.message)')) === '160 x 203', 'a file whose directory lies in its last kilobyte opens from its address'); }
     /* a token that runs out while the pixels are read */
-    await again10(); mock.lose = null; mock.refuse = 1; mock.tokenCount = 0; await useImage(p);
-    const t10 = await got10(); check(!!t10 && t10.sha === n10.sha && mock.refuse === 0 && mock.tokenCount === 1, 'a token refused while the pixels are read: a new one is asked for (' + mock.tokenCount + ') and the reading goes on ' + (await msg(p)));
+    await again10(); mock.lose = null; mock.refuse = true; mock.tokenCount = 0; await useImage(p);
+    const t10 = await got10(); check(!!t10 && t10.sha === n10.sha && mock.refused > 1 && mock.tokenCount === 1, 'a token refused for ' + mock.refused + ' requests at once while the pixels are read: one new token is asked for (' + mock.tokenCount + ') and the reading goes on ' + (await msg(p)));
     /* it stays away: the message, what is kept, and Cancel in the pause */
-    await again10(); await E(p, 'PV.raster.LONGER.ms = [200]; PV.state.R = null'); mock.lose = { after: 4, ms: Infinity }; await useImage(p);
-    const w10 = await msg(p); check(w10 === 'Bands Red, Green, Blue and NIR could not be read. Try again; the part already read is kept.' && !(await got10()), 'it stays away: "' + w10 + '"');
+    await again10(); await E(p, 'PV.raster.LONGER.ms = [200]; PV.state.R = null; PV.vraster._strip = 400000'); mock.lose = { after: 4, ms: Infinity }; await useImage(p);
+    const w10 = await msg(p); mock.refuse = false; check(w10 === 'Bands Red, Green, Blue and NIR could not be read. Try again; the part already read is kept.' && !(await got10()), 'it stays away: "' + w10 + '"');
     mock.lose = null; mock.bytes = {}; await useImage(p);
     const k10 = await got10(); check(!!k10 && k10.sha === n10.sha && mock.bytes.NAIP_image < size10 * rows10 * 0.9, 'pressed again: only the rest is read (' + (mock.bytes.NAIP_image / 1e6).toFixed(1) + ' MB), and the pixels are the same');
     await again10(); await E(p, 'PV.raster.LONGER.ms = [60000]; window.__said = []; PV.state.R = null'); mock.lose = { after: 2, ms: Infinity };

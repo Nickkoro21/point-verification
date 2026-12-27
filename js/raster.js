@@ -186,10 +186,13 @@
       /* a request of a bulk file: asked for again after the longer pauses when it is lost */
       async patient(o) {
         for (let k = 0, fresh = false; ; k++) {
-          let r = null, err = null;
+          let r = null, err = null; const was = c.url;
           try {
             r = await c.request(o);
-            if ((r.status === 401 || r.status === 403 || r.status === 409) && c.renew && !fresh) { fresh = true; c.url = await c.renew(c.url); r = await c.request(o); }
+            if ((r.status === 401 || r.status === 403 || r.status === 409) && c.renew && !fresh) {      // the first of several requests that were refused brings the new address, the others take it
+              if (c.url === was) { const u = await c.renew(was); if (c.url === was) c.url = u; }
+              fresh = true; r = await c.request(o);
+            }
           } catch (e) { if (o.signal && o.signal.aborted) throw new DOMException('Stopped', 'AbortError'); r = null; err = e; }
           if (r && r.status && r.status < 500 && r.status !== 429) { c.silent = false; if (k && c.onWait) c.onWait(null); return r; }
           if (k >= LONGER.ms.length) { if (err) throw err; return r; }
@@ -220,6 +223,7 @@
     async function get(run, signal) {
       if (stopped(signal)) throw over();
       const a = run[0].id * BLOCK, r = await c.ask({ headers: { Range: 'bytes=' + a + '-' + (a + run.length * BLOCK - 1) }, signal });
+      if (r.status === 416 && a > 0) return new ArrayBuffer(0);     // past the end of the file: the reader asks for 1 KB for a directory, also for one that lies in the last bytes
       if (r.status !== 206) throw new Error(r.status ? 'the server answered ' + r.status : 'no answer');
       return r.getData();
     }

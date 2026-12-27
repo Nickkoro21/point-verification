@@ -59,13 +59,14 @@
     return net && net.silent ? fail(PV.raster.NOTHING + ' for b' + names + '.' + again, 'empty') : fail('B' + names + ' could not be read.' + again, 'band');
   };
   /* The progress line of the plan or the build that runs. While a file waits for the network (js/raster.js, remote, bulk) it
-     says so in place of what is read, and goes back to that when the bytes come again */
+     says so in place of what is read, and goes back to that when the bytes come again. Several requests wait at once: the line
+     follows the one that is furthest (k), so that its count does not jump back and forth */
   let line = null;
   function told(o) {
-    const l = (line = { msg: '', f: 0, say: o.onProgress || (() => {}) });
-    return Object.assign({}, o, { onProgress: (m, f) => { l.msg = m; l.f = f; l.say(m, f); } });
+    const l = (line = { msg: '', f: 0, k: 0, say: o.onProgress || (() => {}) });
+    return Object.assign({}, o, { onProgress: (m, f) => { l.msg = m; l.f = f; l.k = 0; l.say(m, f); } });
   }
-  const waits = (w) => { if (line) line.say(w ? (w.offline ? 'This computer is offline.' : 'No answer from the server.') + ' Trying again in ' + Math.max(1, Math.round(w.ms / 1000)) + ' s (' + w.k + ' of ' + w.of + ')' : line.msg || 'Reading the image', line.f); };
+  const waits = (w) => { if (!line || (w && w.k <= line.k)) return; line.k = w ? w.k : 0; line.say(w ? (w.offline ? 'This computer is offline.' : 'No answer from the server.') + ' Trying again in ' + Math.max(1, Math.round(w.ms / 1000)) + ' s (' + w.k + ' of ' + w.of + ')' : line.msg || 'Reading the image', line.f); };
   /* open the file of a band: sign it when needed, ask once more with a new token when access is refused */
   async function openBand(href, name, signing, signal, keeps) {
     if (opened.has(href)) return opened.get(href);
