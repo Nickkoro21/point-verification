@@ -93,9 +93,9 @@
       <summary>Prepare your files <span>large rasters and class lists</span></summary>
       <div class="prep-b"><dl>
         <dt>Large rasters</dt>
-        <dd><p>Save them as a Cloud-Optimised GeoTIFF (COG): tiled, with overviews inside the file. The page reads only the .tif, so it cannot see a separate .ovr file. Without overviews the map preview is coarse or shows only the outline, and "Design a sample" cannot count the classes of a large map.</p></dd>
+        <dd><p>Best is a Cloud-Optimised GeoTIFF (COG): tiled, with overviews inside the file. The page reads only the .tif, so it cannot see a separate .ovr file. A large file on your computer without overviews works too: the page reads it once in the background and keeps small versions of it in this browser. They serve the preview and the class counts only, and they can be removed in step 1.</p></dd>
         <dt>In this app</dt>
-        <dd><p>Where a GeoTIFF on your computer has no overviews, "Build overviews" saves a copy that has them, with band statistics. Your file stays as it is. Above about 1 GB of pixels, Edge and Chrome ask for a folder to save it in; in other browsers, use one of the ways below. Files with JPEG inside need them too.</p></dd>
+        <dd><p>This page does not need them. For ArcGIS or QGIS, "Build overviews" saves a copy of a GeoTIFF with overviews and band statistics. Your file stays as it is. Above about 1 GB of pixels, Edge and Chrome ask for a folder to save it in; in other browsers, and for files with JPEG inside, use one of the ways below.</p></dd>
         <dt>With GDAL</dt>
         <dd><p>In ArcGIS Pro, open its Python Command Prompt first.</p>
           <p>Image: <code>gdal_translate -of COG -co RESAMPLING=AVERAGE image.tif image_cog.tif</code></p>
@@ -244,6 +244,7 @@
 <script src="js/vraster.js"></script>
 <script src="js/tiffwrite.js"></script>
 <script src="js/overviews.js"></script>
+<script src="js/levels.js"></script>
 <script src="js/stacpanel.js"></script>
 <script src="js/composite.js"></script>
 <script src="js/elevation.js"></script>

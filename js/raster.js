@@ -131,6 +131,10 @@
   /* A file changed or moved on the disk while it is open: the browser refuses every read from then on, and geotiff.js hands
      over the event of its reader, which says nothing. told(fn) runs a read and says it in words. */
   const told = async (fn) => { try { return await fn(); } catch (e) { if (e && !(e instanceof Error) && e.target && e.target.error) { const er = new Error(PV.CHANGED); er.unreadable = true; throw er; } throw e; } };
+  /* how many reads of the open files run now, and when the last one ended: the small versions that the page makes in the
+     background (js/levels.js) wait for them. Their own reads carry no mark here (R.quiet). */
+  const reads = { n: 0, at: 0 };
+  const noted = async (R, fn) => { if (R.quiet) return fn(); reads.n++; if (PV.levels) PV.levels.hold(); try { return await fn(); } finally { reads.n--; reads.at = Date.now(); } };
   const readable = async (file) => { try { await file.slice(0, 8).arrayBuffer(); return true; } catch (e) { return false; } };
 
   /* A file on a server, read by range requests: the client geotiff.js asks, and the first look at a file (probe). A web
@@ -310,7 +314,7 @@
     /* the tie point as stored in the file, so a PixelIsPoint file keeps the fingerprint it had before 0.4.0 */
     R.fingerprint = [R.W, R.H, R.nb, R.dtype, tie[0].toFixed(4), tie[1].toFixed(4), R.px.toPrecision(8)].join('|');
     R.pixelIsPoint = isPoint(img);
-    if (isFile) for (const o of [img, mask].concat(ovr.map((v) => v.img))) if (o) { const rr = o.readRasters.bind(o); o.readRasters = (opts) => told(() => rr(opts)); }   // every read of the file, whoever asks
+    if (isFile) for (const o of [img, mask].concat(ovr.map((v) => v.img))) if (o) { const rr = o.readRasters.bind(o); o.readRasters = (opts) => noted(R, () => told(() => rr(opts))); }   // every read of the file, whoever asks
     if (dtype === 'UInt8' && nb === 3 && isYcc(fd)) {       // JPEG colours: every read gives red, green and blue
       R.ycc = { off: false };
       for (const o of [img].concat(ovr.map((v) => v.img))) if (isYcc(o.fileDirectory)) o.readRasters = asRgb(o.readRasters.bind(o), R.ycc);
@@ -321,18 +325,48 @@
     return R;
   }
 
+  /* The levels a picture of the whole image, or the class counts of a map (method 'mode'), may be read from: the overviews
+     in the file, and the small versions the page made of a file that has none (js/levels.js). The images of the points and
+     the stretch never ask here: they are part of a project, and must be the same in a browser that has no such versions. */
+  function levelsOf(R, method) {
+    const own = R.own && R.own.levels;
+    return own && (!method || R.own.method === method) ? R.ovr.concat(own).sort((a, b) => a.factor - b.factor) : R.ovr;
+  }
+
+  /* the page is looking for them, or making them: a picture made now is only for the moment */
+  const levelsSoon = (R) => !!(R && R.own && (R.own.state === 'look' || R.own.state === 'work'));
+
+  /* while the page reads a large file for its small versions (js/levels.js): the rows made so far, and under them the coarse
+     picture. null: none yet, or a band that is not in the file */
+  function soFar(R, bands, coarse) {
+    const p = levelsSoon(R) && R.own.part; if (!p || !p.rows || bands.some((b) => b >= p.bands.length)) return null;
+    const { w, h, rows } = p, cw = coarse && coarse.img.getWidth(), ch = coarse && coarse.img.getHeight();
+    return {
+      factor: R.W / w, how: 'the part of the image read so far' + (coarse ? ', the rest from one pixel per tile' : ''),
+      img: { getWidth: () => w, getHeight: () => h, readRasters: async () => {
+        const under = coarse ? await coarse.img.readRasters({ samples: bands, interleave: false }) : null;
+        return bands.map((b, k) => {
+          const a = new Float64Array(w * h).fill(NaN); a.set(p.bands[b].subarray(0, rows * w));
+          if (under) for (let y = rows; y < h; y++) { const r = Math.min(ch - 1, Math.floor((((y + 0.5) * R.H) / h / coarse.H) * ch)) * cw; for (let x = 0; x < w; x++) a[y * w + x] = under[k][r + Math.min(cw - 1, Math.floor((((x + 0.5) * R.W) / w / coarse.W) * cw))]; }
+          return a;
+        });
+      } }
+    };
+  }
+
   /* ---------------- a small picture of the whole image (step 1 of index.html) ----------------
-     From the smallest level that is large enough for it (an overview, or the image itself when it is small), else from one
-     pixel per tile where the file allows that; null when the file would have to be read whole. True colour where the band
+     From the smallest level that is large enough for it (an overview, a small version made by the page, or the image itself
+     when it is small), else from one pixel per tile where the file allows that; null when the file would have to be read whole. True colour where the band
      roles give it, else the first band in grey; stretched 2 to 98 %, NoData left transparent. */
   const PREVIEW_PX = 520, PREVIEW_MAX = 2.2e6;             // the limit of the map of step 4 (js/mapview.js)
   const WEB_PX = 256, WEB_MAX = 8e6;                       // over the internet a smaller picture will do: at most 8 MB before compression
-  async function preview(R, roles) {
+  async function preview(R, roles, o) {
     const rgb = ['Red', 'Green', 'Blue'].map((r) => roles.indexOf(r)), colour = rgb.every((i) => i >= 0 && i < R.nb), bands = colour ? rgb : [0];
     const web = !R.isFile && !R.virtual && !R.composite, per = R.nb * ((parseInt(String(R.dtype).replace(/^\D+/, ''), 10) || 8) / 8);
-    const px = (l) => l.img.getWidth() * l.img.getHeight(), fit = [{ img: R.img, factor: 1 }].concat(R.ovr).filter((l) => (web ? px(l) * per <= WEB_MAX : px(l) <= PREVIEW_MAX)).sort((a, b) => px(a) - px(b));
+    const px = (l) => l.img.getWidth() * l.img.getHeight(), fit = [{ img: R.img, factor: 1 }].concat(levelsOf(R)).filter((l) => (web ? px(l) * per <= WEB_MAX : px(l) <= PREVIEW_MAX)).sort((a, b) => px(a) - px(b));
     let src = fit.find((l) => Math.max(l.img.getWidth(), l.img.getHeight()) >= (web ? WEB_PX : PREVIEW_PX)) || fit[fit.length - 1] || null;
-    if (!src && canCoarse(R)) src = await coarseLevel(R, bands, { budgetMs: 12000 });      // the time the map of step 4 gives it: the answer is kept for that map
+    const coarse = !src && canCoarse(R) && !(o && o.noCoarse) ? await coarseLevel(R, bands, { budgetMs: 12000 }) : null;      // the time the map of step 4 gives it: the answer is kept for that map
+    if (!src) src = soFar(R, bands, coarse) || coarse;
     if (!src) return null;
     const d = await src.img.readRasters({ samples: bands, interleave: false }), sw = src.img.getWidth(), sh = src.img.getHeight(), len = sw * sh;
     const st = bands.map((b, k) => {
@@ -350,7 +384,7 @@
     }
     ctx.putImageData(im, 0, 0);
     /* a coarse picture stands for whole blocks of pixels, also past the edge of the image: its shape is that of the blocks */
-    return { url: cv.toDataURL('image/png'), w, h, ratio: ((src.W || R.W) * R.px) / ((src.H || R.H) * R.py), colour, coarse: !!src.how, how: src.how || (src.factor === 1 ? 'the full image' : 'overview 1/' + Math.round(src.factor)) + ' (' + sw + ' × ' + sh + ' px)' };
+    return { url: cv.toDataURL('image/png'), w, h, ratio: ((src.W || R.W) * R.px) / ((src.H || R.H) * R.py), colour, coarse: !!src.how, how: src.how || (src.factor === 1 ? 'the full image' : (src.own ? 'a small version 1/' : 'overview 1/') + Math.round(src.factor)) + ' (' + sw + ' × ' + sh + ' px)' };
   }
 
   /* map coordinates (raster CRS) to fractional pixel coordinates of the full-resolution image */
@@ -467,5 +501,5 @@
   /* the same command for the file that is open, its name in quotes (a name with spaces works in every shell) */
   const ovrCmd = (kind, name) => (name ? OVR_CMD[kind].replace(/ \S+\.tif$/, ' "' + String(name).replace(/"/g, '') + '"') : OVR_CMD[kind]);
 
-  PV.raster = { open, remote, settleColours, colourMark, oldColours, NOTHING, toPixel, readPixel, pixelIsNoData, readChip, preview, sampleImage, isND, nodataText, canCoarse, coarseLevel, originOf, isPoint, OVR_CMD, ovrCmd };
+  PV.raster = { open, remote, settleColours, colourMark, oldColours, NOTHING, toPixel, readPixel, pixelIsNoData, readChip, preview, PREVIEW_PX, levelsOf, levelsSoon, reads, sampleImage, isND, nodataText, canCoarse, coarseLevel, originOf, isPoint, OVR_CMD, ovrCmd };
 })();

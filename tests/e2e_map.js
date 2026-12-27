@@ -76,7 +76,7 @@ const check = (ok, what) => { console.log((ok ? '  ok    ' : '  FAIL  ') + what)
     /* the reads stop after 12 s: a preview from the tiles read so far, or (first pass not finished) the outline */
     const cs = await S('(async () => { const R = PV.state.R, k = Object.keys(R._coarse || {})[0], c = k ? await R._coarse[k] : null; return c ? { ms: Math.round(c.ms), reads: c.reads, complete: c.complete, how: c.how } : null; })()');
     lap('coarse preview: ' + JSON.stringify(cs));
-    check(cs ? st.overlay === 'ready' && /coarse preview/.test(st.overlayHow) && cs.ms < 15000 : st.overlay === 'none' && /took too long/.test(st.note) && /TIFF_USE_OVR NO|Build overviews/.test(st.note),
+    check(cs ? st.overlay === 'ready' && /coarse preview/.test(st.overlayHow) && cs.ms < 15000 : st.overlay === 'none' && /took too long/.test(st.note) && /TIFF_USE_OVR NO|Build overviews|when the page has read the file/.test(st.note),
       cs ? 'no overviews, tiled and uncompressed: coarse preview from ' + cs.reads + ' small reads in ' + (cs.ms / 1000).toFixed(1) + ' s (' + cs.how + ')' : 'first pass of the coarse preview not done in 12 s: outline only, with the note and "Build overviews" (or the gdaladdo command for a file the page cannot copy)');
     check(tAll < 25000, 'step 4 ready in under 25 s with a coarse preview (' + (tAll / 1000).toFixed(1) + ' s)');
   } else check(tAll < 10000, 'step 4 ready in under 10 s (' + (tAll / 1000).toFixed(1) + ' s)');
@@ -86,7 +86,7 @@ const check = (ok, what) => { console.log((ok ? '  ok    ' : '  FAIL  ') + what)
     lap('overlay image ' + JSON.stringify(g));
     check(g.opaque > 0.5 && g.opaque <= 1, 'preview has data (' + (100 * g.opaque).toFixed(1) + ' % opaque pixels)');
   } else {
-    if (!coarse) check(st.overlay === 'none' && /needs overviews/.test(st.note) && (await S('PV.overviews.can(PV.state.R)') ? /Build overviews/.test(st.note) && !/gdaladdo/.test(st.note) : /gdaladdo --config TIFF_USE_OVR NO -r average/.test(st.note)),
+    if (!coarse) check(/when the page has read the file/.test(st.note) || st.overlay === 'none' && /needs overviews/.test(st.note) && (await S('PV.overviews.can(PV.state.R)') ? /Build overviews/.test(st.note) && !/gdaladdo/.test(st.note) : /gdaladdo --config TIFF_USE_OVR NO -r average/.test(st.note)),
       'no overviews: outline only, with the note and "Build overviews", or for a file the page cannot copy a gdaladdo command that keeps the overviews inside the file');
     check(await S('document.querySelector(\'[data-mv="show"]\').disabled'), 'raster toggle disabled without a preview');
     check(!(await S('!!PV.state.thumb')), 'no thumbnail was read from the file');
@@ -227,6 +227,7 @@ const check = (ok, what) => { console.log((ok ? '  ok    ' : '  FAIL  ') + what)
       const p = await browser.newPage(), e = [];
       p.on('pageerror', (x) => e.push('pageerror: ' + x.message));
       await p.goto('file:///' + path.resolve(__dirname, '..', 'index.html').replace(/\\/g, '/'));
+      await p.evaluate('PV.levels.need = () => false; PV.levels.helps = () => false;');     // where the page cannot make small versions itself (js/levels.js)
       await p.click('#pathCoord');
       await (await p.$('#rfile')).uploadFile(COARSE);
       await p.waitForFunction('PV.state.R || PV.state.rasterErr', { timeout: 60000 });
@@ -245,7 +246,7 @@ const check = (ok, what) => { console.log((ok ? '  ok    ' : '  FAIL  ') + what)
       {
         const q = await browser.newPage();
         await q.goto('file:///' + path.resolve(__dirname, '..', 'index.html').replace(/\\/g, '/'));
-        await q.evaluate('PV.tiffwrite.LIMIT = 1e6; PV.tiffwrite.canPick = () => false');
+        await q.evaluate('PV.levels.need = () => false; PV.levels.helps = () => false; PV.tiffwrite.LIMIT = 1e6; PV.tiffwrite.canPick = () => false');
         await q.click('#pathCoord');
         await (await q.$('#rfile')).uploadFile(COARSE);
         await q.waitForFunction('PV.state.R || PV.state.rasterErr', { timeout: 60000 });

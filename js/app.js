@@ -104,8 +104,10 @@
       add('Raster', 'pass', 'Pixel size ' + PV.fmt(R.px) + (S.rasterCrs && S.rasterCrs.units === 'degree' ? '°' : ' m'), 'Zoom levels follow it.');
       add('Raster', R.nodata != null ? 'pass' : 'warn', R.nodata != null ? 'NoData ' + PV.raster.nodataText(R.nodata, R.dtype) : 'No NoData value declared', R.nodata != null ? '' : (R.isFloat ? 'Only NaN counts as NoData.' : 'Every value counts as data, also 0.'));
       /* where to get overviews: "Build overviews" in step 1 (js/overviews.js), or the gdaladdo command for a file the page cannot copy */
-      const oh = !R.ovr.length && PV.overviews ? PV.overviews.checkHint(R) : null;
-      add('Raster', R.ovr.length ? 'pass' : 'warn', R.ovr.length ? R.ovr.length + ' overview level' + (R.ovr.length > 1 ? 's' : '') : 'No overviews', R.ovr.length ? '' : 'The stretch comes from a fixed sample of tiles; the context view reads more data.',
+      const byPage = !R.ovr.length && !!PV.levels && PV.levels.helps(R, 'image');      // nothing for the user to do: the page makes what it needs (js/levels.js)
+      const oh = !R.ovr.length && !byPage && PV.overviews ? PV.overviews.checkHint(R) : null;
+      if (byPage) add('Raster', 'pass', 'No overviews', 'None are needed: of a large file the page makes its own small versions. The stretch comes from a fixed sample of tiles.');
+      else add('Raster', R.ovr.length ? 'pass' : 'warn', R.ovr.length ? R.ovr.length + ' overview level' + (R.ovr.length > 1 ? 's' : '') : 'No overviews', R.ovr.length ? '' : 'The stretch comes from a fixed sample of tiles; the context view reads more data.',
         oh ? '<div class="d">' + esc(oh.text) + (oh.cmd ? (PV.help ? PV.help.cmd(oh.cmd) : '<div class="pvmap-cmd"><code>' + esc(oh.cmd) + '</code></div>') : '') + '</div>' : '');   // the command with the name of the file, Copy and where to run it (#14)
       if (S.project && R.fingerprint !== S.project.raster.fingerprint && !(PV.composite && PV.composite.isBaseOf(R, S.project.raster))) add('Raster', 'fail', 'Not the project raster', 'Size, bands or position differ. This project needs ' + projFile('raster') + '.', '', 'Size, bands or position differ from the raster in the project file.');   // the user's image of a composite: js/composite.js says what to do
       if (PV.stacpanel) PV.stacpanel.checks(S).forEach((c) => add('Raster', c.st, c.t, c.d, c.a));   // an image found with "Find imagery" (js/stacpanel.js)
@@ -370,7 +372,7 @@
         todo: interp ? (S.project && S.project.raster.source && !S.project.raster.composite ? 'Press Load it. The image of this project comes from the internet.' : 'Open the image the coordinator sent with the project file.') : '',
         needs: interp ? '' : ['georeferencing on a north-up grid (rotated or sheared grids are not supported)', 'a coordinate system; if the file has none you can set it here (EPSG code, WKT or PROJ text)', 'bands the app can show: red, green and blue, or one thermal, nDSM or DEM band'],
         tryWith: interp ? '' : [{ file: 'sentinel2_l2a_lesvos_demo.tif', note: '7 bands, 10 m' }, { file: 'landsat9_c2l2_lesvos_demo.tif', note: '7 bands, 30 m' }],
-        limits: interp ? '' : ['Large files should be tiled inside (a Cloud-Optimised GeoTIFF is). Stripped files work but get slow above about 300 MB.', 'The preview on the map of step 4 needs overviews inside the file, unless the image is small (about 2 million pixels); a tiled, uncompressed file without them gets a coarse preview. For a file without them, "Build overviews" here saves a copy that has them; for a file too large for that, see "Prepare your files" on the start page.', 'A URL is the address of the file itself (https://, as a rule ending in .tif), not of the page around it. The server has to let web pages read parts of its files (range requests and CORS); if it does not, the page says so: download the file and open it with Choose file.', 'A URL to try, a Sentinel-2 image of Lesvos in true colour: https://e84-earth-search-sentinel-data.s3.us-west-2.amazonaws.com/sentinel-2-c1-l2a/35/S/MD/2025/9/S2A_T35SMD_20250923T091703_L2A/TCI.tif', 'A satellite image found here is read once into the page. Where one tile of the satellite does not cover your area, tiles of the same day are put together, and a part no tile of that day covers comes from the nearest date, which the list says. With the 10 Sentinel-2 bands at 10 m about 800 km² fit, or 2,000 km² on a computer with 8 GB of memory and 4,500 km² with 16 GB (in Edge or Chrome); fewer bands, 20 m pixels or Landsat fit more, and the panel offers what fits.','Band names in the file let the app suggest the band roles in step 2.'] },
+        limits: interp ? '' : ['Large files should be tiled inside (a Cloud-Optimised GeoTIFF is). Stripped files work but get slow above about 300 MB.', 'A large file without overviews is read once in the background, so that the page can show the whole image. You can go on meanwhile. The small versions it makes are kept in this browser, not in your file. The images you label on never come from them. "Build overviews" is only for a copy with overviews to use in ArcGIS or QGIS.', 'A URL is the address of the file itself (https://, as a rule ending in .tif), not of the page around it. The server has to let web pages read parts of its files (range requests and CORS); if it does not, the page says so: download the file and open it with Choose file.', 'A URL to try, a Sentinel-2 image of Lesvos in true colour: https://e84-earth-search-sentinel-data.s3.us-west-2.amazonaws.com/sentinel-2-c1-l2a/35/S/MD/2025/9/S2A_T35SMD_20250923T091703_L2A/TCI.tif', 'A satellite image found here is read once into the page. Where one tile of the satellite does not cover your area, tiles of the same day are put together, and a part no tile of that day covers comes from the nearest date, which the list says. With the 10 Sentinel-2 bands at 10 m about 800 km² fit, or 2,000 km² on a computer with 8 GB of memory and 4,500 km² with 16 GB (in Edge or Chrome); fewer bands, 20 m pixels or Landsat fit more, and the panel offers what fits.','Band names in the file let the app suggest the band roles in step 2.'] },
       { status: 'check',
         purpose: interp ? 'What each band is. This comes from the project file and is locked.' : 'What each band is, so the app can offer the right views.',
         todo: interp ? 'Nothing to change. Look at it if you want to know which band feeds which view.' : ['The roles are suggested from the band names in the file. Correct any that is wrong.', 'Each role can be used once. Give "Other" to bands you only want as values, "Ignore" to bands you do not want at all.'],
@@ -504,6 +506,7 @@
           '<tr><td class="k">Pixel size</td><td>' + PV.fmt(R.px) + ' × ' + PV.fmt(R.py) + '</td></tr>' +
           '<tr><td class="k">NoData</td><td>' + PV.raster.nodataText(R.nodata, R.dtype) + '</td></tr>' +
           '<tr><td class="k">Coordinate system</td><td>' + crsRow(S.rasterCrs, 'r', S.role === 'coord') + '</td></tr></table>';
+        if (PV.levels) h += PV.levels.lineHtml(R);
         if (!R.ovr.length && PV.overviews && PV.overviews.can(R)) h += '<div class="or stac-or">' + PV.overviews.linkHtml('image', true) + '</div>';   // js/overviews.js
       }
       return h;
@@ -895,17 +898,54 @@
     const R = S.R, e = R && PREV.get(R), v = e && e.key === prevKey() ? e : null;
     if (!v || v.state === 'busy') return '<div class="rprev-w muted" data-busy role="status">Making a preview…</div>';
     if (v.p) return '<img src="' + v.p.url + '" alt="Preview of ' + esc(R.name) + '" style="width:' + Math.round(Math.max(40, Math.min(420, 200 * v.p.ratio))) + 'px;aspect-ratio:' + v.p.ratio.toFixed(4) + '"><figcaption class="muted"><b class="fn">' + esc(R.name) + '</b><br>' + (v.p.colour ? 'True colour' : 'Band 1 in grey') + ', from ' + esc(v.p.how) + '.' +
-      (v.p.coarse ? ' The file has no overviews: Build overviews below saves a copy that shows more.' : !v.p.colour && R.nb > 2 ? ' Set the band roles in step 2 to see it in colour.' : '') + '</figcaption>';
+      (v.p.coarse ? (levelsSoon(R) ? ' A sharper one is on its way.' : ' The file has no overviews: Build overviews below saves a copy that shows more.') : !v.p.colour && R.nb > 2 ? ' Set the band roles in step 2 to see it in colour.' : '') + '</figcaption>';
     if (v.state === 'error') return '<figcaption class="muted">The preview could not be made.</figcaption>';
+    if (levelsSoon(R)) return '<div class="rprev-w muted" data-soon>The picture comes when the image has been read. You can go on.</div>';
     return '<figcaption class="note">No preview: this file has no overviews' + (R.ovr.length ? ' small enough' : '') + ', so the page would have to read all of it. ' + (PV.overviews && PV.overviews.can(R) ? 'Build overviews below saves a copy that has them, and shows it here.' : 'See "Prepare your files" on the start page.') + ' Labelling works without one.</figcaption>';
   }
+  const levelsSoon = PV.raster.levelsSoon;
   function makePreview() {
     const R = S.R, key = prevKey(); if (!R) return;
     const old = PREV.get(R); if (old && old.key === key) return;
+    /* the page makes small versions of a large file without overviews (js/levels.js): first it looks whether it has them */
+    if (ownLevels() === 'look') { PREV.delete(R); if ($('rprev')) $('rprev').innerHTML = previewHtml(); return; }
     const e = { key, state: 'busy', p: null }; PREV.set(R, e);
     const show = () => { if (S.R === R && PREV.get(R) === e && $('rprev')) $('rprev').innerHTML = previewHtml(); };
     show();
-    PV.raster.preview(R, S.roles).then((p) => { e.p = p; e.state = 'done'; }, (err) => { console.warn('preview', err); e.state = 'error'; }).then(show);
+    /* a file read in a few seconds is not worth a coarse picture first */
+    const wait = levelsSoon(R) && !coarseFirst(R);
+    e.done = (wait ? Promise.resolve(null) : PV.raster.preview(R, S.roles)).then((p) => { e.p = p; e.state = 'done'; }, (err) => { console.warn('preview', err); e.state = 'error'; }).then(show);
+    return e.done;
+  }
+  const COARSE_FROM = 4e8, GROW_MS = 3000, ASKED = new WeakSet();   // bytes; how often the picture grows; the rasters whose small versions were asked for
+  const coarseFirst = (R) => !R.blob || R.size >= COARSE_FROM;
+  /* starts them, or finds the ones made before, and draws the pictures again when they are there. The state now: '', 'look',
+     'work', 'ready' or 'none' */
+  function ownLevels() {
+    const R = S.R, L = PV.levels; if (!L || !R) return '';
+    L.only(R);
+    if (L.need(R, 'image') && !ASKED.has(R)) {
+      ASKED.add(R);
+      const again = () => {                                // the state changed: the preview of step 1, or the map of step 4
+        if (S.R !== R) return;
+        PREV.delete(R); S.thumb = null;
+        const p = S.step === 0 && $('rprev') ? makePreview() : null;
+        if (S.step === 3 && $('map') && !(R.own && R.own.state === 'work')) { if (useLeaflet()) drawRaster(); else rerender(); }
+        if (R.own && R.own.state === 'none') renderChecks();      // the check says again what the file needs
+        return p;
+      };
+      /* the picture of step 1 fills in from the top while the file is read */
+      let at = Date.now(), drawing = false;
+      const grew = () => {
+        const e = PREV.get(R), host = $('rprev');
+        if (drawing || S.R !== R || !e || e.state !== 'done' || !host || !host.offsetParent || Date.now() - at < GROW_MS) return;
+        drawing = true;
+        PV.raster.preview(R, S.roles, { noCoarse: !coarseFirst(R) }).then((p) => { if (p && S.R === R && levelsSoon(R) && PREV.get(R) === e && e.key === prevKey()) { e.p = p; if ($('rprev')) $('rprev').innerHTML = previewHtml(); } }, () => { /* the next rows, or the whole picture */ })
+          .then(() => { drawing = false; at = Date.now(); });
+      };
+      L.ready(R, 'image', { change: again, grew, first: () => { const e = PREV.get(R); return e && e.done; } });
+    }
+    return R.own ? R.own.state : '';
   }
 
   /* "Build overviews": the page goes on with the copy in place of the file */
@@ -1019,6 +1059,7 @@
     if (bar) bar.style.width = Math.round(100 * (S.check.p || 0)) + '%';
     if (m) m.textContent = S.check.msg;
   }
+  const drawRaster = () => S.map && S.map.setRaster(S.R, S.rasterCrs, { roles: S.roles, stretch: S.stretch && S.stretchKey === stretchKey() ? S.stretch : null, ovr: 'image' });
   /* Leaflet map of step 4. One map object is kept and put back into the page after every re-render;
      without Leaflet (or if it fails) the SVG overview below is used instead. */
   const useLeaflet = () => !!(PV.mapview && PV.mapview.ok() && !S.mapFailed);
@@ -1029,7 +1070,7 @@
       if (!S.map) S.map = PV.mapview.create();
       host.insertBefore(S.map.el, host.firstChild);
       S.map.attached();
-      S.map.setRaster(S.R, S.rasterCrs, { roles: S.roles, stretch: S.stretch && S.stretchKey === stretchKey() ? S.stretch : null, ovr: 'image' });
+      ownLevels(); drawRaster();
       const K = S.check;
       if (K.state === 'done' && S.pointsCrs && !S.pointsCrs.missingDef) {
         if (!K.ll) {
@@ -1059,14 +1100,15 @@
       }).join('');
     }
     const img = S.thumb ? '<image href="' + S.thumb + '" x="0" y="0" width="' + W + '" height="' + H + '" preserveAspectRatio="none" opacity=".85"/>' : '';
-    if (!S.thumb && R.ovr.length) makeThumb();
+    ownLevels();
+    if (!S.thumb && PV.raster.levelsOf(R).length) makeThumb();
     return '<svg viewBox="-12 -12 ' + (W + 24) + ' ' + (H + 24) + '" role="img" aria-label="Raster extent and points"><rect x="0" y="0" width="' + W + '" height="' + H + '" fill="#f2f5f7" stroke="#b9c6d2" stroke-dasharray="4 3"/>' + img + pts + '</svg>';
   }
   let thumbBusy = false;
   async function makeThumb() {
-    if (thumbBusy || !S.R || !S.R.ovr.length) return; thumbBusy = true;
+    if (thumbBusy || !S.R || !PV.raster.levelsOf(S.R).length) return; thumbBusy = true;
     try {
-      const R = S.R, o = R.ovr.filter((v) => R.W / v.factor <= 1024)[0] || R.ovr[R.ovr.length - 1];
+      const R = S.R, lv = PV.raster.levelsOf(R), o = lv.filter((v) => R.W / v.factor <= 1024)[0] || lv[lv.length - 1];
       const d = await o.img.readRasters({ interleave: false, width: Math.min(o.img.getWidth(), 512), height: Math.round(Math.min(o.img.getWidth(), 512) * R.H / R.W), resampleMethod: 'nearest' });
       const n = d.width, m = d.height, roles = S.roles;
       const rgb = ['Red', 'Green', 'Blue'].map((r) => roles.indexOf(r));
@@ -1918,6 +1960,7 @@
   function deleteAllSaved() {
     if (SS) { SS.forget(SPAGE); clearTimeout(SETUP.t); SETUP.kept = false; SETUP.h = {}; SETUP.done = setupSig(); }   // the unfinished setups of this page, with their file handles; the one open in this tab is not kept again
     savedKeys().forEach((k) => { try { localStorage.removeItem(k); } catch (err) { /* blocked */ } });
+    if (PV.levels) PV.levels.clear();                       // the small versions of large images
     dropHandles(null);
   }
 

@@ -182,6 +182,8 @@ async function main() {
     await p.goto('file:///' + ROOT + '/' + page);
     await p.evaluate(() => { localStorage.setItem('pv1:basemap', 'none'); });
     await p.reload();
+    /* the page as it is where it cannot make small versions of its own (js/levels.js; tests/e2e_levels.js has the rest): the link is then the way */
+    await p.evaluate(() => { PV.levels.need = () => false; PV.levels.helps = () => false; });
     return p;
   }
   const W = (p, e, t) => p.waitForFunction(e, { timeout: t || 120000, polling: 150 });

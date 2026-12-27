@@ -470,6 +470,7 @@
   /* between pieces of work: lets the page draw and take a click about every 30 ms, and stops when Cancel was pressed */
   async function breathe(st) {
     if (st.ctl && st.ctl.cancelled) throw fail('Stopped.', 'cancel');
+    if (st.turn) return st.turn();                          // work in the background (js/levels.js) has its own way of making room
     if (now() - st.t < 30) return;
     await tick(); st.t = now();
     if (st.ctl && st.ctl.cancelled) throw fail('Stopped.', 'cancel');
@@ -596,15 +597,21 @@
   let tagSeq = 0;
 
   /* ---------------- the copy ---------------- */
+  const REDUCE_AT_ONCE = 1e6;                             // pixels of a level made in one go
+  const RAW_STRIP = 24e6;                                 // bytes of pixels read at once when only the overviews are wanted
   const READ = 0.6, WRITE = 0.72;                         // shares of the progress bar: reading and packing, the file, the check
   /* o: {kind: 'image' | 'map', onProgress(f, text), ctl: {cancelled}, check (default true)}
      returns {blob, name, bytes, method, levels, contentSha, stats, checked, ms}
      With o.sink (js/tiffwrite.js, streamer) the copy is written a row of tiles at a time and never held in memory;
      o.reopen() then gives the finished file for the check, o.bigtiff forces that layout; returns {file, bigtiff} with
-     blob null. */
+     blob null.
+     With o.raw (js/levels.js) no copy is made: the overviews themselves come back as arrays, those of at most o.raw
+     pixels, made by the same steps, so they are the ones a copy would hold. Returns {method, levels: [{w, h, bands}]};
+     o.bands: how many bands to keep, o.turn(): called between pieces of work, o.onRows({w, h, y, n, bands}): new rows of the
+     smallest level with a side of at least o.show pixels. No checksum, statistics or check then. */
   async function build(R, o) {
     o = o || {};
-    const TW = PV.tiffwrite, why = refusal(R), prog = o.onProgress || (() => {}), t0 = now();
+    const raw = o.raw || 0, TW = PV.tiffwrite, why = raw ? '' : refusal(R), prog = o.onProgress || (() => {}), t0 = now();
     if (why) throw fail(why === 'big' ? 'This file is too large for the page to copy.' : why === 'has' || why === 'small' ? 'This file needs no overviews.' : 'The page cannot copy this file as it is.', why);
     const fd = R.img.fileDirectory, [bits, fmt] = TW.TYPES[R.dtype], T = TY[R.dtype], nb = R.nb, W = R.W, H = R.H, px = (bits / 8) * nb;
     const method = methodOf(R, o.kind), reduce = REDUCE[method], tr = transparency(R), plain = !!(tr && tr.plain);
@@ -612,7 +619,7 @@
        would be stored as infinity, is taken as one the data type cannot hold */
     const nodata = plain && R.dtype === 'Float32' && Number.isFinite(R.nodata) && !Number.isFinite(fr(R.nodata)) ? null : R.nodata, ndx = noData(R.dtype, nodata);
     const deflate = TW.canDeflate(), predictor = deflate && fmt !== 3, fill = ndx ? ndx.v : fmt === 3 ? NaN : 0;
-    const st = { t: now(), ctl: o.ctl || null };
+    const st = { t: now(), ctl: o.ctl || null, turn: raw && o.turn ? o.turn : null };
     const lv = [{ w: W, h: H }].concat(levels(W, H));
     /* transparency (see transparency()): masked, the file has a mask to carry through the levels; byValid, the average
        leaves out what is not valid; carry, the valid pixels of every level are passed on with its rows; plain, the file
@@ -625,9 +632,11 @@
     lv.forEach((l, k) => {
       l.nx = Math.ceil(l.w / TILE); l.ny = Math.ceil(l.h / TILE); l.masked = masked;
       if (!o.sink) { l.parts = new Array(l.nx * l.ny); if (masked) l.mparts = new Array(l.nx * l.ny); }
+      if (raw && k && l.w * l.h <= raw) l.keep = Array.from({ length: Math.min(nb, o.bands || nb) }, () => new T(l.w * l.h));
       l.got = 0; l.ty = 0; l.tb = null; l.tv = null; l.tn = 0; l.pend = null; l.vpend = null; l.py0 = 0; l.pn = 0; l.next = 0;
       if (k) { l.src = k > 1 && l.w === lv[k - 1].w ? 0 : k - 1; l.X = axis(lv[l.src].w, l.w); l.Y = axis(lv[l.src].h, l.h); }
     });
+    const kept = lv.filter((l) => l.keep), show = raw && o.show && o.onRows ? kept.filter((l) => Math.max(l.w, l.h) >= o.show).pop() || kept[0] : null;
     const kids = lv.map((_, k) => lv.map((c, j) => j).filter((j) => j && lv[j].src === k));
     /* the file: held as parts and put together at the end, or written as the tiles come (o.sink) */
     const F = { nb, bits, fmt, deflate, predictor, levels: lv, cog: true };
@@ -669,7 +678,11 @@
     async function feed(k, bands, n, valid) {
       const l = lv[k], w = l.w, first = l.got;
       l.got += n;
-      if (k === 0) await tiles(l, bands, n, valid);
+      if (raw) {
+        if (l.keep) l.keep.forEach((a, b) => a.set(bands[b].subarray(0, n * w), first * w));
+        if (l === show) o.onRows({ w, h: l.h, y: first, n, bands: l.keep.map((a) => a.subarray(first * w, (first + n) * w)) });
+      }
+      else if (k === 0) await tiles(l, bands, n, valid);
       else for (let at = 0; at < n;) {
         if (!l.tb) { l.tb = bands.map(() => new T(TILE * w)); l.tn = 0; if (masked) l.tv = new Uint8Array(TILE * w); }
         const take = Math.min(n - at, TILE - l.tn);
@@ -694,12 +707,13 @@
         if (j1 > c.next) {
           out = [];
           for (let b = 0; b < nb; b++) {
-            const d = new T((j1 - c.next) * c.w);
-            if (plain && tr.alpha[b]) reduce(R.dtype, src[b], y0, c.X, c.Y, c.next, j1, d, null, byValid ? nonZero(src[b], rows * w, flt) : null);   // the alpha band: its own values, no NoData
-            else if (plain) reduce(R.dtype, src[b], y0, c.X, c.Y, c.next, j1, d, nodata, counting(src[b], rows * w, vsrc, R.dtype, nodata));
-            else if (byValid) average(R.dtype, src[b], y0, c.X, c.Y, c.next, j1, d, nodata, own(b) ? nonZero(src[b], rows * w, flt) : vsrc);   // an alpha band over its own non-zero values
-            else reduce(R.dtype, src[b], y0, c.X, c.Y, c.next, j1, d, nodata);
-            out.push(d); await breathe(st);
+            const d = new T((j1 - c.next) * c.w), some = Math.max(1, Math.floor(REDUCE_AT_ONCE / c.w));      // a wide raster a few rows at a time: a row does not depend on the others
+            const red = async (fn, nd1, ok) => { for (let a = c.next; a < j1; a += some) { fn(R.dtype, src[b], y0, c.X, c.Y, a, Math.min(j1, a + some), d.subarray((a - c.next) * c.w), nd1, ok); await breathe(st); } };
+            if (plain && tr.alpha[b]) await red(reduce, null, byValid ? nonZero(src[b], rows * w, flt) : null);   // the alpha band: its own values, no NoData
+            else if (plain) await red(reduce, nodata, counting(src[b], rows * w, vsrc, R.dtype, nodata));
+            else if (byValid) await red(average, nodata, own(b) ? nonZero(src[b], rows * w, flt) : vsrc);   // an alpha band over its own non-zero values
+            else await red(reduce, nodata);
+            out.push(d);
           }
           /* the valid pixels of the new rows: of an average, where any pixel under them is valid (the mask), or where the
              new alpha is not zero; the most common value reduces the mask like a band */
@@ -714,9 +728,11 @@
         if (out) { const n1 = j1 - c.next; c.next = j1; await feed(j, out, n1, vout); }
       }
     }
-    const P = W * H * px > HELP_FROM ? await helpers(helperCount()) : null, tag = 'b' + (++tagSeq) + ':';   // a small file is done before workers have started
+    const P = !raw && W * H * px > HELP_FROM ? await helpers(helperCount()) : null, tag = 'b' + (++tagSeq) + ':';   // a small file is done before workers have started
     const hs = P ? null : Array.from({ length: nb }, () => new Sha256()), stats = Array.from({ length: nb }, (_, b) => new Stats(R.dtype, plain && tr.alpha[b] ? null : nodata));
-    const step = rowsAtOnce(R, px);
+    /* without a copy fewer rows will do, down to one row of tiles: less memory, and shorter turns */
+    let step = rowsAtOnce(R, px);
+    if (raw && step === TILE) for (const least = R.tiled ? (TILE % R.tileH ? TILE : R.tileH) : Math.max(32, R.tileH); step / 2 >= least && step * W * px > RAW_STRIP;) step /= 2;
     prog(0, 'Building overviews');
     try {
       for (let y0 = 0; y0 < H; y0 += step) {
@@ -728,13 +744,13 @@
           const n = Math.min(TILE, y1 - y0 - r0), part = step === TILE ? d : Array.from(d, (a) => a.subarray(r0 * W, (r0 + n) * W));
           /* which pixels are valid: the mask, or the alpha band where GDAL takes it for one */
           const v0 = !tr || !tr.src ? null : masked ? (step === TILE ? dm : dm.subarray(r0 * W, (r0 + n) * W)) : nonZero(part[tr.at], n * W, flt);
-          for (let b = 0; b < nb; b++) {
+          for (let b = 0; b < nb && !raw; b++) {
             const vs = !v0 || tr.alpha[b] ? null : plain ? counting(part[b], n * W, v0, R.dtype, nodata) : v0;       // the alpha band counts all its pixels
             if (P) await P.hash(tag + b, part[b]); else await hashInto(hs[b], part[b], st);
             for (let r = 0; r < n; r += 32) { stats[b].add(part[b], r * W, Math.min(n, r + 32) * W, vs); await breathe(st); }
           }
           await feed(0, Array.from(part), n, carry ? v0 : null);
-          prog(READ * (y0 + r0 + n) / H, 'Building overviews');
+          prog((raw ? 1 : READ) * (y0 + r0 + n) / H, 'Building overviews');
         }
       }
     } catch (e) {
@@ -742,6 +758,7 @@
       if (e instanceof RangeError) throw fail('Not enough memory to build the overviews. Close other tabs and try again.', 'memory');
       throw e;
     }
+    if (raw) return { method, dtype: R.dtype, levels: lv.filter((l) => l.keep).map((l) => ({ w: l.w, h: l.h, bands: l.keep })), ms: Math.round(now() - t0) };
     let sha, blob = null, checked = false, info = null;
     try {
     const hex = [];
@@ -805,6 +822,9 @@
   const UI = { busy: false, asking: false, host: '', R: null, name: '', f: 0, text: '', err: '', errCmd: '', errHost: '', errR: null, ctl: null, last: null, left: '' };
   const HOSTS = {};
   const NOTE = 'to save a copy that has them, with statistics. Your file stays as it is.';
+  /* the page made its own small versions, or needs none (js/levels.js): the copy is for other programs */
+  const NOTE_OWN = 'saves a copy of this file with overviews and statistics, for ArcGIS or QGIS. This page does not need it.';
+  const noteOf = (host) => { const h = HOSTS[host], R = h && h.current(); return PV.levels && R && PV.levels.helps(R, h.kind) ? NOTE_OWN : NOTE; };
   /* the progress; named by its file where the page now shows another one */
   const statusText = (host) => {
     if (UI.asking) return PV.tiffwrite.ASKING;
@@ -814,7 +834,7 @@
   };
   function inner(host, note) {
     if (UI.busy) return '<span class="muted" role="status">' + PV.esc(statusText(host)) + '</span>' + (UI.asking || (UI.ctl && UI.ctl.cancelled) ? '' : ' <button type="button" class="lnk" data-pv-ovrstop>Cancel</button>');
-    return '<button type="button" class="lnk" data-pv-ovr="' + PV.esc(host) + '">Build overviews</button>' + (note ? ' <span class="muted">' + NOTE + '</span>' : '') +
+    return '<button type="button" class="lnk" data-pv-ovr="' + PV.esc(host) + '">Build overviews</button>' + (note ? ' <span class="muted">' + noteOf(host) + '</span>' : '') +
       (UI.err && UI.errHost === host && HOSTS[host] && HOSTS[host].current() === UI.errR ? '<span class="note fail pv-ovr-err" role="alert">' + PV.esc(UI.err) + (UI.errCmd ? (PV.help ? PV.help.cmd(UI.errCmd) : '<span class="pvmap-cmd"><code>' + PV.esc(UI.errCmd) + '</code></span>') : '') + '</span>' : '');
   }
   const linkHtml = (host, note) => '<span class="pv-ovr" data-host="' + PV.esc(host) + '" data-note="' + (note ? 1 : 0) + '">' + inner(host, note) + '</span>';
@@ -888,6 +908,6 @@
   });
 
   PV.overviews = { levels, axis, average, mode, REDUCE, noData, ndTest, replacement, Sha256, shaText, contentOf, bytesOf, Stats, statItems, gfmt, TY, TILE,
-    validText, refusal, can, methodOf, contentSha, rowHasher, build, linkHtml, copyLine, checkHint, start, host: (name, h) => { HOSTS[name] = h; }, NOTE, _UI: UI,
-    transparency, anyValid, nonZero, counting, toFile, whereText };
+    validText, refusal, can, methodOf, contentSha, rowHasher, build, linkHtml, copyLine, checkHint, start, host: (name, h) => { HOSTS[name] = h; }, NOTE, NOTE_OWN, _UI: UI,
+    transparency, anyValid, nonZero, counting, toFile, whereText, LOSSLESS };
 })();
