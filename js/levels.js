@@ -18,6 +18,7 @@
    PV.levels.ready(R, kind, o) a promise: true when R.own.levels is there, false when it could not be made. One job for a
                                raster, whoever asks. o.first(): run before the file is read, when nothing was found;
                                o.change(): the state changed (found, started, failed)
+   PV.levels.helps(R, kind)    nothing for the user to do: no command and no warning about overviews
    PV.levels.only(R)           stops the work for any other raster
    PV.levels.lineHtml(R)       the line for the page; it keeps itself up to date
    R.own                       {state: 'look' | 'work' | 'ready' | 'none', f, method, levels, bytes, kept} */
@@ -40,14 +41,20 @@
   const least = (kind) => (kind === 'map' ? mapMax() : PV.mapview ? PV.mapview.MAX_PX_FILE : 2.2e6);
   const px = (o) => o.img.getWidth() * o.img.getHeight();
   /* the page can make them: a file on this computer, in a form that can be read a few rows at a time */
+  const readable = (R) => { const c = R.img.fileDirectory.Compression || 1; return !!O().LOSSLESS[c] || c === 7; };
   function can(R) {
     if (!R || !R.isFile || !R.blob || R.virtual || R.composite || !R.img || !R.img.fileDirectory || !O() || !bytesOf(R) || !O().TY[R.dtype]) return false;
-    const c = R.img.fileDirectory.Compression || 1, fd = R.img.fileDirectory;
-    if (!O().LOSSLESS[c] && c !== 7) return false;
+    const fd = R.img.fileDirectory;
+    if (!readable(R)) return false;
     if ([fd.BitsPerSample || [8], fd.SampleFormat || [1]].some((a) => Array.from(a).some((v) => v !== a[0]))) return false;
     return R.tiled || R.tileH <= 1024 || R.tileH * R.W * R.nb * bytesOf(R) <= 64e6;      // strips so tall that every read would take the file again
   }
   const small = (R, kind) => R.W * R.H <= least(kind) || R.ovr.some((o) => px(o) <= least(kind));
+  /* the user has nothing to do about overviews: the file is small enough, or the page makes its own versions */
+  function helps(R0, kind) {
+    const R = fileOf(R0);
+    return !!R && R.isFile && !!R.img && !!R.img.fileDirectory && readable(R) && !(R.own && R.own.state === 'none') && (small(R, kind) || can(R));
+  }
   /* an image with satellite bands added to it (js/composite.js): the versions are those of its own file */
   const fileOf = (R) => (R && R.composite && R.base ? R.base : R);
   function need(R0, kind) {
@@ -202,7 +209,9 @@
   async function inPage(j, args) {
     const R = await PV.raster.open(j.R.blob); R.quiet = true; R.nodata = args.nodata; if (R.ycc) R.ycc.off = args.oldColours;
     let t = performance.now();
-    const rest = () => (typeof scheduler !== 'undefined' && scheduler.postTask && !document.hidden ? scheduler.postTask(() => {}, { priority: 'background' }) : sleep(0));
+    /* in a tab nobody looks at, the browser wakes a timer once a second only; a message is not held back */
+    const soon = () => new Promise((r) => { const c = new MessageChannel(); c.port1.onmessage = () => { c.port1.close(); r(); }; c.port2.postMessage(0); });
+    const rest = () => (document.hidden ? soon() : typeof scheduler !== 'undefined' && scheduler.postTask ? scheduler.postTask(() => {}, { priority: 'background' }) : sleep(0));
     return O().build(R, { raw: args.raw, bands: args.bands, kind: args.kind, ctl: j.ctl, onProgress: (f) => { j.f = f; paint(); },
       turn: async () => { while (busy() && !j.ctl.cancelled) await sleep(60); if (performance.now() - t < 12) return; await rest(); t = performance.now(); } });
   }
@@ -279,6 +288,6 @@
   }
   if (typeof document !== 'undefined') document.addEventListener('click', (e) => { if (e.target && e.target.closest && e.target.closest('[data-pv-levdel]')) { e.preventDefault(); remove(shown); } });
 
-  PV.levels = { need, ready, only, hold, can: (R) => can(fileOf(R)), small: (R, kind) => small(fileOf(R), kind), lineHtml, percent, LIMIT,
+  PV.levels = { need, ready, only, hold, helps, lineHtml, percent, LIMIT,
     _: { keyOf, keep, find, store, drop, inPage, cap, job: () => job } };
 })();

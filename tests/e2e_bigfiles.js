@@ -195,6 +195,8 @@ async function main(mode) {
     await p.goto('file:///' + ROOT + '/' + page, { timeout: 120000 });
     await p.evaluate(() => { localStorage.setItem('pv1:basemap', 'none'); });
     await p.reload({ timeout: 120000 });
+    /* the page as it is where it cannot make small versions of its own (js/levels.js, tests/e2e_levels.js): the link is then the way */
+    await p.evaluate(() => { PV.levels.need = () => false; PV.levels.helps = () => false; });
     return p;
   }
   const closePage = async (p) => { await p.close(); await armDl(); };

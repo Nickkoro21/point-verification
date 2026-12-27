@@ -819,7 +819,7 @@
   const NOTE = 'to save a copy that has them, with statistics. Your file stays as it is.';
   /* the page made its own small versions, or needs none (js/levels.js): the copy is for other programs */
   const NOTE_OWN = 'saves a copy of this file with overviews and statistics, for ArcGIS or QGIS. This page does not need it.';
-  const noteOf = (host) => { const R = HOSTS[host] && HOSTS[host].current(); return PV.levels && !(R && R.own && R.own.state === 'none') ? NOTE_OWN : NOTE; };
+  const noteOf = (host) => { const h = HOSTS[host], R = h && h.current(); return PV.levels && R && PV.levels.helps(R, h.kind) ? NOTE_OWN : NOTE; };
   /* the progress; named by its file where the page now shows another one */
   const statusText = (host) => {
     if (UI.asking) return PV.tiffwrite.ASKING;

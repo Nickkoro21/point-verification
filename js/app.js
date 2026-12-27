@@ -98,7 +98,7 @@
       add('Raster', 'pass', 'Pixel size ' + PV.fmt(R.px) + (S.rasterCrs && S.rasterCrs.units === 'degree' ? '°' : ' m'), 'Zoom levels follow it.');
       add('Raster', R.nodata != null ? 'pass' : 'warn', R.nodata != null ? 'NoData ' + PV.raster.nodataText(R.nodata, R.dtype) : 'No NoData value declared', R.nodata != null ? '' : (R.isFloat ? 'Only NaN counts as NoData.' : 'Every value counts as data, also 0.'));
       /* where to get overviews: "Build overviews" in step 1 (js/overviews.js), or the gdaladdo command for a file the page cannot copy */
-      const byPage = !R.ovr.length && !!PV.levels && R.isFile && !(R.own && R.own.state === 'none') && (PV.levels.small(R, 'image') || PV.levels.can(R));      // nothing for the user to do: the page makes what it needs (js/levels.js)
+      const byPage = !R.ovr.length && !!PV.levels && PV.levels.helps(R, 'image');      // nothing for the user to do: the page makes what it needs (js/levels.js)
       const oh = !R.ovr.length && !byPage && PV.overviews ? PV.overviews.checkHint(R) : null;
       if (byPage) add('Raster', 'pass', 'No overviews', 'None are needed: of a large file the page makes its own small versions. The stretch comes from a fixed sample of tiles.');
       else add('Raster', R.ovr.length ? 'pass' : 'warn', R.ovr.length ? R.ovr.length + ' overview level' + (R.ovr.length > 1 ? 's' : '') : 'No overviews', R.ovr.length ? '' : 'The stretch comes from a fixed sample of tiles; the context view reads more data.',

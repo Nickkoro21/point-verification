@@ -262,14 +262,22 @@ const HELP = () => {
     check(/True colour, from the full image/.test((await E(p, PREV)).text), 'once the band roles are set it is in colour');
     const px = await E(p, async () => { const i = document.querySelector('#rprev img'), c = document.createElement('canvas'); c.width = i.naturalWidth; c.height = i.naturalHeight; const x = c.getContext('2d'); x.drawImage(i, 0, 0); const at = (u, v) => Array.from(x.getImageData(Math.floor(u * c.width), Math.floor(v * c.height), 1, 1).data); return { tl: at(0.02, 0.02), tr: at(0.98, 0.02), bl: at(0.02, 0.98) }; });
     check(px.tl[0] < 40 && px.tr[0] > 215 && px.tr[1] < 40 && px.bl[1] > 215 && px.bl[0] < 40, 'the right way round, band by band: ' + JSON.stringify(px));
+    /* large files without overviews: the page makes small versions itself (js/levels.js, tests/e2e_levels.js) */
+    for (const n of ['coarse', 'packed']) {
+      await load(FX + '/' + n + '.tif'); await W(p, 'PV.state.R.own && PV.state.R.own.state === "ready"'); await sleep(300); await prevDone(p); const v = await E(p, PREV);
+      check(v.img && Math.max(v.w, v.h) >= 512 && /from a small version 1\/\d/.test(v.text) && !/coarse preview|Build overviews/.test(v.text), 'a large ' + (n === 'coarse' ? 'tiled' : 'compressed') + ' file without overviews: the picture is sharp by itself: "' + v.text + '"');
+    }
+    /* and where they cannot be made */
+    await E(p, () => { window.__need = PV.levels.need; window.__helps = PV.levels.helps; PV.levels.need = () => false; PV.levels.helps = () => false; });
     const c = await load(FX + '/coarse.tif'); await shot(p, '4_preview_coarse_1366');
     check(c.img && c.w === 32 && c.h === 24 && /one pixel per tile/.test(c.text) && /coarse/.test(c.text) && c.link, 'a large tiled file without overviews: a coarse preview, and "Build overviews" beside it: "' + c.text + '"');
     const d = await load(FX + '/packed.tif'); await shot(p, '4_preview_none_1366');
     check(d.there && !d.img && /Build overviews/.test(d.text) && d.link && !DASH.test(d.text), 'a compressed file that would have to be read whole: "' + d.text + '"');
+    await E(p, () => { PV.levels.need = window.__need; PV.levels.helps = window.__helps; });
     /* another file opened at once: the preview is that of the file on screen */
     await (await p.$('#rfile')).uploadFile(FX + '/coarse.tif'); await sleep(30); await (await p.$('#rfile')).uploadFile(FX + '/small.tif'); await W(p, 'PV.state.R && !PV._ai.reading()'); await sleep(400); await prevDone(p);
     const f = await E(p, () => [PV.state.R.name, document.getElementById('rprev').innerText].join('|'));
-    check(/^small\.tif\|.*full image/s.test(f) || /^coarse\.tif\|.*one pixel per tile/s.test(f), 'two files opened one after the other: the preview belongs to the file that is open (' + f.replace(/\s+/g, ' ') + ')');
+    check(/^small\.tif\|.*full image/s.test(f) || /^coarse\.tif\|.*(one pixel per tile|small version|on its way|when the image has been read)/s.test(f), 'two files opened one after the other: the preview belongs to the file that is open (' + f.replace(/\s+/g, ' ') + ')');
     await shut(p);
   }
 
