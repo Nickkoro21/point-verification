@@ -20,6 +20,7 @@ node tests/e2e_pixelpoint.js  # GeoTIFF files marked PixelIsPoint (Landsat C2, C
 node tests/e2e_landcover.js [mock|live|all]   # "use a ready land cover map" on sample.html and "Load the map of the sampling record" on compare.html
 node tests/e2e_aoi_draw.js    # an area of interest drawn on the map in step 2 of sample.html, its GeoJSON and GeoPackage; runs aoi_draw_gdal_check.py
 node tests/e2e_overviews.js   # "Build overviews": a copy of a GeoTIFF with overviews and statistics, on all three pages (no network); then overviews_gdal_check.py
+node tests/e2e_levels.js      # small versions of large files that the page makes itself: http and file://, storage and its limit, the pixels of a copy, the same sample and areas (no network)
 node tests/e2e_bigfiles.js    # copies written to a file, BigTIFF, alpha bands and masks (no network; needs git); then bigfiles_gdal_check.py
 node tests/e2e_bigfiles.js virtual   # a raster of 4.7 GB that exists nowhere, through the real builder into a sink that counts (minutes of processor time)
 node tests/e2e_ui_rules.js    # the rules of the interface on all three pages: one primary button per step, labels, keyboard, a resize while labelling
@@ -27,6 +28,7 @@ node tests/e2e_resume_sample_compare.js   # sample.html and compare.html keep th
 node tests/e2e_downloads.js   # every download button: "Saved" toast and check mark, no second copy, Download all, draft names, PDF names, messages of a selection (no network)
 node tests/e2e_session_edges.js   # the edges of the saved work: remembered files asked for in one click, storage full, damaged sessions, two tabs, a file that changed on the disk (no network)
 node tests/e2e_workfolder.js  # the work folder: its subfolders and guides, files offered and saved there, one question for the whole folder, never over a file, the ready zips (no network; the words of the PDFs need pdfjs-dist 3)
+node tests/e2e_folder_work.js # the work of each work folder on the three pages (change, come back, reload, two tabs, a refused folder), another image in a setup, double clicks and arrow keys (no network); PV_FW_PARTS=1,1b,2 runs only these parts
 node tests/e2e_mosaic.js [mock|live|all]   # images made of several tiles in "find free satellite imagery": tiles of the same day, a part from the nearest date, a tile in the next UTM zone, the water mask, a tile that fails, sizes that fit a whole island, the panel after a reload and on a new visit, one scene read in strips (default mock, no network)
 node tests/e2e_share.js [live] # Share: the link, the folder, the small file and the public GitHub repository (part 11, with a mocked GitHub), what they never hold, the interpreter from the link to the record (default no network); PV_SHARE_PARTS=1,11 runs only these parts
 node tests/e2e_layout.js      # the three columns of the guided pages at three screen sizes: borders by mouse and keyboard, hidden columns, kept after a reload, narrow windows, Finish (no network)
@@ -45,6 +47,7 @@ node tests/e2e_assistant_memory.js    # the conversation goes from page to page 
 node tests/e2e_assistant_cost.js      # prices, the limit of a conversation, answers that end badly, Stop (mocked Anthropic API)
 node tests/e2e_assistant_ui.js        # the panel on the three pages at 1366 and 1920 px, with and without a key (mocked Anthropic API)
 node tests/e2e_assistant_trace.js     # the assistant knows what the user did, waits for the page and goes on by itself (mocked Anthropic API)
+node tests/e2e_assistant_next.js [12,14]   # the next step as a button, 30 steps and the guard against circles, the card for elevation, Share, continuing labels, the tick before a report (mocked Anthropic API); the numbers run only these parts
 node tests/e2e_assistant_registry.js  # every control of the three pages is in the assistant's tables or on the list of those that are not for it (no network)
 ```
 
