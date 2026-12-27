@@ -257,15 +257,7 @@
     return m ? +m[1] : null;
   }
   /* the system for a code: the built-in list, plus NAD83 / UTM (used by NAIP) */
-  function crsFor(code, from) {
-    const c = PV.crs.fromEpsg(code, from || 'from the catalogue');
-    if (c) return c;
-    if (code >= 26901 && code <= 26923) {
-      const z = code - 26900;
-      return { code: String(code), def: '+proj=utm +zone=' + z + ' +datum=NAD83 +units=m +no_defs', name: 'NAD83 / UTM zone ' + z + 'N', source: from || 'from the catalogue', units: 'm' };
-    }
-    return null;
-  }
+  const crsFor = (code, from) => PV.crs.fromEpsg(code, from || 'from the catalogue');
   /* pixel size of a band as the catalogue states it (for the estimates before anything is read) */
   function nativePixel(f, b) {
     const a = f.assets[b.asset] || {}, rb = (a['raster:bands'] || [])[b.index || 0] || {};

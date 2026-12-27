@@ -7,7 +7,8 @@
 
   const NAMES = {
     4326: 'WGS 84 (geographic)', 4258: 'ETRS89 (geographic)', 3857: 'WGS 84 / Pseudo-Mercator',
-    2100: 'GGRS87 / Greek Grid', 3035: 'ETRS89 / LAEA Europe', 4121: 'GGRS87 (geographic)'
+    2100: 'GGRS87 / Greek Grid', 3035: 'ETRS89 / LAEA Europe', 4121: 'GGRS87 (geographic)',
+    2056: 'CH1903+ / LV95'
   };
   const DEFS = {
     4326: '+proj=longlat +datum=WGS84 +no_defs',
@@ -15,7 +16,9 @@
     3857: '+proj=merc +a=6378137 +b=6378137 +lat_ts=0 +lon_0=0 +x_0=0 +y_0=0 +k=1 +units=m +nadgrids=@null +wktext +no_defs',
     2100: '+proj=tmerc +lat_0=0 +lon_0=24 +k=0.9996 +x_0=500000 +y_0=0 +ellps=GRS80 +towgs84=-199.87,74.79,246.62,0,0,0,0 +units=m +no_defs',
     4121: '+proj=longlat +ellps=GRS80 +towgs84=-199.87,74.79,246.62,0,0,0,0 +no_defs',
-    3035: '+proj=laea +lat_0=52 +lon_0=10 +x_0=4321000 +y_0=3210000 +ellps=GRS80 +towgs84=0,0,0,0,0,0,0 +units=m +no_defs'
+    3035: '+proj=laea +lat_0=52 +lon_0=10 +x_0=4321000 +y_0=3210000 +ellps=GRS80 +towgs84=0,0,0,0,0,0,0 +units=m +no_defs',
+    /* Swiss LV95, as GDAL writes it. The shift to WGS 84 is good to about 1 m */
+    2056: '+proj=somerc +lat_0=46.9524055555556 +lon_0=7.43958333333333 +k_0=1 +x_0=2600000 +y_0=1200000 +ellps=bessel +towgs84=674.374,15.056,405.346,0,0,0,0 +units=m +no_defs'
   };
   for (let z = 1; z <= 60; z++) {
     DEFS[32600 + z] = '+proj=utm +zone=' + z + ' +datum=WGS84 +units=m +no_defs';
@@ -26,6 +29,10 @@
   for (let z = 28; z <= 38; z++) {
     DEFS[25800 + z] = '+proj=utm +zone=' + z + ' +ellps=GRS80 +towgs84=0,0,0,0,0,0,0 +units=m +no_defs';
     NAMES[25800 + z] = 'ETRS89 / UTM zone ' + z + 'N';
+  }
+  for (let z = 1; z <= 23; z++) {                             // North America, for example the aerial images of NAIP
+    DEFS[26900 + z] = '+proj=utm +zone=' + z + ' +datum=NAD83 +units=m +no_defs';
+    NAMES[26900 + z] = 'NAD83 / UTM zone ' + z + 'N';
   }
 
   function unitsOf(def) {
