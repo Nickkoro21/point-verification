@@ -52,7 +52,8 @@
     workfolder: { title: 'Work folder', where: [['label', 0], ['label', 5], ['sample', 0], ['sample', 5], ['compare', 0], ['compare', 5]], lines: [
       'One folder on your computer for one assessment. The page makes its subfolders, with a guide in each (.md and PDF), offers the files it finds there where a step asks for one, and saves every result in its place.',
       'A file that is already there is never changed: a result made again with other contents is saved beside it with a number (sample_2.csv). The start page also has the empty folder as a zip.',
-      'The browser asks once in a visit to let the page read and save there (Edge and Chrome; other browsers save to your downloads). Nothing is uploaded, and without a work folder everything works as before.'] },
+      'The browser asks once in a visit to let the page read and save there (Edge and Chrome; other browsers save to your downloads). Nothing is uploaded, and without a work folder everything works as before.',
+      'Each folder keeps its own work. With another folder the pages start clean, and what was open waits with its folder: choose that folder again and press Continue.'] },
     /* the assistant of the AI panel (js/ai_chat.js) */
     assistant: { title: 'The assistant', where: [], lines: [
       'It explains the page, and it can work on it: fill fields, press buttons, write a class list, open files of your work folder and go to another step. Filled fields have Undo.',
