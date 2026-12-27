@@ -138,9 +138,22 @@
      a little later. An answer without bytes, or one that is neither 200 nor 206 and no refusal (4xx), is asked for again
      after a short pause, for at most 6 s. So is a request that fails in the browser itself (its cache can refuse a read),
      twice, and every second try goes past the cache. silent: the network still gave nothing. The requests that follow at once are then
-     not asked again, so that one band does not wait twice. */
-  const AGAIN_MS = [300, 700, 1500, 2500], AGAIN_MAX = 6000;
-  function remote(url) {
+     not asked again, so that one band does not wait twice.
+     bulk: for a file of which much is read at once (js/vraster.js). Such a file goes past the cache of the browser, which lets
+     one range of an address through at a time and now and then refuses one (ERR_CACHE_OPERATION_NOT_SUPPORTED); a request that
+     brings nothing for STALL_MS counts as lost; and what is lost is asked for again after longer pauses (LONGER.ms), so that
+     a connection that drops for half a minute does not end the reading. onWait({k, of, ms, offline}) says so, onWait(null)
+     that it goes on. renew(url) gives a new address when access is refused on the way (a token that ran out). */
+  const AGAIN_MS = [300, 700, 1500, 2500], AGAIN_MAX = 6000, STALL_MS = 30000, LONGER = { ms: [2000, 5000, 10000, 20000] };
+  /* the bytes of an answer, given up when nothing comes for STALL_MS (beat: called at every piece) */
+  async function bytesOf(r, beat) {
+    if (!beat || !r.body || !r.body.getReader) return r.arrayBuffer();
+    const rd = r.body.getReader(), l = []; let n = 0;
+    for (;;) { const p = await rd.read(); if (p.done) break; beat(); l.push(p.value); n += p.value.length; }
+    const out = new Uint8Array(n); let at = 0; for (const a of l) { out.set(a, at); at += a.length; }
+    return out.buffer;
+  }
+  function remote(url, bulk) {
     const pause = (ms, signal) => new Promise((ok, no) => {
       const end = () => { clearTimeout(t); no(new DOMException('Stopped', 'AbortError')); }, t = setTimeout(() => { if (signal) signal.removeEventListener('abort', end); ok(); }, ms);
       if (signal) { if (signal.aborted) end(); else signal.addEventListener('abort', end, { once: true }); }
@@ -150,14 +163,16 @@
       async request(o) {
         const t0 = Date.now();
         for (let k = 0; ; k++) {
-          let r, data;
+          let r, data, clock = 0, still = false;
+          const own = bulk ? new AbortController() : null, end = () => own.abort(), beat = own && (() => { clearTimeout(clock); clock = setTimeout(() => { still = true; end(); }, STALL_MS); });
           try {
-            r = await fetch(c.url, { headers: o.headers, signal: o.signal, cache: k ? 'no-store' : 'default' });
-            data = r.status === 206 ? await r.arrayBuffer() : null;   // 200 is the whole file: never read here, only its length is looked at
+            if (own) { if (o.signal) { if (o.signal.aborted) end(); else o.signal.addEventListener('abort', end, { once: true }); } beat(); }
+            r = await fetch(c.url, { headers: o.headers, signal: own ? own.signal : o.signal, cache: k || bulk ? 'no-store' : 'default' });
+            data = r.status === 206 ? await bytesOf(r, beat) : null;   // 200 is the whole file: never read here, only its length is looked at
           } catch (e) {
-            if ((e && e.name === 'AbortError') || k >= 2 || navigator.onLine === false || Date.now() < c.tired) { c.tired = Date.now() + 1000; throw e; }
+            if ((e && e.name === 'AbortError' && !(own && !(o.signal && o.signal.aborted))) || still || k >= 2 || navigator.onLine === false || Date.now() < c.tired) { c.tired = Date.now() + 1000; throw e; }
             await pause(AGAIN_MS[k], o.signal); continue;
-          }
+          } finally { if (own) { clearTimeout(clock); if (o.signal) o.signal.removeEventListener('abort', end); } }
           const empty = data ? !data.byteLength : r.status === 200 ? r.headers.get('content-length') === '0' : r.status < 400;
           if (!empty && r.status < 500 && r.status !== 429) return { status: r.status, ok: r.ok, getHeader: (n) => r.headers.get(n), getData: async () => data || r.arrayBuffer() };
           if (k >= AGAIN_MS.length || navigator.onLine === false || Date.now() < c.tired || Date.now() - t0 + AGAIN_MS[k] > AGAIN_MAX) {
@@ -167,14 +182,90 @@
           await pause(AGAIN_MS[k], o.signal);
         }
       },
+      onWait: null, renew: null,
+      /* a request of a bulk file: asked for again after the longer pauses when it is lost */
+      async patient(o) {
+        for (let k = 0, fresh = false; ; k++) {
+          let r = null, err = null;
+          try {
+            r = await c.request(o);
+            if ((r.status === 401 || r.status === 403 || r.status === 409) && c.renew && !fresh) { fresh = true; c.url = await c.renew(c.url); r = await c.request(o); }
+          } catch (e) { if (o.signal && o.signal.aborted) throw new DOMException('Stopped', 'AbortError'); r = null; err = e; }
+          if (r && r.status && r.status < 500 && r.status !== 429) { c.silent = false; if (k && c.onWait) c.onWait(null); return r; }
+          if (k >= LONGER.ms.length) { if (err) throw err; return r; }
+          if (c.onWait) c.onWait({ k: k + 1, of: LONGER.ms.length, ms: LONGER.ms[k], offline: navigator.onLine === false });
+          await pause(LONGER.ms[k], o.signal);
+        }
+      },
+      ask: (o) => (bulk ? c.patient(o) : c.request(o)),
       /* the status of a request for the first bytes; 0: no answer, or nothing in it (silent) */
       async probe(signal) {
-        try { return (await c.request({ headers: { Range: 'bytes=0-1' }, signal })).status; }
+        try { return (await c.ask({ headers: { Range: 'bytes=0-1' }, signal })).status; }
         catch (e) { if (e && e.name === 'AbortError') throw e; return 0; }
       },
-      open: (signal) => GeoTIFF.fromCustomClient(c, { allowFullFile: false }, signal)
+      open: (signal) => GeoTIFF.GeoTIFF.fromSource(blocks(c), {}, signal)
     };
     return c;
+  }
+  /* What geotiff.js reads of a file on a server: the pieces it asks for ({offset, length}) out of blocks of 64 KB. The
+     library has such a reader of its own, but it keeps 100 blocks (6.5 MB) and forgets a block before the tile that waits for
+     it has taken it: with several bands read at once it fetched the same bytes up to 12 times, and at times it gave up with
+     "Request failed" though every answer had come. Here a tile holds the blocks it waits for, whoever asked for them first, and
+     only blocks that have arrived and are not waited for are let go. Blocks that lie side by side and are asked for in the same moment
+     go in one request of at most RUN blocks, AT_ONCE requests at a time. */
+  const BLOCK = 65536, KEEP = 100, RUN = 32, AT_ONCE = 6;
+  function blocks(c) {
+    const held = new Map(), line = []; let want = [], busy = 0;
+    const stopped = (signal) => !!(signal && signal.aborted), over = () => new DOMException('Stopped', 'AbortError');
+    async function get(run, signal) {
+      if (stopped(signal)) throw over();
+      const a = run[0].id * BLOCK, r = await c.ask({ headers: { Range: 'bytes=' + a + '-' + (a + run.length * BLOCK - 1) }, signal });
+      if (r.status !== 206) throw new Error(r.status ? 'the server answered ' + r.status : 'no answer');
+      return r.getData();
+    }
+    function pump() {
+      while (busy < AT_ONCE && line.length) {
+        const { run, signal } = line.shift(); busy++;
+        get(run, signal).then((d) => run.forEach((b, i) => { b.here = true; b.ok(d.slice(i * BLOCK, (i + 1) * BLOCK)); }), (e) => run.forEach((b) => { if (held.get(b.id) === b) held.delete(b.id); b.no(e); }))
+          .then(() => { busy--; for (const [id, b] of held) { if (held.size <= KEEP) break; if (b.here) held.delete(id); } pump(); });
+      }
+    }
+    function flush() {
+      const by = new Map(); for (const b of want) { if (!by.has(b.signal)) by.set(b.signal, []); by.get(b.signal).push(b); }
+      want = [];
+      for (const [signal, l] of by) {
+        l.sort((a, b) => a.id - b.id); let run = [];
+        for (const b of l) { if (run.length && (b.id !== run[run.length - 1].id + 1 || run.length >= RUN)) { line.push({ run, signal }); run = []; } run.push(b); }
+        line.push({ run, signal });
+      }
+      pump();
+    }
+    function block(id, signal) {
+      let b = held.get(id);
+      if (b) { held.delete(id); held.set(id, b); return b.bytes; }     // asked for last: let go last
+      b = { id, signal, here: false }; b.bytes = new Promise((ok, no) => { b.ok = ok; b.no = no; }); b.bytes.catch(() => {});
+      held.set(id, b);
+      if (!want.length) setTimeout(flush, 0);
+      want.push(b);
+      return b.bytes;
+    }
+    async function piece(s, signal) {
+      const first = Math.floor(s.offset / BLOCK), last = Math.floor((s.offset + Math.max(1, s.length) - 1) / BLOCK), out = new Uint8Array(s.length);
+      for (;;) {
+        if (stopped(signal)) throw over();
+        const l = []; for (let id = first; id <= last; id++) l.push(block(id, signal));
+        let got;
+        try { got = await Promise.all(l); }
+        catch (e) { if (e && e.name === 'AbortError' && !stopped(signal)) continue; throw stopped(signal) ? over() : e; }     // stopped by another reader, not by this one: asked for again
+        if (stopped(signal)) throw over();
+        got.forEach((d, i) => {
+          const at = (first + i) * BLOCK - s.offset, from = Math.max(0, -at), n = Math.min(d.byteLength - from, s.length - Math.max(0, at));
+          if (n > 0) out.set(new Uint8Array(d, from, n), Math.max(0, at));
+        });
+        return out.buffer;
+      }
+    }
+    return { fileSize: null, fetch: (l, signal) => Promise.all(l.map((s) => piece(s, signal))), close: async () => { held.clear(); } };
   }
   const NOTHING = 'The network of this computer returned nothing';
 
@@ -467,5 +558,5 @@
   /* the same command for the file that is open, its name in quotes (a name with spaces works in every shell) */
   const ovrCmd = (kind, name) => (name ? OVR_CMD[kind].replace(/ \S+\.tif$/, ' "' + String(name).replace(/"/g, '') + '"') : OVR_CMD[kind]);
 
-  PV.raster = { open, remote, settleColours, colourMark, oldColours, NOTHING, toPixel, readPixel, pixelIsNoData, readChip, preview, sampleImage, isND, nodataText, canCoarse, coarseLevel, originOf, isPoint, OVR_CMD, ovrCmd };
+  PV.raster = { open, remote, LONGER, settleColours, colourMark, oldColours, NOTHING, toPixel, readPixel, pixelIsNoData, readChip, preview, sampleImage, isND, nodataText, canCoarse, coarseLevel, originOf, isPoint, OVR_CMD, ovrCmd };
 })();

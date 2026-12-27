@@ -249,7 +249,7 @@ fs.writeFileSync(PTS, 'point_id,x,y,crs\n' + [['p-main', 460005, 4334005], ['p-o
     p.on('dialog', (d) => d.accept().catch(() => {}));         // "Leave site?" when a page with open files is loaded again
     if (mocked) { await p.setRequestInterception(true); p.on('request', (r) => handle(r).catch((e) => console.log('mock error', e.message))); }
     await p.goto(url || 'file:///' + ROOT + '/index.html');
-    if (mocked) await p.evaluate(() => { localStorage.setItem('pv1:basemap', 'none'); });
+    if (mocked) { await p.evaluateOnNewDocument(() => document.addEventListener('DOMContentLoaded', () => { if (window.PV && PV.raster) PV.raster.LONGER.ms = window.PV_LONGER || []; })); await p.evaluate(() => { localStorage.setItem('pv1:basemap', 'none'); if (PV.raster) PV.raster.LONGER.ms = []; }); }   // without the longer pauses before a lost request is asked for again (js/raster.js); part 10 of e2e_stac.js looks at them
     return p;
   }
   const W = (p, e, t) => p.waitForFunction(e, { timeout: t || 120000, polling: 150 });
