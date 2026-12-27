@@ -34,8 +34,16 @@
    PV.workfolder.take(dir, role, lent) use this folder from now on; lent: in this tab only, until giveBack() (js/share.js)
    PV.workfolder.giveBack()            the folder that made way for a lent one is the work folder again
    PV.workfolder.lost()                the folder was found missing: the panel offers to choose it again
+   PV.workfolder.tag()                 { id, name } of the folder that new work belongs to (not a lent one), null without one: the pages
+                                       keep it with every setup, sample, comparison and labelling they save (js/session.js)
+   PV.workfolder.use(id)               back to a folder that was used before, by its id, inside a click: true when it is the work folder
+                                       (or nothing had to change), false when the page should stop, 'gone' when it is not on the disk
+   PV.workfolder.page({ busy, lost })  what a page says before the folder changes: busy() names work that still runs (the folder
+                                       stays), lost() names what could not be kept (the user is asked)
    PV.workfolder.asking(kind, fn)      fn asks the browser for a folder or a permission: a notice points to its question while it waits
-   The event "pv-workfolder" on document says that the folder was set, connected or dropped. */
+   The event "pv-workfolder" on document says that the folder was set, connected or dropped. Its detail has chosen: true
+   when the user chose the folder (lent: true while a shared folder is used in place of the user's own), with from, the tag of the one before: every page then puts the work of another folder
+   aside, saved, and starts clean; it says in detail.kept what that was and the name of its folder ({ what, name }), and the panel tells the user. */
 (function () {
   'use strict';
   const PV = (window.PV = window.PV || {});
@@ -82,8 +90,8 @@
   const mine = (key) => !key || ROLES[ST.role].includes(key);  // an interpreter's folder takes nothing that names the map class
 
   /* ---------------- the folder the page remembers ---------------- */
-  const ST = { dir: null, name: '', role: 'coord', state: 'none', gone: false, sub: {}, keep: {}, guides: 0, ready: null };   // guides: the number of the guides that are in it. keep: the remembered subfolders, to open a file window in them before the folder is connected
-  const UI = { open: false, choose: false, role: 'coord', ask: null, tree: false, older: new Set(), err: '', busy: false, answered: 0 };
+  const ST = { dir: null, id: '', name: '', role: 'coord', state: 'none', gone: false, sub: {}, keep: {}, guides: 0, ready: null };   // guides: the number of the guides that are in it. keep: the remembered subfolders, to open a file window in them before the folder is connected
+  const UI = { open: false, choose: false, role: 'coord', ask: null, tree: false, older: new Set(), err: '', busy: false, answered: 0, kept: null };   // kept: { what, name } the work that was put aside with the last change, and its folder
   function idb(mode, fn) {
     if (typeof indexedDB === 'undefined') return Promise.resolve(null);
     return new Promise((res, rej) => {
@@ -100,7 +108,40 @@
       };
     }).catch(() => null);
   }
-  const fire = () => { paint(); decorateSoon(); try { document.dispatchEvent(new CustomEvent('pv-workfolder', { detail: { state: ST.state, name: ST.name, role: ST.role } })); } catch (e) { /* no listeners */ } };
+  const fire = (more) => { const detail = Object.assign({ state: ST.state, name: ST.name, role: ST.role, lent: !!OWN }, more); try { document.dispatchEvent(new CustomEvent('pv-workfolder', { detail })); } catch (e) { /* no listeners */ } if (more && more.chosen) UI.kept = detail.kept || null; paint(); decorateSoon(); return detail; };
+
+  /* ---------------- which folder is which ----------------
+     Every folder that was used has an id, kept with its handle (the entry "known", the last one used first). Work that
+     is saved carries the id of its folder, so that it is offered when that folder is chosen again. Two handles are the
+     same folder when the browser says so (isSameEntry), never by their name: two folders can have the same one, and a
+     folder that was moved or renamed is another one, unless the user chooses it again when the page says that it is gone. */
+  const KNOWN_MAX = 60;
+  const newId = () => Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36);
+  const known = async () => ((await idb('readonly', (s) => s.get('known'))) || []).filter((k) => k && k.id && k.dir);
+  const sameDir = async (a, b) => { try { return !!a && !!b && (await a.isSameEntry(b)); } catch (e) { return false; } };
+  let refind = false;                                         // "Choose it again", after the folder was moved or renamed: the open work goes on in the one that is chosen
+  async function idOf(dir) {
+    if (ST.id && (await sameDir(ST.dir, dir))) return ST.id;
+    for (const k of await known()) if (await sameDir(k.dir, dir)) return k.id;
+    return refind && ST.id && !OWN ? ST.id : newId();
+  }
+  const entry = () => ({ id: ST.id, dir: ST.dir, role: ST.role, name: ST.name, sub: ST.keep, guides: ST.guides, made: new Date().toISOString() });
+  async function remember() {
+    const o = entry(), l = [o].concat((await known()).filter((k) => k.id !== o.id)).slice(0, KNOWN_MAX);
+    await idb('readwrite', (s) => { s.put(o, 'folder'); return s.put(l, 'known'); });
+  }
+  let turning = 0;                                            // a folder is being made ready: work saved meanwhile gets its tag with the next save
+  const tag = () => { const F = OWN || ST; return turning || !F.id || F.state === 'none' ? null : { id: F.id, name: F.name }; };
+  /* before the folder changes: work that still runs keeps it, and what cannot be kept is asked about */
+  let HOST = { busy: () => '', lost: () => '' };
+  function running() {
+    const on = (o) => !!(o && o.busy), P = PV;
+    if (P.share && on(P.share._U)) return 'Share is still at work';
+    if ((P.overviews && on(P.overviews._UI)) || (P.tiffwrite && on(P.tiffwrite._UI))) return 'a copy of a file is still being saved';
+    if (on(P.stacState) || (P.stacState && on(P.stacState.load)) || (P.elevation && on(P.elevation._U)) || (P.lcState && (on(P.lcState) || on(P.lcState.c)))) return 'an image or a map is still being read';
+    return HOST.busy() || '';
+  }
+  const stay = () => { const r = running(); return r ? 'The folder was not changed, because ' + r + '. Wait until it is ready, or cancel it, and try again.' : ''; };
   const allowed = async (h, ask) => {
     try {
       let p = h.queryPermission ? await h.queryPermission({ mode: 'readwrite' }) : 'granted';
@@ -235,6 +276,7 @@
       ST.guides = GUIDES;
       const o = await idb('readonly', (s) => s.get('folder'));
       if (o && o.dir && (await o.dir.isSameEntry(dir))) await idb('readwrite', (s) => s.put(Object.assign(o, { guides: GUIDES }), 'folder'));
+      const l = await known(), k = l.find((x) => x.id === ST.id); if (k) { k.guides = GUIDES; await idb('readwrite', (s) => s.put(l, 'known')); }
       if (!$('toast').classList.contains('on')) PV.toast('Guides added to your work folder: README and CHECKLIST, as Markdown and as PDF.', 5000);
     }), 1500);
   }
@@ -249,16 +291,40 @@
     return { n, was };
   }
   let OWN = null;                                             // the folder that is remembered, while a lent one is used
-  async function take(dir, role, lent) {
-    const sub = await makeDirs(dir, role), told = await putGuides(dir, role, sub);
+  async function take(dir, role, lent, chosen) {
+    let sub, told, id;
+    turning++;
+    try { sub = await makeDirs(dir, role); told = await putGuides(dir, role, sub); id = await idOf(dir); } finally { turning--; }
+    const from = tag();
     OWN = lent ? OWN || Object.assign({}, ST) : null;
-    Object.assign(ST, { dir, name: dir.name, role, state: 'on', gone: false, sub, keep: sub, guides: told ? GUIDES : 0 });
+    Object.assign(ST, { dir, id, name: dir.name, role, state: 'on', gone: false, sub, keep: sub, guides: told ? GUIDES : 0 });
     cache.clear(); wrote.clear(); UI.older.clear();
     Object.assign(UI, { choose: false, ask: null, tree: true, err: '', busy: false });
-    fire();
+    refind = false;
+    fire(chosen ? { chosen: true, from } : undefined);
     if (lent) { PV.toast('Your labels are saved in ' + dir.name + '.', 3000); return; }      // the rest was said before Start (js/share.js)
-    await idb('readwrite', (s) => s.put({ dir, role, name: dir.name, sub, guides: told ? GUIDES : 0, made: new Date().toISOString() }, 'folder'));
-    PV.toast('Work folder ready: ' + dir.name + '. Results are saved there from now on.' + (told ? '' : ' Its guides (README, CHECKLIST) could not be loaded and are added on a later visit.'), told ? 5000 : 7000);
+    await remember();
+    PV.toast('Work folder ready: ' + dir.name + '. Results are saved there from now on.' + (told ? '' : ' Its guides (README, CHECKLIST) could not be loaded and are added on a later visit.') + (UI.kept ? ' ' + keptText() : ''), UI.kept ? 9000 : told ? 5000 : 7000);
+  }
+  const keptText = () => UI.kept.what + ' is kept with the folder ' + UI.kept.name + '. Choose that folder again to go on with it.';
+  /* a folder that was used before, by its id: the work the user goes on with belongs to it. Nothing is made in it now; what
+     is missing (a subfolder, a guide) comes with the first use, so that the questions about files follow inside the click */
+  async function use(id) {
+    const now = tag();
+    if (!CAN || !id || !now || now.id === id) return true;                          // no folder is used: the work goes on without one, as before
+    const no = stay(); if (no) { PV.toast(no, 7000); return false; }
+    const k = (await known()).find((x) => x.id === id);
+    if (!k) return 'gone';
+    if (!(await allowed(k.dir, true))) { PV.toast('This work belongs to the folder ' + k.name + ', and the browser did not allow it. Press Continue again to be asked again.', 7000); return false; }
+    try { await k.dir.entries().next(); } catch (e) { console.warn('work folder', e); PV.toast('The folder ' + k.name + ' of this work is not where it was. The work goes on in ' + ST.name + '.', 7000); return 'gone'; }
+    OWN = null;
+    Object.assign(ST, { dir: k.dir, id: k.id, name: k.name, role: k.role === 'interp' ? 'interp' : 'coord', state: 'on', gone: false, sub: {}, keep: k.sub || {}, guides: k.guides || 0 });
+    cache.clear(); wrote.clear(); UI.older.clear();
+    Object.assign(UI, { choose: false, ask: null, tree: false, err: '', role: ST.role });
+    fire({ chosen: true, from: now }); topUp();
+    PV.toast('Work folder: ' + ST.name + '. ' + (UI.kept ? keptText() : 'This work belongs to it.'), UI.kept ? 9000 : 4000);
+    await remember();
+    return true;
   }
   /* after a save that still runs: its files stay together */
   const giveBack = () => (OWN ? inTurn(() => { if (!OWN) return; Object.assign(ST, OWN); OWN = null; cache.clear(); wrote.clear(); UI.older.clear(); Object.assign(UI, { choose: false, ask: null, tree: false, err: '' }); fire(); }) : Promise.resolve());
@@ -266,21 +332,28 @@
   async function choose(role) {
     if (!CAN || UI.busy) return;
     let dir = null;
-    UI.err = '';
+    UI.err = stay(); if (UI.err) { UI.choose = true; UI.answered++; paint(); return; }
     try { dir = await asking('folder', () => window.showDirectoryPicker({ id: 'pv-work', mode: 'readwrite' })); }
     catch (e) { if (!(e && e.name === 'AbortError')) { console.warn('work folder', e); UI.err = 'The browser could not open the window that asks for a folder.'; paint(); } return; }
     UI.busy = true;
     try {
       const seen = await look(dir);
       if (seen.n && seen.was !== role) { UI.ask = { dir, role, n: seen.n, was: seen.was }; UI.open = true; }      // other things in it, or made for the other task: asked first
-      else await take(dir, role);
+      else await change(dir, role);
     } catch (e) { console.warn('work folder', e); UI.err = /TypeMismatch/.test(e && e.name) ? 'This folder has a file with the name of one of the folders to make. Choose another folder.' : 'The page could not make the folders there. Choose another folder.'; }
     UI.busy = false; UI.answered++; paint();
   }
+  /* the folder the user chose, unless work still runs, or something open cannot be kept: that is asked first (sure) */
+  async function change(dir, role, sure) {
+    UI.err = stay(); if (UI.err) { UI.ask = null; UI.choose = true; paint(); return; }
+    const now = tag(), other = now ? now.id !== (await idOf(dir)) : false, lost = other && !sure ? HOST.lost() : '';
+    if (lost) { UI.ask = { dir, role, lost }; UI.open = true; paint(); return; }
+    await take(dir, role, false, true);
+  }
   async function forget() {
     if (OWN) { await giveBack(); PV.toast('Your work folder is ' + ST.name + ' again.', 4000); return; }
-    Object.assign(ST, { dir: null, name: '', state: 'none', gone: false, sub: {}, keep: {} });
-    Object.assign(UI, { choose: false, ask: null, tree: false, err: '' });
+    Object.assign(ST, { dir: null, id: '', name: '', state: 'none', gone: false, sub: {}, keep: {} });
+    Object.assign(UI, { choose: false, ask: null, tree: false, err: '', kept: null });
     cache.clear(); wrote.clear(); fire();
     await idb('readwrite', (s) => s.delete('folder'));
     PV.toast('The work folder is no longer used. The folder and its files stay as they are.', 5000);
@@ -596,6 +669,7 @@
   function askHtml() {
     const A = UI.ask, nm = esc(A.dir.name), other = '<button type="button" class="btn sm" data-wf-pick>Choose another folder</button>', back = '<button type="button" class="lnk" data-wf-back>Cancel</button>';
     const yes = (t) => '<button type="button" class="btn sm" data-wf-yes>' + t + '</button>';
+    if (A.lost) return '<b>Work folder</b><p>' + esc(A.lost) + '</p><div class="row">' + yes('Change the folder') + '<button type="button" class="lnk" data-wf-back>Stay with ' + esc(ST.name) + '</button></div>';
     if (A.was === 'coord') return '<b>Work folder</b><p>' + nm + ' is the folder of a whole assessment. Its files name the map class of the points, so an interpreter needs another folder.</p><div class="row">' + other + yes('Use it for the whole assessment') + back + '</div>';
     if (A.was) return '<b>Work folder</b><p>' + nm + ' was made for labelling only. The page would add the folders map, sample and report and their guides to it and change nothing that is there.</p><div class="row">' + yes('Add them') + other + back + '</div>';
     return '<b>Work folder</b><p>' + nm + ' already holds ' + A.n + (A.n === 1 ? ' item' : ' items') + '. The page would add ' + ROLES[A.role].length + ' folders and their guides (README, CHECKLIST) to it and change nothing that is there.</p><div class="row">' + yes('Make them here') + other + back + '</div>';
@@ -612,8 +686,10 @@
       '<div class="wfacts"><button type="button" class="lnk" data-wf-tree aria-expanded="' + UI.tree + '">What goes where</button><button type="button" class="lnk" data-wf-change>Change the folder</button><button type="button" class="lnk" data-wf-stop>Stop using it</button></div></div>' +
       (ST.gone ? '<div class="row"><span>This folder is not where it was: moved, renamed, or on a drive that is not connected.</span><button type="button" class="btn sm" data-wf-pick>Choose it again</button></div>'
         : ST.state === 'locked' ? '<div class="row"><span>Not connected in this visit.</span><button type="button" class="btn sm" data-wf-connect>Connect it</button><span class="muted">The browser asks once, for the whole folder.</span></div>' : '') +
+      (UI.kept ? '<p class="wfkept" id="wfKept">' + esc(keptText()) + '</p>' : '') +
       (UI.tree ? treeHtml(ST.role) : '') + '<div class="wfproj" id="wfProjSlot"></div>';
   }
+  const waits = () => CAN && (UI.choose || !!UI.ask);          // the panel is open and waits for the user to choose the folder: it stands out
   /* the ready folders: plain files of the site, made by tools/make_workfolder.js */
   const zipLink = (role, text) => '<a href="' + ZIP[role] + '" download target="_blank" rel="noopener" data-wf-zip="' + role + '">' + text + '</a>';
   const zipLinks = () => zipLink('coord', 'the whole assessment') + ' or ' + zipLink('interp', 'labelling only');
@@ -632,6 +708,7 @@
       const html = !CAN ? '<p class="muted" id="wfNo">' + NOFOLDER + '</p><p class="muted wfzip">Here you can work with a ready folder: a zip with the subfolders, a checklist and a guide for each, for ' + zipLinks() + '.</p>'
         : ST.state === 'none' && !UI.choose && !UI.ask ? '<div class="wfline"><div><b>Work folder</b> <span class="muted">(optional): one folder for an assessment. Your files are found there and every result is saved in its place.</span></div><button type="button" class="btn" data-wf-setup>Set up a work folder</button></div>'
         : '<div class="wfbody">' + bodyHtml() + '</div>';
+      card.classList.toggle('waits', waits());
       if (card._html !== html) { card._html = html; card.innerHTML = html; const slot = card.querySelector('#wfProjSlot'); if (slot) slot.id = 'wfProj'; decorateSoon(); }
     }
     if (!CAN) return;
@@ -655,6 +732,7 @@
       if (!pop) { pop = document.createElement('div'); pop.id = 'wfPop'; pop.className = 'wfpop'; pop.setAttribute('role', 'dialog'); pop.setAttribute('aria-label', 'Work folder'); document.body.appendChild(pop); }
       const html = '<div class="wfbody">' + bodyHtml().replace('id="wfProjSlot"', '') + '</div>';
       if (pop._html !== html) { pop._html = html; pop.innerHTML = html; }
+      pop.classList.toggle('waits', waits());
       const r = chip.getBoundingClientRect();
       pop.style.top = Math.round(r.bottom + 6 + window.scrollY) + 'px';
       const w = document.documentElement.clientWidth;          // under the button, and inside the window when it is narrow
@@ -673,8 +751,8 @@
     }
     if (hit('[data-wf-hide]')) { waiting.forEach((w) => { w.hidden = true; }); paintAsk(); return; }
     if (hit('[data-wf-setup]')) { UI.choose = true; paint(); const f = document.querySelector('#wfStart input[name=wfRole]'); if (f) f.focus(); return; }
-    if (hit('[data-wf-pick]')) { const role = UI.ask ? UI.ask.role : roleNow(t.closest('.wfbody')); UI.ask = null; choose(role); return; }
-    if (hit('[data-wf-yes]')) { const a = UI.ask; if (a) take(a.dir, a.was === 'coord' ? 'coord' : a.role).catch((x) => { console.warn('work folder', x); UI.ask = null; UI.err = 'The page could not make the folders there. Choose another folder.'; UI.choose = true; paint(); }); return; }
+    if (hit('[data-wf-pick]')) { if (!UI.ask) refind = ST.gone && !UI.choose; const role = UI.ask ? UI.ask.role : roleNow(t.closest('.wfbody')); UI.ask = null; choose(role); return; }
+    if (hit('[data-wf-yes]')) { const a = UI.ask; if (a) change(a.dir, a.was === 'coord' ? 'coord' : a.role, !!a.lost).catch((x) => { console.warn('work folder', x); UI.ask = null; UI.err = 'The page could not make the folders there. Choose another folder.'; UI.choose = true; paint(); }); return; }
     if (hit('[data-wf-back]')) { UI.ask = null; UI.choose = false; UI.err = ''; if (ST.state === 'none') UI.open = false; paint(); return; }
     if (hit('[data-wf-tree]')) { UI.tree = !UI.tree; paint(); const b = document.querySelector('.wfbody [data-wf-tree]'); if (b) b.focus({ preventScroll: true }); return; }
     if (hit('[data-wf-older]')) { const id = hit('[data-wf-older]').dataset.wfOlder; if (UI.older.has(id)) UI.older.delete(id); else UI.older.add(id); decorate().then(() => { const b = document.querySelector('#wfo-' + id + ' [data-wf-older]'); if (b) b.focus({ preventScroll: true }); }); return; }
@@ -715,13 +793,14 @@
     if (!CAN) return;
     const o = await idb('readonly', (s) => s.get('folder'));
     if (o && o.dir && o.dir.kind === 'directory') {
-      Object.assign(ST, { dir: o.dir, name: o.name || o.dir.name, role: o.role === 'interp' ? 'interp' : 'coord', keep: o.sub || {}, guides: o.guides || 0, state: (await allowed(o.dir, false)) ? 'on' : 'locked' });
+      Object.assign(ST, { dir: o.dir, name: o.name || o.dir.name, role: o.role === 'interp' ? 'interp' : 'coord', keep: o.sub || {}, guides: o.guides || 0, id: o.id || (await idOf(o.dir)), state: (await allowed(o.dir, false)) ? 'on' : 'locked' });
       UI.role = ST.role;
       fire();
+      if (!o.id) await remember();                            // a folder remembered by 0.8.0 or earlier has no id yet
       topUp();
     }
   })();
 
   PV.workfolder = { can: () => CAN, active: () => ST.state !== 'none', state: () => ST.state, name: () => ST.name, role: () => ST.role, ready: () => ST.ready,
-    asking, save, writeBlob, writeNew, dirFor, fits, names, fresh, make, take, giveBack, lost: () => setGone(true), unlock, forget, choose, list, found, openOffer, fileAt, pathsOf, keyOf, nameIn, numbered, NAMES, DIRS, ROLES, ZIP, INPUTS, NOFOLDER, _ST: ST, _UI: UI, _decorate: decorate };
+    tag, use, page: (h) => { HOST = Object.assign(HOST, h); }, asking, save, writeBlob, writeNew, dirFor, fits, names, fresh, make, take, giveBack, lost: () => setGone(true), unlock, forget, choose, list, found, openOffer, fileAt, pathsOf, keyOf, nameIn, numbered, NAMES, DIRS, ROLES, ZIP, INPUTS, NOFOLDER, _ST: ST, _UI: UI, _decorate: decorate };
 })();

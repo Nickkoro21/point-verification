@@ -18,7 +18,8 @@
   /* class colours when the file carries none: distinct hues that survive fading and printing */
   const FALLBACK_COLOURS = ['#4477aa', '#ee6677', '#228833', '#ccbb44', '#66ccee', '#aa3377', '#bbbbbb', '#332288', '#44aa99', '#999933', '#882255', '#dd7733', '#117733', '#8c564b', '#cc6677', '#ddcc77'];
 
-  const S = {
+  /* everything that belongs to one comparison; another work folder begins again from here */
+  const fresh = () => ({
     step: 0, visited: new Set([0]),
     map: null, mapErr: '', mapCrs: null, mapBusy: false,
     labels: [], records: [], labelsErr: '', labelsNote: '', labelsSel: null, pointsCrs: null, pointsCrsUser: null, swap: false, swapUser: null,
@@ -28,12 +29,14 @@
     design: '', designFrom: '', areaSource: 'computed', areas: null, areasState: 'idle', areasMsg: '', typed: {},
     sampling: null, samplingPts: null, mapSeq: 0, fig: null, warnAck: '',
     model: null, html: ''
-  };
+  });
+  const S = fresh();
   PV.cmpState = S;
   /* the work of this page as the browser keeps it (js/session.js): the id of the session, the handles of its files, the
      text of labels made here (Resolve disagreements), and a session that is being continued (resume) */
   const SS = PV.session, PAGE = 'compare';
-  const SES = { id: SS.newId(), handles: { map: null, files: {} }, made: {}, hDirty: false, hKeys: '', resume: null, t: 0 };
+  const freshSes = () => ({ id: SS.newId(), wf: null, handles: { map: null, files: {} }, made: {}, hDirty: false, hKeys: '', resume: null, t: 0 });
+  const SES = freshSes();                                   // wf: the work folder of this comparison
   let token = 0, drawn = 0;                                 // drawn: how many times a step was drawn
 
   /* ---------------------------------------------- derived ---------------------------------------------- */
@@ -378,7 +381,9 @@
     fileQueue = p.catch((e) => { console.error(e); });
     return p;
   }
-  async function addFilesNow(list, opts) {
+  let filesBusy = 0;
+  async function addFilesNow(list, opts) { filesBusy++; try { await readFilesNow(list, opts); } finally { filesBusy--; } }
+  async function readFilesNow(list, opts) {
     S.labelsErr = ''; S.labelsNote = ''; S.labelsSel = null;
     const errs = [], notes = [], extra = [];                // extra: files of the app that this step does not need, left out without a warning
     const keep = (it, sha, text) => { if (it.handle) { SES.handles.files[sha] = it.handle; SES.hDirty = true; } if (opts.made || it.made) SES.made[sha] = text; };
@@ -597,14 +602,16 @@
   }
   async function computeAreas() {
     if (!S.map || !S.mapCrs) return;
+    const M = S.map;
     S.areasState = 'running'; S.areasMsg = ''; rerender();
     try {
       const A = S.map.kind === 'raster'
         ? await MC.rasterAreas(S.map, S.mapCrs, (f) => { const e = $('aprog'); if (e) e.style.width = (f * 100) + '%'; })
         : MC.vectorAreas(S.map, S.mapCrs);
+      if (S.map !== M) return;                               // another map, or none, since then
       if (!A) { S.areas = null; S.areasState = 'toolarge'; S.areaSource = 'typed'; }
       else { S.areas = A; S.areasState = 'done'; S.overlapShare = S.map.kind === 'vector' ? MC.overlapProbe(S.map) : 0; refreshMapping(); }
-    } catch (e) { S.areasState = 'error'; S.areasMsg = e.message || String(e); }
+    } catch (e) { if (S.map !== M) return; S.areasState = 'error'; S.areasMsg = e.message || String(e); }
     S.model = null; rerender();
   }
   /* the areas the estimators will use: counted on the map, or typed */
@@ -854,6 +861,7 @@
   function saveSession() {
     const M = S.map, files = sessionFiles();
     if (SES.resume || S.mapBusy || (!M && !files.length)) return;   // nothing to keep yet, or a session is still coming back
+    SES.wf = SS.folder(SES.wf);
     const data = {
       v: 1, app_version: PV.VERSION, step: S.step, visited: Array.from(S.visited),
       map: !M ? null : M.source ? { kind: 'ready', name: M.name }
@@ -866,7 +874,7 @@
       design: S.design, designFrom: S.designFrom, areaSource: S.areaSource, typed: S.typed, areasMeasured: !!S.areas, warnAck: S.warnAck
     };
     const n = people().length;
-    if (!SS.put(PAGE, { id: SES.id, updated: new Date().toISOString(), title: M ? M.name : files[0].name, step: S.step, sub: n ? plural(n, 'interpreter') : S.labels.length ? 'decided labels' : 'no labels yet', data })) return;
+    if (!SS.put(PAGE, { id: SES.id, updated: new Date().toISOString(), title: M ? M.name : files[0].name, step: S.step, sub: n ? plural(n, 'interpreter') : S.labels.length ? 'decided labels' : 'no labels yet', wf: SES.wf || undefined, data })) return false;   // false: the browser could not keep it
     SS.claim(PAGE, SES.id);                                   // one tab per session (js/session.js)
     /* the handles of the files kept now. While several files are read, one save can come before a file is in its place: the
        set of files says then that there is more to write */
@@ -896,6 +904,7 @@
   /* "Continue": the session e comes back. The click is what lets the browser ask to read the remembered files. */
   async function resumeStart(e) {
     const RS = (SES.resume = { id: e.id, data: e.data, got: {}, staged: new Map(), msg: '', busy: '', handles: null, filesIn: false, running: false, triedReady: false, asking: false });
+    SES.wf = e.wf || null;
     try {
       S.step = 0; rerender();
       RS.handles = await SS.loadHandles(PAGE, e.id);
@@ -1038,6 +1047,29 @@
   }
   /* the session that was coming back is left as it is saved; the page goes on with what is open */
   function resumeStop() { SES.resume = null; }
+  /* another work folder was chosen (js/workfolder.js): this comparison stays with its own folder, and the page starts clean */
+  function cleanPage() {
+    token++; clearTimeout(SES.t); resumeStop(); confirmed = null;
+    const seq = S.mapSeq + 1;
+    Object.assign(S, fresh(), { mapSeq: seq }); Object.assign(SES, freshSes()); Object.assign(DONE, { sig: '', keys: new Set() });
+    PV.guide.clearSkipped(GPAGE);
+    if (PV.lcpanel) PV.lcpanel.clearCompare();
+    if (PV.aiJudge) PV.aiJudge.clean();                     // closes "Resolve disagreements"; the decisions are saved with their labels files
+    S.step = 0; rerender();
+  }
+  PV.workfolder.page({
+    busy: () => (S.mapBusy || filesBusy || S.sample.state === 'running' || (SES.resume && SES.resume.busy) ? 'a file is still being read' : PV.aiJudge && PV.aiJudge.state().phase === 'running' ? 'the second look of the AI is still running' : ''),
+    lost: () => {
+      if (!SES.resume && sessionFiles().some((x) => x.made)) return 'The labels you decided in Resolve are too long for this browser to keep. If you change the folder now, open the file you downloaded again when you come back.';
+      return saveSession() === false ? 'This browser cannot keep the comparison that is open (its storage is full or blocked). If you change the folder now, it is lost. Save its files first.' : '';
+    }
+  });
+  SS.onFolder({
+    wf: () => SES.wf, set: (wf) => { SES.wf = wf; saveSoon(); },
+    aside: () => { clearTimeout(SES.t); const d = SES.resume && SES.resume.data, f = d ? d.map || d.files[0] : S.map || sessionFiles()[0]; saveSession(); return f ? 'The comparison of ' + f.name : ''; },
+    clean: cleanPage
+  });
+  document.addEventListener('pv-workfolder', () => { if (S.step === 0 && !S.map && !S.mapBusy && !SES.resume && !sessionFiles().length) rerender(); });      // the saved comparison of this folder first
   /* the top of a step: the bar of a session that is coming back, or the card of a saved one while nothing is open */
   function sessTop() {
     const RS = SES.resume;

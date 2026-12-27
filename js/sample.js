@@ -16,7 +16,8 @@
   const DEFAULT_U = 0.85, DEFAULT_SE = 0.01, VECTOR_DRAW_MAX = 400000, PROBE = 500;
   const SPARE_PCT = 10, SPARE_MIN = 1;   // default spare points: 10 % of the planned points of each class (of n for a simple random sample), at least 1
 
-  const S = {
+  /* everything that belongs to one sample; another work folder begins again from here */
+  const fresh = () => ({
     step: 0, visited: new Set([0]),
     map: null, mapCrs: null, mapErr: '', mapBusy: false,
     aoi: null, aoiErr: '', aoiBusy: false,
@@ -27,12 +28,14 @@
     cons: { minDist: 0, edge: 0, backups: 0, spareMode: 'percent', sparePct: SPARE_PCT },   // spareMode 'percent' (sparePct, at least SPARE_MIN) or 'number' (backups)
     seed: PV.newSeed(), carry: [],
     draw: { state: 'idle' }, out: null
-  };
+  });
+  const S = fresh();
   PV.smpState = S;
   /* the work of this page as the browser keeps it (js/session.js): the id of the session, the handles of its files, a
      session that is being continued (resume) and a note about what came back differently */
   const SS = PV.session, PAGE = 'sample';
-  const SES = { id: SS.newId(), handles: { map: null, aoi: null }, hDirty: false, resume: null, t: 0, note: '', saved: { json: null, keys: new Set() } };   // saved: the files of step 6 that were downloaded
+  const freshSes = () => ({ id: SS.newId(), wf: null, handles: { map: null, aoi: null }, hDirty: false, resume: null, t: 0, note: '', saved: { json: null, keys: new Set() } });
+  const SES = freshSes();   // saved: the files of step 6 that were downloaded; wf: the work folder of this sample
   let token = 0, drawToken = 0;
   /* step 4: the one line that says what the page changed by itself after the last change of the user (#9), and "Own value"
      chosen in the list of target standard errors (#8); both only for this visit of the step */
@@ -1292,9 +1295,10 @@
   const notTheFile = (got, want, what) => (want.builtFrom && got === want.builtFrom ? got + ' is the file the copy was made from. Open the copy with overviews, ' + want.name + (want.builtSaved === 'file' ? ', from the folder you saved it in.' : ', which the browser saved to your downloads.')
     : got + ' is not the ' + what + ' of the saved session' + (got === want.name ? ': it has the same name but other contents.' : '. Open ' + want.name + '.'));
   const userCrs = (c) => (c && /set by you/.test(c.source || '') ? { code: c.code || null, def: c.def || null, name: c.name || '', units: c.units || '', source: c.source } : null);
-  function saveSession() {
+  function saveSession() {                                          // false: the browser could not keep it
     const M = S.map;
     if (SES.resume || !M || S.mapBusy) return;                      // nothing to keep yet, or a session is still coming back
+    SES.wf = SS.folder(SES.wf);
     const D = S.drawn, A = S.aoi, dr = S.draw, U = PV.lcState || {};
     const data = {
       v: 1, app_version: PV.VERSION, step: S.step, visited: Array.from(S.visited),
@@ -1310,7 +1314,7 @@
       draw: dr.state === 'done' && S.out ? { seed: dr.seed, created: dr.created, choice: dr.choice, n: dr.pts.length, sha256: S.out.rec.points_file.sha256, saved: filesSaved() } : null,
       lc: { src: U.src, areaMode: U.areaMode, box: U.box }
     };
-    if (!SS.put(PAGE, { id: SES.id, updated: new Date().toISOString(), title: M.name, step: S.step, sub: dr.state === 'done' ? plural(dr.nMain, 'point') + ' drawn' : 'no points drawn yet', data })) return;
+    if (!SS.put(PAGE, { id: SES.id, updated: new Date().toISOString(), title: M.name, step: S.step, sub: dr.state === 'done' ? plural(dr.nMain, 'point') + ' drawn' : 'no points drawn yet', wf: SES.wf || undefined, data })) return false;
     SS.claim(PAGE, SES.id);                                         // one tab per session (js/session.js)
     if (SES.hDirty) { SES.hDirty = false; SS.saveHandles(PAGE, SES.id, { map: SES.handles.map, aoi: SES.handles.aoi }); }
   }
@@ -1320,6 +1324,7 @@
   /* "Continue": the session e comes back. The click is what lets the browser ask to read the remembered files. */
   async function resumeStart(e) {
     const RS = (SES.resume = { id: e.id, data: e.data, got: {}, msg: '', busy: '', retry: false, handles: null, applied: false, asking: false, aoiFile: null, aoiAsk: null, triedAoi: false });
+    SES.wf = e.wf || null;
     try {
       S.step = 0; rerender();
       RS.handles = await SS.loadHandles(PAGE, e.id);
@@ -1455,6 +1460,30 @@
     if (RS.abort) RS.abort.abort();
     SES.resume = null;
   }
+  /* another work folder was chosen (js/workfolder.js): this sample stays with its own folder, and the page starts clean */
+  function cleanPage() {
+    token++; drawToken++; drawnTok++; clearTimeout(SES.t); resumeStop();
+    if (DT) DT.stop();
+    Object.assign(S, fresh()); Object.assign(SES, freshSes());
+    if (DT) DT.setPolys(S.drawn.polys);
+    gridCache = { M: null, g: null }; seen = {}; autoLine = null; seOwn = false;
+    PV.guide.clearSkipped(GPAGE);
+    if (PV.lcpanel) PV.lcpanel.clean();
+    rerender();
+  }
+  PV.workfolder.page({
+    busy: () => (S.mapBusy || S.aoiBusy || (SES.resume && SES.resume.busy) ? 'a file is still being read' : S.draw.state === 'running' ? 'the points are still being drawn' : ''),
+    lost: () => {
+      const T = DT && DT.T;
+      if (T && T.drawing && T.ring.length) return 'The polygon you are drawing is not closed yet. If you change the folder now, it is lost.';
+      return saveSession() === false ? 'This browser cannot keep the sample that is open (its storage is full or blocked). If you change the folder now, it is lost. Save its files first.' : '';
+    }
+  });
+  SS.onFolder({
+    wf: () => SES.wf, set: (wf) => { SES.wf = wf; saveSoon(); },
+    aside: () => { clearTimeout(SES.t); const m = SES.resume ? SES.resume.data.map : S.map; saveSession(); return m ? 'The sample of ' + m.name : ''; },
+    clean: cleanPage
+  });
   /* the top of a step: the bar of a session that is coming back, or the card of a saved one while no map is open */
   function sessTop() {
     const RS = SES.resume;

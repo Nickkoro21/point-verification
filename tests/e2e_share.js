@@ -452,11 +452,12 @@ const WORK = () => { const o = {}; for (let i = 0; i < localStorage.length; i++)
     await p.reload({ timeout: 120000 }); await W(p, 'PV.workfolder.active()'); check(st6 === 'for_interpreters_2 pv_coord' && (await E(p, 'PV.workfolder.name()')) === 'pv_coord', '"Stop using it" on the shared folder gives the work folder back, and forgets nothing');
     await shut(p);
     /* the work folder was moved while the panel was open */
-    p = await setup(X, { image: 'own image.tif', data: IMG, points: 'points.csv', csv: INT }); await E(p, async () => { window.__pickName = 'pv_moved'; await PV.workfolder.choose('coord'); }); await share(p);
+    p = await open(X, ''); await E(p, async () => { window.__pickName = 'pv_moved'; await PV.workfolder.choose('coord'); }); await shut(p);
+    p = await setup(X, { image: 'own image.tif', data: IMG, points: 'points.csv', csv: INT }); await share(p);
     await E(p, async () => { await (await navigator.storage.getDirectory()).removeEntry('pv_moved', { recursive: true }); }); await p.click('#shDir'); await W(p, '!!document.querySelector("#sharePanel .note.fail")');
     const mv = await txt(p, '#sharePanel .note.fail'); await shot(p, '6_moved_1366'); await E(p, () => { window.__pickName = 'pv_moved2'; }); await p.click('#sharePanel [data-wf-pick]'); await W(p, 'PV.workfolder.name() === "pv_moved2"'); await sleep(200);
     check(mv === 'The work folder is not where it was. Choose it again, then press Make the folder. Choose it again' && !(await p.$('#sharePanel .note.fail')) && /In your work folder pv_moved2\./.test(await txt(p, '#sharePanel')), 'a work folder that was moved: "' + mv + '"');
-    await p.click('#shDir'); await W(p, '/^Made pv_moved2\\/for_interpreters\\./.test((document.getElementById("shMade") || {}).innerText || "")'); check(true, 'chosen again, the folder is made there');
+    await p.click('#shDir'); await W(p, '/^Made pv_moved2\\/for_interpreters\\./.test((document.getElementById("shMade") || {}).innerText || "")'); check(true, 'chosen again, the folder is made there, from the setup that is still open');
     await shut(p);
 
     if (RUN(6)) {

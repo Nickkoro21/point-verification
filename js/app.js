@@ -3,7 +3,8 @@
   'use strict';
   const PV = window.PV, $ = PV.$, esc = PV.esc;
 
-  const S = {
+  /* everything that belongs to one piece of work. A change of the work folder, and "Start clean", begin again from here */
+  const fresh = () => ({
     role: 'coord', step: 0, visited: new Set([0]),
     R: null, rasterCrs: null, rasterErr: '', samples: null, sampleHow: '', thumb: null,
     roles: [],
@@ -20,8 +21,12 @@
     zoom: [], zooms: {},                                // zoom levels on screen, and zoom changes per point
     esri: false, esriTouched: false, cols: [], saw: new Map(),   // js/columns.js: the Esri World Imagery column of the project, the columns on screen, what was seen
     resume: null, handles: { raster: null, points: null }, rasterUrl: null,
-    importLab: null, importErr: '', importMsg: '', importErrWho: '', importFiles: null, importAdded: 0
-  };
+    importLab: null, importErr: '', importMsg: '', importErrWho: '', importFiles: null, importAdded: 0,
+    urlTry: '', share: null, shownId: null, projSnap: null, oldChecked: [], byId: new Map(),
+    wf: null,                                           // { id, name } of the work folder this work belongs to (js/session.js); null: of none so far
+    img: null, carried: null                            // the image open now or last { name, fp, sha }; the classes and points that were set on another image (see newImage)
+  });
+  const S = fresh();
   PV.state = S; // for debugging in the console
 
   const isND = (v) => PV.raster.isND(S.R, v);
@@ -68,12 +73,12 @@
     window.scrollTo(0, 0);
   }
   PV.go = go;
+  PV.clickGuard(() => { const s = document.querySelector('.screen.on'); return (s ? s.id : '') + S.step; });
 
   /* the file the project of an interpreter needs: its own image where satellite bands are added to one (js/composite.js) */
   const projFile = (k) => { const f = S.project[k]; return f.composite ? f.composite.base.name : f.name; };
   /* the first line of steps 1 and 3 for an interpreter with a project file; an image of "Find imagery" has its own button */
   const openLine = (k, what) => (S.role === 'interp' && S.project && projFile(k) && !(S.project[k].source && !S.project[k].composite) ? 'Open <b>' + esc(projFile(k)) + '</b>, the ' + what + ' of this project. ' : '');
-  PV.clickGuard(() => { const s = document.querySelector('.screen.on'); return (s ? s.id : '') + S.step; });
 
   /* ---------------- checks ledger ---------------- */
   function checks() {
@@ -323,7 +328,7 @@
     const ae = document.activeElement, keepFocus = ae && ae.id && $('stepBody').contains(ae) && /^(INPUT|TEXTAREA)$/.test(ae.tagName) ?
       { id: ae.id, s: ae.selectionStart, e: ae.selectionEnd } : null;
     const fin = S.step === 5 && S.role === 'coord' && PV.layout;   // Finish on the last step: a coordinator may only save the project file
-    $('stepBody').innerHTML = resumeBar() + BODY[S.step]() + (S.step === 5 && S.role === 'interp' && PV.columns.refOn(S) ? '<p class="muted" id="esriNote">' + PV.columns.ESRI_NOTE + '</p>' : '') + '<div class="foot">' + (S.step > 0 ? '<button class="btn" id="bk">Back</button>' : '') +
+    $('stepBody').innerHTML = resumeBar() + carriedHtml() + BODY[S.step]() + (S.step === 5 && S.role === 'interp' && PV.columns.refOn(S) ? '<p class="muted" id="esriNote">' + PV.columns.ESRI_NOTE + '</p>' : '') + '<div class="foot">' + (S.step > 0 ? '<button class="btn" id="bk">Back</button>' : '') +
       (S.step < 5 ? '<button class="btn' + (S.step === 0 && (!S.R || (PV.stacpanel && (PV.stacpanel.top(S) || PV.stacpanel.isOpen()))) ? '' : ' pri') + '" id="fw">Continue</button>' : '<button class="btn pri" id="startBtn">Start labelling</button>') +   // without a raster, the step's own action is the only primary one
       (fin ? PV.layout.finish(projectSaved()) : '') + '</div>';
     if ($('bk')) $('bk').onclick = () => { S.step--; renderStep(); };
@@ -341,6 +346,8 @@
     if ($('rsmOpen')) $('rsmOpen').onclick = openRemembered;
     if ($('sessOpen')) $('sessOpen').onclick = () => setupOpen();
     if ($('sessStop')) $('sessStop').onclick = setupStop;
+    if ($('cleanSet')) $('cleanSet').onclick = startClean;
+    if ($('keepSet')) $('keepSet').onclick = keepCarried;
     if ($('rsmInterp')) $('rsmInterp').onclick = () => openProjectFile(S.resume.project, false);
     if ($('coordProj')) $('coordProj').onchange = async (e) => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { openProjectFile(JSON.parse(await f.text()), true); } catch (err) { PV.toast(/JSON/.test(err.message) ? NOTPROJ : err.message, 4000); } };
     if (locked(S.step)) $('stepBody').querySelectorAll('input:not(.free),select:not(.free),textarea,button.lockable').forEach((x) => (x.disabled = true));
@@ -789,6 +796,42 @@
     if (!S.views.length) { S.views = PV.views.defaults(S.roles); S.viewsTouched = false; }
     PV.toast('This image has no bands for ' + names + ', so ' + (no.length > 1 ? 'they are' : 'it is') + ' not among the views.', 7000);
   }
+  /* Another image opened in a setup that has classes or points already: they were set on the image before, and nothing on
+     the page said so, so they could go into the project of the new image unseen. A line at the top of every step names them,
+     with "Start clean" and "Keep them", until one is pressed or the user has replaced both. The setup of the image before
+     stays as it is on the start page (it was written over before); "Keep them" goes on with it on the new image instead. */
+  const classNames = () => S.classes.map((c) => c.name).join('\n');
+  function newImage(now, own) {
+    const was = S.img, same = (a, b) => a.fp === b.fp || (!!a.sha && a.sha === b.sha);
+    S.img = now;
+    if (S.carried && same(S.carried.img, now)) { dropCarried(true); return; }        // back to the image they were set on
+    if (!own || S.role !== 'coord' || S.carried || !was || same(was, now) || (S.resume && !S.resume.ready) || !(S.classes.length || S.P)) return;
+    let old = '';
+    if (SS && S.R) {
+      const h = S.handles; clearTimeout(SETUP.t);
+      S.handles = SETUP.h; saveSetup(); S.handles = h;                               // the handle of the new file is in its place already
+      if (SETUP.kept) { old = SETUP.id; SETUP.id = SS.newId(); SETUP.kept = false; SETUP.h = {}; }
+    }
+    S.carried = { img: was, old, classes: classNames(), points: S.P ? S.P.sha256 : '' };
+  }
+  function dropCarried(forget) { const c = S.carried; S.carried = null; if (forget && c && c.old && SS) SS.forget(SPAGE, c.old); }
+  function carriedHtml() {
+    const c = S.carried; if (!c || S.role !== 'coord' || !S.R) return '';
+    const cls = !!S.classes.length && classNames() === c.classes, pts = !!S.P && S.P.sha256 === c.points, l = S.classes.map((x) => x.name).filter(Boolean);
+    if (!cls && !pts) { S.carried = null; return ''; }                                // the user replaced them
+    return '<div class="note warn" id="carried" role="status"><b>' + (cls && pts ? 'The classes and the points' : cls ? 'The classes' : 'The points') + ' of this setup come from another image.</b> You set ' +
+      [cls ? l.length + (l.length === 1 ? ' class (' : ' classes (') + esc(l.slice(0, 6).join(', ')) + (l.length > 6 ? ' and ' + (l.length - 6) + ' more' : '') + ')' : '', pts ? 'the points file ' + esc(S.P.name) : ''].filter(Boolean).join(' and ') +
+      ' with ' + esc(c.img.name) + ', and the image is now ' + esc(S.R.name) + '.<div class="row" style="margin-top:8px"><button type="button" class="btn sm" id="cleanSet">Start clean</button><button type="button" class="btn sm" id="keepSet">Keep them</button></div></div>';
+  }
+  function keepCarried() { dropCarried(true); rerender(); }
+  function startClean() {
+    const c = S.carried, stay = { R: S.R, rasterCrs: S.rasterCrs, roles: S.roles, rasterUrl: S.rasterUrl, samples: S.samples, sampleHow: S.sampleHow, thumb: S.thumb, img: S.img, wf: S.wf, typed: S.typed, handles: { raster: S.handles.raster, points: null } };
+    invalidateCheck();
+    Object.assign(S, fresh(), stay);
+    S.views = PV.views.defaults(S.roles); PV.columns.startRef(S);
+    rerender();
+    PV.toast('Only the image is left in this setup.' + (c && c.old ? ' The setup on ' + c.img.name + ' is on the start page, under Unfinished setup.' : ''), 7000);
+  }
   /* keep: the raster that was open, when src is its copy with overviews (js/overviews.js) */
   async function openRaster(src, keep) {
     S.rasterErr = ''; $('rstat') && ($('rstat').textContent = 'Opening…'); S.reading = (S.reading || 0) + 1;
@@ -812,6 +855,7 @@
       const baseFp = (x) => (x ? (x.composite && x.base ? x.base.fingerprint : x.fingerprint) : '');
       if (pr) { const iv = pr.index_values || {}; S.typed = iv.typed || null; S.idxEarlier = iv.earlier || null; }   // as the project has them, also when another file was opened first
       else if (baseFp(R) !== baseFp(S.R)) { S.typed = null; S.typedOpen = false; S.idxEarlier = null; }   // they belong to another file
+      newImage({ name: R.name, fp: baseFp(R), sha: R.contentSha || '' }, !pr && !keep);
       S.R = R; S.urlTry = ''; S.rasterUrl = typeof src === 'string' ? src : null; S.samples = null; S.thumb = null; S.stretch = pr ? PV.views.stretchIn(pr.stretch) : null; S.stretchKey = pr ? stretchKeyFor(pr) : ''; S.idxUp = null;
       if (pr) {
         S.rasterCrs = pr.raster.crs;
@@ -1122,7 +1166,7 @@
        The browser remembers the project of the file that was saved, so that file opens for its coordinator again. */
     PV.save($('psave'), [{ name: S.P.name.replace(/\.[^.]+$/, '') + (tag ? '_' + tag : '') + '_project.json', text: JSON.stringify(pr, null, 2), mime: 'application/json', same: JSON.stringify(pr, (k, v) => (k === 'created' ? undefined : v)) }])
       .then((r) => {
-        if (r.saved.length) { try { localStorage.setItem('pv1:lastProject', JSON.stringify(pr)); } catch (e) { /* storage full: the file is what counts */ } }
+        if (r.saved.length) { try { localStorage.setItem('pv1:lastProject', JSON.stringify(Object.assign({}, pr, S.wf ? { wf: S.wf } : {}))); } catch (e) { /* storage full: the file is what counts */ } }
         if (r.saved.length || r.skipped.length) { SAVED.project = sig; if (PV.layout) PV.layout.markFinish(projectSaved()); }
       });
   }
@@ -1141,7 +1185,7 @@
     /* a project file of 0.1 has no such value: it labelled every point */
     S.spares = pr.points.spares === 'left out' ? 'out' : pr.points.spares === 'replace unclear' ? 'replace' : 'label';
     Object.assign(S, PV.columns.read(pr));
-    S.R = null; S.P = null; S.built = null; invalidateCheck();
+    S.R = null; S.P = null; S.built = null; S.img = null; S.carried = null; invalidateCheck();
   }
 
   /* ---------------- labelling ---------------- */
@@ -1257,8 +1301,9 @@
   function touchIndex(extra) {
     if (!S.storeKey) return;
     const o = readIndex(), e = o[S.storeKey] || { since_export: 0 };
+    S.wf = SS ? SS.folder(S.wf) : null;                       // the work folder these labels belong to
     Object.assign(e, { role: S.role, interp: S.interp.trim(), points: S.P.name, raster: S.R.name, raster_url: urlKept(S.rasterUrl), raster_url_cut: urlSecret(S.rasterUrl),
-      n: labelledCount(), total: S.order.length, updated: new Date().toISOString(), project: S.projSnap || projectObject() }, S.oldChecked && S.oldChecked.length ? { old_checked: S.oldChecked } : {}, extra || {});
+      n: labelledCount(), total: S.order.length, updated: new Date().toISOString(), project: S.projSnap || projectObject() }, S.oldChecked && S.oldChecked.length ? { old_checked: S.oldChecked } : {}, S.wf ? { wf: S.wf } : {}, extra || {});
     o[S.storeKey] = e; writeIndex(o);
     return e;
   }
@@ -1799,7 +1844,7 @@
     }
     if (!out.length) {
       const last = readJson('pv1:lastProject', null);
-      if (last && last.kind === 'point-verification-project' && last.points && last.raster) out.push({ key: 'pv1:lastProject', file: true, role: 'coord', interp: '', points: last.points.name, raster: last.raster.name, n: 0, total: null, updated: last.created || '', project: last });
+      if (last && last.kind === 'point-verification-project' && last.points && last.raster) out.push({ key: 'pv1:lastProject', file: true, role: 'coord', interp: '', points: last.points.name, raster: last.raster.name, n: 0, total: null, updated: last.created || '', project: Object.assign({}, last, { wf: undefined }), wf: last.wf || null });      // the folder is of the entry, not of the project
     }
     return out.sort((a, b) => (b.updated || '').localeCompare(a.updated || ''));
   }
@@ -1809,32 +1854,33 @@
   function renderStart() {
     if (PV.share) PV.share.startCard();
     const box = $('resume'); if (!box) return;
-    const list = savedProjects(), top = list.find((e) => !e.old), setups = SS ? SS.list(SPAGE) : [];
+    /* with a work folder the work of that folder comes first; the work of another folder is only in the lists, by its folder */
+    const list = savedProjects(), setups = SS ? SS.list(SPAGE) : [], all = list.concat(setups), top = SS ? SS.rank(list.filter((e) => !e.old), all).top : list.find((e) => !e.old);
     const paths = document.querySelector('#s-start .paths');
     if (paths && box.nextElementSibling !== paths && (list.length || setups.length)) paths.parentNode.insertBefore(box, paths);   // above the four paths, where a returning user looks first
     if (!list.length && !setups.length) { box.innerHTML = ''; return; }
-    if (!list.length) { box.innerHTML = setupCards(setups); wireSetupCards(setups); return; }
+    if (!list.length) { box.innerHTML = setupCards(setups, all); wireSetupCards(setups); return; }
     let h = '';
     if (top) {
       const pc = top.total ? Math.round((100 * top.n) / top.total) : 0;
       h += '<div class="rcard"><div class="rinfo"><div class="muted">Continue where you left off</div>' +
         '<b class="rfiles">' + esc(top.points) + ' <span class="muted">on</span> ' + esc(top.raster) + '</b>' +
-        '<div class="muted">' + [top.interp ? esc(top.interp) : '', when(top.updated), esc(countText(top))].filter(Boolean).join(' · ') + '</div>' +
+        '<div class="muted">' + [top.interp ? esc(top.interp) : '', when(top.updated), esc(countText(top)), SS ? esc(SS.folderText(top)) : ''].filter(Boolean).join(' · ') + '</div>' +
         (top.total ? '<div class="pbar rprog"><i style="width:' + pc + '%"></i></div>' : '') + '</div>' +
         '<button class="btn pri" data-resume="' + esc(top.key) + '">' + (top.interp ? 'Continue as ' + esc(top.interp) : 'Continue') + '</button></div>';   // whose labels they are, on the button itself (a shared computer)
     }
     h += '<details class="savedlist" id="savedList"><summary>Saved in this browser (' + list.length + ')</summary>' +
       '<p class="muted">Labels stay in this browser until you delete them. Export your labels before you delete a project: continue it, then Finish and export.</p><ul class="slist">' +
       list.map((e) => '<li data-key="' + esc(e.key) + '"><div class="sinfo"><b>' + (e.old ? 'Labels of ' + esc(e.interp || 'an interpreter') : esc(e.points) + ' <span class="muted">on</span> ' + esc(e.raster)) + '</b>' +
-        '<span class="muted">' + [e.old ? '' : esc(e.interp), esc(countText(e)), e.updated ? 'last change ' + when(e.updated) : ''].filter(Boolean).join(' · ') +
+        '<span class="muted">' + [e.old ? '' : esc(e.interp), esc(countText(e)), e.updated ? 'last change ' + when(e.updated) : '', SS && !e.old ? esc(SS.folderText(e)) : ''].filter(Boolean).join(' · ') +
         (e.old ? '. Saved by an earlier version: open the same files and settings to see them.' : '') + '</span></div>' +
         '<div class="sact">' + (e.old ? '' : '<button class="btn sm" data-resume="' + esc(e.key) + '">Continue</button>') + '<button class="btn sm" data-del="' + esc(e.key) + '">Delete</button></div></li>').join('') +
       '</ul><div class="sall"><button class="btn sm" id="delAll">Delete all</button></div></details>';
     const wasOpen = $('savedList') && $('savedList').open;
-    box.innerHTML = h + setupCards(setups);                 // an unfinished setup of this page, under the projects
+    box.innerHTML = h + setupCards(setups, all);                 // an unfinished setup of this page, under the projects
     if (wasOpen) $('savedList').open = true;
     wireSetupCards(setups);
-    box.querySelectorAll('[data-resume]').forEach((b) => (b.onclick = () => { const e = list.find((x) => x.key === b.dataset.resume); if (e) resumeProject(e); }));
+    box.querySelectorAll('[data-resume]').forEach((b) => (b.onclick = async () => { const e = list.find((x) => x.key === b.dataset.resume); if (e && (e.share || !SS || (await SS.enter(e)))) resumeProject(e); }));      // a shared project opens on its own screen, with its own folder (js/share.js)
     box.querySelectorAll('[data-del]').forEach((b) => (b.onclick = () => askDelete(b.closest('li'), list.find((x) => x.key === b.dataset.del))));
     $('delAll').onclick = () => askDelete($('delAll').parentElement, null, list.length);
   }
@@ -1880,7 +1926,7 @@
   function resumeProject(e) {
     if (e.share && PV.share && PV.share.again(e, loadHandles(e.key))) return;      // it came as a link or a file: back to its own screen
     newSetup();
-    applyProject(e.project);
+    applyProject(e.project); S.wf = e.wf || null;
     if (e.role !== 'interp') { S.role = 'coord'; S.project = null; S.viewsTouched = true; }
     S.interp = e.interp || ''; S.handles = { raster: null, points: null }; S.importLab = null; S.importErr = ''; S.importMsg = ''; S.importErrWho = ''; S.importFiles = null;
     S.resume = { key: e.key, n: e.n || 0, total: e.total || 0, project: e.project, url: e.raster_url || null, urlCut: !!e.raster_url_cut, handles: null, msg: '', ready: false, own: !!e.own };
@@ -1969,8 +2015,9 @@
       classes: S.classes.map((c) => Object.assign({}, c)), unclear: S.unclear, note: S.note, seed: S.seed
     }, S.esri ? { esri_imagery: true } : {});
   }
-  function saveSetup() {
-    if (!SS || !(S.R || S.P) || (S.role === 'interp' && !S.project)) return;   // nothing open yet
+  /* all: also a setup that has classes only (the work folder changes). False: the browser could not keep it */
+  function saveSetup(all) {
+    if (!SS || !(S.R || S.P || (S.classes.length && (all === true || SETUP.kept))) || (S.role === 'interp' && !S.project)) return;   // nothing open yet
     if (PV.share && PV.share.waiting()) return;              // a shared project before its labelling: it comes back from what was sent
     /* a saved setup or project still coming back. A project whose two files are open and are not the saved ones is a new setup */
     if (S.resume && !S.resume.ready && (S.resume.setup || S.role === 'interp' || !(S.R && S.P))) return;
@@ -1981,8 +2028,9 @@
     const R = S.R, P = S.P, pr = S.role === 'interp' ? S.project : null;
     const names = [P ? P.name : pr ? pr.points.name : '', R ? R.name : pr ? pr.raster.name : ''].filter(Boolean);
     const data = { v: 1, app_version: PV.VERSION, role: S.role, project: pr, pr: pr ? null : setupPr(), step: S.step, visited: Array.from(S.visited),
-      rasterUrl: urlKept(S.rasterUrl), rasterUrlCut: urlSecret(S.rasterUrl), builtFrom: (R && R.builtFrom) || null, builtSaved: (R && R.builtSaved) || null, crsConfirmed: !!S.crsConfirmed, viewsTouched: !!S.viewsTouched, esriTouched: !!S.esriTouched, spares: S.spares || null, interp: S.interp };
-    if (!SS.put(SPAGE, { id: SETUP.id, updated: new Date().toISOString(), title: names.join(' on '), step: S.step, sub: S.role === 'interp' ? 'interpreter ' + (S.interp.trim() || 'not named yet') : '', data })) return;
+      rasterUrl: urlKept(S.rasterUrl), rasterUrlCut: urlSecret(S.rasterUrl), builtFrom: (R && R.builtFrom) || null, builtSaved: (R && R.builtSaved) || null, crsConfirmed: !!S.crsConfirmed, viewsTouched: !!S.viewsTouched, esriTouched: !!S.esriTouched, spares: S.spares || null, interp: S.interp, carried: S.carried || undefined };
+    S.wf = SS.folder(S.wf);                                   // the work folder this setup belongs to
+    if (!SS.put(SPAGE, { id: SETUP.id, updated: new Date().toISOString(), title: names.join(' on ') || 'Classes only', step: S.step, sub: S.role === 'interp' ? 'interpreter ' + (S.interp.trim() || 'not named yet') : '', wf: S.wf || undefined, data })) return false;
     SETUP.kept = true;
     SS.claim(SPAGE, SETUP.id);                                // one tab per setup (js/session.js)
     const h = S.handles || {};
@@ -2000,7 +2048,7 @@
   /* this setup is done (labelling starts, or Finish with its project file saved): forgotten, and not kept again until a setting changes */
   function forgetSetup() { if (!SS) return; clearTimeout(SETUP.t); SS.forget(SPAGE, SETUP.id); SETUP.kept = false; SETUP.h = {}; SETUP.done = setupSig(); }
   /* another setup starts in this tab (a project file, a saved project): it is kept under a new id */
-  function newSetup() { S.urlTry = ''; if (!SS) return; clearTimeout(SETUP.t); SETUP.id = SS.newId(); SETUP.kept = false; SETUP.h = {}; SETUP.done = ''; }
+  function newSetup() { S.urlTry = ''; S.wf = null; if (!SS) return; clearTimeout(SETUP.t); SETUP.id = SS.newId(); SETUP.kept = false; SETUP.h = {}; SETUP.done = ''; }
   const notSetupFile = (got, want, what) => got + ' is not the ' + what + ' of the saved setup' + (got === want ? ': it has the same name but other contents.' : '. Open ' + want + '.');
 
   /* "Continue setup" on the start page: the click is what lets the browser ask to read the remembered files */
@@ -2019,12 +2067,13 @@
         invalidateCheck();
       }
       Object.assign(S, { viewsTouched: !!d.viewsTouched, esriTouched: d.esriTouched !== false, interp: d.interp || '', handles: { raster: null, points: null }, rasterUrl: null, rasterErr: '', pointsErr: '',
-        importLab: null, importErr: '', importMsg: '', importErrWho: '', importFiles: null });
+        importLab: null, importErr: '', importMsg: '', importErrWho: '', importFiles: null, wf: e.wf || null, img: null, carried: d.carried || null });
       const RS = (S.resume = { setup: true, id: e.id, key: 'setup:' + e.id, project: d.role === 'interp' ? S.project : d.pr, data: d, n: 0, total: 0, url: d.rasterUrl || null, urlCut: !!d.rasterUrlCut, handles: null, msg: '', busy: '', ready: false, asking: false });
       S.step = RS.project.raster.fingerprint ? 0 : 2; S.visited = new Set([0, S.step]);
       go('setup');
       RS.handles = await SS.loadHandles(SPAGE, e.id);       // tried again when a busy disk does not answer (js/session.js)
       if (S.resume !== RS) return;
+      if (!RS.project.raster.fingerprint && !RS.project.points.sha256) { setupDone(RS); rerender(); return; }      // classes only: no file to wait for
       await setupOpen();                                      // every question of the browser inside the click
       if (S.resume !== RS) return;
       if (RS.url && !fileOk('raster')) await openRaster(RS.url);
@@ -2063,7 +2112,7 @@
     /* with a file open, the same setup goes on without the missing one (kept under its own id); with none, a new setup */
     if (S.R || S.P) { SETUP.id = RS.id; SETUP.kept = true; SETUP.h = {}; SETUP.done = ''; SS.claim(SPAGE, RS.id).then((mine) => { if (!mine) { SETUP.id = SS.newId(); saveSetupSoon(); } }); }
     else Object.assign(S, { role: 'coord', project: null, classes: [], unclear: true, note: true, views: [], viewsTouched: false, mags: [4, 1, 0.25], chipPx: 160, lo: 2, hi: 98,
-      stretch: null, stretchKey: '', stretchState: 'idle', typed: null, typedOpen: false, idxUp: null, idxEarlier: null, seed: PV.newSeed(), interp: '', spares: null, rasterCrs: null, pointsCrs: null, crsConfirmed: false, swap: false, step: 0, visited: new Set([0]) }, PV.columns.read(null));
+      stretch: null, stretchKey: '', stretchState: 'idle', typed: null, typedOpen: false, idxUp: null, idxEarlier: null, seed: PV.newSeed(), interp: '', spares: null, rasterCrs: null, pointsCrs: null, crsConfirmed: false, swap: false, step: 0, visited: new Set([0]), wf: null, img: null, carried: null }, PV.columns.read(null));
     rerender();
   }
   /* every file of the setup is open: its step, and the check of the points where it can run */
@@ -2091,17 +2140,17 @@
       canOpen: !!((h.raster && !fileOk('raster') && !r.url && !pr.raster.source) || (h.points && !fileOk('points'))), stop: S.R || S.P ? 'Go on without it' : 'Start new instead' });
   }
   /* the start page: the newest unfinished setup on a quiet card, the others behind "Other unfinished setups" */
-  function setupCards(l) {
+  function setupCards(l, all) {
     if (!l.length) return '';
-    const line = (e) => esc(e.title || 'A setup') + ', step ' + (Math.floor(+e.step) + 1), meta = (e) => [when(e.updated), esc(e.sub || '')].filter(Boolean).join(' · ');
+    const { top, rest } = SS.rank(l, all), line = (e) => esc(e.title || 'A setup') + ', step ' + (Math.floor(+e.step) + 1), meta = (e) => [when(e.updated), esc(e.sub || ''), esc(SS.folderText(e))].filter(Boolean).join(' · ');
     const acts = (e, sm) => '<div class="sact"><button class="btn' + (sm ? ' sm' : '') + '" data-setup-go="' + esc(e.id) + '">Continue setup</button><button class="btn sm" data-setup-del="' + esc(e.id) + '">Forget</button></div>';
-    let h = '<div class="rcard setupcard" id="setupCard"><div class="rinfo"><div class="muted">Unfinished setup</div><b class="rfiles">' + line(l[0]) + '</b><div class="muted">' + meta(l[0]) + '</div></div>' + acts(l[0]) + '</div>';
-    if (l.length > 1) h += '<details class="savedlist" id="setupList"><summary>Other unfinished setups (' + (l.length - 1) + ')</summary><ul class="slist">' +
-      l.slice(1).map((e) => '<li data-setup="' + esc(e.id) + '"><div class="sinfo"><b>' + line(e) + '</b><span class="muted">' + meta(e) + '</span></div>' + acts(e, true) + '</li>').join('') + '</ul></details>';
+    let h = !top ? '' : '<div class="rcard setupcard" id="setupCard"><div class="rinfo"><div class="muted">Unfinished setup</div><b class="rfiles">' + line(top) + '</b><div class="muted">' + meta(top) + '</div></div>' + acts(top) + '</div>';
+    if (rest.length) h += '<details class="savedlist" id="setupList"><summary>' + (top ? 'Other unfinished setups' : 'Unfinished setups') + ' (' + rest.length + ')</summary><ul class="slist">' +
+      rest.map((e) => '<li data-setup="' + esc(e.id) + '"><div class="sinfo"><b>' + line(e) + '</b><span class="muted">' + meta(e) + '</span></div>' + acts(e, true) + '</li>').join('') + '</ul></details>';
     return h;
   }
   function wireSetupCards(l) {
-    document.querySelectorAll('[data-setup-go]').forEach((b) => (b.onclick = () => { const e = l.find((x) => x.id === b.dataset.setupGo); if (e) setupResume(e); }));
+    document.querySelectorAll('[data-setup-go]').forEach((b) => (b.onclick = async () => { const e = l.find((x) => x.id === b.dataset.setupGo); if (e && (await SS.enter(e))) setupResume(e); }));
     document.querySelectorAll('[data-setup-del]').forEach((b) => (b.onclick = () => {
       const host = b.closest('li') || b.closest('.rcard'); if (!host || host.querySelector('.sconf')) return;
       host.insertAdjacentHTML('beforeend', '<div class="sconf" role="alert"><span>Forget this unfinished setup? Your files stay as they are.</span><button class="btn sm danger" data-yes>Forget</button><button class="btn sm" data-no>Keep</button></div>');
@@ -2111,6 +2160,51 @@
       c.querySelector('[data-yes]').focus();
     }));
   }
+
+  /* ---------------- another work folder (js/workfolder.js) ----------------
+     A setup and its labelling belong to the work folder they were made in. When the user chooses another folder, what is
+     open is saved with its own folder and this page starts clean, on the start page, where the saved work of the new
+     folder is offered; before 0.9.0 the image, the points and the classes stayed and went into the next project unseen.
+     Work of no folder goes into the first folder that is chosen. A shared project that waits for its start is not of a
+     work folder, and labels made in it are kept as those of any project. */
+  const openName = () => [S.P ? S.P.name : '', S.R ? S.R.name : ''].filter(Boolean).join(' on ');
+  function putAside() {
+    if ($('s-label').classList.contains('on')) keepDraft();
+    clearTimeout(SETUP.t); saveSetup(true);
+    const labels = !!(S.storeKey && readIndex()[S.storeKey]), name = openName();
+    return SETUP.kept && !(S.resume && !S.resume.ready) ? 'The setup ' + (name ? 'of ' + name : 'with your classes') : labels && name ? 'Your labelling of ' + name : '';
+  }
+  function cleanPage() {
+    checkToken++; showToken++; cache.clear();
+    Object.assign(S, fresh());
+    newSetup();
+    PV.guide.clearSkipped(GPAGE);
+    if (PV.stacpanel) PV.stacpanel.clean();
+    if (PV.share) PV.share.clean();
+  }
+  const joining = () => !!(PV.share && PV.share.waiting());
+  if (PV.workfolder) PV.workfolder.page({
+    busy: () => (S.reading > 0 ? 'a file is still being opened' : PV.aiInterp && PV.aiInterp.state().phase === 'running' ? 'the AI interpreter is labelling now' : ''),
+    lost: () => {
+      if (joining()) return '';
+      if ($('s-label').classList.contains('on')) keepDraft();
+      const n = S.storeKey && S.draftKey === S.storeKey && S.drafts ? S.drafts.size : 0;
+      if (n) return (n === 1 ? 'One point has a class or a note that is' : n + ' points have a class or a note that is') + ' not saved yet. Go back and save it first, or change the folder without it. The labels you saved are kept.';
+      return saveSetup(true) === false ? 'This browser cannot keep the setup that is open (its storage is full or blocked). If you change the folder now, it is lost. Save its project file first.' : '';
+    }
+  });
+  if (SS) SS.onFolder({
+    wf: () => (joining() ? PV.workfolder.tag() : S.wf),
+    set: (wf) => { if (!joining()) { S.wf = wf; saveSetupSoon(); } },
+    aside: putAside,
+    /* the start page offers the saved work of the new folder. With an empty setup, and nothing saved there, step 1 stays */
+    clean: (what) => {
+      cleanPage(); const id = PV.workfolder.tag().id;
+      if (!what && $('s-setup').classList.contains('on') && !savedProjects().concat(SS.list(SPAGE)).some((x) => x.wf && x.wf.id === id)) renderStep();
+      else if (!$('s-start').classList.contains('on')) go('start');
+    }
+  });
+  document.addEventListener('pv-workfolder', (e) => { if (!e.detail.lent && $('s-start').classList.contains('on')) renderStart(); });      // the saved work of this folder first
 
   /* ---------------- files remembered by the browser (File System Access API, Chromium) ---------------- */
   const FSA = typeof window.showOpenFilePicker === 'function';

@@ -6,7 +6,8 @@
    Access API (Edge, Chrome) the page keeps a handle to each file and opens it again after the browser asked once;
    elsewhere the page names the files to open again. Nothing leaves the browser.
 
-     localStorage  pv1:sess:<page>      { list: [ { id, updated, title, step, sub, data } ] }, newest first, at most MAX
+     localStorage  pv1:sess:<page>      { list: [ { id, updated, title, step, sub, wf, data } ] }, newest first, at most MAX
+                                        for each work folder (wf: { id, name } of the folder the work belongs to, js/workfolder.js)
      IndexedDB     pv1-sess / handles   key <page>:<id>, the file handles of that session (Chromium only)
 
    PV.session.list(page)                 the saved sessions, newest first
@@ -19,12 +20,20 @@
    PV.session.claim(page, id)            true when no other tab works on this session (this tab holds it from then on)
    PV.session.wireFiles(zone, input, onFiles, opts)   a file button with its drop zone; onFiles([{ file, handle }])
    PV.session.cardHtml(page) / wireCard(page, onContinue)   the card "Continue where you left off" and the list behind it
+   PV.session.folder(wf)                 what a page saves as wf: the folder its work belongs to already, else the one in use now
+   PV.session.rank(l, all)               { top, rest }: the entry to offer first and the others. With a work folder: its own newest
+                                         one, else the newest that belongs to no folder; never one of another folder. all: every
+                                         entry of the screen: where one of them is of the folder, work of no folder is not first
+   PV.session.folderText(e)              'work folder X' for an entry of another folder than the one in use, else ''
+   PV.session.enter(e)                   inside the click that continues e: its own folder is the work folder again. False: stop
+   PV.session.onFolder(h)                what a page does when the user chooses another work folder: h.wf() the folder of the open work,
+                                         h.set(wf), h.aside() saves it and names it ('' when nothing was open), h.clean() starts anew
    PV.session.barHtml(o)                 the bar that names the files to open again */
 (function () {
   'use strict';
   const PV = (window.PV = window.PV || {});
   const esc = (s) => PV.esc(s);
-  const MAX = 5;
+  const MAX = 5, MAX_ALL = 20;                              // for one work folder (or for none), and for all of them together
   const KEY = (page) => 'pv1:sess:' + page;
   const FSA = typeof window !== 'undefined' && typeof window.showOpenFilePicker === 'function';
 
@@ -60,8 +69,9 @@
   function put(page, entry) {
     sweep(page);
     const l = [entry].concat(list(page).filter((e) => e.id !== entry.id));
-    if (!write(page, l.slice(0, MAX))) return false;
-    l.slice(MAX).forEach((e) => dropHandles(page, e.id));
+    const n = {}, keep = l.filter((e) => { const k = (e.wf && e.wf.id) || ''; n[k] = (n[k] || 0) + 1; return n[k] <= MAX; }).slice(0, MAX_ALL);      // the work of one folder never pushes out that of another
+    if (!write(page, keep)) return false;
+    l.filter((e) => !keep.includes(e)).forEach((e) => dropHandles(page, e.id));
     return true;
   }
   function forget(page, id) {
@@ -69,6 +79,36 @@
     const l = list(page);
     l.filter((e) => !id || e.id === id).forEach((e) => dropHandles(page, e.id));
     write(page, id ? l.filter((e) => e.id !== id) : []);
+  }
+  /* ---------------- the work folder an entry belongs to ---------------- */
+  const inUse = () => (PV.workfolder && PV.workfolder.tag ? PV.workfolder.tag() : null);
+  const folder = (wf) => wf || inUse() || null;
+  function rank(l, all) {
+    const F = inUse(), own = (e) => !!e.wf && e.wf.id === F.id;
+    const top = (!F ? l[0] : l.find(own) || ((all || l).some(own) ? null : l.find((e) => !e.wf))) || null;
+    return { top, rest: l.filter((e) => e !== top) };
+  }
+  const folderText = (e) => { const F = inUse(); return e.wf && e.wf.name && !(F && F.id === e.wf.id) ? 'work folder ' + e.wf.name : ''; };
+  /* the same on every page: open work of another folder is saved with its own folder and the page starts clean; open work
+     of no folder goes into the folder that was chosen */
+  function onFolder(h) {
+    document.addEventListener('pv-workfolder', (ev) => {
+      const d = ev.detail || {}, now = inUse();
+      if (!d.chosen || !now) return;
+      const old = h.wf() || d.from;
+      if (!old || old.id === now.id) { h.set(now); return; }
+      h.set(old);
+      const what = h.aside();
+      if (what) d.kept = { what, name: old.name };
+      h.clean(what);
+    });
+  }
+  /* work of a folder that is gone goes on in the folder in use: it belongs to that one from now on */
+  async function enter(e) {
+    if (!e.wf || !PV.workfolder) return true;
+    const r = await PV.workfolder.use(e.wf.id);
+    if (r === 'gone') e.wf = null;
+    return !!r;
   }
   const newId = () => Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36);
 
@@ -182,13 +222,13 @@
      primary button of the step stays the one that opens a file. */
   function cardHtml(page, also) {                           // also: what else the page keeps, in a few words
     const l = list(page); if (!l.length) return '';
-    const top = l[0];
-    return '<div class="sess" id="sess"><div class="rcard"><div class="rinfo"><div class="muted">Continue where you left off</div><b class="rfiles">' + line(top) + '</b>' +
-      '<div class="muted">' + [when(top.updated), esc(top.sub || '')].filter(Boolean).join(' · ') + '</div></div>' +
-      '<button class="btn" id="sessGo" data-sess-go="' + esc(top.id) + '">Continue</button></div>' +
+    const top = rank(l).top, about = (e) => [when(e.updated), esc(e.sub || ''), esc(folderText(e))].filter(Boolean).join(' · ');
+    return '<div class="sess" id="sess">' + (!top ? '' : '<div class="rcard"><div class="rinfo"><div class="muted">Continue where you left off</div><b class="rfiles">' + line(top) + '</b>' +
+      '<div class="muted">' + about(top) + '</div></div>' +
+      '<button class="btn" id="sessGo" data-sess-go="' + esc(top.id) + '">Continue</button></div>') +
       '<details class="savedlist" id="sessList"><summary>Saved in this browser (' + l.length + ')</summary>' +
       '<p class="muted">' + (also ? 'What you set on this page, the names and checksums of your files, and ' + esc(also) : 'What you set on this page, and the names and checksums of your files') + '. Your files stay on your computer; nothing is uploaded.</p><ul class="slist">' +
-      l.map((e) => '<li data-sess="' + esc(e.id) + '"><div class="sinfo"><b>' + line(e) + '</b><span class="muted">' + [when(e.updated), esc(e.sub || '')].filter(Boolean).join(' · ') + '</span></div>' +
+      l.map((e) => '<li data-sess="' + esc(e.id) + '"><div class="sinfo"><b>' + line(e) + '</b><span class="muted">' + about(e) + '</span></div>' +
         '<div class="sact"><button class="btn sm" data-sess-go="' + esc(e.id) + '">Continue</button><button class="btn sm" data-sess-del="' + esc(e.id) + '">Forget</button></div></li>').join('') +
       '</ul>' + (l.length > 1 ? '<div class="sall"><button class="btn sm" id="sessDelAll">Forget all</button></div>' : '') + '</details></div>';
   }
@@ -204,7 +244,7 @@
   function wireCard(page, onContinue, rerender) {
     const box = document.getElementById('sess'); if (!box) return;
     const l = list(page);
-    box.querySelectorAll('[data-sess-go]').forEach((b) => (b.onclick = () => { const e = l.find((x) => x.id === b.dataset.sessGo); if (e) onContinue(e); }));
+    box.querySelectorAll('[data-sess-go]').forEach((b) => (b.onclick = async () => { const e = l.find((x) => x.id === b.dataset.sessGo); if (e && (await enter(e))) onContinue(e); }));
     const again = () => { const open = document.getElementById('sessList') && document.getElementById('sessList').open; rerender(); const d = document.getElementById('sessList'); if (d && open) d.open = true; };
     box.querySelectorAll('[data-sess-del]').forEach((b) => (b.onclick = () => ask(b.closest('li'), 'Forget this saved session? Your files stay as they are.', () => { forget(page, b.dataset.sessDel); again(); PV.toast('Forgotten.'); })));
     const all = document.getElementById('sessDelAll');
@@ -228,5 +268,5 @@
     return !!saved.fingerprint && saved.fingerprint === got.fingerprint && saved.size === got.size;
   }
 
-  PV.session = { MAX, FSA, TYPES, list, put, forget, newId, saveHandles, loadHandles, dropHandles, openHandle, openHandles, handlesMsg, claim, wireFiles, cardHtml, wireCard, barHtml, sameFile, when };
+  PV.session = { onFolder, MAX, FSA, TYPES, list, put, forget, newId, saveHandles, loadHandles, dropHandles, openHandle, openHandles, handlesMsg, claim, wireFiles, cardHtml, wireCard, barHtml, sameFile, when, folder, rank, folderText, enter };
 })();

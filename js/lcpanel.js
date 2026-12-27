@@ -301,5 +301,12 @@
     if (U.c.busy && U.c.abort) { Object.assign(U.c, { quiet: true, busy: false, prog: null }); U.c.abort.abort(); }
   }
 
-  PV.lcpanel = { entry, wire, isOpen, stopBuild, compareTop, compareEntry, wireCompare, cardShown, clearCompare, isRecordMap, recSource, loadRecordMap, _U: U, _paint: paint };
+  /* sample.html starts clean with another work folder: the box and the area file of the map before go */
+  function clean() {
+    stopBuild();
+    Object.assign(U, { open: false, areaMode: 'draw', box: null, file: null, fileBox: null, msg: '', drawing: false, view: null });
+    keep();
+  }
+
+  PV.lcpanel = { clean, entry, wire, isOpen, stopBuild, compareTop, compareEntry, wireCompare, cardShown, clearCompare, isRecordMap, recSource, loadRecordMap, _U: U, _paint: paint };
 })();

@@ -1013,5 +1013,7 @@
     if (!J.taking && !J.ask && S.project !== J.project) { adopt(J); return; }
     J.away = false; J.prev = before(J.project); paintJoin();
   }
-  PV.share = { KIND, V, formatOf, PIECE, UNDONE, LINK_MAX, LINK_CHAT, SITE, PACK, code, read, check, typed, told, toldHtml, wireTold, extraOf, pointsFor, stamp, pixels, forAll, open, again, openFolder, button, html, wire, boot, show, startCard, waiting, hash, pending, can: () => !!J, site, _U: U, _J: () => J };
+  /* the page starts clean with another work folder (js/app.js): the panel forgets the project it was open for */
+  const clean = () => Object.assign(U, { open: false, state: null, sig: '', copy: false, made: null, msg: '', token: U.token + 1, git: { open: false, text: '', made: null, msg: '', seen: '', busy: false } });
+  PV.share = { clean, KIND, V, formatOf, PIECE, UNDONE, LINK_MAX, LINK_CHAT, SITE, PACK, code, read, check, typed, told, toldHtml, wireTold, extraOf, pointsFor, stamp, pixels, forAll, open, again, openFolder, button, html, wire, boot, show, startCard, waiting, hash, pending, can: () => !!J, site, _U: U, _J: () => J };
 })();

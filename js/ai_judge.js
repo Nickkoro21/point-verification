@@ -493,6 +493,12 @@
     J.open = true; render(); window.scrollTo(0, 0); changed();
     if (ready()) buildImages();
   }
+  /* compare.html starts clean with another work folder: the image and the project of the points go (the decisions are saved with their labels files) */
+  function clean() {
+    if (J.open) close();
+    Object.assign(J, { key: '', adj: '', decisions: {}, second: {}, stats: blank(), project: null, projFrom: '', projName: '', made: '', madeOther: false, noViews: null, R: null, okR: null, okPr: null, fileErr: '', loading: false, imgs: {}, pics: {}, P: null, run: null });
+    changed();
+  }
   function close() {
     if (!$('s-resolve')) return;
     $('s-resolve').classList.remove('on'); $('s-setup').classList.add('on');
@@ -619,7 +625,7 @@
   document.addEventListener('click', (e) => { const t = e.target.closest && e.target.closest('[data-resolve]'); if (t) { e.preventDefault(); open(); } });
 
   PV.aiJudge = {
-    active: () => true, line, open, close, card, wire, sig, effort, reportData, files, onChange: (fn) => listeners.push(fn),
+    active: () => true, line, open, close, clean, card, wire, sig, effort, reportData, files, onChange: (fn) => listeners.push(fn),
     state: () => ({ phase: J.run ? J.run.phase : 'idle', done: split().dis.filter((p) => J.second[p.id]).length, total: split().dis.length, cost: J.stats.cost_usd }),
     traceName: () => stem() + '_ai-second-look_trace.jsonl',
     /* for the assistant (js/assist.js): no labels, no coordinates */

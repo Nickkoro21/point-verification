@@ -570,6 +570,14 @@
   }
   function close() { if (U.busy) return; stopDrawing(); U.open = false; PV.vraster.forget(); U.ctx.rerender(); keep(); }   // what a failed read had kept in memory goes with the panel
 
+  /* the page starts clean with another work folder (js/app.js): the area, the list and the choices of the one before go */
+  function clean() {
+    stopDrawing(); PV.vraster.forget();
+    Object.assign(U, { open: false, stage: 1, areaMode: 'draw', box: null, view: null, res: null, partial: false, item: null, sel: null, selFor: null, pixel: null, msg: '', msgOk: false, prog: null, load: { busy: false, prog: null, msg: '' } });
+    if (PV.elevation) Object.assign(PV.elevation._U, { open: false, msg: '' });
+    keep();
+  }
+
   /* after every render of the Raster step */
   function wire(ctx) {
     U.ctx = ctx;
@@ -629,5 +637,5 @@
     return l.slice(0, max).map((it) => Object.assign({ control: 'image.pick.' + R.items.indexOf(it), date: it.date, clouds_percent: it.cloud == null ? undefined : Math.round(it.cloud), sensor: it.platform, area_covered_percent: Math.round(100 * it.cover) },
       it.tiles ? { tiles: it.tiles.length } : {}, it.tiles && it.fills.length ? { filled_from: it.fills.map((f) => ({ date: f.date, sensor: f.platform, area_percent: Math.max(1, Math.round(100 * f.share)) })) } : {}));
   }
-  PV.stacpanel = { results, top, entry, wire, checks, checkCopy, isOpen, reopened, load: loadProject, _U: U, _paint: paint };   // load: the image of a project or saved setup, read again from its record
+  PV.stacpanel = { clean, results, top, entry, wire, checks, checkCopy, isOpen, reopened, load: loadProject, _U: U, _paint: paint };   // load: the image of a project or saved setup, read again from its record
 })();
