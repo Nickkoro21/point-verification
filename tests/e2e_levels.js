@@ -10,6 +10,8 @@
 //   3  storage closed: in memory for the visit; no worker; a tab in the background; when it fails, the page as before, with the link
 //   4  sample.html and compare.html: a map above 40 million pixels is counted, sampled and drawn without a question, with the numbers
 //      and the points of the copy
+//   5  the picture of step 1 fills in while the file is read; the work rests while Share copies; another tab removes what is kept;
+//      "Build overviews" pressed during the work, in index.html and compare.html
 const puppeteer = require('puppeteer-core');
 const fs = require('fs');
 const http = require('http');
@@ -19,7 +21,7 @@ const { execFileSync } = require('child_process');
 const ROOT = path.resolve(__dirname, '..').replace(/\\/g, '/'), DIR = ROOT + '/tests/_shots/levels', FX = DIR + '/fixtures', PORT = 8797;
 const EDGE = process.env.PV_BROWSER || 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
 const PY = process.env.PV_PYTHON || 'C:/Program Files/ArcGIS/Pro/bin/Python/envs/arcgispro-py3/python.exe';
-const PARTS = (process.env.PV_PARTS || '1,2,3,4').split(',').map(Number);
+const PARTS = (process.env.PV_PARTS || '1,2,3,4,5').split(',').map(Number);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0, oks = 0;
 const check = (ok, msg) => { if (ok) oks++; else failures++; console.log((ok ? '   ok  ' : ' FAIL  ') + msg); };
@@ -275,6 +277,49 @@ const server = http.createServer((q, s) => {
     check(/^Reading this large map once/.test(busyLine) && user.own.st === 'done' && user.copy.st === 'done' && user.own.by && user.own.by === user.copy.by, 'step 5 measures them without a question ("' + busyLine + '"), with the result of the copy');
     check(!!user.own.png && user.own.png === user.copy.png, 'the map figure of the report is the same picture as from the copy (' + Math.round((user.own.png || '').length / 1000) + ' KB)' + (user.own.why || ''));
     check(cmp.own.length > 20 && cmp.own === cmp.copy, 'compare.html: the areas of the classes are those of the copy');
+  }
+
+  if (PARTS.includes(5)) {
+    console.log('--- 5. during the work');
+    const DL = DIR + '/downloads'; fs.mkdirSync(DL, { recursive: true });
+    const cdp = await browser.target().createCDPSession(); await cdp.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: DL.replace(/\//g, '\\') });
+    for (const [base, where] of [[HTTP, 'http'], [FILE, 'file']]) {
+      const p = await open('index.html', base), q = await open('index.html', base);
+      await E(q, () => PV.levels.clear()); await p.bringToFront();
+      await E(p, () => { window.__cap = []; window.__pct = 0; window.__w5 = setInterval(() => { const c = document.querySelector('#rprev'), t = c ? c.innerText.replace(/\s+/g, ' ') : ''; if (t && __cap[__cap.length - 1] !== t) __cap.push(t); const m = /(\d+) %/.exec((document.querySelector('.pv-lev') || {}).innerText || ''); if (m) __pct = Math.max(__pct, +m[1]); }, 30); });
+      await send(p, '#rfile', FX + '/slow.tif'); await W(p, own + ' === "work" && PV.levels._.job() && PV.levels._.job().f > 0', 60000);
+      await E(p, () => { PV.share._U.busy = 'Copying the image'; }); await sleep(1500);
+      const f = [await E(p, () => PV.levels._.job().f), await sleep(1500), await E(p, () => PV.levels._.job().f)];
+      check(f[0] === f[2] && f[0] < 1, where + ': the work rests while Share copies the file (' + f[0].toFixed(2) + ')');
+      await E(p, () => { PV.share._U.busy = ''; });
+      await W(p, own + ' === "ready"'); await sleep(500);
+      const c = await E(p, () => ({ cap: __cap, pct: __pct }));
+      check(c.cap.some((t) => /from the part of the image read so far\. A sharper one is on its way\./.test(t)) && /small version 1\//.test(c.cap[c.cap.length - 1]), where + ': the picture fills in while the file is read: "' + c.cap.join('" > "') + '"');
+      check(c.pct >= 90, where + ': the percentage goes up to the end (' + c.pct + ' % seen last)');
+      /* what is kept goes, in another tab: this one goes on */
+      await E(q, () => PV.levels.clear()); const left = await E(q, async () => (await (await PV.levels._.store()).list()).length);
+      await step(p, 2); await send(p, '#pfile', DIR + '/points.csv'); await W(p, 'PV.state.built'); await step(p, 3); await W(p, 'PV.state.map && !/building/.test(PV.state.map.status().overlay)', 60000); await sleep(300);
+      const n = await E(p, () => PV.state.map.status().overlay + ' ' + document.querySelector('.pvmap-note').innerText.replace(/\s+/g, ' '));
+      check(left === 0 && /^ready.*small version/.test(n), where + ': removed in another tab, the map of step 4 is still drawn here: "' + n.slice(0, 90) + '"');
+      await q.close(); await p.close();
+    }
+    /* "Build overviews" while the page makes its own */
+    let p = await open('index.html', HTTP);
+    await E(p, () => { const O = Worker; window.Worker = class extends O { postMessage(m, t) { if (m && m.k === 'go' && m.show) setTimeout(() => { try { super.postMessage(m); } catch (e) { /* ended */ } }, 6000); else super.postMessage(m, t); } }; });     // a slow start
+    await send(p, '#rfile', FX + '/second.tif'); await W(p, own + ' === "work"', 60000); await W(p, () => !!document.querySelector('[data-pv-ovr="image"]'));
+    await p.click('[data-pv-ovr="image"]'); await W(p, 'PV.state.R && PV.state.R.ovr.length > 0', 120000); await sleep(400);
+    let t = await E(p, () => ({ job: !!PV.levels._.job(), lev: (document.querySelector('.pv-lev') || {}).innerText, prev: document.querySelector('#rprev').innerText.replace(/\s+/g, ' ') }));
+    check(!t.job && !t.lev && /overview 1\/|full image/.test(t.prev), '"Build overviews" during the work: the copy is open and the work for the file has ended ("' + t.prev + '")');
+    await p.close();
+    p = await open('compare.html', HTTP);
+    await E(p, async () => { await PV.levels.clear(); const O = Worker; window.Worker = class extends O { postMessage(m, t) { if (m && m.k === 'go' && m.kind === 'map') setTimeout(() => { try { super.postMessage(m); } catch (e) { /* ended */ } }, 60000); else super.postMessage(m, t); } }; });
+    await send(p, '#mfile', FX + '/map.tif'); await W(p, 'PV.cmpState.map && PV.cmpState.map.R.own && PV.cmpState.map.R.own.state === "work"', 60000);
+    await step(p, 4); await E(p, () => { const r = document.getElementById('dstrat'); if (r && !r.checked) r.click(); }); await sleep(150); await E(p, () => { const r = document.getElementById('acomp'); if (r) r.click(); }); await sleep(150);
+    if (!(await E(p, 'PV.cmpState.areasState === "running"'))) await p.click('#areasBtn');
+    await E(p, () => PV.overviews.start('map')); await W(p, 'PV.cmpState.map.R.ovr.length > 0', 120000); await W(p, 'PV.cmpState.areasState !== "running" && !PV.overviews._UI.busy', 60000);
+    t = await E(p, () => ({ st: PV.cmpState.areasState, job: !!PV.levels._.job() }));
+    check(t.st === 'done' && !t.job, 'compare.html: a copy built while the areas wait for the small versions: they are measured on the copy (' + t.st + ')');
+    await p.close(); fs.rmSync(DL, { recursive: true, force: true });
   }
 
   check(!errs.length, 'no error in any page' + (errs.length ? ': ' + [...new Set(errs)].join(' | ').slice(0, 400) : ''));

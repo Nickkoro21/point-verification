@@ -295,7 +295,8 @@
     use: async (file, out, R0, handle) => {
       const M0 = S.map, C = await MC.openRaster(file);
       if (S.map !== M0 || M0.R !== R0 || C.R.fingerprint !== R0.fingerprint) return false;
-      const measure = S.areasState === 'toolarge';
+      if (PV.levels) PV.levels.only(C.R);                   // the copy has overviews: the small versions of the file are not needed any more
+      const measure = S.areasState === 'toolarge' || S.areasState === 'running';
       Object.assign(M0, { R: C.R, name: C.name, size: C.size, sha256: C.sha256, file, contentSha: out.contentSha, builtFrom: R0.name, builtSaved: out.saved || '' });
       SES.handles.map = handle || null; SES.hDirty = true;  // the map is the copy now: one the browser saved to the downloads has no handle, one written where the user chose has
       S.mapSeq++; invalidateAreas();
@@ -603,18 +604,18 @@
   }
   async function computeAreas() {
     if (!S.map || !S.mapCrs) return;
-    const M = S.map;
+    const M = S.map, R0 = M.R;
     S.areasState = 'running'; S.areasMsg = ''; rerender();
     try {
       const count = () => (M.kind === 'raster'
         ? MC.rasterAreas(M, S.mapCrs, (f) => { const e = $('aprog'); if (e) e.style.width = (f * 100) + '%'; })
         : MC.vectorAreas(M, S.mapCrs));
       let A = await count();
-      if (!A && (await ownLevels()) && S.map === M) { rerender(); A = await count(); }
-      if (S.map !== M) return;                              // another map was opened meanwhile
+      if (!A && (await ownLevels()) && S.map === M && M.R === R0) { rerender(); A = await count(); }
+      if (S.map !== M || M.R !== R0) return;                // another map was opened meanwhile, or its copy with overviews, which is measured again
       if (!A) { S.areas = null; S.areasState = 'toolarge'; S.areaSource = 'typed'; }
       else { S.areas = A; S.areasState = 'done'; S.overlapShare = S.map.kind === 'vector' ? MC.overlapProbe(S.map) : 0; refreshMapping(); }
-    } catch (e) { if (S.map !== M) return; S.areasState = 'error'; S.areasMsg = e.message || String(e); }
+    } catch (e) { if (S.map !== M || M.R !== R0) return; S.areasState = 'error'; S.areasMsg = e.message || String(e); }
     S.model = null; rerender();
   }
   /* the areas the estimators will use: counted on the map, or typed */

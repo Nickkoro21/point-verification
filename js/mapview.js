@@ -84,7 +84,7 @@
     const colour = rgb.every((i) => i >= 0 && i < R.nb), bands = colour ? rgb : [0];
     /* no overview small enough: a coarse preview from one pixel per tile, when the file allows it (null when too slow) */
     let src = pickSource(R);
-    if (!src && PV.raster.canCoarse && PV.raster.canCoarse(R)) src = await PV.raster.coarseLevel(R, bands, { budgetMs: PV.raster.levelsSoon(R) ? 4000 : COARSE_BUDGET_MS });
+    if (!src && PV.raster.canCoarse && PV.raster.canCoarse(R)) src = await PV.raster.coarseLevel(R, bands, { budgetMs: COARSE_BUDGET_MS });
     if (!src) return null;
     const d = await src.img.readRasters({ samples: bands, interleave: false });
     const sw = d.width, sh = d.height, n = sw * sh, nd = (v) => PV.raster.isND(R, v);

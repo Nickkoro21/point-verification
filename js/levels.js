@@ -17,11 +17,14 @@
    PV.levels.need(R, kind)     kind 'image' | 'map': the page can use small versions of this raster and has none
    PV.levels.ready(R, kind, o) a promise: true when R.own.levels is there, false when it could not be made. One job for a
                                raster, whoever asks. o.first(): run before the file is read, when nothing was found;
-                               o.change(): the state changed (found, started, failed)
+                               o.change(): the state changed (found, started, failed); o.grew(): more of R.own.part is there
    PV.levels.helps(R, kind)    nothing for the user to do: no command and no warning about overviews
    PV.levels.only(R)           stops the work for any other raster
    PV.levels.lineHtml(R)       the line for the page; it keeps itself up to date
-   R.own                       {state: 'look' | 'work' | 'ready' | 'none', f, method, levels, bytes, kept} */
+   PV.levels.clear()           removes all that are kept in this browser
+   R.own                       {state: 'look' | 'work' | 'ready' | 'none', f, method, levels, bytes, kept, part}
+                               part, while the work on an image runs: {w, h, rows, bands} the version the preview will use, its
+                               first rows filled in */
 (function () {
   'use strict';
   const PV = (window.PV = window.PV || {});
@@ -63,7 +66,7 @@
   }
 
   /* ---------------- the levels as the page reads them ---------------- */
-  /* a level kept in a Blob (a file of the private storage, or memory): one band after the other */
+  /* a level in a Blob: one band after the other */
   function levelImg(blob, at, dtype, w, h, nb) {
     const A = O().TY[dtype], B = A.BYTES_PER_ELEMENT;
     return {
@@ -110,6 +113,8 @@
     } catch (e) { return null; }
   }
   const sumOf = async (blob, from) => PV.sha256(await blob.slice(from).arrayBuffer());
+  /* blob: a copy of its own, never the file of the storage. Another tab may remove that file or write it again, and the
+     browser then refuses every read of it here */
   function use(R, blob, head, kept) {
     R.own = { state: 'ready', f: 1, method: head.method, bytes: blob.size, kept, key: head.key,
       levels: head.levels.map(([w, h, at]) => ({ own: true, factor: R.W / w, img: levelImg(blob, head.from + at, head.dtype, w, h, head.nb) })) };
@@ -169,7 +174,8 @@
     } catch (e) { console.warn('small versions: kept in memory only', e); drop(key); return null; }
   }
   async function find(R, kind, key) {
-    const s = await store(), f = s && (await s.get(key).catch(() => null)); if (!f) return false;
+    const s = await store(), f0 = s && (await s.get(key).catch(() => null)); if (!f0) return false;
+    const f = await f0.arrayBuffer().then((b) => new Blob([b]), () => null); if (!f) return false;
     const h = await readHead(f, key);
     /* the classes of a sample come from them: checked whole before they are used */
     if (!h || (kind === 'map' && (await sumOf(f, h.from)) !== h.sum)) { await drop(key); return false; }
@@ -179,7 +185,9 @@
 
   /* ---------------- the work ---------------- */
   let job = null;                                           // one at a time: the raster on screen
-  const busy = () => { const r = PV.raster.reads; return r.n > 0 || Date.now() - r.at < QUIET_MS; };
+  /* the page copies or checks the whole file for Share, or builds a copy with overviews: two such jobs on one disk are slower than one after the other */
+  const copying = () => { const a = PV.share && PV.share._U, b = O()._UI; return !!((a && a.busy) || (b && b.busy)); };
+  const busy = () => { const r = PV.raster.reads; return r.n > 0 || Date.now() - r.at < QUIET_MS || copying(); };
   /* a read of the page has begun (js/raster.js): the worker waits until none runs */
   function hold() {
     const j = job; if (!j || !j.worker || j.held) return;
@@ -190,9 +198,9 @@
   function inWorker(j, args) {
     return new Promise((ok, no) => {
       let w = null, here = false;
-      const out = (fn, v) => { clearTimeout(t); j.worker = null; j.end = null; if (w) w.terminate(); fn(v); };
+      const out = (fn, v) => { clearTimeout(t); clearInterval(copy); j.worker = null; j.end = null; if (w) w.terminate(); fn(v); };
       const none = () => out(ok, null);                     // the browser gives no worker: the page does it
-      const t = setTimeout(() => { if (!here) none(); }, 10000);
+      const t = setTimeout(() => { if (!here) none(); }, 10000), copy = setInterval(() => { if (copying()) hold(); }, 500);
       try { w = new Worker('js/levels_worker.js'); } catch (e) { none(); return; }
       j.end = () => out(no, T.stopped());
       w.onerror = (e) => { if (e.preventDefault) e.preventDefault(); if (here) out(no, new Error(e.message || 'worker')); else none(); };
@@ -201,9 +209,18 @@
         if (m.here) { if (m.here !== PV.VERSION) { none(); return; } here = true; j.worker = w; w.postMessage(Object.assign({ k: 'go' }, args)); if (busy()) hold(); }
         else if (m.out) out(ok, m.out);
         else if (m.err) out(no, new Error(m.err));
+        else if (m.rows) grew(j, m.rows);
         else { j.f = m.f; paint(); }
       };
     });
+  }
+  /* more rows of the version that the preview will use: the picture of step 1 fills in while the file is read */
+  const PREVIEW = () => PV.raster.PREVIEW_PX;
+  function grew(j, r) {
+    const own = j.R.own; if (job !== j || !own || own.state !== 'work') return;
+    const p = (own.part = own.part || { w: r.w, h: r.h, rows: 0, bands: r.bands.map((a) => new a.constructor(r.w * r.h)) });
+    r.bands.forEach((a, b) => p.bands[b].set(a, r.y * r.w)); p.rows = r.y + r.n;
+    j.asks.forEach((o) => { if (o.grew) o.grew(); });
   }
   /* in the page: turns of about 12 ms, each asked for behind everything else the page has to do */
   async function inPage(j, args) {
@@ -212,7 +229,7 @@
     /* in a tab nobody looks at, the browser wakes a timer once a second only; a message is not held back */
     const soon = () => new Promise((r) => { const c = new MessageChannel(); c.port1.onmessage = () => { c.port1.close(); r(); }; c.port2.postMessage(0); });
     const rest = () => (document.hidden ? soon() : typeof scheduler !== 'undefined' && scheduler.postTask ? scheduler.postTask(() => {}, { priority: 'background' }) : sleep(0));
-    return O().build(R, { raw: args.raw, bands: args.bands, kind: args.kind, ctl: j.ctl, onProgress: (f) => { j.f = f; paint(); },
+    return O().build(R, { raw: args.raw, bands: args.bands, kind: args.kind, show: args.show, onRows: (r) => grew(j, r), ctl: j.ctl, onProgress: (f) => { j.f = f; paint(); },
       turn: async () => { while (busy() && !j.ctl.cancelled) await sleep(60); if (performance.now() - t < 12) return; await rest(); t = performance.now(); } });
   }
   async function work(j) {
@@ -224,14 +241,14 @@
       R.own.state = 'work'; tell();
       for (const o of j.asks) if (o.first) await o.first();
       if (j.ctl.cancelled) throw T.stopped();
-      const args = { file: R.blob, nodata: R.nodata, oldColours: !!(R.ycc && R.ycc.off), raw: cap(R, j.kind), bands: j.kind === 'map' ? 1 : 0, kind: j.kind };
+      const args = { file: R.blob, nodata: R.nodata, oldColours: !!(R.ycc && R.ycc.off), raw: cap(R, j.kind), bands: j.kind === 'map' ? 1 : 0, kind: j.kind, show: j.kind === 'map' ? 0 : PREVIEW() };
       const out = (await inWorker(j, args)) || (await inPage(j, args));
       if (j.ctl.cancelled) throw T.stopped();
       const { head, parts } = pack(R, key, out), body = new Blob(parts);
       if (j.kind === 'map') head.sum = await sumOf(body, 0);
       const hb = headBytes(head), blob = new Blob([hb, body]), f = head.sum === 'unavailable' ? null : await keep(key, blob);
       if (j.ctl.cancelled) throw T.stopped();
-      use(R, f || blob, Object.assign(head, { from: hb.length }), !!f);
+      use(R, blob, Object.assign(head, { from: hb.length }), !!f);
       R.own.ms = out.ms; tell();
       return true;
     } catch (e) {
@@ -278,16 +295,18 @@
   }
   async function remove(R) {
     if (!R || !R.own || !R.own.key) return;
-    const own = R.own;
     /* what is on screen stays: the versions go on in memory until the page is closed */
-    const s = await store(), f = s && (await s.get(own.key).catch(() => null));
-    if (f) { try { const b = new Blob([await f.arrayBuffer()]), h = await readHead(b, own.key); if (h) { use(R, b, h, false); if (R.own.levels.length) R.own.ms = own.ms; } } catch (e) { /* read again next time */ } }
-    await drop(own.key);
+    await drop(R.own.key);
     R.own.kept = false; paint();
     PV.toast('Removed from this browser.', 4000);
   }
+  async function clear() {
+    const s = await store(); if (!s) return;
+    try { for (const e of await s.list()) await drop(e.key); } catch (e) { console.warn('small versions', e); }
+    if (shown && shown.own && shown.own.kept) { shown.own.kept = false; paint(); }
+  }
   if (typeof document !== 'undefined') document.addEventListener('click', (e) => { if (e.target && e.target.closest && e.target.closest('[data-pv-levdel]')) { e.preventDefault(); remove(shown); } });
 
-  PV.levels = { need, ready, only, hold, helps, lineHtml, percent, LIMIT,
+  PV.levels = { need, ready, only, hold, helps, lineHtml, percent, clear, LIMIT,
     _: { keyOf, keep, find, store, drop, inPage, cap, job: () => job } };
 })();

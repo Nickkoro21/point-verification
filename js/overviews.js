@@ -607,7 +607,8 @@
      blob null.
      With o.raw (js/levels.js) no copy is made: the overviews themselves come back as arrays, those of at most o.raw
      pixels, made by the same steps, so they are the ones a copy would hold. Returns {method, levels: [{w, h, bands}]};
-     o.bands: how many bands to keep, o.turn(): called between pieces of work. No checksum, statistics or check then. */
+     o.bands: how many bands to keep, o.turn(): called between pieces of work, o.onRows({w, h, y, n, bands}): new rows of the
+     smallest level with a side of at least o.show pixels. No checksum, statistics or check then. */
   async function build(R, o) {
     o = o || {};
     const raw = o.raw || 0, TW = PV.tiffwrite, why = raw ? '' : refusal(R), prog = o.onProgress || (() => {}), t0 = now();
@@ -635,6 +636,7 @@
       l.got = 0; l.ty = 0; l.tb = null; l.tv = null; l.tn = 0; l.pend = null; l.vpend = null; l.py0 = 0; l.pn = 0; l.next = 0;
       if (k) { l.src = k > 1 && l.w === lv[k - 1].w ? 0 : k - 1; l.X = axis(lv[l.src].w, l.w); l.Y = axis(lv[l.src].h, l.h); }
     });
+    const kept = lv.filter((l) => l.keep), show = raw && o.show && o.onRows ? kept.filter((l) => Math.max(l.w, l.h) >= o.show).pop() || kept[0] : null;
     const kids = lv.map((_, k) => lv.map((c, j) => j).filter((j) => j && lv[j].src === k));
     /* the file: held as parts and put together at the end, or written as the tiles come (o.sink) */
     const F = { nb, bits, fmt, deflate, predictor, levels: lv, cog: true };
@@ -676,7 +678,10 @@
     async function feed(k, bands, n, valid) {
       const l = lv[k], w = l.w, first = l.got;
       l.got += n;
-      if (raw) { if (l.keep) l.keep.forEach((a, b) => a.set(bands[b].subarray(0, n * w), first * w)); }
+      if (raw) {
+        if (l.keep) l.keep.forEach((a, b) => a.set(bands[b].subarray(0, n * w), first * w));
+        if (l === show) o.onRows({ w, h: l.h, y: first, n, bands: l.keep.map((a) => a.subarray(first * w, (first + n) * w)) });
+      }
       else if (k === 0) await tiles(l, bands, n, valid);
       else for (let at = 0; at < n;) {
         if (!l.tb) { l.tb = bands.map(() => new T(TILE * w)); l.tn = 0; if (masked) l.tv = new Uint8Array(TILE * w); }
@@ -745,7 +750,7 @@
             for (let r = 0; r < n; r += 32) { stats[b].add(part[b], r * W, Math.min(n, r + 32) * W, vs); await breathe(st); }
           }
           await feed(0, Array.from(part), n, carry ? v0 : null);
-          prog(READ * (y0 + r0 + n) / H, 'Building overviews');
+          prog((raw ? 1 : READ) * (y0 + r0 + n) / H, 'Building overviews');
         }
       }
     } catch (e) {

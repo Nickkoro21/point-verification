@@ -866,11 +866,12 @@
     const show = () => { if (S.R === R && PREV.get(R) === e && $('rprev')) $('rprev').innerHTML = previewHtml(); };
     show();
     /* a file read in a few seconds is not worth a coarse picture first */
-    const wait = levelsSoon(R) && R.blob && R.size < COARSE_FROM;
+    const wait = levelsSoon(R) && !coarseFirst(R);
     e.done = (wait ? Promise.resolve(null) : PV.raster.preview(R, S.roles)).then((p) => { e.p = p; e.state = 'done'; }, (err) => { console.warn('preview', err); e.state = 'error'; }).then(show);
     return e.done;
   }
-  const COARSE_FROM = 4e8, ASKED = new WeakSet();           // bytes; the rasters whose small versions were asked for
+  const COARSE_FROM = 4e8, GROW_MS = 3000, ASKED = new WeakSet();   // bytes; how often the picture grows; the rasters whose small versions were asked for
+  const coarseFirst = (R) => !R.blob || R.size >= COARSE_FROM;
   /* starts them, or finds the ones made before, and draws the pictures again when they are there. The state now: '', 'look',
      'work', 'ready' or 'none' */
   function ownLevels() {
@@ -886,7 +887,16 @@
         if (R.own && R.own.state === 'none') renderChecks();      // the check says again what the file needs
         return p;
       };
-      L.ready(R, 'image', { change: again, first: () => { const e = PREV.get(R); return e && e.done; } });
+      /* the picture of step 1 fills in from the top while the file is read */
+      let at = Date.now(), drawing = false;
+      const grew = () => {
+        const e = PREV.get(R), host = $('rprev');
+        if (drawing || S.R !== R || !e || e.state !== 'done' || !host || !host.offsetParent || Date.now() - at < GROW_MS) return;
+        drawing = true;
+        PV.raster.preview(R, S.roles, { noCoarse: !coarseFirst(R) }).then((p) => { if (p && S.R === R && levelsSoon(R) && PREV.get(R) === e && e.key === prevKey()) { e.p = p; if ($('rprev')) $('rprev').innerHTML = previewHtml(); } }, () => { /* the next rows, or the whole picture */ })
+          .then(() => { drawing = false; at = Date.now(); });
+      };
+      L.ready(R, 'image', { change: again, grew, first: () => { const e = PREV.get(R); return e && e.done; } });
     }
     return R.own ? R.own.state : '';
   }
@@ -1901,6 +1911,7 @@
   function deleteAllSaved() {
     if (SS) { SS.forget(SPAGE); clearTimeout(SETUP.t); SETUP.kept = false; SETUP.h = {}; SETUP.done = setupSig(); }   // the unfinished setups of this page, with their file handles; the one open in this tab is not kept again
     savedKeys().forEach((k) => { try { localStorage.removeItem(k); } catch (err) { /* blocked */ } });
+    if (PV.levels) PV.levels.clear();                       // the small versions of large images
     dropHandles(null);
   }
 

@@ -16,7 +16,8 @@ onmessage = async (e) => {
     const R = await PV.raster.open(m.file);
     R.quiet = true; R.nodata = m.nodata; if (R.ycc) R.ycc.off = m.oldColours;
     let said = 0;
-    const out = await PV.overviews.build(R, { raw: m.raw, bands: m.bands, kind: m.kind,
+    const out = await PV.overviews.build(R, { raw: m.raw, bands: m.bands, kind: m.kind, show: m.show,
+      onRows: (r) => { const bands = r.bands.map((a) => a.slice()); postMessage({ rows: Object.assign({}, r, { bands }) }, bands.map((a) => a.buffer)); },
       turn: async () => { while (held) await new Promise((r) => wake.push(r)); },
       onProgress: (f) => { const t = Date.now(); if (t - said > 200) { said = t; postMessage({ f }); } } });
     const bufs = [];
