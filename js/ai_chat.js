@@ -447,9 +447,9 @@
     const now = { btn: n.btn, name: n.name, title: n.card.title, text: n.card.text || '', lines: n.card.lines }; if (Object.keys(now).every((q) => String(now[q] || '') === String(e[q] || ''))) return '';
     Object.assign(e, now, { shown: Date.now(), fresh: true }); paintEntry(c, e); save(c); return 'new';
   }
-  /* the page changed: the open button follows it */
+  /* the page changed: the open button follows it, once the page is calm */
   let tRenew = 0;
-  const follow = () => { if (!tRenew) tRenew = setTimeout(() => { tRenew = 0; const c = cur(), e = !busy && openOffer(c); if (e && inPlace(e)) renew(c, e); }, 300); };
+  const follow = () => { if (!tRenew) tRenew = setTimeout(() => { tRenew = 0; const c = cur(), e = !busy && openOffer(c); if (!e || !inPlace(e)) return; if (PV.assistAct.busy()) follow(); else renew(c, e); }, 300); };
   /* the click on an offered button. Everything up to the press runs inside it, so that the browser may open a window of its own,
      and the page must still say what the button said */
   async function take(c, e) {
