@@ -4,7 +4,7 @@
 // The only network is a small server of the test on 127.0.0.1 (part 6); every other request is refused.
 //   1  the zoom levels the interpreter chose stay at the next points, after a break and until they are reset; the record
 //      counts the changes and lists the points labelled at other levels than those of the project
-//   2  ×64 and ×128: the pixels of the image are drawn in their true size and place, without blur, under the crosshair,
+//   2  ×44, ×64, ×86, ×104 and ×128: the pixels of the image are drawn in their true size and place, without blur, under the crosshair,
 //      on the screen and in the grid of an AI interpreter; the step 5 list; the older levels draw what they drew
 //   3  the files offered from the work folder: a frame and real buttons, on the three pages; the classes of a sampling
 //      record in "sample", of which only the names (and descriptions) of the classes go into the project
@@ -164,14 +164,14 @@ const HELP = () => {
     await shut(p);
   }
 
-  /* ======================= 2. ×64 and ×128 ======================= */
+  /* ======================= 2. ×44 to ×128 ======================= */
   if (part(2)) {
     console.log('2. the closest levels');
     const p = await coordinator();
     const list = await E(p, () => [...document.querySelector('[data-m="0"]').options].map((o) => o.textContent).join(' '));
-    check(list === '×128 ×64 ×32 ×16 ×8 ×4 ×2 ×1 ×1/2 ×1/4 ×1/8', 'step 5 offers ' + list);
+    check(list === '×128 ×104 ×86 ×64 ×44 ×32 ×16 ×8 ×4 ×2 ×1 ×1/2 ×1/4 ×1/8', 'step 5 offers ' + list);
     await start(p, 'close-01'); await plus(p, 0, 3);
-    for (const m of [64, 128]) {
+    for (const m of [44, 64, 86, 104, 128]) {
       await plus(p, 0, 1);
       const r = await E(p, async () => {
         const S = PV.state, R = S.R, q = S.byId.get(S.order[S.I]), m = S.zoom[0], cv = document.querySelector('#rows canvas[data-v="rgb"][data-j="0"]'), n = cv.width, d = cv.getContext('2d').getImageData(0, 0, n, n).data;
@@ -184,7 +184,7 @@ const HELP = () => {
         const c = document.querySelector('#rows canvas[data-v="rgb"][data-j="0"]').parentElement.querySelector('circle'), chip = await PV.raster.readChip(R, q.col, q.row, m, 160);
         return { m, n, bad, cols: cols.size, cx: +c.getAttribute('cx'), cy: +c.getAttribute('cy'), ext: chip.extent, head: document.querySelector('[data-zh="0"]').innerText.replace(/\s+/g, ' '), css: getComputedStyle(cv).imageRendering, off: document.querySelector('[data-zj="0"][data-zd="1"]').disabled };
       });
-      check(r.m === m && r.bad === 0 && r.cols <= (m === 64 ? 16 : 9) && r.css === 'pixelated', '×' + m + ': every spot of the drawing is the pixel of the file that lies there (' + r.n + ' × ' + r.n + ' spots, ' + r.bad + ' wrong, ' + r.cols + ' colours), without blur');
+      check(r.m === m && r.bad === 0 && r.cols <= (m === 44 ? 25 : m === 64 ? 16 : 9) && r.css === 'pixelated', '×' + m + ': every spot of the drawing is the pixel of the file that lies there (' + r.n + ' × ' + r.n + ' spots, ' + r.bad + ' wrong, ' + r.cols + ' colours), without blur');
       check(Math.abs(r.ext - 1600 / m) < 1e-9 && r.cx === 50 && r.cy === 50 && r.head.includes('×' + m) && r.off === (m === 128), 'it shows ' + r.ext + ' m, as its heading says (' + r.head.trim() + '), the point under the crosshair' + (m === 128 ? '; ×128 is the closest' : ''));
       await shot(p, '2_x' + m + '_1366');
     }
@@ -195,7 +195,7 @@ const HELP = () => {
     });
     check(old === '32:5:50 16:10:100 4:40:400 1:160:1600 0.25:160:6400 0.125:160:12800', 'the other levels read the windows they read before: ' + old);
     /* as levels of the project, for an AI interpreter as well */
-    const g = await E(p, async () => { const S = PV.state, q = S.byId.get(S.order[S.I]), r = await PV.aiGrid.build({ R: S.R, q, views: ['rgb'], mags: [128, 64, 32], chipPx: 160, roles: S.roles, stretch: S.stretch, isND: (v) => PV.raster.isND(S.R, v), units: 'm' }); return r.w > 300 && r.b64.length > 500; });
+    const g = await E(p, async () => { const S = PV.state, q = S.byId.get(S.order[S.I]), r = await PV.aiGrid.build({ R: S.R, q, views: ['rgb'], mags: [128, 104, 86, 44], chipPx: 160, roles: S.roles, stretch: S.stretch, isND: (v) => PV.raster.isND(S.R, v), units: 'm' }); return r.w > 300 && r.b64.length > 500; });
     check(g, 'the image grid of an AI interpreter takes these levels too');
     await E(p, () => PV.go('setup')); await sleep(200); await step(p, 4); await p.select('[data-m="0"]', '128'); await sleep(150);
     check((await E(p, 'PV.state.mags.join()')) === '128,1,0.25' && /×128: 13 m across/.test(await E(p, 'document.getElementById("stepBody").innerText')), 'step 5 takes ×128 and says how much ground it shows');

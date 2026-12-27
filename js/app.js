@@ -587,7 +587,7 @@
         }).join('') + PV.columns.setupHtml(S);
         const units = S.rasterCrs ? S.rasterCrs.units : 'm';
         h += '<h3 style="margin:16px 0 6px">Zoom levels</h3><div class="muted" style="margin-bottom:6px">From the pixel size (' + PV.fmt(S.R.px) + (units === 'degree' ? '°' : ' m') + '). ×4 shows each pixel as 4 × 4 screen pixels; ×1/4 puts 4 × 4 pixels in one screen pixel.</div><div class="row">' +
-          S.mags.map((m, i) => '<select class="inp num" data-m="' + i + '" aria-label="Zoom level ' + (i + 1) + '">' + ZSTEPS.slice().reverse().map((o) => '<option value="' + o + '"' + (o === m ? ' selected' : '') + '>' + PV.magLabel(o) + '</option>').join('') + '</select>').join('') + '</div>' +
+          S.mags.map((m, i) => '<select class="inp num" data-m="' + i + '" aria-label="Zoom level ' + (i + 1) + '">' + ZSTEPS.concat(ZSTEPS.includes(m) ? [] : [m]).sort((a, b) => b - a).map((o) => '<option value="' + o + '"' + (o === m ? ' selected' : '') + '>' + PV.magLabel(o) + '</option>').join('') + '</select>').join('') + '</div>' +
           '<div class="muted num" style="margin-top:6px">' + S.mags.map((m) => PV.magLabel(m) + ': ' + PV.fmtLen((S.chipPx / m) * S.R.px, units) + ' across').join(', ') + '</div>' +
           '<h3 style="margin:16px 0 6px">Stretch</h3><div class="row"><input class="inp num n" type="number" id="slo" aria-label="Stretch from, percent" min="0" max="20" step="0.5" value="' + S.lo + '"> to <input class="inp num n" type="number" id="shi" aria-label="Stretch to, percent" min="80" max="100" step="0.5" value="' + S.hi + '"> % <span class="muted">for the whole image, not per chip</span></div>';
       }
@@ -1393,12 +1393,12 @@
   const loadPoint = (i, mags) => Promise.all((mags || S.mags).map((m) => loadChip(S.order[i], m)));   // by point id: the list grows when a spare point comes in
   /* ---------------- zoom on the chips ----------------
      Labelling starts at the zoom levels of the project, the same for every interpreter. The interpreter can change each
-     level with − and + (or the mouse wheel on a chip, also with Ctrl) in steps of two, from ×128 to ×1/8. The choice stays
+     level with − and + (or the mouse wheel on a chip, also with Ctrl) in steps of two, from ×32 in smaller ones, from ×128 to ×1/8. The choice stays
      from point to point, and when the project is continued in this browser, until Reset or until the coordinator changes
      the levels of the project, as the columns do (js/columns.js). The record says where the images differed: the number of
      changes per point (zoom.per_point) and the levels of every label saved at others than those of the project
      (zoom.levels_per_point). */
-  const ZSTEPS = [0.125, 0.25, 0.5, 1, 2, 4, 8, 16, 32, 64, 128];
+  const ZSTEPS = [0.125, 0.25, 0.5, 1, 2, 4, 8, 16, 32, 44, 64, 86, 104, 128];
   const sameLevels = (a, b) => a.length === b.length && a.every((m, j) => m === b[j]);
   /* the levels of the project, or those kept from an earlier visit (zoomKept) while the project still has the same ones */
   function startZoom(k) {
@@ -1439,8 +1439,8 @@
     drawLevel(j);
   }
   function zoomBy(j, dir) {
-    const k = ZSTEPS.indexOf(S.zoom[j]), n = Math.max(0, Math.min(ZSTEPS.length - 1, (k < 0 ? 3 : k) + dir));
-    zoomTo(j, ZSTEPS[n]);
+    const m = S.zoom[j], next = dir > 0 ? ZSTEPS.find((z) => z > m) : ZSTEPS.slice().reverse().find((z) => z < m);      // also from a level that is not in the list
+    if (next) zoomTo(j, next);
   }
   async function drawLevel(j) {
     const tok = showToken, id = S.order[S.I], m = S.zoom[j];

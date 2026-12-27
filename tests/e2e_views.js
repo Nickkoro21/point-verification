@@ -145,7 +145,7 @@ async function handle(req) {
       await p.click('[data-help="views.open"]'); await sleep(120);
       check(await E(p, () => /what every interpreter sees first/.test(document.getElementById('pvHelp').innerText) && /× closes a column/.test(document.getElementById('pvHelp').innerText)), 'the info button explains × and +'); await p.keyboard.press('Escape');
       const zl = await E(p, () => [...document.querySelector('[data-m="0"]').options].map((o) => o.textContent).join(' '));
-      check(zl === '×128 ×64 ×32 ×16 ×8 ×4 ×2 ×1 ×1/2 ×1/4 ×1/8', 'the zoom levels of step 5: ' + zl);
+      check(zl === '×128 ×104 ×86 ×64 ×44 ×32 ×16 ×8 ×4 ×2 ×1 ×1/2 ×1/4 ×1/8', 'the zoom levels of step 5: ' + zl);
       mock.log.length = 0;
       await start(p, 'plain-01');
       const a = await E(p, () => ({ x: [...document.querySelectorAll('#rows .vx')].map((b) => b.getAttribute('aria-label')), t: document.querySelector('#rows .vx').title, plus: document.querySelectorAll('.addv [data-col="+"]').length, lab: document.querySelector('[data-col="+"]').getAttribute('aria-label'), opts: [...document.querySelector('[data-col="+"]').options].map((o) => o.value), ref: document.querySelectorAll('#rows .ref').length, cols: PV.state.cols.join(), views: PV.state.views.join(), corner: document.getElementById('zcorner').innerHTML }));
@@ -396,9 +396,9 @@ async function handle(req) {
       const z0 = mock.log.filter((u) => /tile/.test(u)).length;
       await E(p, () => PV._test.zoomBy(0, 1)); await sleep(200); await drawn(p); await refDone(p); await sleep(150);
       check(mock.log.filter((u) => /tile/.test(u)).length > z0 && (await E(p, () => document.querySelector('canvas[data-ref="0"]').getAttribute('aria-label'))) === 'Esri World Imagery, ×8', 'the zoom of a level moves this column with the others');
-      /* ×16 and ×32: the image shows large pixels, the Esri column real detail, over the same ground (×64 and ×128: tests/e2e_label_setup.js) */
+      /* ×16 and ×32: the image shows large pixels, the Esri column real detail, over the same ground (×44 to ×128: tests/e2e_label_setup.js) */
       const near = [];
-      for (const m of [16, 32, 64, 128]) {
+      for (const m of [16, 32, 44, 64, 86, 104, 128]) {
         await p.click('[data-zj="0"][data-zd="1"]'); await sleep(200); await drawn(p); await refDone(p); await sleep(200);
         near.push(await E(p, async () => {
           const S = PV.state, cv = document.querySelector('canvas[data-ref="0"]'), im = document.querySelector('canvas[data-v="rgb"][data-j="0"]'), q = S.byId.get(S.order[S.I]), chip = await PV.raster.readChip(S.R, q.col, q.row, S.zoom[0], S.chipPx), n = cv.width, d = cv.getContext('2d').getImageData(0, 0, n, n).data, cx = chip.cx / chip.n * n, cy = chip.cy / chip.n * n;
@@ -407,7 +407,7 @@ async function handle(req) {
         }));
       }
       check(near[0].m === 16 && near[0].px === 10 && near[0].ext === 100 && near[1].m === 32 && near[1].px === 5 && near[1].ext === 50 && !near[0].plusOff && !near[1].plusOff && /×32/.test(near[1].head), '+ goes on to ×16 and ×32 (' + near.map((x) => x.px + ' pixels of the image, ' + x.ext + ' m across').join('; ') + ')');
-      check(near[2].ext === 25 && near[3].ext === 12.5 && near[3].plusOff && near.slice(2).every((x) => x.off < 4 && x.z === 19), 'and to ×64 and ×128 (' + near.slice(2).map((x) => x.ext + ' m across, off by ' + x.off.toFixed(2) + ' px').join('; ') + '), the closest');
+      check(near.slice(2).map((x) => x.m).join() === '44,64,86,104,128' && near.slice(2).every((x) => Math.abs(x.ext - 1600 / x.m) < 1e-9 && x.plusOff === (x.m === 128)) && near.slice(2).every((x) => x.off < 4 && x.z === 19), 'and to ×44, ×64, ×86, ×104 and ×128 (' + near.slice(2).map((x) => +x.ext.toFixed(2) + ' m across, off by ' + x.off.toFixed(2) + ' px').join('; ') + '), the closest');
       check(near.slice(0, 2).every((x) => x.off < 2 && !x.enl) && near[1].z === 19, 'the point stays under the crosshair of the Esri column there (off by ' + near.slice(0, 2).map((x) => x.off.toFixed(2)).join(' and ') + ' px of ' + near[0].n + '), at the zoom level ' + near[1].z + ' of Esri');
       await shot(p, '4_x128_1366');
       check(mock.log.filter((u) => /4\/query/.test(u)).length <= 2, 'the date is asked once per point (' + mock.log.filter((u) => /4\/query/.test(u)).length + ')');
