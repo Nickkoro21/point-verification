@@ -264,11 +264,13 @@
     if (M) { SES.handles.map = opts.handle || sameHandle || (want && RS.handles && RS.handles.map) || null; SES.hDirty = true; setMap(M); }
     else { S.map = null; S.mapCrs = null; S.mapErr = err; }
     S.mapBusy = false;
-    if (want) { RS.got.map = true; await resumeTry(); return; }
+    if (want) { RS.got.map = true; startLevels(); await resumeTry(); return; }
+    startLevels();
     rerender();
     ensureContentSha();
   }
   function setMap(M) {
+    if (PV.levels) PV.levels.only(M.kind === 'raster' ? M.R : null);
     S.map = M; S.mapSeq++; S.mapCrs = M.crs && !M.crs.missingDef ? M.crs : M.crs || null;
     S.codeNames = {}; S.nameSrc = {}; S.namesFrom = ''; S.presetOn = false; S.mapping = {}; S.mapHow = {}; S.reviewed = {}; S.overlapShare = 0; S.recNames = 'auto';
     invalidateSample(); invalidateAreas();
@@ -280,8 +282,12 @@
     if (RS && RS.data.map && RS.data.map.kind === 'ready') { RS.got.map = true; resumeTry(); return; }   // the map of a session that is coming back
     rerender();
   }
-  /* "Build overviews" (js/overviews.js): offered for a raster map too large to count or draw as it is */
-  const needsOvr = () => { const M = S.map, R = M && M.kind === 'raster' ? M.R : null; return !!R && R.W * R.H > MC.AREA_MAX_PIXELS && !R.ovr.some((o) => o.img.getWidth() * o.img.getHeight() <= MC.AREA_MAX_PIXELS); };
+  /* a raster map too large to count or draw as it is: the page makes its own small versions (js/levels.js); where it cannot,
+     "Build overviews" (js/overviews.js) or the command */
+  const needsOvr = () => { const M = S.map, R = M && M.kind === 'raster' ? M.R : null; return !!R && R.W * R.H > MC.AREA_MAX_PIXELS && !PV.raster.levelsOf(R, 'mode').some((o) => o.img.getWidth() * o.img.getHeight() <= MC.AREA_MAX_PIXELS); };
+  const ownLevels = async () => { const M = S.map; return !!(PV.levels && M && M.kind === 'raster' && needsOvr() && PV.levels.need(M.R, 'map') && (await PV.levels.ready(M.R, 'map'))); };
+  /* made as soon as the map is open; the line of step 1 follows them by itself */
+  function startLevels() { const M = S.map; if (M && M.kind === 'raster' && needsOvr()) ownLevels().then((ok) => { if (!ok && S.map === M && S.step === 0) rerender(); }); }
   const canOvr = () => !!(PV.overviews && S.map && S.map.kind === 'raster' && PV.overviews.can(S.map.R));
   /* the copy has the same grid and pixels: it takes the place of the file, and the names, the mapping and the class under
      each point stay as they are */
@@ -597,14 +603,18 @@
   }
   async function computeAreas() {
     if (!S.map || !S.mapCrs) return;
+    const M = S.map;
     S.areasState = 'running'; S.areasMsg = ''; rerender();
     try {
-      const A = S.map.kind === 'raster'
-        ? await MC.rasterAreas(S.map, S.mapCrs, (f) => { const e = $('aprog'); if (e) e.style.width = (f * 100) + '%'; })
-        : MC.vectorAreas(S.map, S.mapCrs);
+      const count = () => (M.kind === 'raster'
+        ? MC.rasterAreas(M, S.mapCrs, (f) => { const e = $('aprog'); if (e) e.style.width = (f * 100) + '%'; })
+        : MC.vectorAreas(M, S.mapCrs));
+      let A = await count();
+      if (!A && (await ownLevels()) && S.map === M) { rerender(); A = await count(); }
+      if (S.map !== M) return;                              // another map was opened meanwhile
       if (!A) { S.areas = null; S.areasState = 'toolarge'; S.areaSource = 'typed'; }
       else { S.areas = A; S.areasState = 'done'; S.overlapShare = S.map.kind === 'vector' ? MC.overlapProbe(S.map) : 0; refreshMapping(); }
-    } catch (e) { S.areasState = 'error'; S.areasMsg = e.message || String(e); }
+    } catch (e) { if (S.map !== M) return; S.areasState = 'error'; S.areasMsg = e.message || String(e); }
     S.model = null; rerender();
   }
   /* the areas the estimators will use: counted on the map, or typed */
@@ -1146,7 +1156,9 @@
         : '<tr><td class="k">File</td><td>' + esc(M.name) + ', ' + sizeText(M.size) + (M.builtFrom ? ' <span class="muted">(' + esc(PV.overviews.copyLine(M)) + ')</span>' : '') + '</td></tr>') +
         '<tr><td class="k">Coordinate system</td><td>' + crsRow(S.mapCrs, 'm1', null, !!M.source) + '</td></tr></tbody></table>';
       /* a large raster without overviews: its classes cannot be counted and the report has no map figure (js/overviews.js) */
-      if (needsOvr() && canOvr()) h += '<div class="note" id="ovrNote">This map is too large to count or draw without overviews. ' + PV.overviews.linkHtml('map', true) + '</div>';
+      const own = PV.levels && M.kind === 'raster' ? M.R.own : null;
+      if (own && own.state !== 'none') h += PV.levels.lineHtml(M.R) + (own.state === 'ready' && canOvr() ? '<p class="muted" id="ovrLink">' + PV.overviews.linkHtml('map', true) + '</p>' : '');
+      else if (needsOvr() && canOvr()) h += '<div class="note" id="ovrNote">This map is too large to count or draw without overviews. ' + PV.overviews.linkHtml('map', true) + '</div>';
       else if (needsOvr()) h += M.R.ovr.length   // a file the page cannot copy: the commands that keep the overviews inside the file
         ? '<div class="note" id="ovrNote">This map is too large to count or draw, and so are its overviews. Remove them and add new ones inside the file, then open it again:' + PV.help.cmd([PV.raster.ovrCmd('clean', S.map.name), PV.raster.ovrCmd('map', S.map.name)]) + '</div>'
         : '<div class="note" id="ovrNote">This map is too large to count or draw without overviews. Add them inside the file, then open it again:' + PV.help.cmd(PV.raster.ovrCmd('map', S.map.name)) + '</div>';
@@ -1260,7 +1272,7 @@
       if (S.areaSource === 'computed') {
         h += '<div class="row"><button class="btn' + (S.areas ? '' : ' pri') + '" id="areasBtn"' + (S.areasState === 'running' || !S.map || !S.mapCrs ? ' disabled' : '') + '>' + (S.areas ? 'Measure again' : 'Measure the class areas') + '</button><span class="muted">' +
           (S.map && S.map.kind === 'raster' ? 'Counts the pixels of each class. ' + (S.map.R && S.map.R.exactMax ? 'A ready land cover map is counted on every pixel, whatever its size.' : 'Maps above ' + (MC.AREA_MAX_PIXELS / 1e6) + ' million pixels are counted on an overview, which is an approximation.') : 'Adds up the polygon areas of each class.') + '</span></div>';
-        if (S.areasState === 'running') h += '<div class="prog"><i id="aprog"></i></div>';
+        if (S.areasState === 'running') h += S.map.kind === 'raster' && PV.levels && PV.raster.levelsSoon(S.map.R) ? PV.levels.lineHtml(S.map.R) : '<div class="prog"><i id="aprog"></i></div>';
         if (S.areasState === 'toolarge') h += '<div class="note warn">This map is too large to count in the browser and has no overviews. Type the areas instead.</div>';
         if (S.areasState === 'error') h += '<div class="err">' + esc(S.areasMsg) + '</div>';
         if (S.areas) {
@@ -1416,7 +1428,7 @@
       out.push(['Kind', 'Raster (GeoTIFF), ' + R.W + ' × ' + R.H + ' px, ' + R.dtype + ', ' + R.compression]);
       out.push(['Pixel size', MC.pixelText(R.px, S.mapCrs)]);
       out.push(['NoData', PV.raster.nodataText(R.nodata, R.dtype)]);
-      out.push(['Overviews', R.ovr.length ? R.ovr.length + ' levels' : 'none']);
+      out.push(['Overviews', R.ovr.length ? R.ovr.length + ' levels' : R.own && R.own.levels ? 'none in the file; Point Verification made its own for the class counts and the map figure (the most common class of each cell)' : 'none']);
       out.push(['Class under a point', 'value of the pixel that holds the point (band 1), no resampling']);
       let md = null; try { md = R.img.getGDALMetadata(); } catch (e) { md = null; }
       if (md) for (const k of ['SOURCE', 'ITEM', 'DATETIME']) if (md[k]) out.push(['File metadata ' + k.toLowerCase(), String(md[k])]);
@@ -1447,7 +1459,8 @@
   const figKey = () => [S.mapSeq, S.map.kind === 'vector' ? S.map.classField : '', S.presetOn ? 'wc' : '', JSON.stringify(S.nameSrc), S.mapCrs ? S.mapCrs.def : ''].join('|');
   async function rasterPicture() {
     const R = S.map.R;
-    const levels = [{ img: R.img, w: R.W, h: R.H, factor: 1 }].concat(R.ovr.map((o) => ({ img: o.img, w: o.img.getWidth(), h: o.img.getHeight(), factor: o.factor })));
+    await ownLevels();
+    const levels = [{ img: R.img, w: R.W, h: R.H, factor: 1 }].concat(PV.raster.levelsOf(R, 'mode').map((o) => ({ img: o.img, w: o.img.getWidth(), h: o.img.getHeight(), factor: o.factor })));
     let pick = levels[0];
     for (const L of levels) if (Math.max(L.w, L.h) >= FIG_PX) pick = L;          // the coarsest level that still fills the picture
     if (pick.w * pick.h > MC.AREA_MAX_PIXELS) pick = levels.find((L) => L.w * L.h <= MC.AREA_MAX_PIXELS) || null;
@@ -1580,7 +1593,7 @@
         accepts: ['GeoTIFF whose pixel values are class codes (.tif, .tiff)', 'polygons with a class field: GeoJSON (.geojson, .json), Shapefile zipped into one file (.zip) or GeoPackage (.gpkg)'],
         needs: ['raster: whole-number class codes in band 1, on a north-up grid', 'polygons: one field that holds the class of each polygon', 'a coordinate system; if the file has none you can set it here (EPSG code, WKT or PROJ text)'],
         tryWith: [{ file: 'worldcover_2021_v200_lesvos_demo.tif', note: 'raster, class codes 10 to 100' }, { file: 'worldcover_demo.gpkg', note: 'the same map as polygons' }],
-        limits: ['A raster above ' + (MC.AREA_MAX_PIXELS / 1e6) + ' million pixels needs overviews inside the file for the class areas and for the map figure of the report. If it has none, "Build overviews" here saves a copy that has them; for a file too large for that: ' + PV.raster.OVR_CMD.map + ' (see "Prepare your files" on the start page).', 'A file above ' + Math.round(MC.HASH_MAX_BYTES / 1048576) + ' MB gets no SHA-256 fingerprint; the report says so.', 'A colour table in the GeoTIFF gives the class colours of the map figure.'] },
+        limits: ['A raster above ' + (MC.AREA_MAX_PIXELS / 1e6) + ' million pixels is counted, and drawn in the report, from overviews. If the file has none, the page reads it once in the background and makes its own.', 'A file above ' + Math.round(MC.HASH_MAX_BYTES / 1048576) + ' MB gets no SHA-256 fingerprint; the report says so.', 'A colour table in the GeoTIFF gives the class colours of the map figure.'] },
       { status: 'required',
         purpose: 'The labels each interpreter gave to the reference points. Only the labels CSV is required; the other files add checks and provenance.',
         accepts: ['required: the labels CSV of each interpreter (*_labels.csv)', 'optional: the project record of each interpreter (*_record.json)', 'optional: the sampling record of "Design a sample" (*_sampling.json), and its full points file (*_sample.csv or *_sample.geojson, not the file for interpreters) to check the point ids'],

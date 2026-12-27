@@ -273,7 +273,7 @@
   const fitLimit = (f) => Math.max(0, Math.min(f.want, f.typical, f.cells != null ? f.cells : Infinity));
 
   function invalidateDraw() { drawToken++; S.draw = { state: 'idle' }; S.out = null; }
-  function invalidateAreas() { token++; S.grid = null; S.mask = null; S.vec = null; S.areas = null; S.areaState = 'idle'; S.areaMsg = ''; invalidateDraw(); }
+  function invalidateAreas() { if (PV.levels) PV.levels.only(S.map && S.map.kind === 'raster' ? S.map.R : null); token++; S.grid = null; S.mask = null; S.vec = null; S.areas = null; S.areaState = 'idle'; S.areaMsg = ''; invalidateDraw(); }
   function userChange() { S.carry = []; invalidateDraw(); }
 
   /* ---------------------------------------------- loading ---------------------------------------------- */
@@ -550,8 +550,16 @@
       const byCode = {}, pixels = {};
       let how, approximate, source;
       if (M.kind === 'raster') {
-        const R = M.R, g = gridCache.M === M ? gridCache.g : await MC.classGrid(M, (f) => { const e = $('aprog'); if (e && my === token) e.style.width = (f * 100) + '%'; });
+        const R = M.R, count = () => MC.classGrid(M, (f) => { const e = $('aprog'); if (e && my === token) e.style.width = (f * 100) + '%'; });
+        let g = gridCache.M === M ? gridCache.g : await count();
         if (my !== token) return;
+        /* a map too large to read whole, without overviews: the page makes its own small versions, as a copy with overviews has them (js/levels.js) */
+        if (!g && PV.levels && PV.levels.need(R, 'map')) {
+          const made = PV.levels.ready(R, 'map'); rerender();
+          const ok = await made; if (my !== token) return;
+          rerender(); if (ok) g = await count();
+          if (my !== token) return;
+        }
         if (!g) { S.areaState = 'toolarge'; rerender(); return; }
         gridCache = { M, g };
         const rowArea = MC.rowAreaFn(R, S.mapCrs, g.factor);
@@ -805,7 +813,7 @@
       out.push('Every point sits on the centre of a map pixel, and no pixel is used twice.');
       if (isDeg()) out.push('The map grid is in degrees: pixels were chosen in proportion to their ground area, and distances measured on the WGS 84 ellipsoid.');
       if (!D.exact) {
-        out.push('The map is too large to read whole. Class areas were counted, and places were proposed, on ' + D.level + ' of the file; the class of every proposed place was then read at full resolution.');
+        out.push('The map is too large to read whole. Class areas were counted, and places were proposed, on ' + D.level + (S.grid.own ? ' made by the page from the file (each cell holds the most common class of the pixels under it)' : ' of the file') + '; the class of every proposed place was then read at full resolution.');
         if (D.all.read > 0) out.push(int(D.all.rejClass) + ' of ' + int(D.all.read) + ' places read at full resolution (' + pct(D.all.rejClass / D.all.read, 1) + ') were dropped because the class there differed from the overview or was NoData.');
         out.push('Pixels of a class that the overview shows as another class could not be proposed, so the sample is close to, but not exactly, uniform within each class.');
         out.push('This matters most for a class made of patches smaller than one overview cell (' + cellText(S.grid) + ' pixels): the overview can miss most of it, so its area in this record can be wrong by half or more, and only the patches that the overview shows can receive points. When such a class matters, build the overviews with nearest-neighbour resampling, or sample a smaller map that is read at full resolution.');
@@ -1535,10 +1543,13 @@
   const mapHost = (legend) => '<div class="map" style="margin-top:16px"><div id="maphost"></div>' + (legend || '') + '</div>';
   const classLegend = (spare) => (S.classes.length ? '<div class="legend">' + S.classes.filter((c) => c.include).map((c) => '<span>' + sw(c.colour) + esc(c.name) + '</span>').join('') +
     (S.aoi ? '<span><i class="sw" style="background:none;border:2px solid #2872fa"></i>Area of interest</span>' : '') + (spare ? '<span><i class="sw" style="background:#fff;border:2px solid #5f7186;border-radius:50%"></i>Spare point</span>' : '') + '</div>' : '');
-  const areaBusy = () => (S.areaState === 'running' ? '<div class="note">Measuring the class areas…<div class="prog"><i id="aprog"></i></div></div>' : S.areaState === 'error' ? '<div class="err">' + esc(S.areaMsg) + '</div>'
+  const areaBusy = () => (S.areaState === 'running' && S.map.kind === 'raster' && PV.levels && PV.raster.levelsSoon(S.map.R) ? '<div class="note" id="levNote">' + PV.levels.lineHtml(S.map.R) + '</div>'
+    : S.areaState === 'running' ? '<div class="note">Measuring the class areas…<div class="prog"><i id="aprog"></i></div></div>' : S.areaState === 'error' ? '<div class="err">' + esc(S.areaMsg) + '</div>'
     : S.areaState === 'toolarge' && canOvr() ? '<div class="note fail" id="ovrNote">The map is too large to read whole and has no overviews. ' + PV.overviews.linkHtml('map', true) + '</div>'
     : S.areaState === 'toolarge' && someOvr() ? '<div class="note fail">The map is too large to read whole, and so are its overviews. Remove them and add new ones inside the file, then open it again:' + PV.help.cmd([PV.raster.ovrCmd('clean', S.map.name), PV.raster.ovrCmd('map', S.map.name)]) + '</div>'
     : S.areaState === 'toolarge' ? '<div class="note fail">The map is too large to read whole and has no overviews. Add overviews inside the file (see "Prepare your files" on the <a href="index.html#prepare" target="_blank" rel="noopener">start page</a>), then open it again:' + PV.help.cmd(PV.raster.ovrCmd('map', S.map.name)) + '</div>' : '');
+  /* the small versions the page made of a large map, and the quiet way to a copy with overviews for other programs */
+  const ownLine = (M) => (M.kind === 'raster' && M.R.own && M.R.own.state === 'ready' ? PV.levels.lineHtml(M.R) + (canOvr() ? '<p class="muted" id="ovrLink">' + PV.overviews.linkHtml('map', true) + '</p>' : '') : '');
   const needMap = () => '<div class="note">Open the classified map in step 1 first.</div>';
   /* what "Load names from a class list" did, in one or two short lines */
   function classListNote() {
@@ -1581,7 +1592,7 @@
       accepts: ['GeoTIFF of class codes (.tif, .tiff)', 'GeoJSON polygons (.geojson, .json)', 'zipped Shapefile (.zip)', 'GeoPackage (.gpkg)', 'or a free global land cover map found here (ESA WorldCover, Esri land cover)'],
       needs: ['A raster: one band of whole-number class codes. A colour table in the file is used for the class colours.', 'Polygons: one field that holds the class of each polygon.'],
       tryWith: [{ file: 'worldcover_2021_v200_lesvos_demo.tif', note: 'ESA WorldCover 2021, CC BY 4.0' }, { file: 'worldcover_demo.gpkg', note: 'the same ESA WorldCover map as polygons, CC BY 4.0' }],
-      limits: ['The file stays on your computer. Only background map tiles come from the network.', 'A raster above 40 million pixels needs overviews inside the file: the classes are then counted on an overview, and each point is checked at full resolution. If it has none, "Build overviews" here saves a copy that has them; for a file too large for that: ' + PV.raster.OVR_CMD.map + '.', 'A zipped Shapefile should hold the .shp, .dbf and .prj.', 'A ready land cover map is read for your area only, up to ' + Math.round(PV.landcover.MAX_PX / 1e6) + ' million pixels (about ' + Math.floor(Math.sqrt(PV.landcover.MAX_PX) / 100) + ' × ' + Math.floor(Math.sqrt(PV.landcover.MAX_PX) / 100) + ' km for pixels of 10 m; the panel says what fits in your place), on its own grid; the sampling record keeps where it came from.'] },
+      limits: ['The file stays on your computer. Only background map tiles come from the network.', 'The classes of a raster above ' + (MC.AREA_MAX_PIXELS / 1e6) + ' million pixels are counted on an overview, and each point is checked at full resolution. If the file has no overviews, the page reads it once and makes its own, which takes from a few seconds to a few minutes.', 'A zipped Shapefile should hold the .shp, .dbf and .prj.', 'A ready land cover map is read for your area only, up to ' + Math.round(PV.landcover.MAX_PX / 1e6) + ' million pixels (about ' + Math.floor(Math.sqrt(PV.landcover.MAX_PX) / 100) + ' × ' + Math.floor(Math.sqrt(PV.landcover.MAX_PX) / 100) + ' km for pixels of 10 m; the panel says what fits in your place), on its own grid; the sampling record keeps where it came from.'] },
     { purpose: 'Polygons that limit where points may fall, for example a study area inside a larger map.',
       accepts: ['GeoJSON (.geojson, .json)', 'zipped Shapefile (.zip)', 'GeoPackage (.gpkg)', 'or polygons you draw on the map here'],
       needs: 'One or more polygons. Together they are the area of interest; attributes are not used, except the names and notes of polygons saved here.',
@@ -1630,7 +1641,7 @@
       const lic = mapLicence();
       h += (M.source ? '<tr><td class="k">Source</td><td>' + esc(PV.landcover.summary(M.source)) + ', held in memory</td></tr><tr><td class="k">Licence</td><td>' + esc(lic) + '</td></tr>'
         : '<tr><td class="k">File</td><td>' + esc(M.name) + ', ' + sizeText(M.size) + (M.builtFrom ? ' <span class="muted">(' + esc(PV.overviews.copyLine(M)) + ')</span>' : '') + '</td></tr>' + (lic ? '<tr><td class="k">Source and licence</td><td>' + esc(lic) + ' <span class="muted">(from the file)</span></td></tr>' : '')) +
-        '<tr><td class="k">Coordinate system</td><td>' + crsRow(S.mapCrs, 'm1', !!M.source) + '</td></tr></tbody></table>' + areaBusy() + mapHost(classLegend());
+        '<tr><td class="k">Coordinate system</td><td>' + crsRow(S.mapCrs, 'm1', !!M.source) + '</td></tr></tbody></table>' + areaBusy() + ownLine(M) + mapHost(classLegend());
       return h;
     },
     /* 2 area of interest */

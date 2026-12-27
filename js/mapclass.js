@@ -82,8 +82,8 @@
     let src = { img: R.img, factor: 1 };
     if (R.W * R.H > capOf(R)) {
       src = null;
-      for (const o of R.ovr) if (o.img.getWidth() * o.img.getHeight() <= AREA_MAX_PIXELS) { src = o; break; }
-      if (!src) return null;   // too large and no overviews: the areas have to be typed
+      for (const o of PV.raster.levelsOf(R, 'mode')) if (o.img.getWidth() * o.img.getHeight() <= AREA_MAX_PIXELS) { src = o; break; }
+      if (!src) return null;   // too large and no overviews: js/levels.js makes them, or the areas have to be typed
     }
     const w = src.img.getWidth(), h = src.img.getHeight(), f = src.factor;
     const rowArea = rowAreaFn(R, crs, f), area = new Map(), count = new Map();
@@ -342,7 +342,7 @@
     let src = { img: R.img, factor: 1 };
     if (R.W * R.H > cap) {
       src = null;
-      for (const o of R.ovr) if (o.img.getWidth() * o.img.getHeight() <= cap) { src = o; break; }
+      for (const o of PV.raster.levelsOf(R, 'mode')) if (o.img.getWidth() * o.img.getHeight() <= cap) { src = o; break; }
       if (!src) return null;
     }
     const w = src.img.getWidth(), h = src.img.getHeight();
@@ -376,7 +376,7 @@
       await new Promise((r) => setTimeout(r, 0));
     }
     const f = src.factor;
-    return { w, h, factor: f, fx: R.W / w, fy: R.H / h, idx, NONE, values, codes: values.map(String), count, exact: f === 1,
+    return { w, h, factor: f, fx: R.W / w, fy: R.H / h, idx, NONE, values, codes: values.map(String), count, exact: f === 1, own: !!src.own,
       level: f === 1 ? 'full resolution' : 'overview 1/' + Math.round(f) };
   }
 
