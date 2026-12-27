@@ -319,6 +319,14 @@ const server = http.createServer((q, s) => {
     await E(p, () => PV.overviews.start('map')); await W(p, 'PV.cmpState.map.R.ovr.length > 0', 120000); await W(p, 'PV.cmpState.areasState !== "running" && !PV.overviews._UI.busy', 60000);
     t = await E(p, () => ({ st: PV.cmpState.areasState, job: !!PV.levels._.job() }));
     check(t.st === 'done' && !t.job, 'compare.html: a copy built while the areas wait for the small versions: they are measured on the copy (' + t.st + ')');
+    await p.close();
+    /* "Delete all" on the start page */
+    p = await open('index.html', HTTP);
+    const kept = () => E(p, async () => (await (await PV.levels._.store()).list()).length);
+    await E(p, async () => { await PV.levels._.keep('abc', new Blob([new Uint8Array(1000)])); localStorage.setItem('pv1:0123456789abcdef:interp-01', JSON.stringify({ P1: { label: 'x', ts: '2026-12-27T10:00:00Z' } })); });
+    await p.reload(); await W(p, () => !!document.getElementById('delAll')); const k0 = await kept();
+    await E(p, () => document.getElementById('delAll').click()); await sleep(200); await E(p, () => document.querySelector('[data-yes]').click()); await sleep(800);
+    check(k0 > 0 && (await kept()) === 0, '"Delete all" on the start page removes the small versions too (' + k0 + ')');
     await p.close(); fs.rmSync(DL, { recursive: true, force: true });
   }
 
