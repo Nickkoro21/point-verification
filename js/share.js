@@ -271,7 +271,9 @@
   /* ---------------- step 6: the Share panel ---------------- */
   /* busy, f, abort, ending, run: the work of the panel while it runs: what it says, how far it is (0 to 1), how to stop it,
      whether it is being stopped, and the state of the panel it began with. The panel is drawn from them, so a redraw of the step under it changes nothing */
-  const U = { open: false, busy: '', f: 0, state: null, sig: '', copy: false, abort: null, ending: false, closing: false, run: null, made: null, msg: '', token: 0, git: { open: false, text: '', made: null, msg: '', seen: '', busy: false } };
+  /* made: the folder that is ready { sig, img, wf, name, head, inside, tail, warn }; ask: a folder with the same project that was found, { sig, img, name, top, wf, when, keep },
+     while the page asks whether to make it again. git.there: what GitHub said about a repository, by its name; git.wait: the repository whose page was opened to make it */
+  const U = { open: false, busy: '', f: 0, state: null, sig: '', copy: false, abort: null, ending: false, closing: false, run: null, made: null, ask: null, msg: '', token: 0, git: { open: false, text: '', made: null, ask: null, msg: '', seen: '', busy: false, there: {}, wait: '' } };
   const say = (m, f) => { U.busy = m; if (f != null) U.f = f; const b = $('shPbar'), t = $('shPmsg'); if (b) b.style.width = Math.round(100 * U.f) + '%'; if (t) t.textContent = m; };
   /* what an interpreter's computer needs for the image. A file and an address are read window by window; an image of a catalogue is loaded into memory */
   const ANY = 'opens on any computer, whatever its size: the page reads it piece by piece';
@@ -288,6 +290,13 @@
   const ownFile = () => { const b = S.R && (S.R.composite ? S.R.base : S.R); return b && b.blob ? b.blob : null; };
   const inFolder = () => !!(PV.workfolder && PV.workfolder.active() && PV.workfolder.role() === 'coord');
   const GONE = 'The work folder is not where it was. Choose it again, then press Make the folder.';
+  /* a folder that is ready, and the question before one is written again */
+  const doneHtml = (M, id) => '<div class="note ok sh-done" id="' + id + '" role="status"><b>✓ ' + esc(M.head) + ' <span class="sh-name">' + esc(M.wf + M.name) + '</span></b><p>' + esc(M.inside) + '</p>' + (M.tail ? '<p>' + esc(M.tail) + '</p>' : '') + '</div>' + (M.warn ? '<div class="note warn" id="' + id + 'Warn" role="status">' + esc(M.warn) + '</div>' : '');
+  const askHtml = (A, id, keep, redo, what) => '<div class="note warn sh-ask" id="' + id + '" role="group" aria-labelledby="' + id + 'T"><p id="' + id + 'T"><b>It is there already. Make it again?</b></p><p>The folder <b class="sh-name">' + esc(A.wf + A.name) + '</b> holds this same project' + (A.when ? ', made ' + esc(A.when) : '') + '. ' + esc(what) + '</p>' +
+    '<div class="row"><button type="button" class="btn" id="' + keep + '">Keep it</button><button type="button" class="btn" id="' + redo + '">Make it again</button></div></div>';
+  const took = (ms) => { const n = Math.round(ms / 1000); return n < 1 ? 'less than a second' : n < 60 ? plural(n, 'second') : Math.floor(n / 60) + ' min' + (n % 60 ? ' ' + (n % 60) + ' s' : ''); };
+  const whenOf = (f) => { try { return 'on ' + new Date(f.lastModified).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }).replace(', ', ' at '); } catch (e) { return ''; } };
+  const focusOn = (id) => { const e = $(id); if (e) e.focus({ preventScroll: true }); };
   function body() {
     const T = (U.busy && U.run) || U.state, info = PV.help && PV.help.TEXTS && PV.help.TEXTS.share ? PV.help.btn('share') : '';
     let h = '<div class="share-h"><b>Share this project</b>' + info + '</div>';
@@ -309,9 +318,11 @@
     h += '<p>The image ' + nm + ' is your own file, so the project is shared as a folder: ' + PACK + '.</p>';
     if (busy) return h + busy;
     h += memHtml();
-    h += '<label class="tog"><input type="checkbox" id="shImg"' + (U.copy ? ' checked' : '') + '> Put a copy of the image in it' + (T.image.size ? ' <span class="muted">(' + sizeText(T.image.size) + ')</span>' : '') + '</label>' +
-      '<div class="row"><button type="button" class="btn" id="shDir">Make the folder</button><span class="muted">' + (inFolder() ? 'In your work folder ' + esc(PV.workfolder.name()) + '.' : 'The browser asks where to make it.') + '</span></div>';
-    if (M && M.sig === T.sig) h += '<div class="note" id="shMade" role="status">' + esc(M.say) + '</div>';
+    const A = U.ask && U.ask.sig === T.sig ? U.ask : null, ready = M && M.sig === T.sig && M.img === U.copy;      // ready: the same click would find the folder that was just made
+    h += '<label class="tog"><input type="checkbox" id="shImg"' + (U.copy ? ' checked' : '') + (A ? ' disabled' : '') + '> Put a copy of the image in it' + (T.image.size ? ' <span class="muted">(' + sizeText(T.image.size) + ')</span>' : '') + '</label>';
+    if (M && M.sig === T.sig && !A) h += doneHtml(M, 'shMade');
+    h += A ? askHtml(A, 'shAsk', 'shKeep', 'shRedo', 'Making it again writes the project' + (A.img ? ', the points and the image' : ' and the points') + ' over the same files. Anything else in the folder stays.')
+      : '<div class="row"><button type="button" class="' + (ready ? 'lnk' : 'btn') + '" id="shDir">' + (ready ? 'Make the folder again' : 'Make the folder') + '</button>' + (ready ? '' : '<span class="muted">' + (inFolder() ? 'In your work folder ' + esc(PV.workfolder.name()) + '.' : 'The browser asks where to make it.') + '</span>') + '</div>';
     return h + '<p>' + file('Or save one small file, and send it with the image') + '</p>' + err + gitHtml(T);
   }
   /* ---------------- from a public GitHub repository (js/repo.js) ----------------
@@ -324,40 +335,66 @@
     const im = T.kind === 'file' ? T.image : null, big = !!im && im.size > PV.repo.MAX;
     if (big) return h + '<p id="shGitBig">GitHub takes files up to 100 MB, and this image has ' + sizeText(im.size) + '. Share the folder above, or set up the project with a smaller GeoTIFF: the part of the image around the points.</p></div>';
     h += '<div class="note warn">Everybody on the internet can see a public repository: ' + (im ? 'the image, ' : '') + 'the classes and the place of every point. Use it only for ' + (im ? 'an image that you may publish' : 'points that you may publish') + ', and a repository that does not hold the classified map, the sample or the sampling record: they name the map class of the points.</div>' +
-      '<div class="row"><label for="shRepo">Repository</label><input class="inp" id="shRepo" value="' + esc(G.text) + '" placeholder="your-name/repository" autocomplete="off" spellcheck="false" maxlength="300"><button type="button" class="btn" id="shGitMake">' + (T.canDir === false || !(PV.workfolder && PV.workfolder.can()) ? 'Save the files to upload' : 'Make the folder to upload') + '</button></div>' +
-      '<p class="muted">Make the repository on github.com (New repository, Public), and type its name here. The page reads its default branch. For several projects use a folder for each: your-name/repository/folder.</p>';
-    if (G.msg) h += '<div class="note fail" role="alert">' + esc(G.msg) + '</div>';
-    if (G.made && !M) h += '<div class="note warn">You changed the setup. Make the folder again and upload it again.</div>';
-    if (M) h += '<div class="note" id="shGitMade" role="status">' + esc(M.say) + '<ol><li>' + upText(M, im) +
-      (im && im.size > PV.repo.WEB ? ' The image is over 25 MB, which that page does not take: use GitHub Desktop or git for it.' : '') + '</li><li>Press "Check the repository".</li><li>Send the link. An interpreter who has started keeps the project as it was: for a changed project use another folder in the repository, and send its link.</li></ol></div>' +
-      '<div class="row"><input class="inp" id="shLink2" readonly aria-label="Short link to this project" value="' + esc(M.link) + '"><button type="button" class="btn" id="shGitCopy" aria-live="polite">Copy the link</button><button type="button" class="btn" id="shGitCheck"' + (G.busy ? ' disabled' : '') + '>Check the repository</button></div><p class="muted" id="shGitMsg" role="status"></p>' +
-      (G.busy ? '<p class="muted" role="status">Looking at the repository…</p>' : G.seen ? '<div class="note ' + (G.seen === 'ok' ? 'ok' : 'warn') + '" id="shGitSeen" role="status">' + (G.seen === 'ok' ? '✓ The repository is ready: the project' + (im ? ' and the image are' : ' is') + ' there. You can send the link.' : esc(G.seen)) + '</div>' : '');
-    return h + '</div>';
+      '<div class="row"><label for="shRepo">Repository</label><input class="inp" id="shRepo" value="' + esc(G.text) + '" placeholder="your-name/repository" autocomplete="off" spellcheck="false" maxlength="300"></div>' +
+      '<p class="muted">Your name on GitHub, a slash and a name for the repository: a new one, or one you have. For several projects use a folder for each: your-name/repository/folder.</p>';
+    return h + '<div id="shGitSteps">' + stepsHtml(T) + '</div></div>';
   }
-  /* what to do on the page of GitHub. A folder that is not in the repository yet comes into being only when a folder is dropped there */
+  /* The three steps. A step gets its check mark only from what the page saw itself: the repository from GitHub, the upload
+     from the files that are there. The link to send comes when the third is done, not before */
+  const gitMade = (T) => { const M = U.git.made, at = PV.repo.parse(U.git.text); return M && M.sig === T.sig && at && at.id === M.at.id ? M : null; };
+  function stepsHtml(T) {
+    const G = U.git, im = T.kind === 'file' ? T.image : null, at = PV.repo.parse(G.text), M = gitMade(T), A = G.ask && G.ask.sig === T.sig && at && at.id === G.ask.id ? G.ask : null;
+    const ok = !!M && G.seen === 'ok', is = at ? G.there[at.owner + '/' + at.repo] : '', files = T.canDir === false || !(PV.workfolder && PV.workfolder.can()), rep = at ? esc(at.owner + '/' + at.repo) : '';
+    const step = (n, done, t, h) => '<li' + (done ? ' class="done"' : '') + '><span class="sh-n"' + (done ? ' role="img" aria-label="Done">✓' : ' aria-hidden="true">' + n) + '</span><div><b>' + t + '</b>' + h + '</div></li>';
+    const go = (id, t, href, strong) => '<a class="' + (strong ? 'btn' : 'lnk') + (href ? '' : ' off') + '" id="' + id + '"' + (href ? ' href="' + esc(href) + '"' : ' role="link" tabindex="0" aria-disabled="true"') + ' target="_blank" rel="noopener">' + t + '</a>';
+    let h = G.msg ? '<div class="note fail" role="alert">' + esc(G.msg) + '</div>' : '';
+    if (G.made && !M) h += '<div class="note warn" id="shGitOld">You changed the ' + (G.made.sig === T.sig ? 'repository' : 'setup') + '. Make the folder again and upload it again.</div>';
+    const s1 = ok || is === 'yes', s2 = ok;
+    h += '<ol class="sh-steps">' + step(1, s1, 'Make the repository', (s1 ? '<p class="muted" id="shGitThere">' + rep + ' is on GitHub, and public.</p>' :
+      '<p class="muted">Skip this when you have it. GitHub opens in a new tab with the name filled in and "Public" chosen: sign in there and press "Create repository".</p>') +
+      (s1 ? '' : '<div class="row">' + go('shGitNew', 'Open GitHub to make it', at && PV.repo.newPage(at), !M) + '</div>') +
+      (!s1 && is === 'no' ? '<p class="muted" id="shGitThere" role="status">GitHub shows no public repository ' + rep + ' yet.</p>' : ''));
+    const mk = files ? 'Save the files to upload' : 'Make the folder to upload';
+    h += step(2, s2, files ? 'Save the files and upload them' : 'Make the folder and upload it', (M && !A ? doneHtml(M, 'shGitMade') : '') +
+      (A ? askHtml(A, 'shGitAsk', 'shGitKeep', 'shGitRedo', 'Making it again writes the project' + (im ? ', README.md and the image' : ' and README.md') + ' over the same files. Anything else in the folder stays.')
+        : '<div class="row"><button type="button" class="' + (M ? 'lnk' : 'btn') + '" id="shGitMake">' + (M ? (files ? 'Save the files again' : 'Make the folder again') : mk) + '</button></div>') +
+      (M && !A && !ok ? '<div id="shGitUpText">' + upText(M, im) + '</div><div class="row">' + go('shGitUp', 'Open the upload page', PV.repo.upPage(M.at), true) + '</div>' : ''));
+    h += step(3, ok, 'Check the repository', '<div class="row"><button type="button" class="' + (ok ? 'lnk' : 'btn') + '" id="shGitCheck"' + (M && !G.busy ? '' : ' disabled') + '>' + (ok ? 'Check it again' : 'Check the repository') + '</button></div>' +
+      (G.busy ? '<p class="muted" role="status">Looking at the repository…</p>' : M && G.seen ? '<div class="note ' + (ok ? 'ok' : 'warn') + '" id="shGitSeen" role="status">' + (ok ? '✓ The repository is ready: the project' + (im ? ' and the image are' : ' is') + ' there. You can send the link.' : esc(G.seen)) + '</div>' : '') +
+      (ok ? '<div class="row"><input class="inp" id="shLink2" readonly aria-label="Short link to this project" value="' + esc(M.link) + '"><button type="button" class="btn" id="shGitCopy" aria-live="polite">Copy the link</button></div><p class="muted" id="shGitMsg" role="status"></p>' +
+        '<p class="muted">An interpreter who has started keeps the project as it was. For a changed project use another folder in the repository, and send its link.</p>'
+        : '<p class="muted" id="shGitWait">The link to send appears here when the project is found in the repository.</p>'));
+    return h + '</ol>';
+  }
+  /* what to do on the page of GitHub. The folder that was made holds the folders of the address too, so what is inside it is dropped as it is */
   function upText(M, im) {
-    const p = M.at.path.split('/'), last = p.pop(), rep = esc(M.at.owner + '/' + M.at.repo), q = (t) => '"' + esc(t) + '"', end = ' Then press "Commit changes".';
-    const open = 'On GitHub open ' + rep + (p.length ? ', folder ' + esc(p.join('/')) : '') + '. Press "Add file", then "Upload files" (in a new repository "uploading an existing file"). ';
-    if (M.files) return open + 'Put there ' + q(PV.repo.FILE) + ' and "README.md", with exactly these names' + (im ? ', and a folder "images" with ' + q(im.name) + ' in it' : '') + (last ? ', all in a folder ' + q(last) : '') + '.' + end;
-    return (last ? 'Give the folder ' + q(M.name) + ' the name ' + q(last) + '. ' + open + 'Drop the folder ' + q(last) + ' itself.' : open + 'Drop what is inside the folder ' + q(M.name) + ', and nothing else of your work. A README.md that is there already is replaced: leave the new one out to keep it.') + end;
+    const q = (t) => '"' + esc(t) + '"', p = M.at.path, top = p.split('/')[0], big = im && im.size > PV.repo.WEB ? '<p>The image is over 25 MB, which that page does not take: use GitHub Desktop or git for it.</p>' : '';
+    const end = ' Then press "Commit changes".</p>', warn = '<p><b>Drag, do not use "choose your files":</b> it leaves out the folder ' + (p ? q(top) : '"images"') + '.</p>';
+    if (M.files) return '<p>' + (im || p ? 'On your computer put the files like this first: ' + q((p ? p + '/' : '') + PV.repo.FILE) + ', ' + q((p ? p + '/' : '') + 'README.md') + (im ? ' and ' + q((p ? p + '/' : '') + 'images/' + im.name) : '') + ', with exactly these names. ' : '') + 'Open the upload page and drag ' + (p ? 'the folder ' + q(top) : im ? 'the two files and the folder "images"' : 'the two files') + ' onto it.' + end + (im || p ? warn : '') + big;
+    return '<p>Open the upload page and the folder ' + q(M.name) + ' side by side. Drag ' + (p ? 'the folder ' + q(top) + ', which is inside it,' : 'everything that is inside it') + ' onto the page.' + end + (im || p ? warn : '') +
+      (p ? '' : '<p>A README.md that is in the repository already is replaced: leave the new one out to keep it.</p>') + big;
   }
   /* the folder: project_share.json, README.md and the image. The project file is written last, so a copy that was stopped
-     never looks like a project; and what this click made is taken back when it fails */
-  async function makeGit(T) {
+     never looks like a project; and what this click made is taken back when it fails. The folders of the address are made
+     inside it, so that nothing has to be renamed before the upload. again: the folder that was found, when the user wants it
+     written again: a file is replaced only when its new content is whole */
+  async function makeGit(T, again) {
     const G = U.git, W = PV.workfolder; if (U.busy) return;
-    G.msg = ''; G.seen = ''; U.msg = '';
-    const at = PV.repo.parse(G.text); if (!at) { G.msg = 'Type the repository as GitHub shows it: your-name/repository. Letters, digits, dots, hyphens and underscores only.'; paint(); const i = $('shRepo'); if (i) i.focus(); return; }
+    G.msg = ''; G.ask = null; U.msg = '';
+    const at = PV.repo.parse(G.text); if (!at) { G.msg = 'Type the repository as GitHub shows it: your-name/repository. Letters, digits, dots, hyphens and underscores only.'; paint(); focusOn('shRepo'); return; }
+    G.seen = '';
     const own1 = T.kind === 'file', file = own1 ? ownFile() : null, can = !!(W && W.can());
-    let top = null;
-    if (can) {
+    let top = again ? again.top : null;
+    if (can && !top) {
       try { top = inFolder() ? await W.dirFor('') : null; if (!top) top = await W.asking('folder', () => window.showDirectoryPicker({ id: 'pv-share', mode: 'readwrite' })); }
       catch (e) { if (!(e && e.name === 'AbortError')) { G.msg = 'The browser could not open the window that asks for a folder.'; paint(); } return; }
       if (U.busy) return;
     }
-    const ac = (U.abort = new AbortController()), wf = inFolder() ? W.name() + '/' : '';
+    const ac = (U.abort = new AbortController()), wf = again ? again.wf : inFolder() ? W.name() + '/' : '', t0 = Date.now();
+    askThere(at);
     Object.assign(U, { run: T, f: 0, ending: false, closing: false }); U.busy = own1 ? 'Checking the image…' : 'Making the folder…'; paint();
     if (own1) window.addEventListener('beforeunload', onLeave);
-    let mine = '', made = '';                                 // the folder this click made, until everything is in it
+    let mine = '';                                            // the folder this click made, until everything is in it
     try {
       let o = T.o;
       if (own1) {
@@ -368,33 +405,42 @@
       if (ac.signal.aborted) throw stopErr();
       const link = site() + '#github=' + at.id, json = JSON.stringify(o, null, 1);
       const md = PV.repo.readme({ title: title({ project: o.project, count: H.labelSet().length }), link, site: site(), classes: o.project.classes.map((c) => c.name.trim()), image: own1 ? o.image.name : '' });
-      let say1;
+      const M = { sig: '', at, o, link, wf, name: '', files: !top, head: 'Done:', inside: '', tail: '' }, what = 'In it: ' + (own1 ? 'the image ' + o.image.name + ' (' + sizeText(file.size) + '), the project' : 'the project') + ' and a README.';
       if (top) {
-        let dir = null, name = '', done = false;
-        for (let k = 1; k <= 200 && !dir; k++) {
-          name = W.numbered(GITPACK, k); let d; try { d = await dirAt(top, name); } catch (e) { if (e && e.name === 'TypeMismatchError') continue; throw e; }      // a file of that name
+        const parts = at.path ? at.path.split('/') : [], inner = async (d) => { for (const p of parts) d = d && (await dirAt(d, p)); return d; };
+        let dir = null, name = '', found = null;
+        for (let k = 1; k <= 200 && !dir && !found; k++) {
+          name = again ? again.name : W.numbered(GITPACK, k); let d; try { d = await dirAt(top, name); } catch (x) { if (x && x.name === 'TypeMismatchError') { if (again) throw x; continue; } throw x; }      // a file of that name
           if (!d) { dir = await top.getDirectoryHandle(name, { create: true }); mine = name; break; }
-          const l = await listOf(d), j = l.find(([n]) => n === PV.repo.FILE), r = l.find(([n]) => n === 'README.md'), i = own1 && (await listOf(await dirAt(d, 'images'))).find(([n]) => n === o.image.name);
-          const had = j && readJson(new Uint8Array(await (await j[1].getFile()).arrayBuffer()));
-          if (had && noTime(had) === noTime(o) && r && (await (await r[1].getFile()).text()) === md && (!own1 || (i && (await i[1].getFile()).size === file.size))) { dir = d; done = true; }
+          if (again) { dir = d; break; }
+          const at1 = await inner(d), l = await listOf(at1), j = l.find(([n]) => n === PV.repo.FILE), r = l.find(([n]) => n === 'README.md'), i = own1 && at1 && (await listOf(await dirAt(at1, 'images'))).find(([n]) => n === o.image.name), jf = j && (await j[1].getFile());
+          const had = jf && readJson(new Uint8Array(await jf.arrayBuffer()));
+          if (had && noTime(had) === noTime(o) && r && (await (await r[1].getFile()).text()) === md && (!own1 || (i && (await i[1].getFile()).size === file.size))) found = jf;
         }
-        if (!dir) throw fail('There are too many folders named ' + GITPACK + ' there. Choose another place.', 'full');
-        if (!done) {
+        if (!dir && !found) throw fail('There are too many folders named ' + GITPACK + ' there. Choose another place.', 'full');
+        M.name = name;
+        if (found) {
+          G.made = null; Object.assign(M, { sig: T.sig, head: 'Already there:', inside: what + ' Nothing was written.' });
+          G.ask = { sig: T.sig, id: at.id, name, top, wf, when: whenOf(found), keep: M };
+        } else {
+          for (const p of parts) dir = await dir.getDirectoryHandle(p, { create: true });
           if (own1) {
-            const h = await (await dir.getDirectoryHandle('images', { create: true })).getFileHandle(o.image.name, { create: true });
-            await copy(file, h, ac.signal);
+            const im = await dir.getDirectoryHandle('images', { create: true }), h = await im.getFileHandle(o.image.name, { create: true });
+            if (!(again && (await isSource(h)))) try { await copy(file, h, ac.signal); } catch (x) { await sweep(im, o.image.name).catch(() => {}); throw x; }
             if ((await h.getFile()).size !== file.size) throw fail('The copy of the image is not complete. Try again.', 'copy');
           }
           if (ac.signal.aborted) throw stopErr();
-          await W.writeNew(dir, 'README.md', enc(md));
-          await W.writeNew(dir, PV.repo.FILE, enc(json));
+          const write = again ? replace : W.writeNew;
+          await write(dir, 'README.md', enc(md));
+          await write(dir, PV.repo.FILE, enc(json));
+          M.inside = what + ' Made in ' + took(Date.now() - t0) + '.';
         }
-        mine = ''; made = name; say1 = (done ? 'Already there: ' : 'Made ') + wf + name + '.';
+        mine = '';
       } else {
         await PV.save($('shGitMake'), [{ name: PV.repo.FILE, text: json, mime: 'application/json', same: noTime(o) }, { name: 'README.md', text: md, mime: 'text/markdown;charset=utf-8' }]);
-        say1 = 'Saved ' + PV.repo.FILE + ' and README.md.' + (own1 ? ' Make a folder "images" beside them and put ' + o.image.name + ' in it.' : '');
+        Object.assign(M, { head: 'Saved:', wf: '', name: PV.repo.FILE + ' and README.md', inside: 'They are where your browser keeps downloads.' });
       }
-      G.made = { sig: sigNow() === T.sig ? T.sig : '', at, o, link, say: say1, name: made, files: !top };
+      if (!G.ask) { M.sig = sigNow() === T.sig ? T.sig : ''; G.made = M; }
     } catch (e) {
       const stopped = ac.signal.aborted || (e && e.name === 'AbortError');
       if (!stopped) console.warn('share', e);
@@ -405,18 +451,41 @@
         try { await top.removeEntry(mine, { recursive: true }); mine = ''; } catch (x) { if (x && x.name === 'NotFoundError') mine = ''; }
       }
       if (mine && !gone) left = ' The folder ' + wf + mine + ' is not finished: delete it.';
-      G.msg = (stopped ? 'Stopped. The folder was not made.' : gone ? 'The folder is not where it was. ' + (wf ? 'Choose the work folder again with the button at the top, then make the folder.' : 'Make it again and choose another place.') : e && e.name === 'QuotaExceededError' ? 'There is not enough room on that disk.' : (e && e.userMsg) || 'The folder could not be written: ' + text(e)) + left;
+      G.msg = (stopped ? (again ? 'Stopped. The folder ' + wf + again.name + ' is as it was.' : 'Stopped. The folder was not made.') : gone ? 'The folder is not where it was. ' + (wf ? 'Choose the work folder again with the button at the top, then make the folder.' : 'Make it again and choose another place.') : e && e.name === 'QuotaExceededError' ? 'There is not enough room on that disk.' : (e && e.userMsg) || 'The folder could not be written: ' + text(e)) + left;
     }
     window.removeEventListener('beforeunload', onLeave);
     Object.assign(U, { busy: '', abort: null, ending: false, closing: false, run: null });
     paint(); if (U.open && $('sharePanel')) await look();
-    const m = $('shGitMade') || document.querySelector('#sharePanel .sh-git .note.fail'); if (m && m.getClientRects().length) m.scrollIntoView({ block: 'nearest' }); else PV.toast(G.msg || G.made.say, 9000);
+    const m = document.querySelector('#sharePanel .sh-git .note.fail') || $('shGitAsk') || $('shGitUp') || $('shGitMade');
+    if (m && m.getClientRects().length) { m.scrollIntoView({ block: 'nearest' }); if (m.id === 'shGitAsk') focusOn('shGitKeep'); }
+    else PV.toast(G.msg || (G.ask ? 'The folder ' + G.ask.wf + G.ask.name + ' is there already. Open Share in step 6 to keep it or make it again.' : (G.made.files ? 'Saved ' : 'Made ') + G.made.wf + G.made.name + '.'), 9000);
   }
+  /* Is the repository there? Asked only after a click that needs it: the button that makes it (when the user comes back to
+     this tab), the folder, and the check. Without an answer the step just stays without its mark */
+  async function askThere(at) {
+    const k = at.owner + '/' + at.repo, r = await PV.repo.there(at); if (!r) return;
+    U.git.there[k] = r; if (r === 'yes' && U.git.wait === k) U.git.wait = '';
+    steps();
+  }
+  let backAt = 0;                                             // a window that comes back tells it twice
+  const back = () => { const k = U.git.wait, at = k && U.open && !document.hidden && PV.repo.parse(k); if (at && Date.now() - backAt > 2000) { backAt = Date.now(); askThere(at); } };
+  window.addEventListener('focus', back); document.addEventListener('visibilitychange', back);
+  /* the steps alone are drawn again: the field above them keeps its cursor */
+  function steps() { const el = $('shGitSteps'), T = U.state; if (!el || !T || U.busy) return; const a = document.activeElement, id = a && el.contains(a) ? a.id : ''; el.innerHTML = stepsHtml(T); wireSteps(T); if (id) focusOn(id); }
+  /* a file that is there gets new content: the browser puts it in its place when it is whole, so a write that stops leaves the old one */
+  async function replace(dir, name, bytes) {
+    const w = await (await dir.getFileHandle(name, { create: true })).createWritable();
+    try { await w.write(bytes); } catch (e) { try { await w.abort(); } catch (x) { /* given up already */ } throw e; }
+    await w.close();
+  }
+  /* the image that is open in the page may be the very file in that folder: it is then in its place already */
+  const isSource = async (h) => { try { return !!(S.handles.raster && S.handles.raster.isSameEntry && (await S.handles.raster.isSameEntry(h))); } catch (e) { return false; } };
   async function checkGit() {
     const G = U.git, M = G.made; if (!M || G.busy) return;
-    G.busy = true; G.seen = ''; paint();
+    G.busy = true; G.seen = ''; steps(); askThere(M.at);
     const r = await PV.repo.look(M.at, (t) => { try { return noTime(JSON.parse(t)) === noTime(M.o); } catch (e) { return false; } }, M.o.image.kind === 'file' ? { name: M.o.image.name, size: M.o.image.size } : null);
-    G.busy = false; if (G.made === M) G.seen = r || 'ok'; paint();
+    G.busy = false; if (G.made === M) { G.seen = r || 'ok'; if (!r) G.there[M.at.owner + '/' + M.at.repo] = 'yes'; } steps();
+    const e = $('shLink2') || $('shGitSeen'); if (e) e.scrollIntoView({ block: 'nearest' });
   }
   /* what the panel shows now; asked again after every change of the setup */
   async function look() {
@@ -450,7 +519,7 @@
   function paint() { const el = $('sharePanel'); if (el) { el.innerHTML = body(); wirePanel(); } }
   function wire() {
     const b = $('pshare'); if (!b) return;
-    b.onclick = () => { U.open = !U.open; U.msg = ''; U.fresh = U.open; if (!U.open && !U.busy) U.state = null; H.rerender(); };
+    b.onclick = () => { U.open = !U.open; U.msg = ''; U.ask = U.git.ask = null; U.fresh = U.open; if (!U.open && !U.busy) U.state = null; H.rerender(); };
     if (U.open) { wirePanel(); if (!U.busy) look(); }
   }
   function wirePanel() {
@@ -459,14 +528,23 @@
     on('shCopy', () => copyLink(T));
     if ($('shLink')) $('shLink').onfocus = (e) => e.target.select();
     on('shFile', () => saveFile(T));
-    if ($('shImg')) $('shImg').onchange = (e) => { U.copy = e.target.checked; };
-    on('shDir', () => makeFolder(T));
-    on('shGit', () => { U.git.open = !U.git.open; U.git.msg = ''; paint(); if (U.git.open && $('shRepo')) $('shRepo').focus({ preventScroll: true }); });
-    on('shGitMake', () => makeGit(T)); on('shGitCheck', checkGit);
-    if ($('shRepo')) { $('shRepo').oninput = (e) => { U.git.text = e.target.value; }; $('shRepo').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); makeGit(T); } }; }
-    if ($('shLink2')) $('shLink2').onfocus = (e) => e.target.select();
-    on('shGitCopy', () => copyLink({ link: U.git.made.link, o: U.git.made.o }, 'shLink2', 'shGitCopy', 'shGitMsg'));
+    if ($('shImg')) $('shImg').onchange = (e) => { U.copy = e.target.checked; if (U.made) { paint(); focusOn('shImg'); } };
+    on('shDir', () => makeFolder(T)); on('shRedo', () => makeFolder(T, U.ask)); on('shKeep', () => { U.made = U.ask.keep; U.ask = null; paint(); focusOn('shDir'); });
+    on('shGit', () => { U.git.open = !U.git.open; U.git.msg = ''; paint(); if (U.git.open) { focusOn('shRepo'); document.querySelector('#sharePanel .sh-git').scrollIntoView({ block: 'nearest' }); } });
+    if ($('shRepo')) { $('shRepo').oninput = (e) => { U.git.text = e.target.value; U.git.msg = ''; steps(); }; $('shRepo').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); if (!gitMade(T) && !U.git.ask) makeGit(T); } }; }
+    wireSteps(T);
     on('shCancel', () => { if (!U.abort || U.ending) return; U.ending = true; say(U.closing ? CLOSING : 'Stopping…'); U.abort.abort(); paint(); });
+  }
+  function wireSteps(T) {
+    const G = U.git, on = (id, fn) => { const e = $(id); if (e) e.onclick = fn; };
+    on('shGitMake', () => makeGit(T)); on('shGitCheck', checkGit); on('shGitRedo', () => makeGit(T, G.ask));
+    on('shGitKeep', () => { G.made = G.ask.keep; G.ask = null; steps(); focusOn('shGitMake'); });
+    if ($('shGitNew')) $('shGitNew').onclick = (e) => {
+      const at = PV.repo.parse(G.text); if (at) { G.wait = at.owner + '/' + at.repo; return; }
+      e.preventDefault(); G.msg = 'Type the repository first: your-name/repository.'; steps(); focusOn('shRepo');
+    };
+    if ($('shLink2')) $('shLink2').onfocus = (e) => e.target.select();
+    on('shGitCopy', () => copyLink({ link: G.made.link, o: G.made.o }, 'shLink2', 'shGitCopy', 'shGitMsg'));
   }
   /* the shared project with the checksum of the coordinator's own file in it */
   const stamps = new WeakMap();
@@ -568,21 +646,23 @@
     await drop(made.dir, UNDONE); await drop(top, made.name);
     return true;
   }
-  /* A new folder each time the project differs; the same project is found again and nothing is written. The project file
-     is written last, so a folder whose copy was stopped never opens as a project. No file that is there is changed. */
-  async function makeFolder(T) {
+  /* A new folder each time the project differs. The same project is found again: then the page asks, and nothing is written
+     before the answer. The project file is written last, so a folder whose copy was stopped never opens as a project. again: the
+     folder that was found, when the user wants it written again: the image, the points and the project, each replaced only when
+     the new one is whole. Labels and anything else that was put there stay */
+  async function makeFolder(T, again) {
     if (U.busy) return;
     const W = PV.workfolder, file = ownFile(), withImg = !!(file && U.copy);
-    U.msg = '';
-    let top = null;
-    try { top = inFolder() ? await W.dirFor('') : null; if (!top) top = await W.asking('folder', () => window.showDirectoryPicker({ id: 'pv-share', mode: 'readwrite' })); }
+    U.msg = ''; U.ask = null;
+    let top = again ? again.top : null;
+    if (!top) try { top = inFolder() ? await W.dirFor('') : null; if (!top) top = await W.asking('folder', () => window.showDirectoryPicker({ id: 'pv-share', mode: 'readwrite' })); }
     catch (e) { if (!(e && e.name === 'AbortError')) { U.msg = 'The browser could not open the window that asks for a folder.'; paint(); } return; }
     if (U.busy) return;                                       // pressed twice while the browser asked
     const ac = (U.abort = new AbortController());
     Object.assign(U, { run: T, f: 0, ending: false, closing: false, made: null });
     U.busy = 'Checking the image…'; paint();
-    const pName = S.P.name, jName = pName.replace(/\.[^.]+$/, '') + '_project.json', wf = inFolder() ? W.name() + '/' : '';
-    let made = null, image = '';                              // made: the folder this click works in, until everything is in place
+    const pName = S.P.name, jName = pName.replace(/\.[^.]+$/, '') + '_project.json', wf = again ? again.wf : inFolder() ? W.name() + '/' : '', t0 = Date.now();
+    let made = null, image = '', over = null;                  // made: the new folder this click works in, until everything is in place; over: the images of one that is written again
     if (withImg) window.addEventListener('beforeunload', onLeave);      // closing the page asks first
     try {
       let o, st;
@@ -591,17 +671,32 @@
       if (ac.signal.aborted) throw stopErr();
       const want = noTime(o.project);
       image = o.image.name;
-      let dir = null, name = '', done = false, fresh = false;
-      for (let k = 1; k <= 200; k++) {
+      let dir = null, name = '', done = null, fresh = false;
+      if (again && (dir = await dirAt(top, again.name))) name = again.name;
+      for (let k = 1; k <= 200 && !dir; k++) {
         name = W.numbered(PACK, k); const d = await dirAt(top, name);
         if (!d) { dir = await top.getDirectoryHandle(name, { create: true }); fresh = true; break; }
         const had = await listOf(await dirAt(d, 'project')), imgs = await listOf(await dirAt(d, 'images'));
-        const j = had.find(([n]) => n === jName), pr = j && readJson(new Uint8Array(await (await j[1].getFile()).arrayBuffer()));
-        if (pr && noTime(pr) === want && imgs.some(([n]) => n === image) === withImg) { dir = d; done = true; break; }
+        const j = had.find(([n]) => n === jName), jf = j && (await j[1].getFile()), pr = jf && readJson(new Uint8Array(await jf.arrayBuffer()));
+        if (pr && noTime(pr) === want && imgs.some(([n]) => n === image) === withImg) { dir = d; done = jf; break; }
         if (!had.length && (await leftover(d, image))) { dir = d; fresh = !!(await dirAt(d, 'images')); break; }      // left by a copy that was stopped, or an empty folder
       }
       if (!dir) throw fail('There are too many folders named ' + PACK + ' there. Choose another place.', 'full');
-      if (!done) {
+      if (again && name === again.name && !fresh) {
+        const images = await dir.getDirectoryHandle('images', { create: true }); over = images;
+        if (withImg) {
+          const h = await images.getFileHandle(image, { create: true });
+          if (!(await isSource(h))) await copy(file, h, ac.signal);
+          if ((await h.getFile()).size !== file.size) throw fail('The copy of the image is not complete. Try again.', 'copy');
+          if (ac.signal.aborted) throw stopErr();
+          U.abort = null; say('Writing the project…', 1); paint();
+        }
+        const prj = await dir.getDirectoryHandle('project', { create: true });
+        await W.make(dir, 'interp', (await listOf(dir)).some(([n]) => n === 'START_HERE.md') ? null : readme(o, st, withImg));      // a guide that was deleted comes back, one that is there stays
+        await replace(prj, pName, enc(o.points.text));
+        await replace(prj, jName, enc(JSON.stringify(o.project, null, 2)));
+        over = null;
+      } else if (!done) {
         made = { dir, name, fresh, file: false };
         if (withImg && !(await listOf(dir)).some(([n]) => n === UNDONE)) await W.writeNew(dir, UNDONE, enc(UNDONE_TEXT));
         const images = await dir.getDirectoryHandle('images', { create: true });
@@ -620,25 +715,29 @@
       }
       const noted = !(await drop(dir, UNDONE));               // also in a folder that was whole when the page closed, a moment before its note was taken away
       const now = sigNow(), changed = now !== T.sig;          // the setup may have changed while the image was copied: the folder is that of the click
-      U.made = { sig: changed ? now : T.sig, name, say: (done ? 'Already there: ' : 'Made ') + wf + name + '. Send the whole folder to each interpreter (as a zip, or on a drive).' + (withImg ? '' : ' The image is not in it: the interpreter puts ' + image + ' in its folder "images".') +
-        (noted ? ' Delete ' + UNDONE + ' in it first.' : '') + (changed ? ' You changed the setup meanwhile: this folder holds the settings from before. For the new ones, press Make the folder again.' : '') };
+      const M = { sig: changed ? now : T.sig, img: changed ? null : withImg, wf, name, head: done ? 'Already there:' : 'Done:',      // img null: the next click makes another folder, so its button stays a button
+        inside: 'In it: ' + (withImg ? 'the image ' + image + ' (' + sizeText(file.size) + '), ' : '') + 'the project, the points and the guides.' + (done ? ' Nothing was written.' : ' Made in ' + took(Date.now() - t0) + '.'),
+        tail: (withImg ? '' : 'The image is not in it: the interpreter puts ' + image + ' in its folder "images". ') + 'Send the whole folder to each interpreter (as a zip, or on a drive).',
+        warn: ((noted ? 'Delete ' + UNDONE + ' in it first. ' : '') + (changed ? 'You changed the setup meanwhile: this folder holds the settings from before. For the new ones, make the folder again.' : '')).trim() };
+      if (done) U.ask = { sig: M.sig, img: withImg, name, top, wf, when: whenOf(done), keep: M }; else U.made = M;
     } catch (e) {
       const stopped = ac.signal.aborted || (e && e.name === 'AbortError');
       if (!stopped) console.warn('share', e);
       const gone = !stopped && e && e.name === 'NotFoundError';
       const clean = !made || gone || (await undo(top, made, image));
+      if (over && !gone) await sweep(over, image).catch(() => {});      // the browser's own file of a copy that stopped; the image that was there stays
       if (gone && wf) W.lost();                               // the button Work folder at the top says so too
       U.msg = gone ? (wf ? GONE : 'That place is not there any more. Press Make the folder and choose another one.')
-        : stopped ? 'Stopped. The folder was not made.' : e && e.name === 'QuotaExceededError' ? 'There is not enough room on that disk for the image. Free some space, or make the folder without the image.' : (e && e.userMsg) || 'The folder could not be written: ' + text(e);
+        : stopped ? (again ? 'Stopped. The folder ' + wf + again.name + ' is as it was.' : 'Stopped. The folder was not made.') : e && e.name === 'QuotaExceededError' ? 'There is not enough room on that disk for the image. Free some space, or make the folder without the image.' : (e && e.userMsg) || 'The folder could not be written: ' + text(e);
       if (!clean) U.msg += ' The folder ' + wf + made.name + ' is not finished: do not send it. Delete it, or press Make the folder again.';
     }
     window.removeEventListener('beforeunload', onLeave);
     Object.assign(U, { busy: '', abort: null, ending: false, closing: false, run: null });
     paint();
-    const end = U.msg || U.made.say;
+    const end = U.msg || (U.ask ? 'The folder ' + wf + U.ask.name + ' is there already. Open Share in step 6 to keep it or make it again.' : 'Made ' + wf + U.made.name + '. ' + U.made.tail + (U.made.warn ? ' ' + U.made.warn : ''));
     if (U.open && $('sharePanel')) await look();              // the panel of the setup as it is now
-    const m = $('shMade') || document.querySelector('#sharePanel .note.fail');
-    if (m && m.getClientRects().length) m.scrollIntoView({ block: 'nearest' }); else PV.toast(end, 9000);      // the user went on to another step or screen, or the panel has no place for it now
+    const m = document.querySelector('#sharePanel .note.fail') || $('shAsk') || $('shMade');
+    if (m && m.getClientRects().length) { m.scrollIntoView({ block: 'nearest' }); if (m.id === 'shAsk') focusOn('shKeep'); } else PV.toast(end, 9000);      // the user went on to another step or screen, or the panel has no place for it now
   }
   /* the setup as look() knows it; '' when there is none to share */
   const sigNow = () => { try { return noTime(H.projectObject()) + (S.rasterUrl || ''); } catch (e) { return ''; } };
