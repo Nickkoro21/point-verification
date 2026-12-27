@@ -89,6 +89,7 @@ const server = http.createServer((q, s) => {
   const step = async (p, i) => { await p.click('[data-step="' + i + '"]'); await sleep(200); };
   const shot = (p, name) => p.screenshot({ path: DIR + '/' + name + '.png' });
   const send = async (p, sel, file) => (await p.$(sel)).uploadFile(file);
+  const send2 = async (p, sel, files) => (await p.$(sel)).uploadFile(...files);
   const own = 'PV.state.R && PV.state.R.own && PV.state.R.own.state';
   const line = (p) => E(p, () => [...document.querySelectorAll('.pv-lev')].map((e) => e.innerText.replace(/\s+/g, ' ').trim()).join('|'));
   /* the page notes which states its raster went through, and what the line said */
@@ -249,17 +250,30 @@ const server = http.createServer((q, s) => {
     fs.writeFileSync(DIR + '/rec_own.json', res.http.draw.rec || ''); fs.writeFileSync(DIR + '/rec_copy.json', c.draw.rec || '');
 
     /* compare.html */
-    const cmp = {};
+    const cmp = {}, user = {}; let busyLine = '';
+    fs.writeFileSync(DIR + '/points_copy.csv', c.draw.csv || '');
     for (const [name, file] of [['own', FX + '/map.tif'], ['copy', DIR + '/map_copy.tif']]) {
       p = await open('compare.html', HTTP);
+      if (name === 'own') await E(p, async () => { const l = await (await PV.levels._.store()).list(); window.__had = l.length; for (const x of l) await PV.levels._.drop(x.key); const O = Worker; window.Worker = class extends O { postMessage(m, t) { if (m && m.k === 'go') setTimeout(() => super.postMessage(m), 8000); else super.postMessage(m, t); } }; });     // a slow start
       await send(p, '#mfile', file); await W(p, 'PV.cmpState.map', 180000);
-      if (name === 'own') await W(p, 'PV.cmpState.map.R.own && PV.cmpState.map.R.own.state === "ready"', 180000);
+      /* as a user: the record and the labels, then step 5 at once, while the versions are still being made */
+      await step(p, 1); await send2(p, '#lfile', [DIR + '/rec_copy.json', DIR + '/points_copy.csv']); await sleep(400);
+      await step(p, 4);
+      await E(p, () => { const r = document.getElementById('dstrat'); if (r && !r.checked) r.click(); }); await sleep(150);
+      await E(p, () => { const r = document.getElementById('acomp'); if (r) r.click(); }); await sleep(150);
+      if (!(await E(p, 'PV.cmpState.areasState === "running" || !!PV.cmpState.areas'))) await p.click('#areasBtn');
+      if (name === 'own') { busyLine = await line(p); }
+      await W(p, 'PV.cmpState.areasState !== "running" && PV.cmpState.areasState !== "idle"', 180000);
+      user[name] = await E(p, async () => { const S = PV.cmpState; await PV._cmp.ensureFigure(); return { st: S.areasState, src: S.areaSource, by: JSON.stringify(S.areas && S.areas.byCode), png: S.fig && S.fig.png, why: S.fig && S.fig.why }; });
+      await step(p, 0);
       const t = await E(p, () => document.querySelector('#stepBody').innerText);
       check(!/gdaladdo|too large/.test(t), name + ': step 1 of compare.html asks for nothing');
       if (name === 'own') await shot(p, '4_compare');
       cmp[name] = await E(p, async () => { const S = PV.cmpState, A = await PV.mapclass.rasterAreas(S.map, S.mapCrs, () => {}); return JSON.stringify(A, (k, v) => (v instanceof Map ? [...v] : /own|level/.test(k) ? undefined : v)); });
       await p.close();
     }
+    check(/^Reading this large map once/.test(busyLine) && user.own.st === 'done' && user.copy.st === 'done' && user.own.by && user.own.by === user.copy.by, 'step 5 measures them without a question ("' + busyLine + '"), with the result of the copy');
+    check(!!user.own.png && user.own.png === user.copy.png, 'the map figure of the report is the same picture as from the copy (' + Math.round((user.own.png || '').length / 1000) + ' KB)' + (user.own.why || ''));
     check(cmp.own.length > 20 && cmp.own === cmp.copy, 'compare.html: the areas of the classes are those of the copy');
   }
 
