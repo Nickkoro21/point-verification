@@ -9,6 +9,8 @@
 //   cut:    the stream ends after this many events (a lost connection)
 //   hold:   a promise; the answer waits for it
 // T.imagery(m, scenes) answers the search of Find imagery (Earth Search) with made-up Sentinel-2 scenes; m.searches keeps what was asked.
+// T.scene(m) answers with one scene whose pixels can be read too, and with the two elevation sources over it. m.gem and m.cop: 'yes', 'none' (no
+// heights there) or 'fail' (no answer). SCENE_BOX is an area inside it, west, south, east, north.
 const fs = require('fs');
 const path = require('path');
 
@@ -80,6 +82,32 @@ function imagery(m, scenes) {
     if (req.method() === 'OPTIONS') { req.respond({ status: 204, headers: CORS, body: '' }); return true; }
     const b = JSON.parse(req.postData() || '{}'); m.searches.push(b.bbox || b.intersects);
     req.respond({ status: 200, headers: Object.assign({}, CORS, { 'content-type': 'application/json' }), body: JSON.stringify({ type: 'FeatureCollection', features: scenes.map(feat), links: [] }) }); return true;
+  };
+}
+
+/* one scene with pixels: 400 x 400 of 10 m, and heights of 15 m (GEM-15) and 30 m (Copernicus DEM) over the same place */
+const SCENE_BOX = [26.78, 39.095, 26.80, 39.11];
+function scene(m) {
+  const S3 = 'https://e84-mock.s3.us-west-2.amazonaws.com/', GEM = 'https://storage.googleapis.com/climate-and-sustainability/gem-15_v1.1.0/', PC = 'https://elevationeuwest.blob.core.windows.net/copernicus-dem/mock/', files = {};
+  const slope = (a) => (x, y) => a + ((x + y) >> 3), file = (u) => { const k = u.split('/').pop(); if (files[k]) return files[k];
+    const h = { 'dsm.tif': [270, 15, 130], 'dtm.tif': [270, 15, 120], 'cop.tif': [135, 30, 128] }[k]; return (files[k] = h ? tif(h[0], h[0], [slope(h[2])], 480000, 4330000, h[1]) : tif(400, 400, [(x, y) => 1500 + 7 * (x % 60) + 5 * (y % 40) + k.length * 40], 480000, 4330000, 10)); };
+  imagery(m, [{ day: '2025-07-12', west: 26.2, south: 38.7, east: 27.2, north: 39.6 }]); const find = m.route; m.gem = 'yes'; m.cop = 'yes'; m.asked = [];
+  m.route = (req, u) => {
+    if (find(req, u)) return true;
+    const json = (o, status) => { req.respond({ status: status || 200, headers: Object.assign({}, CORS, { 'content-type': 'application/json' }), body: JSON.stringify(o) }); return true; }, p = u.split('?')[0], dead = () => { req.abort('failed'); return true; };
+    if (!/amazonaws|storage\.googleapis\.com\/climate|planetarycomputer|blob\.core\.windows/.test(p)) return false;
+    if (req.method() === 'OPTIONS') { req.respond({ status: 204, headers: CORS, body: '' }); return true; }
+    m.asked.push(p);
+    if (/\/sas\/v1\/token\//.test(p)) return json({ token: 'st=mock&se=later&sig=x', 'msft:expiry': new Date(Date.now() + 45 * 60000).toISOString() });
+    if (/\/search$/.test(p)) return m.cop === 'fail' ? dead() : json({ type: 'FeatureCollection', links: [], features: m.cop === 'none' ? [] : [{ type: 'Feature', stac_version: '1.0.0', id: 'cop_mock', collection: 'cop-dem-glo-30', bbox: [26, 39, 27, 40], links: [], geometry: { type: 'Polygon', coordinates: [[[26, 39], [27, 39], [27, 40], [26, 40], [26, 39]]] }, properties: { datetime: '2021-04-22T00:00:00Z', 'proj:epsg': 32635 }, assets: { data: { href: PC + 'cop.tif', type: 'image/tiff' } } }] });
+    if (p.startsWith(GEM + 'stac/')) {
+      if (m.gem === 'fail') return dead();
+      const h = (k) => ({ href: GEM + 'w26s39/' + k + '.tif', type: 'image/tiff', 'proj:epsg': 32635, 'raster:bands': [{ name: k, data_type: 'uint16', spatial_resolution: 15 }] });
+      return m.gem === 'yes' && p.endsWith('/w26s39.json') ? json({ type: 'Feature', stac_version: '1.0.0', id: 'gem-15_w26s39', collection: 'gem-15', bbox: [26, 39, 27, 40], links: [], properties: { datetime: '2025-01-01T00:00:00Z', 'proj:epsg': 32635 }, assets: { dsm: h('dsm'), dtm: h('dtm') } }) : json({ code: 'NoSuchKey' }, 404);
+    }
+    if (!/\.tif$/.test(p)) return dead();
+    const b = file(p), r = /bytes=(\d+)-(\d*)/.exec(req.headers().range || ''), H = Object.assign({ 'content-type': 'image/tiff', 'accept-ranges': 'bytes' }, CORS); if (!r) { req.respond({ status: 200, headers: H, body: b }); return true; }
+    const a = +r[1], z = Math.min(r[2] ? +r[2] : b.length - 1, b.length - 1); req.respond({ status: 206, headers: Object.assign({ 'content-range': 'bytes ' + a + '-' + z + '/' + b.length }, H), body: b.subarray(a, z + 1) }); return true;
   };
 }
 
@@ -166,4 +194,4 @@ async function turn(p, m, uses, yes, q) {
   return { res, cards, went, n: m.bodies.length - n };
 }
 
-module.exports = { turn, yes: agree, ROOT, DEMO: ROOT + '/demo', KEY, CORS, MODELS, sleep, text, think, use, sse, tif, mock, imagery, pairs, extendsBody, E, W, idle, launch, url, connect, ask, log, counter, dir };
+module.exports = { turn, yes: agree, ROOT, DEMO: ROOT + '/demo', KEY, CORS, MODELS, sleep, text, think, use, sse, tif, mock, imagery, scene, SCENE_BOX, pairs, extendsBody, E, W, idle, launch, url, connect, ask, log, counter, dir };

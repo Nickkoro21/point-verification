@@ -23,6 +23,10 @@
        own     (key) => the name of a control in a row, where the element has no aria-label
        full    of a button whose own words say too little ("Change"): the label names it everywhere
        hint    of a file control: what the assistant must know before it opens a file there; find_files says it in the project conversation. At most 120 characters
+       first   { id, open, say }: the control that comes before this one while open() gives a text. Asked for the first time, that one is
+               marked in its place, with say(); asked again for the same text, the user wants this one as it is
+       already () => what to say when the thing is done already and a press would undo it, or ''
+       then    () => what the assistant must know after the press
        stop    () => what the page would answer instead of doing it, when that is known before: then nothing is pressed
      The way a class was found may say why it asks (cls.why): what is cleared or replaced.
    A control that is not in a table does not exist for the assistant. NOT_FOR lists the others, with the reason.
@@ -145,12 +149,19 @@
   ];
 
   /* ---------------- Label points ---------------- */
+  /* the labels saved in this browser, on the start page: the card of the newest project */
+  const savedCard = () => { const b = document.querySelector('#resume .rcard [data-resume]'), l = b ? b.closest('.rcard').querySelectorAll('.rinfo > .muted') : []; return [b ? b.textContent.trim() : 'Continue', l.length > 1 ? l[l.length - 1].textContent.trim() : '']; };
+  const shareOpen = () => { const p = document.getElementById('sharePanel'); if (p) p.scrollIntoView({ block: 'nearest' }); return !!p; }, SHARE = 'The user chooses there what to send, with the buttons of the panel. Say so in one short line.';
+  /* a card for the image that comes again after a try that failed says why */
+  const lastTry = () => { const e = document.querySelector('#stacMsg.fail'), t = e ? PV.assist.clean(e.textContent, 200) : ''; return t ? 'The last try stopped: ' + t : ''; };
   /* before labelling starts, for a coordinator who has not saved or shared the project in this page */
   let kept = false; document.addEventListener('click', (e) => { if (e.target.closest && e.target.closest('#psave, #pshare')) kept = true; }, true);
   const startNote = () => (lab().role === 'coord' && !kept ? '"Save project file" or "Share" in this step keeps this setup for other interpreters and other computers.' : '');
   const ATSEARCH = 'the search part is open: press image.change.search';
   const LABEL = [
     file('project.file', 'start', '#projFile', 'Open project file', { what: 'Project file you were given', hint: 'Opens it for labelling only, without "Share". To change or share the project: project.own in label/1.', cls: 'ask', value: () => '', says: (v) => ['Open the project ' + v, 'With a project of somebody else you go on as an interpreter.'] }),
+    press('project.continue', 'start', '#resume .rcard [data-resume]', 'Continue as', { cls: 'ask', when: 'labels are saved in this browser', says: savedCard }),
+    press('project.remembered', 'label/1', '#rsmOpen', 'Open the remembered files', { see: 'both', cls: 'ask', when: 'saved labels are continued and the browser remembers their files', says: () => ['Open the remembered files', 'The browser asks once to read them.'], then: () => 'The files open when the user has allowed it in the window of the browser. The page then goes on by itself.' }),
     file('project.own', 'label/1', '#coordProj', 'Open its project file', { what: 'Project file to go on with as its coordinator', fits: 'It opens for changing and for "Share". A person who only labels opens it on the start page.', cls: 'ask', value: () => '', when: 'no raster is open yet', says: (v) => ['Open the project ' + v + ' as its coordinator', 'You can change it, save it again and share it.'] }),
     file('raster.file', 'label/1', '#rfile', 'Choose file', { what: 'Raster', see: 'both', over: open(() => lab().R, 'the image that is open'), cls: loses(takes(() => lab().R), imageWork), value: nameOf(() => lab().R), says: (v) => 'Open the raster ' + v }),
     field('raster.url', 'label/1', '#rurl', 'URL of a Cloud-Optimised GeoTIFF', { says: set('the address') }),
@@ -172,7 +183,7 @@
     field('image.band', 'label/1', by('data-b'), 'Band of the image', { keys: attrs('data-b'), own: (k) => { const b = PV.stac.source(PV.stacState.src).bands[+k]; return b ? 'Band ' + b.name : ''; }, when: 'an image is chosen' }),
     field('image.pixel', 'label/1', '#stacPx', 'Pixel size', { when: 'an image is chosen', says: set('the pixel size') }),
     press('image.fit', 'label/1', by('data-fit'), 'What fits', { keys: attrs('data-fit'), when: 'the bands chosen do not fit the memory of the page' }),
-    press('image.use', 'label/1', '#stacUse', 'Use this image', { cls: always(takes(() => lab().R), imageWork), when: 'an image is chosen', says: () => (lab().R ? 'Download this image and replace the image that is open' : 'Download this image for your area and use it') }),
+    press('image.use', 'label/1', '#stacUse', 'Use this image', { cls: always(takes(() => lab().R), imageWork), when: 'an image is chosen', says: () => [lab().R ? 'Download this image and replace the image that is open' : 'Download this image for your area and use it', lastTry()] }),
     press('image.add', 'label/1', '#stacAdd', 'Add these bands to my image', { cls: 'ask', when: 'an image is chosen and a raster of yours is open', says: () => 'Download these bands and add them to your image' }),
     press('image.close', 'label/1', '#stacClose', 'Close the image search', { when: 'the image search is open' }),
     press('elevation.open', 'label/1', '#elvOpen', 'Add elevation to this image', { when: 'an image of Find imagery is open' }),
@@ -217,7 +228,7 @@
     press('stretch.run', 'label/6', '#sgo', 'Compute now (the stretch)', { when: 'the stretch is not computed yet' }),
     file('session.labels', 'label/6', '#limp', 'Load labels file', { what: 'Labels exported earlier', see: 'both', cls: 'ask', value: () => (lab().importLab ? lab().importLab.name : ''), says: (v) => 'Add the labels of ' + v }),
     press('session.project', 'label/6', '#psave', 'Save project file', { cls: 'ask', when: 'the setup is made by the coordinator', says: () => 'Save the project file' }),
-    press('session.share', 'label/6', '#pshare', 'Share', { when: 'the setup is made by the coordinator' }),
+    press('session.share', 'label/6', '#pshare', 'Share', { when: 'the setup is made by the coordinator', already: () => (shareOpen() ? 'The panel of Share is open already, under its button. ' + SHARE : ''), then: () => (shareOpen() ? 'The panel of Share is open, under its button. ' + SHARE : '') }),
     press('ai.label', 'label/6', '[data-ai-open]', 'Let an AI model label these points', { see: 'both', cls: 'person', point: () => { PV.aiUi.openLab(); return 'The part "Label with AI" is open in this panel. It shows what a run costs and has its own Start button, which the user presses.'; } }),
     press('session.start', 'label/6', '#startBtn', 'Start labelling', { see: 'both', cls: 'ask', says: () => ['Start labelling', startNote()] }),
     press('done.finish', 'label/export', '#dfin', 'Finish', { see: 'blind', cls: 'person' }),
@@ -240,6 +251,9 @@
       bare.length ? 'the project record of ' + who(bare) + ' (*_record.json)' : !L.length && !S.records.length ? 'their project records (*_record.json)' : '', S.sampling ? '' : 'the sampling record (*_sampling.json), if any'].filter(Boolean);
     return (L.length ? 'Open: labels of ' + who(L) + '. ' : '') + (no.length ? 'Missing: ' + no.join('; ') + '. Choose several at once if you like.' : 'All files are here already.');
   }
+  /* the files of a report with warnings that nobody accepted are drafts: the tick comes first */
+  const notAccepted = () => { const w = document.getElementById('wack'); return w && !w.checked ? PV._cmp.checks().filter((c) => c.st === 'warn').map((c) => c.t + ' ' + (c.d || '')).join('|') || 'open' : ''; };
+  const TICK = { id: 'report.accept', open: notAccepted, say: () => { const n = PV._cmp.checks().filter((c) => c.st === 'warn').length; return 'Not done yet: ' + (n === 1 ? '1 warning of the Checks column is' : n + ' warnings of the Checks column are') + ' not accepted, so the files would be drafts. The tick for that comes first. Only when the user wants the drafts, ask for this control again. '; } };
   const RESOLVE = 'compare/disagreements', noDecider = () => { const e = document.getElementById('rsAdj'); return e && !e.value.trim() ? 'the id of the person who decides is not typed yet (resolve.id).' : ''; };
   const COMPARE = [
     file('map.file', 'compare/1', '#mfile', 'Choose the map', { what: 'Classified map', over: open(() => cmp().map, 'the map that is open'), cls: loses(takes(() => cmp().map), () => (cmp().map ? matched() : '')), value: nameOf(() => cmp().map), says: (v) => 'Open the map ' + v }),
@@ -264,7 +278,7 @@
     field('design.area', 'compare/5', by('data-area'), 'Area of a map class', { keys: attrs('data-area'), when: 'the areas are typed', says: set('the area') }),
     field('report.accept', 'compare/6', '#wack', 'I have read the warnings in the checks and accept them for this report', { cls: 'person', when: 'the report has warnings' }),
     ...[['all', 'rall', 'Download all'], ['print', 'rprint', 'Print or save as PDF'], ['html', 'rhtml', 'Report (HTML)'], ['markdown', 'rmd', 'Report (Markdown)'], ['tables', 'rcsv', 'Tables (CSV)'], ['disagreements', 'rdis', 'Disagreements (CSV)']]
-      .map(([k, id, t]) => press('report.' + k, 'compare/6', '#' + id, t, { cls: 'ask', when: 'the report is built', says: saves(id, t, k === 'all' && (() => namesIn(PV._cmp.reportFiles()))) })),
+      .map(([k, id, t]) => press('report.' + k, 'compare/6', '#' + id, t, { cls: 'ask', first: TICK, when: 'the report is built', says: saves(id, t, k === 'all' && (() => namesIn(PV._cmp.reportFiles()))) })),
     /* Resolve disagreements (js/ai_judge.js), in the conversation of the labelling. The decision and its note are not here: the person alone */
     press('resolve.back', RESOLVE, '#rsBack', 'Back to the comparison', { see: 'blind', cls: 'ask', says: () => ['Go back to the comparison', 'The decisions made so far stay in this browser.'] }),
     field('resolve.id', RESOLVE, '#rsAdj', 'Your id (a pseudonym, not a name)', { see: 'blind' }),
@@ -289,7 +303,7 @@
     ['#jKey', 'the key'],
     ['#wfStart, .wfoffer, [data-wf-open], [data-wf-all], [data-wf-older], [data-wf-setup], [data-wf-pick], [data-wf-back], [data-wf-yes], [data-wf-tree], [data-wf-change], [data-wf-stop], [data-wf-connect], [name="wfRole"]', 'the work folder: choosing it needs the window of the browser'],
     ['#shareFolder, #shareDirIn, .sharecard, #shAgain', 'opening a shared project changes the role: the person alone'],
-    ['#resume, [data-resume], [data-del], [data-sess-go], [data-sess-del], #sessDelAll, #sessOpen, #sessRetry, #sessStop, #sessGo, #delAll, #rsmOpen, #rsmInterp, [data-yes], [data-no]', 'saved work of this browser: continuing or deleting it is for the person'],
+    ['.savedlist, .setupcard, .sess, [data-del], [data-sess-go], [data-sess-del], #sessDelAll, #sessOpen, #sessRetry, #sessStop, #sessGo, #delAll, #rsmInterp, [data-yes], [data-no]', 'saved work of this browser: the list, unfinished setups and deleting are for the person'],
     ['#sharePanel', 'the parts of a shared project: the person chooses what to send'],
     ['[data-pv-ovr], [data-pv-ovrstop], [data-pv-save], [id^="tw"], .tiffsave', 'writing a copy of a large file: it needs the window of the browser'],
     ['#adClose, [data-adsel], [data-addel], #adDelYes, #adKeep, #adRepl, #adKeepD', 'drawing on the map'],

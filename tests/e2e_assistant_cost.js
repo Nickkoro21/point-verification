@@ -87,8 +87,9 @@ const near = (a, b) => Math.abs(a - b) < 1e-9;
   const res = last().messages[last().messages.length - 1].content;
   check(res.length === 4 && res.every((x) => x.is_error) && /must be one of/.test(res[0].content) && JSON.parse(res[1].content).INVALID_JSON && /unknown field more/.test(res[2].content) && /missing field part/.test(res[3].content), 'tool input outside the schema or not JSON does not run and comes back as an error');
   const back = last().messages[last().messages.length - 2].content; check(back.every((x) => x.type !== 'tool_use' || (x.input && typeof x.input === 'object' && !('_bad' in x))), 'the call with broken JSON goes back as a whole block');
-  n = m.bodies.length; m.always = () => ({ blocks: [use('read_page', { part: 'now' })] }); await T.ask(p, 'Turn in circles'); m.always = null;
-  check(m.bodies.length === n + 13 && /Stopped after 12 steps/.test(await logText()) && !!(await p.$('#acLog [data-acgo]')), 'a question ends after 12 steps, with one more request for a summary and a button to go on');
+  n = m.bodies.length; let part = 0; m.always = () => ({ blocks: [use('read_page', { part: part++ % 2 ? 'checks' : 'now' })] }); await T.ask(p, 'Look again and again'); m.always = null;
+  check(m.bodies.length === n + 31 && /Stopped after 30 steps/.test(await logText()) && !!(await p.$('#acLog [data-acgo]')), 'a question ends after 30 steps, with one more request for a summary and a button to go on');
+  n = m.bodies.length; m.always = () => ({ blocks: [use('read_page', { part: 'now' })] }); await T.ask(p, 'Turn in circles'); m.always = null; check(m.bodies.length === n + 3 && /same step three times in a row/.test(await logText()), 'the same step with the same result ends it at the third time');
   n = m.bodies.length; await T.ask(p, 'my key is sk-ant-abcdefgh12345678'); check(m.bodies.length === n && /looks like an API key/.test(await E(p, 'document.getElementById("acHint").innerText')), 'a question with a key in it is not sent');
 
   /* ---------- 6b. a long pause, another model: what the API does not keep any more is not paid again in full ---------- */
