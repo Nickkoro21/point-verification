@@ -33,6 +33,8 @@
   const reported = () => (typeof navigator !== 'undefined' && navigator.deviceMemory > 0 ? navigator.deviceMemory : 0);
   const budget = () => (PV.vraster && PV.vraster._budget) || (reported() >= 16 ? BUDGET_16GB : reported() >= 8 ? BUDGET_8GB : BUDGET);
   const loadLimit = () => (PV.vraster && PV.vraster._budget) || (reported() ? budget() : BUDGET_8GB);
+  /* the bytes that an image with elevation may take: its bands are 32 bit then. As much as an image of a project (at least 400 MB, as before 0.9.0) */
+  const elevationRoom = () => Math.max(BUDGET * 2.5, loadLimit());
   /* the computer an image of so many bytes needs, in words; '' for an image of the usual size */
   const needs = (mem) => (mem > BUDGET_8GB ? '16 GB' : mem > BUDGET ? '8 GB' : '');
   /* whose limit the budget is, in words: of the computer where the browser reports its memory, else of the browser */
@@ -677,7 +679,7 @@
          image goes to NaN, and so do the heights where every band of the image is NoData. The project keeps the checksum of
          the image alone, of the elevation as read, and of the whole: the first two decide whether it is the same image,
          since the last digit of a fitted height can differ from browser to browser */
-      if ((W * H * (arrays.length + el.arrays.length)) * 4 > BUDGET * 2.5) throw fail('Not enough memory for the elevation. Load a smaller area or choose fewer bands.', 'memory');
+      if ((W * H * (arrays.length + el.arrays.length)) * 4 > elevationRoom()) throw fail('Not enough memory for the elevation. Load a smaller area or choose fewer bands.', 'memory');
       const E = Object.assign({}, blk.elevation), same = E.image_sha256 === sha && E.pixels_sha256 === el.sha, was = E.content_sha256;
       Object.assign(E, { image: { dtype: DTYPE(arrays[0]), nodata: outNd != null && outNd === outNd ? outNd : null }, image_sha256: sha, pixels_sha256: el.sha });
       const n = W * H, seen = new Uint8Array(n), main = arrays.map((a) => { const f = new Float32Array(n); for (let i = 0; i < n; i++) { const v = a[i]; if (v !== v || v === outNd) f[i] = NaN; else { f[i] = v; seen[i] = 1; } } return f; });
@@ -730,6 +732,6 @@
     return R2;
   }
 
-  PV.vraster = { withElevation, estimate, plan, build, forget, where, waterOf, tooBigText, tooSmallText, BUDGET, BUDGET_8GB, BUDGET_16GB, budget, loadLimit, needs, km2Fit, mbText, MIN_PX, MOSAIC_RULE, otherDates, tilesText, usedTiles, pointNote, dayText, mosaicFrom,
+  PV.vraster = { withElevation, estimate, plan, build, forget, where, waterOf, tooBigText, tooSmallText, BUDGET, BUDGET_8GB, BUDGET_16GB, budget, loadLimit, elevationRoom, needs, km2Fit, mbText, MIN_PX, MOSAIC_RULE, otherDates, tilesText, usedTiles, pointNote, dayText, mosaicFrom,
     _resampleBand: resampleBand, _memImg: memImg, _opened: opened, _kept: kept, fmtPx, headerScale };
 })();
