@@ -16,6 +16,9 @@
    PV.repo.project(at, signal)    the text of project_share.json
    PV.repo.image(at, im, o)       the image as a File; im: { name, size }, o: { signal, onProgress }
    PV.repo.look(at, o)            does the repository answer with this project (text) and image: '' or what is wrong
+   PV.repo.newPage(at)            the page of GitHub that makes this repository, with its name filled in
+   PV.repo.upPage(at)             the page of GitHub that takes files dropped on it, also in a repository that is still empty
+   PV.repo.there(at)              'yes', 'no' (not there, or private) or '' (GitHub did not say)
    PV.repo.readme(o)              README.md of the repository */
 (function () {
   'use strict';
@@ -37,6 +40,16 @@
   }
   const url = (at, f) => RAW + [at.owner, at.repo, 'HEAD'].concat(at.path ? at.path.split('/') : [], f.split('/')).map(encodeURIComponent).join('/');
   const page = (at) => 'https://github.com/' + at.owner + '/' + at.repo + (at.path ? '/tree/HEAD/' + at.path : '');
+  /* The page for uploads is asked for without a branch: GitHub then takes the default one, and an empty repository, which has
+     no branch yet, gets the same page. With a branch in the address an empty repository sends the user to its front page */
+  const newPage = (at) => 'https://github.com/new?owner=' + encodeURIComponent(at.owner) + '&name=' + encodeURIComponent(at.repo) + '&visibility=public';
+  const upPage = (at) => 'https://github.com/' + at.owner + '/' + at.repo + '/upload';
+  async function there(at) {
+    try {
+      const r = await fetch('https://api.github.com/repos/' + encodeURIComponent(at.owner) + '/' + encodeURIComponent(at.repo), { cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer' });
+      return r.ok ? 'yes' : r.status === 404 ? 'no' : '';     // 403 and 429: too many questions from this network
+    } catch (e) { return ''; }
+  }
 
   async function get(at, f, signal) {
     let r;
@@ -106,5 +119,5 @@
       ['', '## For the coordinator', '', '- This repository is public: everybody can see ' + (o.image ? 'the image, ' : '') + 'the classes and where the points are.', '- Do not add the classified map, the sample or the sampling record while labelling goes on. They name the map class of the points, and the labels would no longer be blind.',
         o.image ? '- Write here who made the image and under which licence others may use it.' : '- The image comes from its public catalogue or address, under the licence named there.', '']).join('\n');
   }
-  PV.repo = { FILE, MAX, WEB, WAIT, OTHER, parse, url, page, project, image, look, readme };
+  PV.repo = { FILE, MAX, WEB, WAIT, OTHER, parse, url, page, newPage, upPage, there, project, image, look, readme };
 })();

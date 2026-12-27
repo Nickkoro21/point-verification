@@ -4,7 +4,8 @@
 // for a map without an EPSG code), one with EPSG:32635 in that column. It checks that labelling stays blocked until
 // the system is chosen, the three ways to choose it (confirm the suggestion, take the system of an open raster,
 // type it), the error for a bad code, that a file which states its system opens without a question, that the
-// project file keeps the chosen system, and the same drop-down in step 2 of compare.html.
+// project file keeps the chosen system, and the same drop-down in step 2 of compare.html. Part 8 compares Swiss LV95
+// (EPSG:2056) and the NAD83 / UTM zones (EPSG:26901 to 26923) of the built-in list with GDAL, and opens an image in each.
 const puppeteer = require('puppeteer-core');
 const fs = require('fs');
 const path = require('path');
@@ -26,6 +27,27 @@ const CUSTOM = DIR + '/points_custom.csv', EPSGF = DIR + '/points_epsg.csv';
 /* labels for compare.html whose crs column says Custom (points labelled in a system without an EPSG code) */
 const lab = fs.readFileSync(DEMO + '/synthetic_labels_interp-A.csv', 'utf8').replace(/,EPSG:32635,/g, ',Custom,');
 fs.writeFileSync(DIR + '/labels_custom.csv', lab);
+
+/* longitude, latitude, x, y: from GDAL 3.12.2 (PROJ), two points in each system */
+const GDAL = [
+  [2056, 7.4386, 46.9511, 2599997.5325, 1200001.9164], [2056, 8.5417, 47.3769, 2683303.8937, 1247925.6279],
+  [26901, -179.1, 38.21, 316142.8551, 4231200.0008], [26901, -175.7, 61.5, 569200.4685, 6819171.6540],
+  [26909, -131.1, 38.21, 316142.8551, 4231200.0008], [26909, -127.7, 27.9, 627943.2981, 3086804.2007],
+  [26910, -125.1, 38.21, 316142.8551, 4231200.0008], [26910, -121.7, 27.9, 627943.2981, 3086804.2007],
+  [26911, -119.1, 38.21, 316142.8551, 4231200.0008], [26911, -115.7, 27.9, 627943.2981, 3086804.2007],
+  [26917, -83.1, 38.21, 316142.8551, 4231200.0008], [26917, -79.7, 27.9, 627943.2981, 3086804.2007],
+  [26919, -71.1, 38.21, 316142.8551, 4231200.0008], [26919, -67.7, 27.9, 627943.2981, 3086804.2007],
+  [26923, -47.1, 38.21, 316142.8551, 4231200.0008], [26923, -43.7, 27.9, 627943.2981, 3086804.2007]
+];
+/* a small GeoTIFF: one 16-bit band, 80 x 60 pixels, with an EPSG code */
+function tif(code, x0, y0, px) {
+  const w = 80, h = 60, n = 12, geo = [1, 1, 0, 3, 1024, 0, 1, 1, 1025, 0, 1, 1, 3072, 0, 1, code], at = 8 + 2 + n * 12 + 4, b = Buffer.alloc(at + 24 + 48 + 32 + w * h * 2);
+  b.write('II', 0); b.writeUInt16LE(42, 2); b.writeUInt32LE(8, 4); b.writeUInt16LE(n, 8);
+  [[256, 3, 1, w], [257, 3, 1, h], [258, 3, 1, 16], [259, 3, 1, 1], [262, 3, 1, 1], [273, 4, 1, at + 104], [277, 3, 1, 1], [278, 3, 1, h], [279, 4, 1, w * h * 2], [33550, 12, 3, at], [33922, 12, 6, at + 24], [34735, 3, 16, at + 72]].forEach(([id, ty, k, v], i) => { const o = 10 + i * 12; b.writeUInt16LE(id, o); b.writeUInt16LE(ty, o + 2); b.writeUInt32LE(k, o + 4); b.writeUInt32LE(v, o + 8); });
+  [px, px, 0, 0, 0, 0, x0, y0, 0].forEach((v, i) => b.writeDoubleLE(v, at + i * 8)); geo.forEach((v, i) => b.writeUInt16LE(v, at + 72 + i * 2));
+  for (let i = 0; i < w * h; i++) b.writeUInt16LE(500 + ((i * 7) % 900), at + 104 + i * 2);
+  return b;
+}
 
 (async () => {
   const browser = await puppeteer.launch({ executablePath: EDGE, headless: 'new', timeout: 180000, args: ['--allow-file-access-from-files'], defaultViewport: { width: 1440, height: 1000 } });
@@ -186,6 +208,23 @@ fs.writeFileSync(DIR + '/labels_custom.csv', lab);
   await p.type('#in-p2', 'EPSG:32635'); await p.click('#ap-p2'); await sleep(200);
   check(await E(p, 'PV.cmpState.pointsCrs.code === "32635" && PV.cmpState.pointsCrs.source === "set by you"'), 'typing EPSG:32635 still works');
   await p.close();
+
+  /* 8. Swiss LV95 and the NAD83 / UTM zones: against GDAL, and an image that names them */
+  console.log('8. EPSG:2056 and EPSG:26901 to 26923');
+  p = await openPage();
+  const far = await p.evaluate((l) => l.map(([c, lo, la, x, y]) => { const w = PV.crs.fromEpsg(4326), s = PV.crs.fromEpsg(c), q = PV.crs.transformer(w, s)(lo, la), b = PV.crs.transformer(s, w)(x, y); return [Math.hypot(q[0] - x, q[1] - y), Math.hypot(b[0] - lo, b[1] - la) * 111000]; }), GDAL);
+  check(far.every((d) => d[0] < 0.001 && d[1] < 0.005), GDAL.length + ' points in ' + new Set(GDAL.map((g) => g[0])).size + ' systems agree with GDAL both ways, to ' + (Math.max(...far.flat()) * 1000).toFixed(3) + ' mm');
+  check(await E(p, 'Array.from({ length: 23 }, (q, i) => PV.crs.name(26901 + i)).every((n, i) => n === "NAD83 / UTM zone " + (i + 1) + "N") && !PV.crs.known(26900) && !PV.crs.known(26924) && PV.crs.name(2056) === "CH1903+ / LV95"'), 'their names, and no number beside them');
+  await p.close();
+  for (const [code, name, g] of [[2056, 'CH1903+ / LV95', GDAL[1]], [26910, 'NAD83 / UTM zone 10N', GDAL.find((q) => q[0] === 26910)]]) {
+    const f = DIR + '/own_' + code + '.tif', pf = DIR + '/lonlat_' + code + '.csv'; fs.writeFileSync(f, tif(code, Math.round(g[3]) - 40, Math.round(g[4]) + 30, 1)); fs.writeFileSync(pf, 'point_id,x,y,crs\n1,' + g[1] + ',' + g[2] + ',EPSG:4326\n');
+    p = await openPage(); await p.click('#pathCoord'); await (await p.$('#rfile')).uploadFile(f); await W(p, 'PV.state.R'); const t = await E(p, 'document.getElementById("stepBody").innerText.replace(/\\s+/g, " ")');
+    check(await E(p, 'PV.state.rasterCrs.code === "' + code + '" && !PV.state.rasterCrs.missingDef') && t.includes('EPSG:' + code) && t.includes(name) && !/not built in|not in the built-in list/.test(t), 'an image in EPSG:' + code + ' opens and is named: ' + name);
+    await step(p, 2); await (await p.$('#pfile')).uploadFile(pf); await W(p, 'PV.state.built'); await step(p, 3); await W(p, 'PV.state.check.state === "done"');
+    const at = await E(p, '(() => { const R = PV.state.R, q = PV.crs.transformer(PV.state.pointsCrs, PV.state.rasterCrs)(' + g[1] + ', ' + g[2] + '); return [q[0], q[1], PV.state.check.inside.length]; })()');
+    check(at[2] === 1 && Math.hypot(at[0] - g[3], at[1] - g[4]) < 0.001, 'a point in longitude and latitude lands on it, at the place GDAL gives');
+    await p.close();
+  }
 
   console.log('page errors: ' + (errs.length ? errs.join(' || ') : 'none'));
   if (errs.length) failures++;

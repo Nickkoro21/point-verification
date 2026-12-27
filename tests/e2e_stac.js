@@ -31,10 +31,11 @@ function writePts(name, x0, x1, y0, y1) {
 const PTS_MOCK = writePts('points_stac_mock.csv', 457500, 461500, 4332000, 4336500);
 const PTS_LIVE = writePts('points_stac_live.csv', 458300, 460700, 4333300, 4335700);
 
-/* ---------------- a tiny GeoTIFF writer (uncompressed, strips of 16 rows, one band) ----------------
+/* ---------------- a tiny GeoTIFF writer (uncompressed, strips of 16 rows, one band, or nb bands pixel by pixel) ----------------
    The writer of the vendored geotiff.js writes 8-bit data only. */
-function tiff({ w, h, data, x0, y0, px, epsg, nodata, compression }) {
-  const bps = data.BYTES_PER_ELEMENT, fmt = data instanceof Float32Array ? 3 : data instanceof Int16Array ? 2 : 1;
+function tiff({ w, h, data, x0, y0, px, epsg, nodata, compression, nb }) {
+  nb = nb || 1;
+  const bps = data.BYTES_PER_ELEMENT * nb, fmt = data instanceof Float32Array ? 3 : data instanceof Int16Array ? 2 : 1;
   const rps = 16, ns = Math.ceil(h / rps);
   const tags = [];   // [tag, type, count, valueBuffer]
   const short = (v) => { const b = Buffer.alloc(2 * v.length); v.forEach((x, i) => b.writeUInt16LE(x, 2 * i)); return b; };
@@ -42,9 +43,9 @@ function tiff({ w, h, data, x0, y0, px, epsg, nodata, compression }) {
   const dbl = (v) => { const b = Buffer.alloc(8 * v.length); v.forEach((x, i) => b.writeDoubleLE(x, 8 * i)); return b; };
   const pixBytes = Buffer.from(data.buffer, data.byteOffset, data.byteLength);
   const geo = [1, 1, 0, 3, 1024, 0, 1, 1, 1025, 0, 1, 1, 3072, 0, 1, epsg];
-  tags.push([256, 3, 1, short([w])], [257, 3, 1, short([h])], [258, 3, 1, short([bps * 8])], [259, 3, 1, short([compression || 1])], [262, 3, 1, short([1])],
-    [273, 4, ns, null], [277, 3, 1, short([1])], [278, 3, 1, short([rps])], [279, 4, ns, long(Array.from({ length: ns }, (_, i) => Math.min(rps, h - i * rps) * w * bps))],
-    [284, 3, 1, short([1])], [339, 3, 1, short([fmt])], [33550, 12, 3, dbl([px, px, 0])], [33922, 12, 6, dbl([0, 0, 0, x0, y0, 0])], [34735, 3, geo.length, short(geo)]);
+  tags.push([256, 3, 1, short([w])], [257, 3, 1, short([h])], [258, 3, nb, short(Array(nb).fill(data.BYTES_PER_ELEMENT * 8))], [259, 3, 1, short([compression || 1])], [262, 3, 1, short([1])],
+    [273, 4, ns, null], [277, 3, 1, short([nb])], [278, 3, 1, short([rps])], [279, 4, ns, long(Array.from({ length: ns }, (_, i) => Math.min(rps, h - i * rps) * w * bps))],
+    [284, 3, 1, short([1])], [339, 3, nb, short(Array(nb).fill(fmt))], [33550, 12, 3, dbl([px, px, 0])], [33922, 12, 6, dbl([0, 0, 0, x0, y0, 0])], [34735, 3, geo.length, short(geo)]);
   if (nodata != null) { const s = Buffer.from(String(nodata) + '\0', 'ascii'); tags.push([42113, 2, s.length, s]); }
   tags.sort((a, b) => a[0] - b[0]);
   const ifdSize = 2 + tags.length * 12 + 4;
@@ -80,6 +81,15 @@ function s2file(asset, changed) {
 /* Landsat-like 30 m grid: value = 5000 + col + row */
 const FL = { x0: 454185, y0: 4339815, w: 500, h: 500 };
 function lsfile(i) { const d = new Uint16Array(FL.w * FL.h); for (let r = 0; r < FL.h; r++) for (let c = 0; c < FL.w; c++) d[r * FL.w + c] = 5000 + 100 * i + c + r; return tiff({ w: FL.w, h: FL.h, data: d, x0: FL.x0, y0: FL.y0, px: 30, epsg: 32635, nodata: 0 }); }
+/* NAIP-like: four bands in one file, pixel by pixel, 3 m, 8 bits: value = 10 + 50 band + (col + 2 row) mod 50. 13 MB, twice what the reader keeps */
+const FN = { x0: 456900, y0: 4337100, w: 1800, h: 1800 }, valN = (b, c, r) => 10 + 50 * b + ((c + 2 * r) % 50);
+function naipfile() { const d = new Uint8Array(FN.w * FN.h * 4); let i = 0; for (let r = 0; r < FN.h; r++) for (let c = 0; c < FN.w; c++) for (let b = 0; b < 4; b++) d[i++] = valN(b, c, r); return tiff({ w: FN.w, h: FN.h, data: d, x0: FN.x0, y0: FN.y0, px: 3, epsg: 32635, nb: 4 }); }
+
+/* 65 KB with its directory behind the pixels, in the last kilobyte of the file and of the first 64 KB: the reader asks for more than there is */
+function tailfile() {
+  const t = tiff({ w: 160, h: 203, data: new Uint16Array(160 * 203).fill(700), x0: 460000, y0: 4330000, px: 10, epsg: 32635 }), at = t.readUInt32LE(4), n = t.readUInt16LE(at), out = Buffer.concat([t, t.subarray(at, at + 2 + n * 12 + 4)]);
+  out.writeUInt32LE(t.length, 4); return out;
+}
 
 const poly = (w, s, e, n) => ({ type: 'Polygon', coordinates: [[[w, s], [e, s], [e, n], [w, n], [w, s]]] });
 const ES_FILES = 'https://e84-mock.s3.us-west-2.amazonaws.com/';
@@ -101,6 +111,8 @@ const LS_ITEM = { type: 'Feature', stac_version: '1.0.0', id: 'LC09_L2SP_181033_
   properties: { datetime: '2025-10-02T08:52:38Z', platform: 'landsat-9', 'eo:cloud_cover': 2.5, 'proj:epsg': 32635, 'proj:transform': [30, 0, 352185, 0, -30, 4423815] },
   assets: Object.assign({ rendered_preview: { href: 'https://planetarycomputer.microsoft.com/api/data/v1/item/preview.png?collection=landsat-c2-l2&item=LC09', type: 'image/png' } },
     ...LS_ASSETS.map((a) => ({ [a]: { href: 'https://landsateuwest.blob.core.windows.net/landsat-c2/mock/LC09_' + a + '.TIF', type: 'image/tiff; application=geotiff', 'raster:bands': [{ scale: 2.75e-5, offset: -0.2, nodata: 0, data_type: 'uint16', spatial_resolution: 30 }] } }))), links: [] };
+const NAIP_ITEM = { type: 'Feature', stac_version: '1.0.0', id: 'ca_m_mock_20220520', collection: 'naip', geometry: FULL, bbox: [25.8, 38.7, 27.2, 39.8], properties: { datetime: '2022-05-20T16:00:00Z', gsd: 3, 'proj:epsg': 32635, 'proj:transform': [3, 0, FN.x0, 0, -3, FN.y0] },
+  assets: { image: { href: 'https://naipeuwest.blob.core.windows.net/naip/mock/NAIP_image.tif', type: 'image/tiff; application=geotiff; profile=cloud-optimized' } }, links: [] };
 
 const mock = { bytes: {}, search: 'normal', changed: false, delay: 0, zstd: false, failBand: '', token: 'ok', blob409: 0, blob403: false, log: [], files: new Map() };
 const fileFor = (url) => {
@@ -115,6 +127,8 @@ const fileFor = (url) => {
     }
     return mock.files.get(key);
   }
+  if (/\/NAIP_image\.tif$/.test(u)) { if (!mock.files.has('naip')) mock.files.set('naip', naipfile()); return mock.files.get('naip'); }
+  if (/\/tail\.tif$/.test(u)) { if (!mock.files.has('tail')) mock.files.set('tail', tailfile()); return mock.files.get('tail'); }
   const l = /\/LC09_([a-z0-9]+)\.TIF$/.exec(u);
   if (l) { const key = 'ls|' + l[1]; if (!mock.files.has(key)) mock.files.set(key, lsfile(LS_ASSETS.indexOf(l[1]))); return mock.files.get(key); }
   return null;
@@ -134,7 +148,7 @@ async function handle(req) {
     const feats = mock.search === 'empty' ? [] : mock.search === 'partial' ? [ITEMS[2]] : ITEMS;
     return json({ type: 'FeatureCollection', features: feats, links: [] });
   }
-  if (url.startsWith('https://planetarycomputer.microsoft.com/api/stac/v1/search')) return json({ type: 'FeatureCollection', features: [LS_ITEM], links: [] });
+  if (url.startsWith('https://planetarycomputer.microsoft.com/api/stac/v1/search')) return json({ type: 'FeatureCollection', features: [/"naip"/.test(req.postData() || '') ? NAIP_ITEM : LS_ITEM], links: [] });
   if (url.startsWith('https://planetarycomputer.microsoft.com/api/sas/v1/token/')) {
     if (mock.token === 'fail') return json({ message: 'no' }, 500);
     mock.tokenCount = (mock.tokenCount || 0) + 1;
@@ -152,6 +166,11 @@ async function handle(req) {
     if (mock.failBand && url.includes('/' + mock.failBand + '.')) return req.abort('failed');
     /* failData: the header of the file reads, its pixels do not (a connection lost during the read) */
     if (mock.failData && url.includes('/' + mock.failData + '.') && +((/bytes=(\d+)/.exec(req.headers().range || '') || [])[1] || 0) > 0) return req.abort('failed');
+    /* lose: {after, ms}: the requests for pixels after so many are lost for so long (Infinity: from then on); refuse: they are refused until a new token was asked for (one that ran out) */
+    if (+((/bytes=(\d+)/.exec(req.headers().range || '') || [])[1] || 0) > 0) {
+      if (mock.refuse && !mock.tokenCount) { mock.refused = (mock.refused || 0) + 1; await sleep(150 * mock.refused); return req.respond({ status: 403, headers: CORS, body: 'AuthenticationFailed' }); }
+      if (mock.lose && mock.lose.after-- <= 0) { mock.lose.t0 = mock.lose.t0 || Date.now(); if (Date.now() - mock.lose.t0 < mock.lose.ms) { mock.lose.n = (mock.lose.n || 0) + 1; await sleep((mock.lose.step || 0) * mock.lose.n); return req.abort('failed'); } }
+    }
     /* nothing: a web filter on the computer answers a range of this file with no bytes, so many times (Infinity: always).
        at 'head': status 204 for any range; 'pixels': an empty 206 for the pixels only */
     if (mock.nothing && mock.nothing.n > 0 && url.includes('/' + mock.nothing.band + '.') && (mock.nothing.at === 'head' || +((/bytes=(\d+)/.exec(req.headers().range || '') || [])[1] || 0) > 0)) {
@@ -162,6 +181,7 @@ async function handle(req) {
     const rg = /bytes=(\d+)-(\d*)/.exec(req.headers().range || '');
     if (!rg) return req.respond({ status: 200, headers: Object.assign({ 'Content-Type': 'image/tiff', 'Accept-Ranges': 'bytes' }, CORS), body: f });
     const a = +rg[1], b = Math.min(rg[2] ? +rg[2] : f.length - 1, f.length - 1);
+    if (a >= f.length) return req.respond({ status: 416, headers: CORS, body: '' });
     const fk = (/\/([A-Za-z0-9_]+)\.(tif|TIF)$/.exec(url.split('?')[0]) || [])[1]; mock.bytes[fk] = (mock.bytes[fk] || 0) + (b - a + 1);
     return req.respond({ status: 206, headers: Object.assign({ 'Content-Type': 'image/tiff', 'Accept-Ranges': 'bytes', 'Content-Range': 'bytes ' + a + '-' + b + '/' + f.length }, CORS), body: f.subarray(a, b + 1) });
   }
@@ -182,7 +202,7 @@ async function handle(req) {
     p.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource|net::ERR_/.test(m.text())) errs.push('console: ' + m.text()); });
     if (mocked) { await p.setRequestInterception(true); p.on('request', (r) => handle(r).catch((e) => console.log('mock error', e.message))); }
     await p.goto(url || 'file:///' + ROOT + '/index.html');
-    if (mocked) await p.evaluate(() => { localStorage.setItem('pv1:basemap', 'none'); });
+    if (mocked) { await p.evaluateOnNewDocument(() => document.addEventListener('DOMContentLoaded', () => { if (window.PV && PV.raster) PV.raster.LONGER.ms = window.PV_LONGER || []; })); await p.evaluate(() => { localStorage.setItem('pv1:basemap', 'none'); if (PV.raster) PV.raster.LONGER.ms = []; }); }   // without the longer pauses before a lost request is asked for again (js/raster.js); part 10 of e2e_stac.js looks at them
     return p;
   }
   const W = (p, e, t) => p.waitForFunction(e, { timeout: t || 120000, polling: 150 });
@@ -496,9 +516,46 @@ async function handle(req) {
     await find(p); await p.click('.scard'); await sleep(150);
     await E(p, 'window.__c9 = []; { const f0 = window.fetch; window.fetch = (u, o) => { if (/red\\./i.test(String(u)) && o && o.headers) window.__c9.push(o.cache || ""); return f0(u, o); }; }');
     mock.nothing = { band: 'red', n: 1, at: 'pixels', fail: true }; await useImage(p); const seen9 = await E(p, 'window.__c9');
-    check(mock.nothing.n === 0 && (await E(p, '!!PV.state.R')) && seen9.filter((c) => c === 'no-store').length === 1, 'a request that fails once in the browser is asked for again without its cache: the image opens without a message (' + ((await msg(p)) || seen9.join(', ')) + ')');
+    check(mock.nothing.n === 0 && (await E(p, '!!PV.state.R')) && seen9.length > 1 && seen9.every((c) => c === 'no-store'), 'the files are read past the cache of the browser, and a request that fails once is asked for again: the image opens without a message (' + ((await msg(p)) || seen9.join(', ')) + ')');
     mock.nothing = null;
     await p.close();
+
+    /* 10. NAIP: four bands in one file (finding of 27/12/2026: every tile was fetched four times and more, one range at a time, and
+       the reading failed with "Band Blue could not be read") */
+    console.log('--- 10. four bands in one file, and a connection that drops');
+    p = await coordinator(null, true, PTS_MOCK.file);
+    await openPanel(p); await p.click('input[name=stacArea][value=points]'); await sleep(150);
+    await p.select('#stacSrc', 'naip'); await sleep(150); await find(p); await p.click('.scard'); await sleep(150);
+    await E(p, 'window.__said = []; { const U = PV.stacState; let v = U.prog; Object.defineProperty(U, "prog", { get: () => v, set: (x) => { v = x; if (x && window.__said[window.__said.length - 1] !== x.msg) window.__said.push(x.msg); }, configurable: true }); }');
+    const again10 = async () => { await openPanel(p); if (await p.$('#stacUse')) return; await p.select('#stacSrc', 'naip'); await find(p); await p.click('.scard'); await sleep(150); };
+    const size10 = fileFor('/NAIP_image.tif').length, sha256 = (b) => require('crypto').createHash('sha256').update(b).digest('hex');
+    const want10 = (g) => { const c0 = Math.round((g.origin[0] - FN.x0) / 3), r0 = Math.round((FN.y0 - g.origin[1]) / 3); return sha256(Buffer.from('pv-content-1|' + [0, 1, 2, 3].map((b) => { const d = Buffer.alloc(g.width * g.height); for (let r = 0; r < g.height; r++) for (let c = 0; c < g.width; c++) d[r * g.width + c] = valN(b, c0 + c, r0 + r); return sha256(d); }).join(','))); };
+    const got10 = () => E(p, 'PV.state.R && PV.state.R.source.collection === "naip" ? { sha: PV.state.R.contentSha, grid: PV.state.R.source.grid, nb: PV.state.R.nb, names: PV.state.R.names.join() } : null');
+    mock.bytes = {}; await useImage(p);
+    const n10 = await got10(), rows10 = n10 ? n10.grid.height / FN.h : 1, said10 = await E(p, 'window.__said');
+    check(!!n10 && n10.nb === 4 && n10.sha === want10(n10.grid), 'NAIP opens: ' + (n10 ? n10.names + ', ' + n10.grid.width + ' × ' + n10.grid.height + ', every pixel of the four bands as worked out here' : await msg(p)));
+    check(mock.bytes.NAIP_image < size10 * rows10 * 1.05 + 400000, 'and its bytes are fetched once, not once for every band: ' + (mock.bytes.NAIP_image / 1e6).toFixed(1) + ' MB for the ' + (size10 * rows10 / 1e6).toFixed(1) + ' MB of the file that hold the area');
+    check(said10.some((m) => /^Reading bands 1 to 4 of 4/.test(m)), 'the progress line: ' + said10.filter((m) => /Reading/.test(m)).join(' | '));
+    /* the connection drops for a second and a half: the page tries again by itself and says so */
+    await again10(); await E(p, 'PV.raster.LONGER.ms = [400, 800, 1600]; window.__said = [];');      // in one piece: several requests at once
+    mock.lose = { after: 3, ms: 1500, step: 60 }; mock.delay = 60; await useImage(p);
+    mock.delay = 0; const l10 = await got10(), s10 = await E(p, 'window.__said'), m10 = await msg(p);
+    check(!!l10 && l10.sha === n10.sha && !m10 && mock.lose.n > 0, 'a connection that drops for 1.5 s while the pixels are read (' + mock.lose.n + ' requests lost): the image opens without a message, with the same pixels ' + m10);
+    check(s10.some((m) => /^No answer from the server\. Trying again in 1 s \(\d of 3\)$/.test(m)) && /^(Reading|Checking)/.test(s10[s10.length - 1]), 'and the progress line says that it tries again: ' + s10.filter((m) => /answer/.test(m)).slice(0, 2).join(' | '));
+    { const k = s10.map((m) => +(/\((\d) of 3\)$/.exec(m) || [])[1] || 0).filter(Boolean); check(k.every((v, i) => !i || v > k[i - 1]), 'several requests wait at once, and the count goes only up: ' + k.join(', ')); }
+    { const t = fileFor('/tail.tif'); check(t.length < 65536 && t.readUInt32LE(4) + 1024 > 65536 && (await E(p, 'PV.raster.open("https://naipeuwest.blob.core.windows.net/naip/mock/tail.tif?sig=x").then((R) => R.W + " x " + R.H, (e) => e.message)')) === '160 x 203', 'a file whose directory lies in its last kilobyte opens from its address'); }
+    /* a token that runs out while the pixels are read */
+    await again10(); mock.lose = null; mock.refuse = true; mock.tokenCount = 0; await useImage(p);
+    const t10 = await got10(); check(!!t10 && t10.sha === n10.sha && mock.refused > 1 && mock.tokenCount === 1, 'a token refused for ' + mock.refused + ' requests at once while the pixels are read: one new token is asked for (' + mock.tokenCount + ') and the reading goes on ' + (await msg(p)));
+    /* it stays away: the message, what is kept, and Cancel in the pause */
+    await again10(); await E(p, 'PV.raster.LONGER.ms = [200]; PV.state.R = null; PV.vraster._strip = 400000'); mock.lose = { after: 4, ms: Infinity }; await useImage(p);
+    const w10 = await msg(p); mock.refuse = false; check(w10 === 'Bands Red, Green, Blue and NIR could not be read. Try again; the part already read is kept.' && !(await got10()), 'it stays away: "' + w10 + '"');
+    mock.lose = null; mock.bytes = {}; await useImage(p);
+    const k10 = await got10(); check(!!k10 && k10.sha === n10.sha && mock.bytes.NAIP_image < size10 * rows10 * 0.9, 'pressed again: only the rest is read (' + (mock.bytes.NAIP_image / 1e6).toFixed(1) + ' MB), and the pixels are the same');
+    await again10(); await E(p, 'PV.raster.LONGER.ms = [60000]; window.__said = []; PV.state.R = null'); mock.lose = { after: 2, ms: Infinity };
+    await p.click('#stacUse'); await W(p, 'window.__said.some((m) => /Trying again in 60 s/.test(m))', 20000); const cut10 = Date.now(); await p.click('#stacUCancel'); await W(p, '!PV.stacState.busy', 20000);
+    check((await msg(p)) === 'Stopped. Nothing was kept.' && Date.now() - cut10 < 3000, 'Cancel in the pause stops at once');
+    mock.lose = null; await p.close();
   }
 
   /* ======================= LIVE ======================= */
