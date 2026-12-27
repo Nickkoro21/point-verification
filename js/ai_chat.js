@@ -291,7 +291,7 @@
     const takeBack = () => { if (!q) return; c.messages.length = q.start; c.lastState = q.state; if (TR()) TR().mark(c.kind, q.told); if (!q.auto && $('acIn') && cur() === c && !$('acIn').value) { $('acIn').value = q.text; fit(); } };
     const end = (t, first) => { unqueue(); if (first) takeBack(); say(c, { k: 'err', t }); };
     const left = (first) => { unqueue(); if (first) takeBack(); say(c, { k: 'note', t: 'Stopped: you moved to another part of the app.' }); };
-    let again = false, more = false, sig = '', times = 0; said[c.kind] = {};
+    let again = false, more = false, sig = '', times = 0; if (q && !q.auto) said[c.kind] = {};                        // a no lasts until the user writes again
     try {
       for (let round = 0; round <= MAX_ROUNDS; round++) {
         const first = round === 0, sum = round === MAX_ROUNDS;                       // sum: the steps are used up, and the assistant only says how far it came
@@ -528,10 +528,10 @@
      assistant again, and what onOk does is its doing */
   function card(c, o) {
     if (TR()) TR().hush(false);
-    return new Promise((resolve) => { say(c, { k: 'card', title: o.title, text: o.text || '', lines: o.lines, ok: o.ok || 'OK', done: o.done || 'Done.', no: o.no || 'Cancelled.', cancel: o.cancel || 'Cancel', onOk: o.onOk, at: A.place(), shown: Date.now(), resolve, state: 'open' }); });
+    return new Promise((resolve) => { say(c, { k: 'card', title: o.title, text: o.text || '', lines: o.lines, ok: o.ok || 'OK', done: o.done || 'Done.', no: o.no || 'Cancelled.', cancel: o.cancel || 'Cancel', onOk: o.onOk, at: o.anywhere ? '' : A.place(), shown: Date.now(), resolve, state: 'open' }); });
   }
-  function answer(c, e, ok) { e.state = ok ? 'ok' : 'no'; paintEntry(c, e); e.resolve(ok); }
-  function closeCards(c) { c.log.filter((e) => e.k === 'card' && e.state === 'open').forEach((e) => { if (TR()) TR().hush(true); answer(c, e, false); }); }
+  function answer(c, e, ok) { e.state = ok ? 'ok' : 'no'; if (ok == null) e.no = 'Not answered.'; paintEntry(c, e); e.resolve(ok); }      // null: closed without an answer
+  function closeCards(c) { c.log.filter((e) => e.k === 'card' && e.state === 'open').forEach((e) => { if (TR()) TR().hush(true); answer(c, e, null); }); }
 
   /* ---------------- drawing ---------------- */
   /* simple text: paragraphs, lists (a numbered one keeps its numbers), tables, bold, slanted and code. No links and no images, so an answer cannot open or load an address */
@@ -596,7 +596,7 @@
       if (!ev.isTrusted || e.state !== 'open') return;
       if (Date.now() - e.shown < CARD_MS) return;             // the second half of a double click on the card before it
       if (TR()) TR().hush(true);
-      const here = A.place() === e.at, ok = here && !(e.onOk && e.onOk() === false);      // inside the click, so the browser may open a window of its own
+      const here = !e.at || A.place() === e.at, ok = here && !(e.onOk && e.onOk() === false);      // inside the click, so the browser may open a window of its own
       if (!ok) e.no = 'The page changed, so nothing was done.';      // the card no longer says what would happen
       answer(c, e, ok);
     };

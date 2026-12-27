@@ -12,7 +12,8 @@
    result holds fixed words only.
 
    Each function gets the kind of the conversation, its input and io, the conversation's side (js/ai_chat.js):
-     io.ask(card)   shows a card { title, text, lines, ok, onOk } and gives true or false. onOk may refuse the click: false
+     io.ask(card)   shows a card { title, text, lines, ok, onOk } and gives true or false, or null when it was closed without an answer (Stop,
+                    the page was left). onOk may refuse the click: false. anywhere: its yes counts on every step, not only where it was shown
      io.stopped()   the user pressed Stop
      io.wait()      the page needs a while
      io.expect(id, what)   the next thing is for the user: the conversation goes on by itself when the trace shows that it happened. what: "the area is drawn"
@@ -293,7 +294,8 @@
   });
   /* the control that comes before this one, marked in its place (js/assist_pages.js, first); null when nothing does */
   async function firstOther(k, e, io) {
-    const open = e.first && !io.given ? e.first.open() : ''; if (!open || io.keep.first === open) return null;
+    const open = e.first ? e.first.open() : ''; if (e.first && !open) io.keep.first = '';      // done: when it is taken back, it is asked for again
+    if (!open || io.given || io.keep.first === open) return null;
     const say = e.first.say(); io.keep.first = open; const r = await press(k, { id: e.first.id }, io);
     return r.error ? null : Object.assign(r, { text: say + r.text });
   }
@@ -492,10 +494,12 @@
   /* One question for an image: a card with yes and no, before the classes. Only where the page itself offers elevation
      (js/elevation.js, canAdd: never a file of the user), for an image that was loaded in this setup, not one of a project that is
      continued. The yes is done with the controls of step 1: GEM-15, and Copernicus DEM where GEM-15 has no heights. The images
-     that were asked about are kept for the tab, so a new conversation does not ask again */
+     that were asked about are kept for the tab, so a new conversation does not ask again; nor does an unfinished setup that is continued,
+     also in another tab */
   const ASKED = 'pv1:chat:elevation', asked = new Set(); try { (JSON.parse(sessionStorage.getItem(ASKED) || '[]') || []).forEach((x) => asked.add(x)); } catch (e) { /* a new list */ }
   const imageKey = (R) => { const s = R.source, g = s.grid || {}; return [s.collection, s.item, s.datetime, g.crs, g.origin, g.pixel, g.width, g.height].join('|'); };
   const wasAsked = (key) => { asked.add(key); try { sessionStorage.setItem(ASKED, JSON.stringify(Array.from(asked).slice(-20))); } catch (e) { /* only for this page */ } };
+  A.onPlace(() => { const r = A.page() === 'label' && PV.state && PV.state.resume, s = r && r.setup && r.project && r.project.raster && r.project.raster.source; if (s && s.kind === 'stac') wasAsked(imageKey({ source: s })); });
   function elevationDue() {
     const S = A.page() === 'label' && PV.elevation ? PV.state : null; if (!S || S.role !== 'coord' || !S.R || !S.R.source || PV.elevation._U.busy) return false;
     if (S.R.source.elevation) { wasAsked(imageKey(S.R)); return false; }
@@ -513,11 +517,13 @@
   /* asks and does it; gives what the assistant is told, '' when there was nothing to ask */
   async function elevation(k, io) {
     if (k !== 'project' || io.stopped() || !elevationDue()) return '';
-    const R0 = PV.state.R, c = elevationCard(), at = A.place(); if (c.none) { wasAsked(imageKey(R0)); return c.none; }
-    const yes = await io.ask({ title: c.title, text: c.text, ok: 'Yes, add it', cancel: 'No', done: 'Yes.', no: 'No.' });
-    if (io.stopped() || A.kind() !== k || PV.state.R !== R0) return '';
+    const R0 = PV.state.R, c = elevationCard(); if (c.none) { wasAsked(imageKey(R0)); return c.none; }
+    /* the user may be on another step by then, and may have added the elevation on the page. Only an answer counts as asked: not a card
+       that went with Stop or with the page */
+    let same = true; const yes = await io.ask({ title: c.title, text: c.text, ok: 'Yes, add it', cancel: 'No', done: 'Yes.', no: 'No.', anywhere: true, onOk: () => (same = PV.state.R === R0 && !PV.elevation._U.busy) });
+    if (io.stopped() || A.kind() !== k || PV.state.R !== R0 || !same || yes == null) return '';
     wasAsked(imageKey(R0)); if (!yes) return 'The user does not want elevation for this image. Do not propose it again.';
-    if (at !== 'label/1') { A.goTo('label/1', k); await nap(80); }
+    const at = A.place(); if (at !== 'label/1') { A.goTo('label/1', k); await nap(80); }
     const V = PV.elevation, said = []; let el = null;
     for (const id of c.use) {
       const o = ready(k, 'elevation.open'); if (o) mine(() => o.els[0].click());
